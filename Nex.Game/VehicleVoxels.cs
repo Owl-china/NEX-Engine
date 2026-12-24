@@ -112,8 +112,12 @@ public sealed partial class Ra2Game
     {
         if (unit.IsHovering && !unit.IsAircraft && !unit.IsDead && _lunarGround == null)
         {
-            DrawHoverShadow(unit, art, alpha);
-            return;
+            // 运输艇在水中走下方的舰船投影路径。跨岸时交叉淡化，避免叠出两块黑影。
+            var (x, y) = unit.RenderPosition(_battleClock.Fraction);
+            float wet = unit.IsNaval ? Ease((_waterDepth?.DepthAt(x+.5f, y+.5f) ?? 0)*1.7f) : 0;
+            if (wet < 1) DrawHoverShadow(unit, art, alpha * (1-wet));
+            if (wet <= 0) return;
+            alpha *= wet;
         }
         if (unit.IsDockedOnCarrier || unit.IsDead && !unit.IsCrashing ||
             art.GetGroundShadow(VoxelFrameIndex(unit), unit.Facing) is not { } shadow) return;

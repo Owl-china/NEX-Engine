@@ -19,6 +19,16 @@ public sealed partial class Ra2Game
     private readonly HashSet<int> _flying=new();
     private float _ventBed;
     private int _pools;
+    private int _wetPerFour=3,_drawsLeft,_wetLeft;
+    private float _impactBase=.29f,_impactScale=.022f,_depthSmall=.20f,_depthLarge=.39f;
+    private bool DrawWetImpact()
+    {
+        // Draw without replacement. Water, buildings and secondary chips never consume a draw.
+        if(_drawsLeft==0){_drawsLeft=4;_wetLeft=_wetPerFour;}
+        bool wet=_ventRandom.Next(_drawsLeft--)<_wetLeft;
+        if(wet)_wetLeft--;
+        return wet;
+    }
     private const float Warning=Volcano.WarningSeconds;
     private void ClearVents()
     {
@@ -63,7 +73,7 @@ public sealed partial class Ra2Game
         var source=_world.Volcanoes[site];
         if(!source.Begin(SurfaceHeight))return;
         _active=source;
-        _nextBurn=FlowStart;_burns=_hits=_pools=0;_lavaDamage=_rockDamage=0;
+        _nextBurn=FlowStart;_burns=_hits=_pools=_drawsLeft=0;_lavaDamage=_rockDamage=0;
         _flying.Clear();_burstSounds.Clear();
         source.GroundContact+=HitGround;
         source.AdvanceFront+=AdvancePioneer;
@@ -111,20 +121,31 @@ public sealed partial class Ra2Game
         }
         ShakeScreen(x,y,.24f*b.Radius*strikeSpeed,.34f,1230,10,_active);
         // The same emitter handles direct pool deposition, trails and scripted events.
-        // The main rock contributes one pool, not another set for its bouncing chips.
+        // Only primary impacts can excavate a pit and deposit melt.
         if(_world.IsInside(x,y) && _world.TerrainAt((int)x,(int)y)!=TerrainType.Water
             && !_world.IsOccupied((int)x,(int)y))
         {
-            float size=.29f+.022f*b.Radius;
-            float life=Min(Volcano.FinishAt-_age,3.8f+.17f*b.Radius);
-            _world.GenerateOverlay(new("LAVA",size,life),x,y,origin:b.SourceId);
-            for(int k=0;k<3;k++)
+            bool pilot=b.SourceId==BrightVent;
+            bool wet=!pilot || DrawWetImpact();
+            float size=pilot?_impactBase+_impactScale*b.Radius:.29f+.022f*b.Radius;
+            if(wet)
             {
-                float a=HashE(b.Id*13+k)*Tau;
-                _world.GenerateOverlay(new("LAVA",size*(.33f+.3f*HashE(b.Id+7*k)),life*.84f),
-                    x+.67f*size*Cos(a),y+.67f*size*Sin(a),density:.77f,origin:b.SourceId);
+                float life=Min(Volcano.FinishAt-_age,3.8f+.17f*b.Radius);
+                _world.GenerateOverlay(new("LAVA",size,life),x,y,origin:b.SourceId);
+                for(int k=0;k<3;k++)
+                {
+                    float a=HashE(b.Id*13+k)*Tau;
+                    _world.GenerateOverlay(new("LAVA",size*(.33f+.3f*HashE(b.Id+7*k)),life*.84f),
+                        x+.67f*size*Cos(a),y+.67f*size*Sin(a),density:.77f,origin:b.SourceId);
+                }
+                _pools++;
             }
-            _pools++;
+            if(pilot)
+            {
+                float large=Math.Clamp((b.Radius-8)/12,0,1);
+                float depth=float.Lerp(_depthSmall,Max(_depthSmall,_depthLarge),large);
+                Excavate(x,y,size,depth,strikeSpeed,b.Id,wet);
+            }
         }
         Cue("impact",.22f+b.Radius*.011f,.19f,p.X);
         AddImpactCrater(x,y,b.Radius>14?1.5f:1f);

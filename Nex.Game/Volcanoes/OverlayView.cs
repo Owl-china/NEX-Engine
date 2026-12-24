@@ -13,6 +13,7 @@ public sealed partial class Ra2Game
     private readonly Dictionary<(int Site,int X,int Y),LavaChunk> _lavaChunks=new();
     private void BindOverlays()
     {
+        _wetPerFour=3;_impactBase=.29f;_impactScale=.022f;_depthSmall=.20f;_depthLarge=.39f;
         string path=VPath("eruption.ini");
         if(File.Exists(path))foreach(string line in File.ReadAllLines(path))
         {
@@ -28,7 +29,19 @@ public sealed partial class Ra2Game
                     _world.OverlayRules[(trigger,key[1])]=new(args[0].ToUpperInvariant(),radius,life);
                 continue;
             }
+            if(float.TryParse(parts[1],System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,out float value)&&float.IsFinite(value))
+            {
+                switch(key[0])
+                {
+                    case "ImpactRadiusBase":_impactBase=Math.Clamp(value,.10f,.60f);continue;
+                    case "ImpactRadiusScale":_impactScale=Math.Clamp(value,.005f,.045f);continue;
+                    case "ImpactDepthSmall":_depthSmall=Math.Clamp(value,.10f,.48f);continue;
+                    case "ImpactDepthLarge":_depthLarge=Math.Clamp(value,.10f,.48f);continue;
+                }
+            }
             if(!int.TryParse(parts[1],out int n))continue;
+            if(key[0]=="WetImpactsPerFour"){_wetPerFour=Math.Clamp(n,0,4);continue;}
             foreach(var v in _world.Volcanoes.Values)
             {
                 if(parts[0].Trim()=="FrontCount")v.FrontCount=Math.Clamp(n,1,24);
@@ -125,7 +138,100 @@ public sealed partial class Ra2Game
             c.Glow(this,left,top,w,night);
         }
     }
-    private sealed class LavaChunk(int x,int y,int site):IDisposable
+    // Build an isometric relief once at impact, in the same coordinate system as
+    // RegisterTile. Gameplay, heat and the contact footprint remain Overlay data.
+    private void Excavate(float x,float y,float size,float depth,float speed,int seed,bool wet)
+    {
+        float cx=(x-y)*30,cy=(x+y)*15-LavaElevation(BrightVent,x,y);
+        float scale=size*42.4264f;
+        LavaChunk.Carve(this,cx,cy,scale,depth,speed,seed,wet);
+    }
+    private sealed partial class LavaChunk
+    {
+        private readonly record struct Relief(byte Rock,byte Cover,byte PoolDepth,byte Ember,byte Grain);
+        private Relief[]?[]? _basin;
+
+        internal static void Carve(Ra2Game g,float cx,float cy,float size,float depth,float speed,int seed,bool wet)
+        {
+            float radius=size*1.23f,lip=.058f+.18f*depth+.043f*speed;
+            float sx=1+.19f*(HashE(seed+49)-.5f),skew=.27f*(HashE(seed+71)-.5f);
+            int bound=(int)Ceiling(radius*1.65f);
+            // Each cross section runs from the far wall to the viewer. A raised
+            // foreground berm overwrites the hidden part of the lower melt plane.
+            for(int u=(int)cx-bound;u<=(int)cx+bound;u++)
+            {
+                int last=int.MinValue;
+                float prev=0;
+                for(int j=-bound;j<=bound;j++)
+                {
+                    float dy=j/radius,dx=(u-cx)/radius*sx+dy*skew;
+                    float r=Sqrt(dx*dx+dy*dy);
+                    if(r>1.48f)continue;
+                    int a=u+seed*119,b=j+seed*37;
+                    float grit=Grain[(a&255)+(b&255)*256],fine=Noise(a,b,1);
+                    float n=Noise(a,b,3),blocks=Noise(a,b,2);
+                    r+=.19f*n+.10f*blocks+.034f*fine;
+                    float ramp=SmoothPlume((r-.48f)/.46f);
+                    float apron=1-SmoothPlume((r-.92f)/.51f);
+                    float rough=.08f*blocks+.05f*fine+.024f*grit;
+                    float z=(-depth*(1-ramp)+lip*apron*ramp+rough)*apron;
+                    float plane=wet?-.31f*depth+.017f*n:-1;
+                    int v=(int)Round(cy+j*.5f-radius*.8660254f*Max(z,plane));
+                    float face=(z-prev)*radius;prev=z;
+                    int first=last==int.MinValue?v:last+1;last=v;
+                    float alpha=SmoothPlume((1.42f-r+.12f*grit)/.40f);
+                    if(alpha<.01f)continue;
+                    float exposure=Math.Clamp(.49f-.32f*dx+.28f*face+.26f*blocks+.32f*fine+.24f*grit,0,1);
+                    float cliff=SmoothPlume((r-.6f)/.35f);
+                    float rock=22+exposure*(26+72*cliff)+22*grit+28*blocks+14*n;
+                    if(!wet)rock+=17*cliff-11*(1-ramp)+13*fine;
+                    float hot=Math.Clamp((plane-z)*7.5f,0,1);
+                    float bounce=wet?1-SmoothPlume((r-.64f)/.31f):0;
+                    var s=new Relief((byte)Math.Clamp(rock,10,168),(byte)(255*alpha),
+                        (byte)(255*hot),(byte)(255*bounce),(byte)Math.Clamp(128+122*n+109*blocks+74*fine+46*grit,0,255));
+                    for(int h=Math.Min(first,v);h<=v;h++)
+                    {
+                        var key=(BrightVent,u>>7,h>>7);
+                        if(!g._lavaChunks.TryGetValue(key,out var c))
+                            g._lavaChunks[key]=c=new LavaChunk(key.Item2,key.Item3,BrightVent);
+                        c._basin??=new Relief[128][];
+                        var row=c._basin[h&127]??=new Relief[128];
+                        ref var old=ref row[u&127];
+                        if(old.Cover<=s.Cover)old=s;
+                        c.Dirty=true;
+                    }
+                }
+            }
+        }
+        private static uint BasinColor(in Relief s,int u,int v,float t,float remaining,out float power)
+        {
+            float hot=SmoothPlume(remaining/1.9f);
+            float melt=hot*s.PoolDepth/255;
+            float bounce=hot*s.Ember/255;
+            float r=s.Rock*1.06f+103*bounce,g=s.Rock*.96f+20*bounce,b=s.Rock*.91f;
+            power=.17f*bounce;
+            if(melt>0)
+            {
+                // Slow folds drift across the horizontal part, never up the rim.
+                var skin=Channel.Skin;
+                int p=((u*3&255)+((v*6-(int)(t*13))&2047)*256)*4;
+                int k=(((u*6+skin[p+3]/25)&255)+((v*11-(int)(t*21))&2047)*256)*4;
+                float fold=(skin[p]*.60f+skin[k]*.26f+s.Grain*.14f)/255f;
+                float glow=SmoothPlume((fold-.28f)*2.35f);
+                float heat=hot*(.22f+.39f*glow+.18f*melt+.48f*skin[p+1]/255f+.18f*skin[k+1]/255f);
+                uint color=Channel.Palette[(int)Math.Clamp(255*heat,0,244)];
+                float blend=SmoothPlume(melt*2.1f)*hot;
+                r=float.Lerp(r,color&255,blend);
+                g=float.Lerp(g,(color>>8)&255,blend);
+                b=float.Lerp(b,(color>>16)&255,blend);
+                power=Max(power,blend*Min(1,heat*1.4f));
+            }
+            float opacity=s.Cover*(.78f+.22f*hot);
+            return (uint)((int)Min(255,r)|((int)g<<8)|((int)b<<16)|((int)opacity<<24));
+        }
+    }
+
+    private sealed partial class LavaChunk(int x,int y,int site):IDisposable
     {
         internal readonly int X=x,Y=y;
         internal readonly record struct Sample(OverlayTile Tile,int Index,float X,float Y,float R,float Slope);
@@ -133,13 +239,18 @@ public sealed partial class Ra2Game
         internal readonly HashSet<(OverlayTile,int)> Known=new();
         internal readonly HashSet<OverlayTile> Tiles=new();
         internal bool Dirty=true;
-        private Texture? _texture,_light;
+        private Texture? _texture,_light,_poolLight;
         private static readonly byte[] Emission=new byte[128*128*4];
         private readonly float[] _spill=new float[64];
-        internal bool Luminous=>_light!=null;
+        private static readonly byte[] PoolEmission=new byte[128*128*4];
+        internal bool Luminous=>_light!=null||_poolLight!=null;
         internal void Glow(Ra2Game g,float x,float y,float w,float night)
         {
-            g.Renderer.Draw(_light!,x,y,w,w,night);
+            // Preserve highlights inside the basin even under the blast shadow.
+            // A separate mask prevents the daylight compensation reaching a nearby stream.
+            if(_poolLight!=null)g.Renderer.Draw(_poolLight,x,y,w,w,.42f+.58f*night);
+            if(night<.02f)return;
+            if(_light!=null)g.Renderer.Draw(_light,x,y,w,w,night);
             float step=w/8;
             for(int i=0;i<_spill.Length;i++)
             {
@@ -257,7 +368,8 @@ public sealed partial class Ra2Game
                 var dst=MemoryMarshal.Cast<byte,uint>(_rgba.AsSpan());
                 var radiance=MemoryMarshal.Cast<byte,uint>(Emission.AsSpan());
                 radiance.Clear();Array.Clear(_spill);
-                bool glowing=false;
+                bool glowing=false,hotPool=false;
+                var pitLight=MemoryMarshal.Cast<byte,uint>(PoolEmission.AsSpan());
                 int ox=0,oy=0;
                 bool flowing=site>=0 && g._eventSite==site;
                 Dictionary<(int,int),uint[]>? slopes=null;
@@ -275,8 +387,22 @@ public sealed partial class Ra2Game
                 float drift=Min(8.1f,elapsed)+6.3f*(slow-slow*slow*.5f);
                 for(int i=0;i<dst.Length;i++)
                 {
-                    float m=Mass[i];if(m<=0&&Rim[i]<=0){dst[i]=0;continue;}
+                    float m=Mass[i];
                     int u=(i&127)+X*128,v=(i>>7)+Y*128;
+                    if(_basin!=null && _basin[i>>7] is {} row && row[i&127].Cover>0 &&
+                        (m<=0 || Pool[i] && row[i&127].Ember>0 || Heat[i]<=0 && (_stream==null||_stream[i].Strength<=0)))
+                    {
+                        dst[i]=BasinColor(row[i&127],u,v,t,Heat[i],out float flux);
+                        if(flux>.005f)
+                        {
+                            if(!hotPool){pitLight.Clear();hotPool=true;}
+                            _spill[(i&127)/16+(i>>11)*8]+=flux;
+                            uint rgb=dst[i]&0xffffffu;
+                            pitLight[i]=(rgb-((rgb&0xfcfcfcu)>>2))|((uint)(flux*250)<<24);
+                        }
+                        continue;
+                    }
+                    if(m<=0&&Rim[i]<=0){dst[i]=0;continue;}
 
                     float noise=Noise(u,v,4),grit=Noise(u,v,2),grain=Grain[(u&255)+256*(v&255)];
                     float broad=Noise(u,v,5),chips=Noise(u,v,3);
@@ -406,6 +532,12 @@ public sealed partial class Ra2Game
                     int blue=(int)((((lava>>16)&255)*a+ab*under)/total);
                     dst[i]=(uint)(red|green<<8|blue<<16|(int)(total*255)<<24);
                 }
+                if(hotPool)
+                {
+                    if(_poolLight==null)_poolLight=Texture.FromGround(128,128,PoolEmission);
+                    else _poolLight.RefreshSurface(PoolEmission);
+                }
+                else if(_poolLight!=null){_poolLight.Dispose();_poolLight=null;}
                 if(glowing)
                 {
                     if(_light==null)_light=Texture.FromGround(128,128,Emission);
@@ -424,7 +556,7 @@ public sealed partial class Ra2Game
                 result|=(uint)Round(float.Lerp((a>>shift)&255,(b>>shift)&255,f))<<shift;
             return result;
         }
-        public void Dispose(){_texture?.Dispose();_light?.Dispose();}
+        public void Dispose(){_texture?.Dispose();_light?.Dispose();_poolLight?.Dispose();}
     }
 }
 #endif

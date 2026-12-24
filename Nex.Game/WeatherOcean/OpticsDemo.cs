@@ -33,10 +33,21 @@ public sealed partial class Ra2Game
         foreach(var (ship,track) in _fleet)
         {
             if(ship.IsDead || ship.IsLoaded || !track.Present || track.Surface<.1f || IsHiddenFromPlayer(ship))continue;
-            var v=track.Position;
-            var (sn,cs)=SinCos(track.Heading);
-            lab.Ships.Add((new(v.X-v.Y,v.X+v.Y+1-2*WeatherLabMap.Center,cs,sn),
-                new(track.Shape.Length,track.Shape.Beam,track.Speed,track.Surface)));
+            AddHull(track.Position+new Vector2(.5f),track.Heading,track.Shape,track.Speed,track.Surface);
+        }
+        // 气垫运输艇的轨迹已按格心记录。水中与舰船共用海床投影，陆地不参与。
+        foreach(var (craft,track) in _hoverTracks)
+        {
+            if(!craft.IsNaval || craft.DisguiseBlend>=.999f ||
+                _waterDepth.DepthAt(track.Position.X,track.Position.Y)<=0)continue;
+            AddHull(track.Position,craft.BodyAngle,track.Shape,track.Speed,1-craft.DisguiseBlend);
+        }
+
+        void AddHull(Vector2 center,float heading,HullProfile shape,float speed,float surface)
+        {
+            var (sn,cs)=SinCos(heading);
+            lab.Ships.Add((new(center.X-center.Y,center.X+center.Y-2*WeatherLabMap.Center,cs,sn),
+                new(shape.Length,shape.Beam,speed,surface)));
         }
     }
     private const int ShadeX=26,ShadeY=14,ShadePoints=(ShadeX+1)*(ShadeY+1);
