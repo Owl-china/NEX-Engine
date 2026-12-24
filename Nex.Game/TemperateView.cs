@@ -13,15 +13,16 @@ namespace Nex.App;
 internal sealed partial class TemperateView : IDisposable
 {
     private const int W = 256, H = 256;
-    // Each view owns a single resolution for its lifetime, including every prefetch job.
+    // Beta 临时重绘：画质决定上限，缩放决定停稳后的目标倍率。
     private readonly GraphicsQuality _quality = GraphicsQuality.Active;
-    private sealed class Cached(Texture image,long frame)
+    private sealed class Cached(Texture image,int factor,long frame)
     {
         public readonly Texture Image=image;
+        public readonly int Factor=factor;
         public long Frame=frame;
     }
     private readonly Dictionary<(int X,int Y),Cached> cache = new();
-    private readonly Dictionary<(int X,int Y),Task<byte[]>> jobs = new();
+    private readonly Dictionary<(int X,int Y),(int Factor,Task<byte[]> Job)> jobs = new();
     private long bytes, frame;
     private bool failed;
     // A cell overlaps multiple chunks. Store only 8 bytes per reference and share its template.
@@ -214,18 +215,23 @@ internal sealed partial class TemperateView : IDisposable
     }
     private void Upload((int X,int Y) key,int factor,byte[] pixels)
     {
-        if (cache.ContainsKey(key)) return;
+        Drop(key);
         int side=W*factor;
-        cache[key]=new Cached(Texture.FromGround(side,side,pixels),frame);
+        cache[key]=new Cached(Texture.FromGround(side,side,pixels),factor,frame);
         bytes+=side*side*4;
     }
 
     private Task<Dictionary<(int X,int Y),byte[]>>? _initial;
 
+    private int _initialFactor;
+
+    internal static int TargetFactor(float zoom, int limit) =>
+        Math.Min(limit, zoom > 2.08f ? TemperateHd.Scale : zoom > 1.08f ? 2 : 1);
+
     private (int X0,int Y0,int X1,int Y1,int Factor) Bounds(float x,float y,float zoom,int width,int height)
     {
         float size=W*zoom;
-        int factor=_quality.TerrainFactor;
+        int factor=TargetFactor(zoom,_quality.TerrainFactor);
         return ((int)MathF.Floor(-x/size),(int)MathF.Floor(-y/size),
             (int)MathF.Floor((width-x)/size),(int)MathF.Floor((height-y)/size),factor);
     }
@@ -241,6 +247,7 @@ internal sealed partial class TemperateView : IDisposable
         for(int i=x0;i<=x1;i++)
             if(_tiles.ContainsKey((i,j)))keys.Add((i,j));
         if(keys.Count==0)return;
+        _initialFactor=factor;
         _initial=Task.Run(() =>
         {
             var images=new byte[keys.Count][];
@@ -254,6 +261,30 @@ internal sealed partial class TemperateView : IDisposable
         });
     }
 
+    // 开局只准备首屏。后续平移和缩放异步补块，保留已加载的地面直到新层级就绪。
+    private void FirstView(int x0,int y0,int x1,int y1,int factor)
+    {
+        var keys=new List<(int X,int Y)>();
+        for(int j=y0;j<=y1;j++)
+        for(int i=x0;i<=x1;i++)
+            if(_tiles.ContainsKey((i,j)))keys.Add((i,j));
+        // 开局镜头可能因地图单位、缩放或窗口尺寸改变。只复用相同分辨率和坐标的块。
+        var pending=_initial;
+        _initial=null;
+        Dictionary<(int X,int Y),byte[]>? ready=null;
+        if(pending!=null && factor==_initialFactor)
+        {
+            try { ready=pending.Result; }
+            catch(AggregateException ex) { Console.WriteLine(ex); } // 原同步路径仍可重试。
+        }
+        var pixels=new byte[keys.Count][];
+        Parallel.For(0,keys.Count,new ParallelOptions { MaxDegreeOfParallelism=6 },i=>{
+            var key=keys[i];
+            pixels[i]=ready!=null && ready.TryGetValue(key,out var image) ? image : Bake(key.X*W,key.Y*H,factor);
+        });
+        for(int i=0;i<keys.Count;i++)Upload(keys[i],factor,pixels[i]);
+    }
+
     public void Draw(SpriteRenderer renderer,float x,float y,float zoom,int width,int height)
     {
         if (failed || _tiles.Count==0) return;
@@ -261,6 +292,7 @@ internal sealed partial class TemperateView : IDisposable
         var (x0,y0,x1,y1,factor)=Bounds(x,y,zoom,width,height);
         try
         {
+            if (frame==1) FirstView(x0,y0,x1,y1,factor);
             StreamGround(renderer,x,y,zoom,x0,y0,x1,y1,factor);
         }
         catch (AggregateException ex)
@@ -281,9 +313,9 @@ internal sealed partial class TemperateView : IDisposable
     {
         foreach(var c in cache.Values)c.Image.Dispose();
         cache.Clear();
-        foreach (var task in jobs.Values)
+        foreach (var (factor,task) in jobs.Values)
             _ = task.ContinueWith(t => {
-                if (t.IsCompletedSuccessfully) TilePixels.Return(t.Result);
+                if (t.IsCompletedSuccessfully) PixelPool(factor).Return(t.Result);
                 else _ = t.Exception;
             }, TaskScheduler.Default);
         jobs.Clear();

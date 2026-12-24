@@ -24,10 +24,13 @@ internal static class GraphicsQualityTests
             t.Equal(i,read[7],"画质存档往返 "+i);
             var q = GraphicsQuality.Resolve((QualityLevel)i,0,3840,2160);
             t.Equal((QualityLevel)i,q.Level,"手动配置优先 "+i);
-            t.Equal(factors[i-1],q.TerrainFactor,"固定地表倍率 "+i);
+            t.Equal(factors[i-1],q.TerrainFactor,"地表倍率上限 "+i);
             t.Check(q.CacheMiB>previous && q.WeatherCount(100)>=25,"缓存分级与天气提示 "+i);
             previous=q.CacheMiB;
-            var pool=TemperateView.CreatePixelPool(q);
+            t.Equal(1, TemperateView.TargetFactor(1f,q.TerrainFactor),"远景先铺 1× "+i);
+            t.Equal(System.Math.Min(2,factors[i-1]), TemperateView.TargetFactor(1.5f,q.TerrainFactor),"中景倍率 "+i);
+            t.Equal(factors[i-1], TemperateView.TargetFactor(3f,q.TerrainFactor),"近景遵守画质上限 "+i);
+            var pool=TemperateView.CreatePixelPool(q.TerrainFactor);
             int bytes=256*256*4*q.TerrainFactor*q.TerrainFactor;
             var tiles=Enumerable.Range(0,32).Select(_=>pool.Rent(bytes)).ToArray();
             t.Check(tiles.All(b=>b.Length==bytes),"批量预取不能借到更大尺寸的缓冲 "+i);
