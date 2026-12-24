@@ -1,0 +1,312 @@
+using System;
+using System.Numerics;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Vortice.Direct3D12;
+using Vortice.DXGI;
+
+namespace Nex.Engine.Native;
+
+internal sealed unsafe partial class DxRenderer
+{
+    internal readonly record struct Vertex(float X, float Y, float Z, float U, float V, uint Color);
+    private readonly record struct Range(int Image, int Start, int Blend, int Depth);
+    private Vertex[] _points = new Vertex[8192];
+    private int[] _faces = new int[12288];
+    private Range[] _ranges = new Range[256];
+    private int _vertices, _indices, _calls;
+    private static readonly int Workers = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
+
+    private void Reserve(int id, int v, int i, int depth = 0)
+    {
+        if (_glowCount != 0) FlushGlows();
+        if (_vertices > 65536) Flush();
+        depth = SpriteDepth(depth);
+        if (_calls == 0 || _ranges[_calls - 1].Image != id || _ranges[_calls - 1].Blend != BlendMode || _ranges[_calls - 1].Depth != depth)
+        {
+            if (_calls == _ranges.Length) Array.Resize(ref _ranges, _calls * 2);
+            _ranges[_calls++] = new Range(id, _indices, BlendMode, depth);
+        }
+        if (_vertices + v > _points.Length) Array.Resize(ref _points, Math.Max(_points.Length * 2, _vertices + v));
+        if (_indices + i > _faces.Length) Array.Resize(ref _faces, Math.Max(_faces.Length * 2, _indices + i));
+    }
+    internal void Quad(int id, Vertex a, Vertex b, Vertex c, Vertex d)
+    {
+        // 包括倾斜、翻转和负宽高的四边形。只排除四角都在同一裁剪边以外的情况。
+        if (a.X < 0 && b.X < 0 && c.X < 0 && d.X < 0 ||
+            a.Y < 0 && b.Y < 0 && c.Y < 0 && d.Y < 0 ||
+            a.X > _width && b.X > _width && c.X > _width && d.X > _width ||
+            a.Y > _height && b.Y > _height && c.Y > _height && d.Y > _height) return;
+        Reserve(id, 4, 6);
+        int p = _vertices;
+        _points[p] = a; _points[p + 1] = b; _points[p + 2] = c; _points[p + 3] = d;
+        _vertices += 4;
+        _faces[_indices++] = p; _faces[_indices++] = p + 1; _faces[_indices++] = p + 2;
+        _faces[_indices++] = p; _faces[_indices++] = p + 2; _faces[_indices++] = p + 3;
+    }
+    private static readonly (float Sin, float Cos)[] GlowRing = Ring(28);
+    private static readonly (float Sin, float Cos)[] CircleRing = Ring(10);
+
+    private static (float, float)[] Ring(int segments)
+    {
+        var ring = new (float, float)[segments];
+        for (int i = 1; i <= segments; i++)
+            ring[i - 1] = MathF.SinCos(i * MathF.Tau / segments);
+        return ring;
+    }
+
+    // 共享圆心与相邻边缘点。最后一点仍按原角度求值，保留浮点舍入与三角形顺序。
+    internal void Fan(float x, float y, float rx, float ry, uint center, uint rim, int segments)
+    {
+        if (x + MathF.Abs(rx) < 0 || x - MathF.Abs(rx) > _width ||
+            y + MathF.Abs(ry) < 0 || y - MathF.Abs(ry) > _height) return;
+        if (segments == 28 && _useGlow)
+        {
+            QueueGlow(new Glow(x, y, rx, ry, center, rim));
+            return;
+        }
+        var ring = segments switch { 28 => GlowRing, 10 => CircleRing, _ => null };
+        Reserve(0, checked(segments + 2), checked(3 * segments));
+        int origin = _vertices;
+        _points[_vertices++] = new Vertex(x, y, 0, 0, 0, center);
+        _points[_vertices++] = new Vertex(x + rx, y, 0, 0, 0, rim);
+        for (int i = 1; i <= segments; i++)
+        {
+            var (sin, cos) = ring == null ? MathF.SinCos(i * MathF.Tau / segments) : ring[i - 1];
+            _faces[_indices++] = origin;
+            _faces[_indices++] = _vertices - 1;
+            _faces[_indices++] = _vertices;
+            _points[_vertices++] = new Vertex(x + rx * cos, y + ry * sin, 0, 0, 0, rim);
+        }
+    }
+
+    internal void Triangle(Vertex a, Vertex b, Vertex c)
+    {
+        Reserve(0, 3, 3);
+        _faces[_indices++] = _vertices; _points[_vertices++] = a;
+        _faces[_indices++] = _vertices; _points[_vertices++] = b;
+        _faces[_indices++] = _vertices; _points[_vertices++] = c;
+    }
+    internal void Mesh(float[] xyz, uint[] colors, int[] indices, int count, int texture, float[]? uv, bool depth, bool equal)
+    {
+        if (count <= 0) return;
+        // 海面索引量大，批量找最大顶点。泡沫是稀疏子集，不能由三角形数反推。
+        int max = -1, cursor = 0;
+        if (Vector.IsHardwareAccelerated && count >= Vector<int>.Count)
+        {
+            var peaks = new Vector<int>(-1);
+            for (; cursor <= count - Vector<int>.Count; cursor += Vector<int>.Count)
+                peaks = Vector.Max(peaks, new Vector<int>(indices, cursor));
+            for (int lane = 0; lane < Vector<int>.Count; lane++) max = Math.Max(max, peaks[lane]);
+        }
+        for (; cursor < count; cursor++) max = Math.Max(max, indices[cursor]);
+        int n = max + 1, stride = depth ? 3 : 2;
+        Reserve(texture, n, count, depth ? (equal ? 2 : 1) : 0);
+        int first = _vertices, start = _indices;
+        // 顶点和索引只在提交前存活，海面下一批可立即重用源数组。
+        void Pack(int part, int parts)
+        {
+            int end = n * (part + 1) / parts;
+            for (int i = n * part / parts; i < end; i++)
+                _points[first + i] = new Vertex(xyz[stride * i], xyz[stride * i + 1], depth ? xyz[stride * i + 2] : 0,
+                    uv == null ? 0 : uv[i * 2], uv == null ? 0 : uv[i * 2 + 1], colors[i]);
+            int limit = count * (part + 1) / parts;
+            int index = count * part / parts;
+            if (first == 0)
+            {
+                Array.Copy(indices, index, _faces, start + index, limit - index);
+                return;
+            }
+            if (Vector.IsHardwareAccelerated)
+            {
+                var offset = new Vector<int>(first);
+                for (; index <= limit - Vector<int>.Count; index += Vector<int>.Count)
+                    (new Vector<int>(indices, index) + offset).CopyTo(_faces, start + index);
+            }
+            for (; index < limit; index++) _faces[start + index] = first + indices[index];
+        }
+        if (n >= 16384 && Workers > 1) Parallel.For(0, Workers, k => Pack(k, Workers));
+        else Pack(0, 1);
+        _vertices += n; _indices += count;
+    }
+
+    private Page Stream<T>(T[] values, int count, out int offset, out uint length) where T : unmanaged
+    {
+        int size = checked(count * sizeof(T));
+        var page = _frame.Allocate(size, 16, out offset);
+        fixed (T* src = values) Buffer.MemoryCopy(src, page.Data + offset, size, size);
+        length = (uint)size;
+        return page;
+    }
+
+    private int SpriteDepth(int depth) => WaterPass == 2 ? 6 : depth + WaterPass * 3;
+
+    private Pass BindSprite(int image, ref int sampler)
+    {
+        if (image == 0) return Pass.Solid;
+#if NEX_BETA
+        if (image == GroundBatch)
+        {
+            _cmd.SetGraphicsRootDescriptorTable(5, _srv.Gpu(0));
+            if (sampler != 0) _cmd.SetGraphicsRootDescriptorTable(3, _samplers.Gpu(sampler = 0));
+            return Pass.Ground;
+        }
+#endif
+        var picture = _images[image];
+        if (sampler != picture.Sampler)
+            _cmd.SetGraphicsRootDescriptorTable(3, _samplers.Gpu(sampler = picture.Sampler));
+        _cmd.SetGraphicsRootDescriptorTable(2, picture.View);
+        if (image == picture.SilhouetteId) return Pass.Silhouette;
+        return picture.Sampler == 2 ? Pass.Screen : Pass.Surface;
+    }
+
+#if NEX_BETA
+    // Flush before changing pose constants. Each lighting draw owns one quad.
+    internal void LightQuad(int id, bool terrain, Vector4 rect, Vector4 view, Vector4 cloud, Vector4 sun)
+    {
+        Flush();
+        var pose = new Pose(default,default,view,cloud,sun,default,default);
+        _cmd.SetGraphicsRoot32BitConstants(1,pose,0);
+        float x=rect.X,y=rect.Y,r=x+rect.Z,b=y+rect.W;
+        Quad(id,new(x,y,0,0,0,0),new(r,y,0,1,0,0),new(r,b,0,1,1,0),new(x,b,0,0,1,0));
+        FlushBatches(terrain?Pass.CliffLight:Pass.Sunlight);
+    }
+#endif
+    internal void Flush() => FlushBatches(null);
+    private void FlushBatches(Pass? lighting)
+    {
+        if (_glowCount != 0) FlushGlows();
+        if (_calls == 0) return;
+        var vb = Stream(_points, _vertices, out int v, out uint vbSize);
+        var ib = Stream(_faces, _indices, out int x, out uint ibSize);
+        _cmd.IASetVertexBuffers(0, new VertexBufferView(vb.Address + (ulong)v, vbSize, (uint)sizeof(Vertex)));
+        _cmd.IASetIndexBuffer(ib.Address + (ulong)x, ibSize, Format.R32_UInt);
+        int sampler = -1;
+        for (int i = 0; i < _calls; i++)
+        {
+            var r = _ranges[i];
+            int end = i + 1 == _calls ? _indices : _ranges[i + 1].Start;
+            var pass = BindSprite(r.Image, ref sampler);
+            Pipeline(lighting ?? pass, r.Blend, r.Depth);
+            _cmd.DrawIndexedInstanced((uint)(end - r.Start), 1, (uint)r.Start, 0, 0);
+        }
+        _calls = _indices = _vertices = 0;
+    }
+
+    private ID3D12Resource Immutable<T>(T[] data, ResourceStates state) where T : unmanaged
+    {
+        LimitUploads();
+        var page = Stream(data, data.Length, out int offset, out uint size);
+        var gpu = _device.CreateCommittedResource(HeapType.Default, ResourceDescription.Buffer(size), ResourceStates.CopyDest);
+        _cmd.CopyBufferRegion(gpu, 0, page.Buffer, (ulong)offset, size);
+        _cmd.ResourceBarrierTransition(gpu, ResourceStates.CopyDest, state);
+        return gpu;
+    }
+
+    internal readonly record struct ModelVertex(Vector3 Point, Vector3 Normal, Vector4 Paint, Vector2 Meta);
+    // The normal transform uses three rows. Reuse the fourth register for water
+    // coordinates so the root signature and the lighting pass keep their layout.
+    internal Vector4 Ocean;
+    private readonly record struct NormalRows(Vector4 X, Vector4 Y, Vector4 Z, Vector4 Water);
+    private readonly record struct Pose(Matrix4x4 Transform, NormalRows Normal, Vector4 Sun, Vector4 Parameters, Vector4 Flags,
+        Vector4 LocalDirection, Vector4 Radiance);
+    internal sealed class Geometry : IDisposable
+    {
+        internal readonly ID3D12Resource Vb, Ib;
+        internal readonly VertexBufferView Vertices;
+        internal readonly IndexBufferView Indices;
+        internal readonly Picture Palette;
+        internal readonly int Count;
+        private readonly Vector3 _center, _radius;
+        internal readonly Format IndexFormat;
+
+        // 用最终网格（含平滑轮廓）的局部包围盒计算各轴投影半径。
+        // 不依赖单位脚点，炮塔、炮管、舰体和旋翼各用自己的完整姿态。
+        internal bool Outside(in Matrix4x4 transform, int width, int height)
+        {
+            var center = Vector3.Transform(_center, transform);
+            var dx = MathF.Abs(transform.M11) * _radius.X + MathF.Abs(transform.M21) * _radius.Y
+                + MathF.Abs(transform.M31) * _radius.Z + 1;
+            var dy = MathF.Abs(transform.M12) * _radius.X + MathF.Abs(transform.M22) * _radius.Y
+                + MathF.Abs(transform.M32) * _radius.Z + 1;
+            return center.X + dx < 0 || center.X - dx > width || center.Y + dy < 0 || center.Y - dy > height;
+        }
+        internal Geometry(DxRenderer owner, ModelVertex[] vertices, int[] indices, uint[] palette)
+        {
+            Vb = owner.Immutable(vertices, ResourceStates.VertexAndConstantBuffer);
+            var lo = new Vector3(float.MaxValue);
+            var hi = new Vector3(float.MinValue);
+            foreach (ref readonly var vertex in vertices.AsSpan())
+            {
+                lo = Vector3.Min(lo, vertex.Point);
+                hi = Vector3.Max(hi, vertex.Point);
+            }
+            _center = (lo + hi) * .5f;
+            _radius = (hi - lo) * .5f;
+            if (vertices.Length <= 65535)
+            {
+                var compact = new ushort[indices.Length];
+                for (int i = 0; i < compact.Length; i++) compact[i] = checked((ushort)indices[i]);
+                Ib = owner.Immutable(compact, ResourceStates.IndexBuffer);
+                IndexFormat = Format.R16_UInt;
+            }
+            else
+            {
+                Ib = owner.Immutable(indices, ResourceStates.IndexBuffer);
+                IndexFormat = Format.R32_UInt;
+            }
+            Count = indices.Length;
+            Vertices = new(Vb.GPUVirtualAddress, (uint)(vertices.Length * sizeof(ModelVertex)), (uint)sizeof(ModelVertex));
+            Indices = new(Ib.GPUVirtualAddress, (uint)(Count * (IndexFormat == Format.R16_UInt ? 2 : 4)), IndexFormat);
+            fixed (uint* p = palette) Palette = owner.Image(32, 256, p);
+        }
+        public void Dispose() { Palette.Dispose(); Ib.Dispose(); Vb.Dispose(); }
+    }
+
+    private int _frameNumber;
+    private readonly List<(WeakReference<object> Owner, Geometry Mesh)> _meshes = new();
+    internal Geometry UploadModel(object owner, ModelVertex[] vertices, int[] indices, uint[] palette)
+    {
+        var mesh = new Geometry(this, vertices, indices, palette);
+        _meshes.Add((new WeakReference<object>(owner), mesh));
+        return mesh;
+    }
+    // 游戏切换地图后，美术资源可能失去引用。仅在渲染线程释放对应缓冲。
+    private void CollectMeshes()
+    {
+        for (int i = _meshes.Count - 1; i >= 0; i--)
+        {
+            var entry = _meshes[i];
+            if (entry.Owner.TryGetTarget(out _)) continue;
+            _frame.Pending.Add(entry.Mesh);
+            _meshes.RemoveAt(i);
+        }
+    }
+
+    internal void DrawModel(Geometry mesh, Matrix4x4 model, Matrix4x4 projection, Matrix4x4 inverse,
+        float brightness, float alpha, float flash, bool finish, in UnitLight lighting)
+    {
+        var transform = model * projection;
+        if (mesh.Outside(transform, _width, _height)) return;
+        Flush();
+        bool lit = finish && lighting.Sun.Z > 0;
+        var normal = new NormalRows(
+            new(inverse.M11, inverse.M21, inverse.M31, 0),
+            new(inverse.M12, inverse.M22, inverse.M32, 0),
+            new(inverse.M13, inverse.M23, inverse.M33, 0),
+            WaterPass == 2 ? Ocean : default);
+        var pose = new Pose(transform, normal,
+            lit ? new(lighting.Sun, SceneLight.Alpha) : new(SceneLight.DirectionX, SceneLight.DirectionY, SceneLight.DirectionZ, SceneLight.Alpha),
+            new(SceneLight.LevelScale, brightness, flash, MathF.Floor(Math.Clamp(alpha, 0f, 1f) * 255) / 255),
+            new(WaterPass == 2 ? 1 : 0, lighting.Direct, finish ? 1 : 0, lit ? 1 : 0),
+            new(lighting.LocalDirection, 0), new(lighting.Radiance, 0));
+        _cmd.SetGraphicsRoot32BitConstants(1, pose, 0);
+        _cmd.IASetVertexBuffers(0, mesh.Vertices);
+        _cmd.IASetIndexBuffer(mesh.Indices);
+        _cmd.SetGraphicsRootDescriptorTable(2, mesh.Palette.View);
+        Pipeline(Pass.Voxel, BlendMode, WaterPass == 2 ? 6 : WaterPass * 3 + 1,
+            model.GetDeterminant() < 0 ? CullMode.Back : CullMode.Front);
+        _cmd.DrawIndexedInstanced((uint)mesh.Count, 1, 0, 0, 0);
+    }
+}
+

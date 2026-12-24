@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Nex</AssemblyName>
+    <RootNamespace>Nex.App</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\WeatherOcean\*.rgba;Assets\WeatherOcean\*.depth;Assets\WeatherOcean\*.mask;Assets\WeatherOcean\*.coast;Assets\IceArt\*.bin" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\LabMountains\*" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Volcanic\*" Link="Volcanic\%(Filename)%(Extension)" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Interface\CommandCoast.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Wildlife\*.nxa;Assets\Wildlife\species.json" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\AlliedV1\**\*.png;Assets\AlliedV1\layout.json;Assets\AlliedV1\idle.json" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Temperate02\*.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\GroundV2\**\*.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\GroundV3\**\*.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="AssetRipper.TextureDecoder" Version="2.6.2" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="Assets\GroundV3\**\*.dds;Assets\GroundV4\**\*.dds" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\GroundV4\**\*.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="..\Nex.Core\Nex.Core.csproj" />
+    <ProjectReference Include="..\Nex.Engine\Nex.Engine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 单位数值表随程序复制到输出目录，改完 ini 重新编译即可生效 -->
+    <Content Include="..\rules\rulesmd.ini" Link="rules\rulesmd.ini" CopyToOutputDirectory="PreserveNewest" />
+    <!-- β 专属覆盖：最后加载，只影响 β 版（苏军单位按原版速度/转速等） -->
+    <Content Include="..\rules\rulesmd.beta.ini" Link="rules\rulesmd.beta.ini" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\rules\Skills.ini" Link="rules\Skills.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\FlightCrash.json" Link="rules\FlightCrash.json" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\DeathTypes.json" Link="rules\DeathTypes.json" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\artmd.ini" Link="rules\artmd.ini" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 征服模式的地形贴图 -->
+    <Content Include="Modes\Terrain\*.png" Link="Modes\Terrain\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 天气鸟叫的真实录音（仅 β）：编译进 Nex.Game.dll，运行期由 AmbientBirdSounds 直接读取 -->
+    <EmbeddedResource Include="Assets\WorldGrid.gz" LogicalName="WorldGrid.gz" Condition="'$(Configuration)' == 'Beta'" />
+    <EmbeddedResource Include="Assets\Birds\*.wav" Condition="'$(Configuration)' == 'Beta'" />
+  </ItemGroup>
+</Project>
+

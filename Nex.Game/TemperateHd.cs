@@ -1,0 +1,789 @@
+#if NEX_BETA
+using System;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using Nex.Engine;
+using Nex.Engine.Formats;
+using Nex.Engine.Rendering;
+
+namespace Nex.App;
+// 三剧场高清地表按世界坐标采样，潮间带与动态海面使用同一条岸线。
+internal sealed partial class TemperateHd
+{
+    public const int Scale=4;
+    private static readonly string[] Families = ["clear","ruff","sandy","green","clat","dlat","glat","droads","droadc","droadj","shore","water","slope","rmpfx","drslpe"];
+    private static bool IsCliff(string family) => family is "cliff" or "clifx" or "clifxl" or "cliffx"
+        or "cliffa" or "cliffc" or "wclifx" or "crevas" or "rmpx";
+    public static bool Supports(string family) => Families.Contains(family) || (TemperatePack.Third && IsCliff(family));
+    readonly Material[] materials;
+    readonly Lazy<byte[][]> tiles,half,quarter;
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string,Lazy<Material>> grains=new();
+    // 以 2×2 均值预滤材质，远景不用为整屏绘制四倍像素。
+    static byte[] Reduce(byte[] src,int width){
+        var dst=new byte[src.Length/4];
+        int stride=width*4;
+        for(int y=0;y<width/4;y++)for(int x=0;x<width/2;x++){
+            int a=y*2*stride+x*8,b=(y*width/2+x)*4;
+            for(int c=0;c<3;c++,a++)dst[b+c]=(byte)((src[a]+src[a+4]+src[a+stride]+src[a+stride+4]+2)/4);
+        }
+        return dst;
+    }
+    readonly bool snow, desert;
+    public TemperateHd(string directory,string climate)
+    {
+        snow=climate=="sno"; desert=climate=="des";
+        string[] names=["meadow","lush","earth","sand","dirt","shingle","grain"];
+        materials=names.Select(name=>{
+            string path=Path.Combine(directory,name=="grain"?"":climate,name+".png");
+            return name=="grain" ? grains.GetOrAdd(path,p=>new Lazy<Material>(()=>new Material(p,2048))).Value
+                                 : new Material(path,2048);
+        }).ToArray();
+        Lazy<byte[][]> Mip(int level)=>new(()=>Array.ConvertAll(materials,m=>m.Level(level)));
+        tiles=Mip(0);half=Mip(1);quarter=Mip(2);
+        Console.WriteLine($"Ground {climate} BC7 {materials.Count(m=>m.Compressed)}/7");
+        if(TemperatePack.Fourth)
+        {
+            try { detailSet=new V4Atlas(Path.Combine(AppContext.BaseDirectory,"Assets","GroundV4"),climate); }
+            catch(AggregateException ex) { Console.WriteLine($"GroundV4 {climate}: {ex.GetBaseException().Message}"); }
+        }
+    }
+    // 8192 宽底图每像素覆盖约 4×4 原生像素，预滤四种地表和一层坡面碎石。
+    internal Vector3[] Preview()
+    {
+        var preview = new Vector3[128*64*5];
+        for (int i=0; i<5; i++)
+        {
+            var small = materials[i==4 ? 5 : i].Level(4);
+            for (int k=0; k<small.Length; k+=4)
+                preview[5*(k/4)+i] = new(small[k],small[k+1],small[k+2]);
+        }
+        return preview;
+    }
+    byte[][] AtlasAt(int scale)=>(scale==4?tiles:scale==2?half:quarter).Value;
+    public Chunk Create(int width,int height,int left,int top,Palette palette,int factor)
+        => new(this,width,height,left,top,palette,factor);
+
+    public sealed record Transition(TemperateHd Desert, TemperateHd Meadow, TemperateHd Snow, int West, int East);
+    public sealed partial class Chunk
+    {
+        // Native TMP coordinates and the original depth test are retained. The border
+        // lets neighbouring tiles contribute to the low-frequency material masks.
+        readonly int Pad;
+        readonly int w,h;
+        int left,top,factor;
+        readonly Palette pal;
+        readonly IsoTileSurface src;
+        readonly Vector4[] land,detail;
+        readonly TemperateHd source;
+        byte[][] atlas;
+        byte[][]? blendB;
+        float blendWeight;
+        readonly Vector4[] temp,weights,borders,tracks;
+        readonly short[] depth;
+        readonly float[] slopeShade;
+        private float _castOpacity=1;
+        float[]? slopeLift;
+        readonly Vector4[] variation;
+        readonly byte[] rock;
+        void CliffPixel(int pos,float r,float g,float b)
+        {
+            if (slopeLift!=null) slopeLift[pos]=0;
+            bool ground=source.snow ? g>211 && b>210 :
+                source.desert ? g>158 && r>185 && b>89 && r-g<52 :
+                g>r-7 && g>b+33;
+            rock[pos]=(byte)(ground?0:1);
+            land[pos]=default;detail[pos]=ground?new Vector4(0,0,-1.6f,1):default;
+            slopeShade[pos]=ground?Math.Clamp((g-(source.snow?234:174))*.0027f,-.12f,.07f):0;
+            if(ground)return;
+            // 保留崖壁的岩层与积雪明度，统一反射光，避免旧调色板的橙色岩壁。
+            float l=.3f*r+.57f*g+.13f*b;
+            Vector3 c=source.snow?new Vector3(0,9,21)+new Vector3(l*.79f):
+                source.desert?new Vector3(17,6,0)+new Vector3(l*.85f,l*.74f,l*.65f):
+                new Vector3(15,14,14)+new Vector3(l*.68f,l*.60f,l*.52f);
+            src.Pixels[4*pos]=Byte(c.X);src.Pixels[4*pos+1]=Byte(c.Y);src.Pixels[4*pos+2]=Byte(c.Z);
+        }
+        // 独立于图集周期的世界坐标场。跨缓存块连续，缩放时保留地貌位置。
+        static float RegionHash(int x,int y,int seed)
+        {
+            uint v=unchecked((uint)(x*73856093 ^ y*19349663 ^ seed));
+            v=unchecked((v^(v>>16))*0x7feb352du);
+            v=unchecked((v^(v>>15))*0x846ca68bu);
+            return ((v^(v>>16))&65535)/32767.5f-1;
+        }
+        static float Region(int x,int y,int size,int seed)
+        {
+            int u=(int)MathF.Floor((float)x/size),v=(int)MathF.Floor((float)y/size);
+            float a=(x-u*size)/(float)size,b=(y-v*size)/(float)size;
+            a=a*a*(3-2*a);b=b*b*(3-2*b);
+            return float.Lerp(float.Lerp(RegionHash(u,v,seed),RegionHash(u+1,v,seed),a),
+                float.Lerp(RegionHash(u,v+1,seed),RegionHash(u+1,v+1,seed),a),b);
+        }
+        // 一段连续像素共享相同的四个格点，按原插值顺序计算，负坐标仍向下取整。
+        static void RegionRow(Span<float> row,int x,int y,int size,int seed)
+        {
+            int v=(int)MathF.Floor((float)y/size);
+            float b=(y-v*size)/(float)size;
+            b=b*b*(3-2*b);
+            int u=(int)MathF.Floor((float)x/size);
+            int i=0;
+            while(i<row.Length)
+            {
+                float nw=RegionHash(u,v,seed),ne=RegionHash(u+1,v,seed);
+                float sw=RegionHash(u,v+1,seed),se=RegionHash(u+1,v+1,seed);
+                int end=Math.Min(row.Length,(u+1)*size-x);
+                for(;i<end;i++)
+                {
+                    float a=(x+i-u*size)/(float)size;
+                    a=a*a*(3-2*a);
+                    row[i]=float.Lerp(float.Lerp(nw,ne,a),float.Lerp(sw,se,a),b);
+                }
+                u++;
+            }
+        }
+
+        void BuildVariation()
+        {
+            Span<float> row=stackalloc float[5*w];
+            for(int j=0;j<h;j++)
+            {
+                int y=2*(j+top);
+                RegionRow(row[..w],left,y,133,1291);
+                RegionRow(row.Slice(w,w),left,y,53,1877);
+                RegionRow(row.Slice(2*w,w),left,y,16,1971);
+                RegionRow(row.Slice(3*w,w),left,y,293,119);
+                RegionRow(row.Slice(4*w,w),left,y,72,4231);
+                for(int i=0;i<w;i++)
+                {
+                    float a=row[i],b=row[w+i],c=row[2*w+i];
+                    float v=row[3*w+i]+.51f*row[4*w+i];
+                    int k=j*w+i;
+                    float shadow=0;
+                    if(i>=10&&j>=5)
+                        shadow=(rock[k-1]*.5f+rock[k-w-2]*.49f+rock[k-w-3]*.41f+rock[k-2*w-4]*.36f+
+                            rock[k-2*w-6]*.3f+rock[k-3*w-7]*.25f+rock[k-3*w-9]*.19f)*.112f;
+                    variation[k]=new Vector4(a+.52f*b+.23f*c,v,c,shadow);
+                }
+            }
+        }
+        public Chunk(TemperateHd source,int width,int height,int left,int top,Palette pal,int factor,int pad=12)
+        {
+            Pad=pad;
+            if(width<=0||height<=0||width>2048||height>2048)throw new ArgumentOutOfRangeException();
+            this.source=source;this.pal=pal;
+            this.factor=factor;atlas=Atlas(factor);this.left=left-Pad;this.top=top-Pad;
+            w=width+Pad*2;h=height+Pad*2;
+            src=new IsoTileSurface(w,h);land=new Vector4[w*h];detail=new Vector4[w*h];depth=new short[w*h];
+            slopeShade=new float[w*h];variation=new Vector4[w*h];rock=new byte[w*h];
+            temp=new Vector4[w*h];weights=new Vector4[w*h];borders=new Vector4[w*h];tracks=new Vector4[w*h];
+        }
+        byte[][] Atlas(int scale)=>source.AtlasAt(scale);
+        public void Reset(int x,int y,int scale)
+        {
+            left=x-Pad;top=y-Pad;factor=scale;atlas=Atlas(scale);
+            Array.Clear(src.Pixels);
+            Array.Fill(src.ZBuffer,short.MinValue);
+            Array.Clear(src.HeightBuffer);
+            Array.Clear(land);Array.Clear(detail);
+            Array.Clear(slopeShade);Array.Clear(rock);
+            hasCliffs=false;
+            if(features!=null)Array.Clear(features);
+            if (slopeLift!=null) Array.Clear(slopeLift);
+        }
+        static float Clamp(float a)=>Math.Clamp(a,0f,1f);
+        // 以原版两条轮迹的明暗确定路宽与压实程度。三种调色板的底色不同。
+        void Road(ref Vector4 d,float r,float g,float b)
+        {
+            d.X=source.snow?Clamp((226-g)/105):source.desert?Clamp((r-g-39)/17):Clamp((r-g-5)/32);
+            d.Y=source.snow?Clamp((g-60)/145):source.desert?Clamp((g-103)/103):Clamp((.29f*r+.57f*g+.14f*b-75)/135);
+        }
+        // 实验室按四角重建坡面，不依赖旧坡图的透明像素、调色板和扩展区。
+        // 和平地一样只标记陆地覆盖，材质、坡向受光和分区混合统一在 Render 内采样。
+        public void DrawSlope(WeatherLabSlope slope, int x, int y)
+        {
+            x-=left;
+            y-=top;
+            slopeLift ??= new float[w*h];
+            for (int i=Math.Max(0,-x); i<Math.Min(60,w-x); i++)
+            {
+                var (start,end)=slope.Column(i);
+                int limit=Math.Min(h,y+end);
+                for (int j=Math.Max(0,y+start); j<limit; j++)
+                {
+                    int k=j*w+x+i;
+                    if(features!=null)features[k]=Feature.None;
+                    rock[k]=0;
+                    slopeLift[k]=15*slope.ProjectedHeight(i+.5f,j-y+1f);
+                    depth[k]=src.ZBuffer[k];
+                    detail[k]=new Vector4(0,0,-1.6f,1);
+                }
+            }
+        }
+
+        public void Draw(string family,TmpFile tmp,int sub,int x,int y,int gridDepth,int level,Shoreline.Point[]? edge,byte[]? guide,Palette? guidePalette)
+        {
+            family=family.ToLowerInvariant();
+            x-=left;y-=top;
+            src.DrawTile(tmp,sub,x,y,gridDepth,level,pal);
+            var feature=source.detailSet==null ? Feature.None : Category(family);
+            // 雪崖和坡道沿用同一套积雪顶面判定，避免旧图亮雪在平地上形成方块。
+            bool snowFace=source.snow && feature==Feature.BankRock;
+            if (snowFace) feature=Feature.None;
+            bool special=feature!=Feature.None;
+            if((!special&&!snowFace&&!Supports(family))||sub>=tmp.Images.Count)return;
+            if(special) features??=new Feature[w*h];
+            bool cliff=snowFace || IsCliff(family);
+            bool cliffSide=CliffV2 && source.detailSet!=null && family is ("wcliff" or "dcliff");
+            hasCliffs |= cliff || cliffSide;
+            var image=tmp.Images[sub];
+            bool slope=family is "slope" or "rmpfx" or "drslpe";
+            bool snow=source.snow, desert=source.desert;
+            float reference=snow?234f:desert?177f:172f;
+            if(image.IsEmpty||((image.Height!=0||image.RampType!=0)&&!slope&&!cliff&&!special)||tmp.BlockWidth!=60||tmp.BlockHeight!=30)return;
+            var colors=pal.RgbaTable;
+            y-=15*level;
+            int at=0;
+            for(int j=0;j<29;j++){
+                int half=30-Math.Abs(14-j)*2;
+                for(int i=30-half;i<30+half;i++,at++){
+                    if(x+i<0||x+i>=w||y+j<0||y+j>=h)continue;
+                    int pos=(y+j)*w+x+i,code=image.TileData[at];
+                    if(code==0)continue;
+                    if(image.HasZData && src.ZBuffer[pos]!=gridDepth*15-image.ZData![at])continue;
+                    depth[pos]=src.ZBuffer[pos];
+                    if(features!=null)features[pos]=feature;
+                    if(special)
+                    {
+                        detail[pos]=land[pos]=default;
+                        rock[pos]=cliffSide && CliffSidePixel(code) ? (byte)1 : (byte)0;
+                        if(feature is Feature.Falls or Feature.Ford)
+                        {
+                            int c=code*4;
+                            float red=colors[c],green=colors[c+1],blue=colors[c+2];
+                            // 水帘、卵石和桥体保留原图，外围的草、沙与邻岸共用地表材质。
+                            bool end=feature==Feature.Ford && image.TerrainType==14 &&
+                                ((tmp.Height>2 && (sub<tmp.Width || sub>=tmp.Width*(tmp.Height-1))) ||
+                                 (tmp.Width>2 && (sub%tmp.Width==0 || sub%tmp.Width==tmp.Width-1)));
+                            if (end ||
+                                (green>red-15 && green>blue+13 && green>91) ||
+                                (red>123 && green>105 && red-blue>19 && red-green<62))
+                            {
+                                land[pos]=new Vector4(1,0,0,0);
+                                detail[pos]=new Vector4(0,0,-1.6f,1);
+                            }
+                        }
+                        continue;
+                    }
+                    float r=colors[code*4],g=colors[code*4+1],b=colors[code*4+2];
+                    if(cliff){CliffPixel(pos,r,g,b);continue;}
+                    rock[pos]=0;
+                    Vector4 a=default,d=new(0,0,-1.6f,1);
+                    slopeShade[pos]=slope ? Math.Clamp((g-reference)*.0028f,-.16f,.145f) : 0f;
+                    switch(family){
+                        case "green":a.X=1;break;
+                        case "ruff":a.Y=1;break;
+                        case "sandy":a.Z=1;break;
+                        case "water":a.W=1;d.Z=1.6f;break;
+                        case "glat":a.X=snow?Clamp((b-r-19)/15):desert?(r>228?1:0):Clamp((r-g+2)/38)*Clamp((r-161)/52);break;
+                        case "clat":a.Y=(snow?b<211:desert?r<185:g<149||b<53)?1:0;break;
+                        case "dlat":a.Z=(snow?b<224:desert?g<153:g<152||r>g+7)?1:0;break;
+                        case "shore":
+                            a.W=snow?Clamp((206-g)/144):desert?Clamp((159-g)/104):Clamp((200-r*.66f-g*.34f)/124);
+                            a.X=1-a.W;d.Z=2*a.W-1;break;
+                        case "droadc":case "droadj":case "droads":case "drslpe":
+                            Road(ref d,r,g,b);
+                            if(guide!=null && guide[at]!=0 && guidePalette!=null){
+                                int index=4*guide[at];
+                                var table=guidePalette.RgbaTable;
+                                float rr=table[index],gg=table[index+1],bb=table[index+2];
+                                d.X=Clamp((rr-gg-5)/32);
+                                d.Y=Clamp((.29f*rr+.57f*gg+.14f*bb-75)/135);
+                            }
+                            break;
+                    }
+                    if(edge!=null)
+                    {
+                        float du=(i-29.5f)/60f,dv=(j+.5f)/30f;
+                        var bank=Shoreline.Sample(edge,dv+du,dv-du);
+                        // 靠陆一侧的岸格会在固定陆地前结束。沿岸线权重收拢材质，
+                        // 避免最后一排像素与普通地表的默认岸距 (-1.6) 突然断开。
+                        float inland=Smooth(-.28f,-.92f,bank.Distance) * Smooth(.52f,0,bank.Weight);
+                        d.Z=float.Lerp(bank.Distance,-1.6f,inland);
+                    }
+                    land[pos]=a;detail[pos]=d;
+                }
+            }
+            // 坡面会伸出原来的菱形，扩展部分和主体使用同一组世界坐标与深度测试。
+            if((slope || source.snow || cliff || special) && image.ExtraData is {} extra && image.ExtraWidth!=0)
+            {
+                var stride=Math.Abs(image.ExtraWidth);
+                for(var i=0;i<extra.Length;i++)
+                {
+                    if(extra[i]==0)continue;
+                    var px=x+image.ExtraX-image.X+i%stride;
+                    var py=y+image.ExtraY-image.Y+i/stride;
+                    if(px<0||py<0||px>=w||py>=h)continue;
+                    var pos=py*w+px;
+                    if(image.ExtraZData is {Length:>0} z && src.ZBuffer[pos]!=gridDepth*15-z[i])continue;
+                    depth[pos]=src.ZBuffer[pos];
+                    if(features!=null)features[pos]=feature;
+                    if(special){
+                        detail[pos]=land[pos]=default;
+                        rock[pos]=cliffSide && CliffSidePixel(extra[i]) ? (byte)1 : (byte)0;
+                        continue;
+                    }
+                    if(cliff){
+                        int c=extra[i]*4;
+                        CliffPixel(pos,colors[c],colors[c+1],colors[c+2]);continue;
+                    }
+                    rock[pos]=0;
+                    slopeShade[pos]=slope?Math.Clamp((colors[extra[i]*4+1]-reference)*.0028f,-.16f,.145f):0;
+                    land[pos]=default;
+                    detail[pos]=new Vector4(0,0,-1.6f,1);
+                    if(family=="shore"){
+                        float wetness=Clamp((206-colors[extra[i]*4+1])/144f);
+                        land[pos]=new Vector4(1-wetness,0,0,wetness);
+                        detail[pos].Z=wetness*2-1;
+                    }
+                    if(family is "drslpe" or "droads"){
+                        int c=extra[i]*4;
+                        Road(ref detail[pos],colors[c],colors[c+1],colors[c+2]);
+                    }
+                }
+            }
+        }
+        void Blur(Vector4[] a,Vector4[] c,int rx,int ry)
+        {
+            var b=temp;
+            // Fixed summation order makes separately baked chunks bit-identical.
+            for(int y=0;y<h;y++)for(int x=rx;x<w-rx;x++){
+                Vector4 sum=default;
+                for(int dx=-rx;dx<=rx;dx++)sum+=a[y*w+x+dx];
+                b[y*w+x]=sum/(2*rx+1);
+            }
+            for(int y=ry;y<h-ry;y++)for(int x=0;x<w;x++){
+                Vector4 sum=default;
+                for(int dy=-ry;dy<=ry;dy++)sum+=b[(y+dy)*w+x];
+                c[y*w+x]=sum/(2*ry+1);
+            }
+        }
+        Vector4 Sample(Vector4[] a,int p,float u,float v)=>Vector4.Lerp(Vector4.Lerp(a[p],a[p+1],u),Vector4.Lerp(a[p+w],a[p+w+1],u),v);
+        int other;
+        float weight;
+        Vector3 Lookup(byte[] a,int p){
+            var c=new Vector3(a[p],a[p+1],a[p+2]);
+            if(weight<=0)return c;
+            var d=new Vector3(a[other],a[other+1],a[other+2]);
+            return weight>=1?d:Vector3.Lerp(c,d,weight);
+        }
+        Vector3 Tex(int idx,int p){
+            var a=atlas[idx];
+            if(idx==6)return new Vector3(a[p],a[p+1],a[p+2]);
+            var rgb=Lookup(a,p);
+            if(blendB!=null)rgb=Vector3.Lerp(rgb,Lookup(blendB[idx],p),blendWeight);
+            if(local!=null)rgb=Vector3.Lerp(rgb,Layer(idx),idx==5?.65f:.48f);
+            return rgb;
+        }
+        static Vector3 Mix(Vector3 a,Vector3 b,float t)=>Vector3.Lerp(a,b,Clamp(t));
+        static byte Byte(float f)=>(byte)Math.Clamp((int)(f+.5f),0,255);
+
+        static float Smooth(float a,float b,float x)
+        {
+            float t=Clamp((x-a)/(b-a));
+            return t*t*(3-2*t);
+        }
+
+        // 岩块间距和倾角由世界坐标决定。以最近两块岩心的距离差做倒角，块内保留倾斜切面。
+        static float BlockHeight(float x,float y)
+        {
+            int ix=(int)MathF.Floor(x), iy=(int)MathF.Floor(y);
+            float best=10, next=10, tilt=0;
+            for(int j=iy-1;j<=iy+1;j++)
+            for(int i=ix-1;i<=ix+1;i++)
+            {
+                uint h=unchecked((uint)(i*73856093 ^ j*19349663));
+                h=unchecked((h^(h>>16))*0x7feb352du);
+                h^=h>>15;
+                float u=x-i-.075f-(h&255)*.00333f;
+                float v=y-j-.075f-((h>>8)&255)*.00333f;
+                float d=u*u+v*v+((h>>16)&255)*.00065f;
+                if(d<best)
+                {
+                    next=best;
+                    best=d;
+                    tilt=((int)(h>>24)-128)*.007f-u*.33f+v*.16f;
+                }
+                else if(d<next) next=d;
+            }
+            float joint=next-best;
+            return Smooth(0,.31f,joint)*(.84f+tilt-.41f*best)-.42f;
+        }
+
+        // 在原生地表像素上生成岩壁起伏。复用滤波临时区，缩放时沿用相同的岩缝和遮挡。
+        bool BuildLedges(WeatherLabSurface lab)
+        {
+            for(int j=0;j<h;j++)
+            for(int i=0;i<w;i++)
+            {
+                int k=j*w+i;
+                var p=land[k];
+                float z=p.W;
+                temp[k]=new Vector4(z,0,0,0);
+                if(p.Y<.045f || j==0 || j==h-1) continue;
+                float front=Clamp(.55f+(land[k-w].W-land[k+w].W)*1.65f);
+                int x=left+i,y=top+j;
+                var n=variation[k];
+                float fold=.55f*n.X+.35f*n.Z;
+                float cover=Region(x,2*(y+(int)z),185,2149)+n.Y*.38f+n.X*.4f;
+                float hard=Clamp(.58f+cover*1.18f+fold*.3f);
+                float wear=Region(x,2*y,10,807);
+                float fracture=Region(x,2*y,42,587);
+                float grade=p.Y+fold*.10f+wear*.029f+fracture*.056f;
+                float slope=Smooth(.055f,.28f,grade)*Smooth(.045f,.13f,p.Y);
+                float cliff=Smooth(.16f,.43f,grade)*(.21f+.79f*hard)*(.20f+.80f*front);
+                // 以平滑高程定位台阶，在同一条坡上把上沿、立面和碎石坡脚分开。
+                float v=(z+1.48f*n.X+.96f*wear+.89f*n.Z+2.2f*fracture)/15f;
+                v-=MathF.Floor(v);
+                float rim=Smooth(.66f,.83f,v)*(1-Smooth(.83f,.97f,v));
+                float wall=Smooth(.035f,.19f,v)*(1-Smooth(.74f,.88f,v));
+                float ledge=Smooth(.43f,.81f,v)*(1-Smooth(.82f,1,v));
+                float block=0;
+                if(cliff>.02f && wall>0)
+                {
+                    // 粗岩层被斜裂隙分割，叠加更细的剥落面。两组节理采用不同的方向和尺度。
+                    float u=x+5.2f*n.X+2.4f*wear, b=.69f*y-z+2*n.Z+1.2f*wear;
+                    block=BlockHeight((u-.33f*b)/23f,(b+.13f*u)/13f)
+                        +.52f*BlockHeight((u+.4f*b)/9f,(b-.21f*u)/7f);
+                }
+                float offset=cliff*(3.9f*ledge-.82f*wall+2.45f*block*wall+.62f*wear);
+                float rubble=slope*(.22f+.25f*hard)*Clamp(.82f-.84f*p.Z+.26f*wear);
+                float face=Clamp(cliff*wall*1.32f);
+                float amount=Clamp(rubble+face*(1-rubble)-.44f*rim*cliff);
+                temp[k]=new Vector4(z+offset,amount,face,cliff*rim);
+            }
+
+            bool hasDunes=false;
+            // 左上方入射光。沿入射方向找遮光的凸起，范围限制在地块缓存的公共边缘内。
+            for(int j=Pad-1;j<=h-Pad;j++)
+            for(int i=Pad-1;i<=w-Pad;i++)
+            {
+                int k=j*w+i;
+                var a=temp[k];
+                var p=land[k];
+                float dx=(temp[k+1].X-temp[k-1].X)*.5f;
+                float dy=(temp[k+w].X-temp[k-w].X)*.5f;
+                float light=(.85f*dx+1.22f*dy)/MathF.Sqrt(1+dx*dx+dy*dy);
+                float blocked=MathF.Max(0,temp[k-w-2].X-a.X-.58f);
+                blocked=MathF.Max(blocked,temp[k-2*w-4].X-a.X-1.24f);
+                blocked=MathF.Max(blocked,temp[k-3*w-7].X-a.X-2.02f);
+                blocked=MathF.Max(blocked,temp[k-5*w-10].X-a.X-3.15f);
+                float shade=Clamp(blocked*.36f);
+                float foot=Clamp(-p.Z*1.9f);
+                float value=light*(.27f+.24f*a.Z)+.39f*a.W-.23f*shade-.15f*foot;
+                // 纹理位移、岩石覆盖率、崖面强度、受光。微小起伏只影响外观，碰撞高度仍取地图角点。
+                land[k]=new Vector4(p.X+(a.X-p.W)*.75f,a.Y,a.Z,Math.Clamp(value,-.51f,.51f));
+                if (lab.IsEarth || left+Pad-1<WeatherLabSurface.DesertEdge)
+                {
+                    // 后续法线、遮挡仅读取 temp.X。其余通道缓存沙区权重、厚度和受光。
+                    var dune=lab.Dune(left+i+.5f,top+j+.5f,p.W);
+                    if (dune.X>0)
+                    {
+                        hasDunes=true;
+                        slopeShade[k]*=1-dune.X;
+                        land[k].X+=dune.X*dune.W;
+                        var n=variation[k];
+                        float ripple=MathF.Sin(top+j-.17f*(left+i)+3.8f*n.X+1.3f*n.Z);
+                        dune.Z+=.025f*dune.Y*ripple;
+                    }
+                    temp[k]=new Vector4(a.X,dune.X,dune.Y,dune.Z);
+                }
+            }
+            return hasDunes;
+        }
+
+        static Vector3 SlopeMaterial(Vector3 soil, Vector3 stone, Vector4 profile,Vector3 grain)
+        {
+            float face=profile.Z;
+            float grit=grain.X*.11f+grain.Z*.09f;
+            float amount=Clamp(profile.Y+grit*(4*profile.Y*(1-profile.Y)));
+            var rock=stone*(1+.10f*face+grit*.72f);
+            var color=Vector3.Lerp(soil,rock,amount);
+            float light=profile.W;
+            return color*(1+light)+new Vector3(8,6,2)*MathF.Max(0,light)
+                +new Vector3(1,4,8)*MathF.Max(0,-light);
+        }
+
+        public byte[] Render(out int hdPixels, bool sandbox,Transition? zones,WeatherLabSurface? lab, byte[]? output = null)
+        {
+            
+            for(int j=0;j<detail.Length;j++){
+                if(detail[j].W>0 && src.ZBuffer[j]!=depth[j]){detail[j]=default;land[j]=default;}
+            }
+            bool third=TemperatePack.Third;
+            bool fourth=source.detailSet!=null;
+            local=adjacent=null;
+            if(fourth && zones!=null && (zones.Desert.detailSet==null||zones.Meadow.detailSet==null||zones.Snow.detailSet==null))fourth=false;
+            if(third) BuildVariation();
+            _castOpacity=lab?.CastOpacity??1;
+            bool hasRelief=lab?.IsEarth==true;
+            if (lab == null)
+            {
+                Blur(land,weights,3,2);
+                Blur(weights,weights,2,1);
+            }
+            else
+            {
+                // 坡顶、坡脚和坡面的材质与法线来自相同的投影坐标。
+                for (int j=0; j<h; j++)
+                for (int i=0; i<w; i++)
+                {
+                    int k=j*w+i;
+                    float px=left+i+.5f, py=top+j+.5f;
+                    var profile=lab.Profile(px,py);
+                    // 逆投影到原地面坐标。朝向镜头的坡会展开，背坡会压缩，平地仅做整级平移。
+                    hasRelief |= profile!=Vector4.Zero;
+                    float lift=src.HeightBuffer[k]+(slopeLift?[k] ?? 0);
+                    land[k]=new Vector4(lift,profile.Y,profile.Z,profile.X);
+                    weights[k]=lab.Material(px,py+lift);
+                    slopeShade[k]=profile.W;
+                }
+            }
+            Blur(detail,borders,3,2);Blur(borders,borders,2,1);
+            Blur(detail,tracks,1,1);
+            // 没有岸线数据的自定义沙盘仍可依据水陆相邻关系生成湿沙带。
+            Vector4[]? shore=null;
+            if(sandbox)
+            {
+                shore=new Vector4[w*h];
+                Blur(land,shore,8,4);Blur(shore,shore,3,2);
+            }
+            bool hasDunes=hasRelief && BuildLedges(lab!);
+            bool cliffs=fourth && hasCliffs && CliffV2;
+            if(cliffs) BuildCliffFaces();
+            int width=(w-2*Pad)*factor,height=(h-2*Pad)*factor,tw=512*factor;
+            // 每条像素分支都覆盖 RGBA 四个通道，不依赖旧缓冲中的值。
+            var rgba=output ?? new byte[width*height*4];
+            if (rgba.Length != width*height*4) throw new ArgumentException(nameof(output));
+            int total=0;
+            // 综合试验场同屏时，以世界坐标计算过渡，跨分区、缩放与分块保持一致。
+            byte[][]? west=null,mid=null,east=null;
+            if(zones!=null){
+                west=zones.Desert.AtlasAt(factor);
+                mid=zones.Meadow.AtlasAt(factor);
+                east=zones.Snow.AtlasAt(factor);
+            }
+            for(int j=0;j<height;j++){
+                int nonempty=0;
+                for(int i=0;i<width;i++){
+                    int ox=(i/factor)+Pad,oy=(j/factor)+Pad,k=oy*w+ox;
+                    int dest=(j*width+i)*4;
+                    bool raw=detail[k].W==0;
+                    if(raw && (!fourth || (rock[k]==0 && (features==null || features[k]==Feature.None)) ||
+                        depth[k]!=src.ZBuffer[k] || src.Pixels[4*k+3]==0)){
+                        src.Pixels.AsSpan(k*4,4).CopyTo(rgba.AsSpan(dest,4));continue;
+                    }
+                    nonempty++;
+                    float fx=(i%factor+.5f)/factor-.5f,fy=(j%factor+.5f)/factor-.5f;
+                    if(fx<0){ox--;fx++;}
+                    if(fy<0){oy--;fy++;}
+                    int p=oy*w+ox;
+                    Vector4 d=Sample(borders,p,fx,fy),a=Sample(weights,p,fx,fy);
+                    if (lab==null) a/=Math.Max(.015f,d.W);
+                    Vector4 r=Sample(tracks,p,fx,fy);
+                    d/=Math.Max(.015f,d.W);
+                    int X=i+factor*(left+Pad),Y=j+factor*(top+Pad);
+                    Vector4 profile=default;
+                    if (hasRelief)
+                    {
+                        profile=Sample(land,p,fx,fy);
+                        Y+=(int)(profile.X*factor+.5f);
+                    }
+                    // Texture origin is global, including when several chunks meet.
+                    int t=4*((X&(tw-1))+tw*(Y&(tw/2-1)));
+                    Vector3 n=(Tex(6,t)-new Vector3(127))/100;
+                    float wobble=.085f*n.X+.135f*n.Y+.075f*n.Z;
+                    Vector4 biome=default;
+                    if(zones!=null && lab?.IsEarth==true){
+                        biome=lab.Climate((X+.5f)/factor,(Y+.5f)/factor);
+                        atlas=mid!;
+                        blendWeight=MathF.Max(biome.X,biome.Y);
+                        blendB=blendWeight<=.001f ? null : biome.X>biome.Y ? west : east;
+                    }
+                    else if(zones!=null){
+                        float pos=(float)X/factor;
+                        bool leftHalf=pos<(zones.West+zones.East)*.5f;
+                        float distance=pos-(leftHalf?zones.West:zones.East);
+                        float radius=lab==null ? 105f : 240f;
+                        if(MathF.Abs(distance)<radius){
+                            atlas=leftHalf?west!:mid!;
+                            blendB=leftHalf?mid:east;
+                            float f=lab==null ? Clamp(.5f+distance/145f+wobble*1.38f)
+                                : Clamp(.5f+distance/365f+wobble*.55f+(third?variation[k].X*.10f:0));
+                            blendWeight=f*f*(3-2*f);
+                        }else{
+                            atlas=Atlas(factor);
+                            blendB=null;
+                        }
+                    }
+                    Vector4 zone=default;
+                    if(third){
+                        zone=Sample(variation,p,fx,fy);
+                        weight=Clamp(.5f+1.74f*zone.X+.39f*wobble);
+                        weight=weight*weight*(3-2*weight);
+                        other=4*(((X+231*factor)&(tw-1))+tw*((Y+117*factor)&(tw/2-1)));
+                    }
+                    if(fourth)
+                    {
+                        SetPatch(X,Y,zone,zones,west,mid,east);
+                        if(raw)
+                        {
+                            var orig=new Vector3(src.Pixels[4*k],src.Pixels[4*k+1],src.Pixels[4*k+2]);
+                            var shaded=rock[k]!=0 && (features==null || features[k]==Feature.None) ?
+                                Mix(orig,Layer(8)*(.52f+.0042f*orig.Y),.54f+.08f*zone.Z) :
+                                Finish(features![k],orig,n,zone,(float)X/factor,(float)Y/factor);
+                            if(cliffs && rock[k]!=0)
+                                shaded=LightCliff(shaded,k,p,fx,fy,n);
+                            rgba[dest]=Byte(shaded.X);rgba[dest+1]=Byte(shaded.Y);
+                            rgba[dest+2]=Byte(shaded.Z);rgba[dest+3]=src.Pixels[4*k+3];
+                            continue;
+                        }
+                        wobble+=.08f*zone.Z+.045f*n.X;
+                    }
+                    Vector3 color=Tex(0,t);
+                    if (lab!=null)
+                    {
+                        float drift=wobble*.70f+zone.X*.12f+zone.Z*.075f;
+                        static float Edge(float v, float offset)
+                            => Clamp(v + 4*v*(1-v)*offset);
+                        color=Mix(color,Tex(1,t),Edge(a.Y,-drift));
+                        color=Mix(color,Tex(2,t),Edge(a.Z,drift));
+                        var sand=Tex(3,t);
+                        color=Mix(color,sand,Edge(a.X,drift));
+                        var cached=hasDunes ? Sample(temp,p,fx,fy) : default;
+                        var dune=new Vector4(cached.Y,cached.Z,cached.W,0);
+                        var soil=color;
+                        if (dune.X<1 && (profile.Y>0 || profile.W!=0))
+                        {
+                            var scree=Tex(5,t);
+                            if(fourth && profile.Y>.025f)
+                            {
+                                float wall=Smooth(.04f,.57f,profile.Y+.61f*profile.Z);
+                                scree=Mix(scree,Layer(8),.26f+.63f*wall);
+                                color=Mix(color,Layer(2),profile.Y*.31f*(1-wall));
+                            }
+                            color=SlopeMaterial(color,scree,profile,n);
+                        }
+                        if (dune.X>0)
+                        {
+                            var fine=WeatherLabSurface.SandMaterial(soil,sand,dune);
+                            color=Vector3.Lerp(color,fine,dune.X);
+                        }
+                        if(biome.Z>0 || biome.W!=0)
+                        {
+                            float vein=zone.X+.28f*zone.Z+.12f*n.X;
+                            if (biome.Z>0)
+                                vein=.6f*zone.X+.32f*zone.Y+.038f*zone.Z+
+                                    .32f*MathF.Sin((.009f*X+.023f*Y)/factor+1.5f*zone.Y);
+                            color=WeatherLabSurface.BiomeColor(color,biome,vein,n.Y);
+                        }
+                        color*=1f+.037f*n.X+.016f*n.Y;
+                    }
+                    else
+                    {
+                        color=Mix(color,Tex(1,t),(a.Y-.25f+wobble)*2.25f);
+                        color*=1f+.037f*n.X+.016f*n.Y;
+                        color=Mix(color,Tex(2,t),(a.Z-.24f+wobble)*2.4f);
+                        if(a.X+a.W>.01f){
+                            float sand=a.X+a.W+wobble;
+                            if(!source.snow)color=Mix(color,Tex(2,t),(sand-.18f)*(source.desert?1.1f:3.2f));
+                            color=Mix(color,Tex(3,t),(sand-.32f)*2.36f);
+                        }
+                    }
+                    if(fourth)
+                        color=Soil(color,zone,n,a,profile)*(1+.043f*n.Z+.034f*n.X);
+                    if(d.X>.018f){
+                        float rut=r.X/Math.Max(.01f,r.W);
+                        float roadWidth=.82f*d.X+.18f*rut;
+                        float edge=roadWidth+wobble*.51f;
+                        var bed=Mix(Tex(4,t),Tex(5,t),.105f+.22f*Clamp(1-roadWidth*2));
+                        float groove=Clamp(.47f+(rut-d.X)*1.93f);
+                        float tone=(r.Y/Math.Max(.01f,r.W)-.54f)*(third?(source.snow?56:source.desert?48:43):(source.snow?74:53));
+                        bed+=new Vector3(tone+8-(source.snow?35:26)*groove+2*n.X+2*n.Z);
+                        color=Mix(color,Tex(2,t)*.97f,(edge-.026f)*5);
+                        if(source.snow)bed+=new Vector3(-4,0,5);
+                        if(third){
+                            // 轮槽依照原 TMP 走向，保留沿路肩的松散沉积和轮印间的凸脊。
+                            float cross=r.X/Math.Max(.01f,r.W)-d.X;
+                            float narrow=Clamp(.49f+cross*3.5f);
+                            float lip=Clamp(1-MathF.Abs(edge-.23f)*7f);
+                            bed+=new Vector3((.5f-narrow)*(source.snow?4:source.desert?9:11)+lip*6+zone.Z*3);
+                            bed=Mix(bed,Tex(4,t),source.snow?.21f:.13f);
+                            float imprint=Clamp((edge-.095f)*3.65f);
+                            if(fourth)
+                            {
+                                float rutMark=Smooth(.14f,.91f,groove)*imprint*Clamp(.77f+.39f*zone.X+.28f*n.X);
+                                float shoulder=lip*Clamp(.32f+.47f*zone.Z+.61f*n.Y);
+                                bed=Mix(bed,Layer(6),rutMark*(.29f-.12f*arid));
+                                bed=Mix(bed,Layer(5),shoulder*.46f);
+                                bed*=1-.035f*rutMark+.038f*n.X;
+                                color=Mix(color,Layer(1),shoulder*.43f*(1-imprint));
+                            }
+                            color=Mix(color,bed,imprint);
+                        }else color=Mix(color,bed,(edge-.076f)*4.7f);
+                    }
+                    if(third){
+                        float density=zone.Y*.093f+zone.Z*.024f;
+                        zone.W*=_castOpacity;
+                        color*=1+density-zone.W;
+                        color+=new Vector3(6,13,24)*zone.W;
+                        color+=zone.Y*(source.snow?new Vector3(4,1,-3):new Vector3(6,2,-2));
+                    }
+                    color*=1f+slopeShade[k];
+                    float bank = shore==null ? 0f : Sample(shore,p,fx,fy).W;
+                    if(d.Z>-1.32f || bank>.015f){
+                        // 这里只有陆地和水下砾床。水色与泡沫由 OceanMesh 逐帧绘制。
+                        float z=shore==null ? r.Z/Math.Max(.01f,r.W) : 2.15f*bank-.98f+.48f*wobble;
+                        var inland=color;
+                        float coverage=1f;
+                        if(shore==null)
+                        {
+                            // 潮痕取细岸距，靠陆一侧用相邻地块共用的平滑场逐渐淡出。
+                            float fade=Smooth(-.16f,-.66f,d.Z);
+                            z=float.Lerp(z,.64f*d.Z-.14f,fade);
+                            z+=fade*(.15f*zone.X+.21f*zone.Z+.08f*n.Y);
+                            coverage=Smooth(-1.32f,-.46f,d.Z);
+                        }
+                        if(fourth)
+                            color=Intertidal(color,z,n,zone,Tex(3,t),Tex(5,t),(float)X/factor,2f*Y/factor);
+                        else
+                        {
+                        float wet=Clamp((z+.65f+.46f*wobble)*1.95f);
+                        var shingle=Tex(5,t);
+                        var beach=Mix(Tex(3,t),shingle,Clamp((z+.44f+.75f*wobble)*1.75f));
+                        if(third){
+                            float wrack=Clamp(1-Math.Abs(z+.56f+zone.Z*.08f+wobble*.37f)*6f);
+                            beach=Mix(beach,shingle*.81f,wrack*Clamp(.31f+zone.X*.58f));
+                        }
+                        beach=beach*(1-.27f*wet)+wet*new Vector3(0,4,7);
+                        var submerged=shingle*.61f+new Vector3(12,29,32);
+                        color=Mix(color,beach,(z+.91f+.36f*wobble)*3.5f);
+                        color=Mix(color,submerged,(z+.015f)*3.65f);
+                        }
+                        color=Vector3.Lerp(inland,color,coverage);
+                    }
+                    rgba[dest]=Byte(color.X);rgba[dest+1]=Byte(color.Y);rgba[dest+2]=Byte(color.Z);rgba[dest+3]=255;
+                }
+                total+=nonempty;
+            }
+            if(cliffs)
+            {
+                if(Pad>=56) CarveColumns(rgba,width,height);
+                else DressCliffs(rgba,width,height);
+            }
+            if(lab!=null)
+                foreach(var site in lab.Plateaus) RampShoulders(rgba,width,height,site);
+            hdPixels=total;return rgba;
+        }
+    }
+}
+#endif

@@ -1,0 +1,14 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Release" />
+    <BuildType Name="Alpha" />
+    <BuildType Name="Beta" />
+    <Platform Name="Any CPU" />
+  </Configurations>
+  <Project Path="Nex.Core/Nex.Core.csproj" />
+  <Project Path="Nex.Engine/Nex.Engine.csproj" />
+  <Project Path="Nex.Game/Nex.Game.csproj" />
+  <Project Path="Nex.Tests/Nex.Tests.csproj" />
+  <Project Path="Nex.VxlGeometry/Nex.VxlGeometry.csproj" />
+</Solution>

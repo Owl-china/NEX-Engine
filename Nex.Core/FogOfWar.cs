@@ -1,0 +1,216 @@
+using System;
+
+namespace Nex.Core;
+
+/// <summary>一格战争迷雾的状态。</summary>
+public enum FogState
+{
+    /// <summary>从未探索过：整格全黑，地形也看不见。</summary>
+    Unexplored,
+
+    /// <summary>探索过但当前没有视野：地形保留，整体压暗。</summary>
+    Explored,
+
+    /// <summary>当前被己方单位或建筑看到：正常显示。</summary>
+    Visible,
+}
+
+/// <summary>
+/// 战争迷雾：以玩家侧活着的单位与已完工建筑为视野源，逐格维护三态。
+/// 只做逻辑，渲染层按状态决定压黑还是压暗，小地图与拾取共用同一份数据。
+/// </summary>
+public sealed class FogOfWar
+{
+    private readonly int _width;
+    private readonly int _height;
+
+    /// <summary>累积状态：已探索过的格子不会再退回未探索。</summary>
+    private readonly FogState[] _states;
+
+    /// <summary>本帧的临时视野表，重算时先清空再逐格标记。</summary>
+    private readonly bool[] _visible;
+
+    public FogOfWar(int width, int height)
+    {
+        _width = width;
+        _height = height;
+        _states = new FogState[width * height];
+        _visible = new bool[width * height];
+    }
+
+    public int Width => _width;
+
+    public int Height => _height;
+    public long Revision { get; private set; }
+
+    /// <summary>
+    /// 按当前世界重新计算迷雾：玩家侧活着的单位与已完工建筑点亮视野圆，
+    /// 本帧没有视野的格子从「可见」降为「已探索」，没走过的地方保持「未探索」。
+    /// </summary>
+    /// <param name="world">要观察的世界。</param>
+    /// <param name="owner">玩家所在的归属，只有该归属的部队提供视野。</param>
+    public void Recompute(GameWorld world, int owner)
+    {
+        Array.Clear(_visible);
+
+        foreach (var unit in world.Units)
+        {
+            if (unit.Owner != owner || unit.IsDead)
+                continue;
+
+            var radius = SightRadiusForUnit(unit.Type);
+#if NEX_BETA
+            radius = world.Weather.UnitSight(radius);
+#endif
+            RevealCircle(unit.X, unit.Y, radius);
+        }
+
+        // 施工中的建筑还不算基地的一部分，等完工后再提供视野
+        foreach (var structure in world.Structures)
+        {
+            if (structure.Owner != owner || structure.IsDead || structure.IsUnderConstruction)
+                continue;
+
+            RevealCircle(structure.CenterX, structure.CenterY, SightRadiusForStructure(structure.Type));
+        }
+
+        // 间谍卫星（GASPYSAT）：建成后全图地形直接算已探索，但敌方单位仍需真实视野才可见
+        var hasSpySat = world.HasCompletedStructure(owner, BuildingCatalog.SpySat);
+
+        bool changed = false;
+        for (var i = 0; i < _states.Length; i++)
+        {
+            var old = _states[i];
+            var next = _visible[i] ? FogState.Visible
+                : old == FogState.Visible || hasSpySat ? FogState.Explored : old;
+            if (old == next) continue;
+            _states[i] = next;
+            changed = true;
+        }
+        if (changed) Revision++;
+    }
+
+    /// <summary>把全图标成已探索（观战 / 截图调试用），仍保留敌方单位的真实视野限制。</summary>
+    public void RevealAll()
+    {
+        bool changed = false;
+        for (var i = 0; i < _states.Length; i++)
+        {
+            if (_states[i] != FogState.Unexplored) continue;
+            _states[i] = FogState.Explored;
+            changed = true;
+        }
+        if (changed) Revision++;
+    }
+
+    /// <summary>某一格（格坐标）的迷雾状态；越界按未探索处理。</summary>
+    public FogState StateAt(int x, int y)
+    {
+        if (!IsInside(x, y))
+            return FogState.Unexplored;
+
+        return _states[y * _width + x];
+    }
+
+    /// <summary>某一格（世界浮点坐标）的迷雾状态。</summary>
+    public FogState StateAt(float x, float y) => StateAt((int)MathF.Floor(x), (int)MathF.Floor(y));
+
+    /// <summary>该格当前是否在视野内。</summary>
+    public bool IsVisible(int x, int y) => StateAt(x, y) == FogState.Visible;
+
+    public bool IsVisible(float x, float y) => StateAt(x, y) == FogState.Visible;
+
+    /// <summary>单位所在格当前是否在视野内。单位是点状站位，按脚下格判定。</summary>
+    public bool IsVisible(Unit unit) => IsVisible(unit.X, unit.Y);
+
+    /// <summary>
+    /// 建筑占地里只要有一格在视野内，整栋建筑就算被看见。
+    /// 大楼体的中心可能刚好卡在视野边上，按任意格判定才不会出现只露一角却整栋消失。
+    /// </summary>
+    public bool IsVisible(Structure structure)
+    {
+        for (var y = structure.Y; y < structure.Y + structure.Height; y++)
+            for (var x = structure.X; x < structure.X + structure.Width; x++)
+                if (IsVisible(x, y))
+                    return true;
+
+        return false;
+    }
+
+    /// <summary>该格是否探索过（包括当前可见）。</summary>
+    public bool IsExplored(int x, int y) => StateAt(x, y) != FogState.Unexplored;
+
+    public bool IsExplored(float x, float y) => IsExplored((int)MathF.Floor(x), (int)MathF.Floor(y));
+
+    /// <summary>
+    /// 单位类型的视野半径（格）。优先取 rules.ini / rulesmd.ini 里该类型段的 Sight；
+    /// 步兵段同样支持 Sight，未写时保持内置默认值。
+    /// </summary>
+    public static float SightRadiusForUnit(string type)
+    {
+        if (UnitRules.Get(type)?.Sight is > 0f and var vehicleSight)
+            return vehicleSight;
+
+        if (InfantryRules.Get(type) is { } infantry)
+            return infantry.Sight;
+
+        return type switch
+        {
+            "gi" or "cons" or "engineer" => 6f,
+            "harv" => 5f,
+            _ => 8f,
+        };
+    }
+
+    /// <summary>
+    /// 建筑类型的视野半径（格）。基地类建筑最高，兵营与防御工事依次收小，
+    /// 保证基地周围亮、外围逐渐进入压暗区。
+    /// </summary>
+    public static float SightRadiusForStructure(string type) => type switch
+    {
+        BuildingCatalog.Refinery or BuildingCatalog.WarFactory => 9f,
+        BuildingCatalog.PowerPlant or BuildingCatalog.Barracks => 8f,
+#if NEX_BETA
+        BuildingCatalog.GrandCannon or BuildingCatalog.Patriot => 10f,
+#endif
+        BuildingCatalog.Pillbox or BuildingCatalog.GunTurret => 7f,
+        _ => 8f,
+    };
+
+    /// <summary>把以 (centerX, centerY) 为圆心、半径 radius 内的格子标进本帧视野表。</summary>
+    private void RevealCircle(float centerX, float centerY, float radius)
+    {
+        var minX = Math.Max(0, (int)MathF.Floor(centerX - radius));
+        var maxX = Math.Min(_width - 1, (int)MathF.Ceiling(centerX + radius));
+        var minY = Math.Max(0, (int)MathF.Floor(centerY - radius));
+        var maxY = Math.Min(_height - 1, (int)MathF.Ceiling(centerY + radius));
+
+        var radiusSquared = radius * radius;
+
+        for (var y = minY; y <= maxY; y++)
+        {
+            // 每行可见区域是一段连续区间。只检查左右端点，保留格心的浮点判定。
+            var dy = y + 0.5f - centerY;
+            var dy2 = dy * dy;
+            if (dy2 > radiusSquared) continue;
+            var left = minX;
+            var right = maxX;
+            while (left <= right)
+            {
+                var dx = left + 0.5f - centerX;
+                if (dx * dx + dy2 <= radiusSquared) break;
+                left++;
+            }
+            while (right >= left)
+            {
+                var dx = right + 0.5f - centerX;
+                if (dx * dx + dy2 <= radiusSquared) break;
+                right--;
+            }
+            if (left <= right)
+                _visible.AsSpan(y * _width + left, right - left + 1).Fill(true);
+        }
+    }
+
+    private bool IsInside(int x, int y) => x >= 0 && y >= 0 && x < _width && y < _height;
+}

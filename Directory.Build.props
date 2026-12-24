@@ -1,0 +1,29 @@
+<Project>
+
+  <!--
+    构建渠道：Alpha 为稳定版（α），Beta 为开发测试版（β）。
+    两者输出到各自的 bin\Alpha、bin\Beta 目录，可以同时存在、并排对比。
+  -->
+  <PropertyGroup>
+    <Configurations>Debug;Release;Alpha;Beta</Configurations>
+    <Platforms>AnyCPU</Platforms>
+  </PropertyGroup>
+
+  <!-- α 稳定版：开启优化，带 NEX_ALPHA 符号，实验性开关一律关闭 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Alpha'">
+    <DefineConstants>$(DefineConstants);NEX_ALPHA</DefineConstants>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <!-- β 开发测试版：开启编译优化并保留调试符号，带 NEX_BETA 符号，允许实验性开关 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Beta'">
+    <DefineConstants>$(DefineConstants);NEX_BETA</DefineConstants>
+    <Optimize>true</Optimize>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+</Project>

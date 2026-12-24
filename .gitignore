@@ -1,0 +1,51 @@
+# Default deny. Only source, build definitions and developer docs belong here.
+*
+!*/
+!/.gitignore
+
+# Engine, tests, shaders, build and utility scripts
+!*.cs
+!*.csproj
+!*.slnx
+!*.sln
+!*.props
+!*.targets
+!*.hlsl
+!*.hlsli
+!*.py
+!*.ps1
+!*.cmd
+!*.bat
+!/tools/**/*.html
+!/tools/**/*.js
+!/tools/**/*.css
+
+# Developer documentation
+!*.md
+!*.rst
+
+# Never include runtime content, third-party files or generated trees.
+/Alpha/
+/ThirdParty/
+/rules/
+[Aa]ssets/
+bin/
+obj/
+artifacts/
+out/
+build/
+dist/
+publish/
+TestResults/
+.vs/
+.idea/
+.vscode/
+__pycache__/
+.venv/
+node_modules/
+*.g.cs
+*.g.i.cs
+*.generated.cs
+/tools/Journal/local/
+/docs/Journal/inbox/
+/docs/Journal/frames/

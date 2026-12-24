@@ -1,0 +1,487 @@
+using System;
+using System.Collections.Generic;
+using Nex.Engine.Formats;
+
+namespace Nex.Engine;
+
+/// <summary>
+/// 把一个 glTF/GLB 场景烘焙成等距精灵。
+///
+/// 走的是和体素完全相同的投影与光照：
+///   横向 screenX = (x - y) · scale
+///   纵向 screenY = (x + y) · 0.5 · scale − z · scale
+///   光照按 SceneLight 的直射 + 高光公式逐点算，再换算成亮度系数。
+/// 区别只在光栅化方式：体素是逐格画方块，这里是把三角形填进 z-buffer，
+/// 并用 2× 超采样把边缘磨平，所以导入的模型不会出现明显的锯齿。
+///
+/// 模型会按整体 XY 包围盒缩放到 targetCells 格，中心落在原点、最低点贴地，
+/// 这样车体、炮塔、炮管三块部件共用同一个变换，转到炮塔时才不会错位。
+/// </summary>
+public sealed class MeshModel
+{
+    /// <summary>超采样倍率：2 倍就够把斜边磨平，再高只是白耗 CPU。</summary>
+    private const int Supersample = 2;
+
+    /// <summary>画布四周留的空白（超采样像素），避免贴边被裁掉。</summary>
+    private const int Padding = 2;
+
+    /// <summary>等距投影的纵向压缩比，和体素烘焙保持一致。</summary>
+    private const float Rise = 0.5f;
+
+    private readonly IReadOnlyList<MeshPart> _parts;
+    private readonly float _centerX;
+    private readonly float _centerY;
+    private readonly float _groundZ;
+    private readonly float _extentXy;
+    private readonly float _targetCells;
+
+    /// <summary>模型中心与贴地高度一次性算好，之后所有朝向、所有部件都共用。</summary>
+    /// <param name="parts">参与烘焙的网格部件。</param>
+    /// <param name="targetCells">整体在屏幕上的目标格数。</param>
+    /// <param name="bounds">
+    /// 可选的固定包围盒。逐帧动画必须传它：每帧的包围盒都会变，
+    /// 如果每帧各自归一化，模型就会在格子里前后伸缩、像在呼吸一样抖。
+    /// </param>
+    public MeshModel(IReadOnlyList<MeshPart> parts, float targetCells = 1f, MeshBounds? bounds = null)
+    {
+        _parts = parts;
+        _targetCells = MathF.Max(0.05f, targetCells);
+
+        if (bounds is { } fixedBounds)
+        {
+            _centerX = fixedBounds.CenterX;
+            _centerY = fixedBounds.CenterY;
+            _groundZ = fixedBounds.GroundZ;
+            _extentXy = MathF.Max(0.0001f, fixedBounds.ExtentXy);
+            return;
+        }
+
+        var minX = float.MaxValue;
+        var minY = float.MaxValue;
+        var minZ = float.MaxValue;
+        var maxX = float.MinValue;
+        var maxY = float.MinValue;
+
+        foreach (var part in parts)
+        {
+            var positions = part.Positions;
+            for (var i = 0; i + 2 < positions.Length; i += 3)
+            {
+                minX = MathF.Min(minX, positions[i]);
+                maxX = MathF.Max(maxX, positions[i]);
+                minY = MathF.Min(minY, positions[i + 1]);
+                maxY = MathF.Max(maxY, positions[i + 1]);
+                minZ = MathF.Min(minZ, positions[i + 2]);
+            }
+        }
+
+        if (minX == float.MaxValue)
+        {
+            minX = maxX = minY = maxY = minZ = 0f;
+        }
+
+        _centerX = (minX + maxX) * 0.5f;
+        _centerY = (minY + maxY) * 0.5f;
+        _groundZ = minZ;
+        _extentXy = MathF.Max(0.0001f, MathF.Max(maxX - minX, maxY - minY));
+    }
+
+    public IReadOnlyList<MeshPart> Parts => _parts;
+
+    /// <summary>烘焙全部朝向；brightness &lt; 1 时直接得到残骸用的暗色版本。</summary>
+    public VoxelSprite[] Bake(Predicate<MeshPart> include, float cellWidth, int directions, float brightness = 1f)
+    {
+        var sprites = new VoxelSprite[Math.Max(1, directions)];
+        for (var i = 0; i < sprites.Length; i++)
+        {
+            var angle = MathF.PI * 2f * i / sprites.Length;
+            sprites[i] = VoxelSprite.FromRaster(Render(include, angle, cellWidth), brightness);
+        }
+
+        return sprites;
+    }
+
+    /// <summary>只做 CPU 光栅化，不创建纹理：便于单测和离线核对像素。</summary>
+    public VoxelRaster Render(Predicate<MeshPart> include, float angle, float cellWidth)
+    {
+        var scale = cellWidth * _targetCells / _extentXy * Supersample;
+        return Rasterize(include, angle, scale);
+    }
+
+    /// <summary>被选中部件在地图 XY 上的尺寸（格），用于登记占地碰撞盒。</summary>
+    public (float Length, float Width) FootprintCells(Predicate<MeshPart> include)
+    {
+        var minX = float.MaxValue;
+        var minY = float.MaxValue;
+        var maxX = float.MinValue;
+        var maxY = float.MinValue;
+
+        foreach (var part in _parts)
+        {
+            if (!include(part))
+                continue;
+
+            var positions = part.Positions;
+            for (var i = 0; i + 2 < positions.Length; i += 3)
+            {
+                minX = MathF.Min(minX, positions[i]);
+                maxX = MathF.Max(maxX, positions[i]);
+                minY = MathF.Min(minY, positions[i + 1]);
+                maxY = MathF.Max(maxY, positions[i + 1]);
+            }
+        }
+
+        if (minX == float.MaxValue)
+            return (_targetCells, _targetCells);
+
+        var cellsPerUnit = _targetCells / _extentXy;
+        return ((maxX - minX) * cellsPerUnit, (maxY - minY) * cellsPerUnit);
+    }
+
+    /// <summary>被选中部件在 +X（朝向 0）方向最远伸出多少格，用来登记炮口长度。</summary>
+    public float MaxTipCells(Predicate<MeshPart> include)
+    {
+        var maxX = float.MinValue;
+        foreach (var part in _parts)
+        {
+            if (!include(part))
+                continue;
+
+            var positions = part.Positions;
+            for (var i = 0; i + 2 < positions.Length; i += 3)
+                maxX = MathF.Max(maxX, positions[i]);
+        }
+
+        return maxX == float.MinValue ? 0f : maxX * _targetCells / _extentXy;
+    }
+
+    private VoxelRaster Rasterize(Predicate<MeshPart> include, float angle, float scale)
+    {
+        var cos = MathF.Cos(angle);
+        var sin = MathF.Sin(angle);
+
+        // 第一遍：把选定部件的顶点投影一遍，只求画布范围
+        var minX = float.MaxValue;
+        var minY = float.MaxValue;
+        var maxX = float.MinValue;
+        var maxY = float.MinValue;
+        var any = false;
+
+        foreach (var part in _parts)
+        {
+            if (!include(part))
+                continue;
+
+            var positions = part.Positions;
+            for (var i = 0; i + 2 < positions.Length; i += 3)
+            {
+                Project(positions[i], positions[i + 1], positions[i + 2], cos, sin, scale,
+                    out var screenX, out var screenY, out _);
+                minX = MathF.Min(minX, screenX);
+                maxX = MathF.Max(maxX, screenX);
+                minY = MathF.Min(minY, screenY);
+                maxY = MathF.Max(maxY, screenY);
+                any = true;
+            }
+        }
+
+        if (!any)
+            return new VoxelRaster(1, 1, new byte[4], 0f, 0f);
+
+        var left = MathF.Floor(minX) - Padding;
+        var top = MathF.Floor(minY) - Padding;
+        var width = Math.Max(1, (int)(MathF.Ceiling(maxX) - left) + Padding);
+        var height = Math.Max(1, (int)(MathF.Ceiling(maxY) - top) + Padding);
+
+        var depth = new float[width * height];
+        var pixels = new byte[width * height * 4];
+        Array.Fill(depth, float.MinValue);
+
+        foreach (var part in _parts)
+        {
+            if (include(part))
+                RasterizePart(part, cos, sin, scale, left, top, width, height, depth, pixels);
+        }
+
+        return Downsample(width, height, pixels, left, top);
+    }
+
+    /// <summary>投影：返回屏幕坐标与朝相机方向的深度（越大越靠近观察者）。</summary>
+    private void Project(float x, float y, float z, float cos, float sin, float scale,
+        out float screenX, out float screenY, out float depth)
+    {
+        var localX = x - _centerX;
+        var localY = y - _centerY;
+        var localZ = z - _groundZ;
+
+        var rotatedX = cos * localX - sin * localY;
+        var rotatedY = sin * localX + cos * localY;
+
+        screenX = (rotatedX - rotatedY) * scale;
+        screenY = (rotatedX + rotatedY) * scale * Rise - localZ * scale;
+        depth = rotatedX + rotatedY + localZ;
+    }
+
+    private void RasterizePart(MeshPart part, float cos, float sin, float scale,
+        float left, float top, int width, int height, float[] depth, byte[] pixels)
+    {
+        var count = part.VertexCount;
+        if (count == 0 || part.Indices.Length < 3)
+            return;
+
+        var screenX = new float[count];
+        var screenY = new float[count];
+        var rotatedX = new float[count];
+        var rotatedY = new float[count];
+        var rotatedZ = new float[count];
+        var depths = new float[count];
+        var lights = new float[count];
+
+        var positions = part.Positions;
+        var hasNormals = part.Normals.Length == positions.Length;
+
+        for (var i = 0; i < count; i++)
+        {
+            var x = positions[i * 3] - _centerX;
+            var y = positions[i * 3 + 1] - _centerY;
+            var z = positions[i * 3 + 2] - _groundZ;
+
+            rotatedX[i] = cos * x - sin * y;
+            rotatedY[i] = sin * x + cos * y;
+            rotatedZ[i] = z;
+            screenX[i] = (rotatedX[i] - rotatedY[i]) * scale - left;
+            screenY[i] = (rotatedX[i] + rotatedY[i]) * scale * Rise - z * scale - top;
+            depths[i] = rotatedX[i] + rotatedY[i] + z;
+
+            if (hasNormals)
+            {
+                var nx = part.Normals[i * 3];
+                var ny = part.Normals[i * 3 + 1];
+                lights[i] = LightFactor(cos * nx - sin * ny, sin * nx + cos * ny, part.Normals[i * 3 + 2]);
+            }
+        }
+
+        var hasUv = part.Uvs.Length >= count * 2;
+        var indices = part.Indices;
+
+        for (var t = 0; t + 2 < indices.Length; t += 3)
+        {
+            var i0 = indices[t];
+            var i1 = indices[t + 1];
+            var i2 = indices[t + 2];
+            if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= count || i1 >= count || i2 >= count)
+                continue;
+
+            var area = (screenX[i1] - screenX[i0]) * (screenY[i2] - screenY[i0])
+                - (screenX[i2] - screenX[i0]) * (screenY[i1] - screenY[i0]);
+            if (MathF.Abs(area) < 1e-5f)
+                continue;
+
+            // 没导出法线时按面法线着色；反正 Engines 的模型多数是硬表面，逐面更接近原版体素观感
+            var faceLight = 0f;
+            if (!hasNormals)
+            {
+                var ax = rotatedX[i1] - rotatedX[i0];
+                var ay = rotatedY[i1] - rotatedY[i0];
+                var az = rotatedZ[i1] - rotatedZ[i0];
+                var bx = rotatedX[i2] - rotatedX[i0];
+                var by = rotatedY[i2] - rotatedY[i0];
+                var bz = rotatedZ[i2] - rotatedZ[i0];
+                faceLight = LightFactor(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+            }
+
+            var minPixelX = Math.Max(0, (int)MathF.Floor(MathF.Min(screenX[i0], MathF.Min(screenX[i1], screenX[i2]))));
+            var maxPixelX = Math.Min(width - 1, (int)MathF.Ceiling(MathF.Max(screenX[i0], MathF.Max(screenX[i1], screenX[i2]))));
+            var minPixelY = Math.Max(0, (int)MathF.Floor(MathF.Min(screenY[i0], MathF.Min(screenY[i1], screenY[i2]))));
+            var maxPixelY = Math.Min(height - 1, (int)MathF.Ceiling(MathF.Max(screenY[i0], MathF.Max(screenY[i1], screenY[i2]))));
+
+            var material = part.Material;
+
+            for (var py = minPixelY; py <= maxPixelY; py++)
+            {
+                for (var px = minPixelX; px <= maxPixelX; px++)
+                {
+                    var sampleX = px + 0.5f;
+                    var sampleY = py + 0.5f;
+
+                    var w0 = ((screenX[i1] - sampleX) * (screenY[i2] - sampleY)
+                        - (screenX[i2] - sampleX) * (screenY[i1] - sampleY)) / area;
+                    var w1 = ((screenX[i2] - sampleX) * (screenY[i0] - sampleY)
+                        - (screenX[i0] - sampleX) * (screenY[i2] - sampleY)) / area;
+                    var w2 = 1f - w0 - w1;
+
+                    if (w0 < -0.0001f || w1 < -0.0001f || w2 < -0.0001f)
+                        continue;
+
+                    var pixelDepth = w0 * depths[i0] + w1 * depths[i1] + w2 * depths[i2];
+                    var offset = py * width + px;
+                    if (pixelDepth <= depth[offset])
+                        continue;
+
+                    depth[offset] = pixelDepth;
+
+                    var light = hasNormals
+                        ? w0 * lights[i0] + w1 * lights[i1] + w2 * lights[i2]
+                        : faceLight;
+
+                    var red = material.R;
+                    var green = material.G;
+                    var blue = material.B;
+                    if (material.Texture is { } texture && hasUv)
+                    {
+                        var u = w0 * part.Uvs[i0 * 2] + w1 * part.Uvs[i1 * 2] + w2 * part.Uvs[i2 * 2];
+                        var v = w0 * part.Uvs[i0 * 2 + 1] + w1 * part.Uvs[i1 * 2 + 1] + w2 * part.Uvs[i2 * 2 + 1];
+                        SampleTexture(texture, u, v, out red, out green, out blue);
+                    }
+
+                    var colorOffset = offset * 4;
+                    pixels[colorOffset] = (byte)Math.Clamp(red * light * 255f, 0f, 255f);
+                    pixels[colorOffset + 1] = (byte)Math.Clamp(green * light * 255f, 0f, 255f);
+                    pixels[colorOffset + 2] = (byte)Math.Clamp(blue * light * 255f, 0f, 255f);
+                    pixels[colorOffset + 3] = 255;
+                }
+            }
+        }
+    }
+
+    /// <summary>把超采样缓冲按 2×2 平均回正常分辨率；按预乘 alpha 平均，边缘不会出现黑边。</summary>
+    private static VoxelRaster Downsample(int width, int height, byte[] pixels, float left, float top)
+    {
+        var outWidth = Math.Max(1, width / Supersample);
+        var outHeight = Math.Max(1, height / Supersample);
+        var result = new byte[outWidth * outHeight * 4];
+        var samples = Supersample * Supersample;
+
+        for (var y = 0; y < outHeight; y++)
+        {
+            for (var x = 0; x < outWidth; x++)
+            {
+                var sumRed = 0f;
+                var sumGreen = 0f;
+                var sumBlue = 0f;
+                var sumAlpha = 0f;
+
+                for (var sy = 0; sy < Supersample; sy++)
+                {
+                    for (var sx = 0; sx < Supersample; sx++)
+                    {
+                        var sourceX = x * Supersample + sx;
+                        var sourceY = y * Supersample + sy;
+                        if (sourceX >= width || sourceY >= height)
+                            continue;
+
+                        var source = (sourceY * width + sourceX) * 4;
+                        var alpha = pixels[source + 3] / 255f;
+                        sumRed += pixels[source] * alpha;
+                        sumGreen += pixels[source + 1] * alpha;
+                        sumBlue += pixels[source + 2] * alpha;
+                        sumAlpha += alpha;
+                    }
+                }
+
+                var offset = (y * outWidth + x) * 4;
+                if (sumAlpha > 0f)
+                {
+                    result[offset] = (byte)Math.Clamp(sumRed / sumAlpha, 0f, 255f);
+                    result[offset + 1] = (byte)Math.Clamp(sumGreen / sumAlpha, 0f, 255f);
+                    result[offset + 2] = (byte)Math.Clamp(sumBlue / sumAlpha, 0f, 255f);
+                }
+
+                result[offset + 3] = (byte)Math.Clamp(sumAlpha / samples * 255f, 0f, 255f);
+            }
+        }
+
+        // 模型原点始终投影到 (0,0)，画布左上角是 (left, top)，所以锚点就是偏移量的相反数
+        return new VoxelRaster(outWidth, outHeight, result,
+            MathF.Round(-left / Supersample), MathF.Round(-top / Supersample));
+    }
+
+    /// <summary>与体素同一套公式：直射 + 高光换算成亮度系数。</summary>
+    private static float LightFactor(float nx, float ny, float nz)
+    {
+        var diffuse = MathF.Max(0f, nx * SceneLight.DirectionX + ny * SceneLight.DirectionY + nz * SceneLight.DirectionZ);
+        var half = nx * SceneLight.HalfX + ny * SceneLight.HalfY + nz * SceneLight.HalfZ;
+        var specular = MathF.Max(0f, half / (SceneLight.Alpha - (SceneLight.Alpha - 1f) * half));
+        return Math.Clamp(0.32f + 0.78f * (diffuse + specular), 0.28f, 1.18f);
+    }
+
+    /// <summary>基础色贴图采样（双线性 + 平铺），UV 越界按 REPEAT 处理，符合 glTF 默认值。</summary>
+    private static void SampleTexture(DecodedImage texture, float u, float v,
+        out float red, out float green, out float blue)
+    {
+        u -= MathF.Floor(u);
+        v -= MathF.Floor(v);
+
+        var width = texture.Width;
+        var height = texture.Height;
+        var x = u * (width - 1);
+        var y = v * (height - 1);
+        var x0 = Math.Clamp((int)MathF.Floor(x), 0, width - 1);
+        var y0 = Math.Clamp((int)MathF.Floor(y), 0, height - 1);
+        var x1 = Math.Min(x0 + 1, width - 1);
+        var y1 = Math.Min(y0 + 1, height - 1);
+        var fx = x - x0;
+        var fy = y - y0;
+
+        var rgba = texture.Rgba;
+        var topLeft = (y0 * width + x0) * 4;
+        var topRight = (y0 * width + x1) * 4;
+        var bottomLeft = (y1 * width + x0) * 4;
+        var bottomRight = (y1 * width + x1) * 4;
+
+        var r = Blend2(rgba[topLeft], rgba[topRight], rgba[bottomLeft], rgba[bottomRight], fx, fy);
+        var g = Blend2(rgba[topLeft + 1], rgba[topRight + 1], rgba[bottomLeft + 1], rgba[bottomRight + 1], fx, fy);
+        var b = Blend2(rgba[topLeft + 2], rgba[topRight + 2], rgba[bottomLeft + 2], rgba[bottomRight + 2], fx, fy);
+
+        red = r / 255f;
+        green = g / 255f;
+        blue = b / 255f;
+    }
+
+    private static float Blend2(byte topLeft, byte topRight, byte bottomLeft, byte bottomRight,
+        float fx, float fy)
+    {
+        var top = topLeft * (1f - fx) + topRight * fx;
+        var bottom = bottomLeft * (1f - fx) + bottomRight * fx;
+        return top * (1f - fy) + bottom * fy;
+    }
+}
+
+/// <summary>
+/// 一组固定不变的归一化参数：中心、贴地高度、水平尺寸。
+/// 逐帧动画的每一帧都用同一份，模型才不会一帧一个尺寸。
+/// </summary>
+public readonly record struct MeshBounds(float CenterX, float CenterY, float GroundZ, float ExtentXy)
+{
+    /// <summary>把一批部件的地图坐标算成包围盒参数。</summary>
+    public static MeshBounds FromParts(IReadOnlyList<MeshPart> parts)
+    {
+        var minX = float.MaxValue;
+        var minY = float.MaxValue;
+        var minZ = float.MaxValue;
+        var maxX = float.MinValue;
+        var maxY = float.MinValue;
+
+        foreach (var part in parts)
+        {
+            var positions = part.Positions;
+            for (var i = 0; i + 2 < positions.Length; i += 3)
+            {
+                minX = MathF.Min(minX, positions[i]);
+                maxX = MathF.Max(maxX, positions[i]);
+                minY = MathF.Min(minY, positions[i + 1]);
+                maxY = MathF.Max(maxY, positions[i + 1]);
+                minZ = MathF.Min(minZ, positions[i + 2]);
+            }
+        }
+
+        if (minX == float.MaxValue)
+            return new MeshBounds(0f, 0f, 0f, 1f);
+
+        return new MeshBounds(
+            (minX + maxX) * 0.5f,
+            (minY + maxY) * 0.5f,
+            minZ,
+            MathF.Max(0.0001f, MathF.Max(maxX - minX, maxY - minY)));
+    }
+}

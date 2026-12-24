@@ -1,0 +1,163 @@
+#if NEX_BETA
+using System;
+using System.Numerics;
+using System.Threading.Tasks;
+using Nex.Core;
+using Nex.Engine;
+
+namespace Nex.App;
+
+internal sealed partial class OceanMesh
+{
+    private const int MaxPoints=BatchSize*(Steps+1)*(Steps+1);
+    private Task<(byte[] Reef,byte[] Grass,byte[] Cliff)>? _seabedTask;
+    private Texture? _reefArt,_grassArt,_cliffArt;
+    private Task<byte[]>? _openingTask;
+    private Texture? _openingArt;
+    private Vector4[]? _iceVertices;
+    private Vector4[] _iceLayer=>_iceVertices!;
+    internal Texture? ShelfIce;
+    internal void EnableIce(bool on)=>_iceVertices=on?new Vector4[MaxPoints]:null;
+    private readonly Vector4[] _openingLayer=new Vector4[MaxPoints];
+    private readonly int[] _habitats=new int[MaxProjectionTiles];
+    private readonly Vector4[] _groundLayer=new Vector4[MaxPoints];
+    private readonly float[] _groundPosition=new float[3*MaxPoints],_groundUv=new float[2*MaxPoints];
+    private readonly uint[] _groundColor=new uint[MaxPoints];
+    private int[] _groundFaces=Array.Empty<int>();
+    private WaterGrid? _groundGrid;
+
+    private void PrepareSeabed()
+    {
+        if(_openingArt==null)_openingTask??=Task.Run(DeepOpeningArt.Build);
+        if(_reefArt==null)_seabedTask??=Task.Run(()=>
+        {
+            var (reef,grass)=SeabedArt.Build();
+            return (reef,grass,BuildCliff());
+        });
+    }
+    private void UploadSeabed()
+    {
+        if(_cachedSea!=Floor || _wallCache.Count>8192)
+        {
+            _wallCache.Clear();
+            _cachedSea=Floor;
+        }
+        if(_reefArt!=null)return;
+        PrepareSeabed();
+        var (reef,grass,cliff)=_seabedTask!.GetAwaiter().GetResult();
+        _reefArt=Texture.FromTiledPixels(SeabedArt.Width,SeabedArt.Height,reef);
+        _grassArt=Texture.FromTiledPixels(SeabedArt.Width,SeabedArt.Height,grass);
+        _cliffArt=Texture.FromTiledPixels(CliffWidth,CliffHeight,cliff);
+        _openingArt=Texture.FromTiledPixels(DeepOpeningArt.Width,DeepOpeningArt.Height,
+            _openingTask!.GetAwaiter().GetResult());
+        _openingTask=null;
+        _seabedTask=null;
+    }
+
+    private readonly record struct Habitat(int Flags,Vector2 NW,Vector2 N,Vector2 NE,Vector2 W,Vector2 C,
+        Vector2 E,Vector2 SW,Vector2 S,Vector2 SE,Vector2[]? Cliff,DeepOpening? Opening);
+    private Habitat HabitatAt(int x,int y)
+    {
+        if(Floor==null)return default;
+        int mask=0;
+        Vector2 Cover(int a,int b)
+        {
+            if(Floor.KindAt(a,b)==WaterKind.None)return default;
+            switch(Floor[a,b].Bed)
+            {
+                case Seabed.Coral:mask|=1;return Vector2.UnitX;
+                case Seabed.Grass:mask|=2;return Vector2.UnitY;
+                case Seabed.Trench:mask|=4;break;
+            }
+            return default;
+        }
+        var nw=Cover(x-1,y-1);var n=Cover(x,y-1);var ne=Cover(x+1,y-1);
+        var w=Cover(x-1,y);var c=Cover(x,y);var e=Cover(x+1,y);
+        var sw=Cover(x-1,y+1);var s=Cover(x,y+1);var se=Cover(x+1,y+1);
+        var cliff=(mask&4)==0 ? null : _wallCache.GetOrAdd((x,y),static (k,map)=>WallPatch(map,k.X,k.Y),Floor);
+        var opening=Floor.OpeningAt(x,y);
+        if(opening!=null)mask|=8;
+        return new(mask,nw,n,ne,w,c,e,sw,s,se,cliff,opening);
+    }
+
+    private void ApplyHabitat(in Habitat h,int vertex,int x,int y,float u,float v,float depth,
+        float grain,float wave,float ripple,float time,float cap,float storm,ref uint color)
+    {
+        if(h.Cliff is {} cliff)
+            ShadeTrench(cliff,vertex,x,y,u,v,depth,grain,wave,ripple,cap,storm,ref color);
+        if(h.Opening is {} hole)
+        {
+            float dx=x/(float)Steps-hole.X,dy=y/(float)Steps-hole.Y;
+            float scale=.35355339f/hole.Radius;
+            float s=Saturate(.5f+scale*(dx-dy+.057f*ripple+.03f*grain));
+            float t=Saturate(.5f+scale*(dx+dy+.07f*wave+.04f*grain));
+            float size=hole.IsPit?1:1/3f;
+            float tx=hole.IsPit?s:(s+hole.Kind-1)*size;
+            float ty=hole.IsPit?t*.75f:.75f+.25f*t;
+            float illumination=222+22*wave+10*grain;
+            float alpha=(1-Saturate(cap))*(.90f-.28f*storm);
+            _openingLayer[vertex]=new(tx,ty,alpha,illumination);
+        }
+        if((h.Flags&3)==0)return;
+        // 格心插值，沿共边从同一对格心采样。静态颗粒打散边缘，折射只改变纹理坐标。
+        bool left=u<.5f,top=v<.5f;
+        float a=left?u+.5f:u-.5f,b=top?v+.5f:v-.5f;
+        var m=Vector2.Lerp(left?h.W:h.C,left?h.C:h.E,a);
+        var cover=top?Vector2.Lerp(Vector2.Lerp(left?h.NW:h.N,left?h.N:h.NE,a),m,b)
+            :Vector2.Lerp(m,Vector2.Lerp(left?h.SW:h.S,left?h.S:h.SE,a),b);
+        float light=(1-Saturate(cap))*(1-.32f*storm)*Smooth(depth);
+        float edge=.42f*grain;
+        float reef=Smooth(cover.X*(1.46f+edge)-.13f)*light;
+        float grass=Smooth(cover.Y*(1.53f+edge)-.15f)*light;
+        float sway=grass*.053f*MathF.Sin(time*1.35f+.065f*x-.031f*y+grain);
+        _groundLayer[vertex]=new Vector4(((x-y)/(float)Steps+.18f*ripple+.13f*grain+sway)/10f,
+            ((x+y)/(float)Steps+.15f*wave+.1f*grain)/10f,reef,grass);
+    }
+
+    // 同一海面深度测试，保留白沫和舰艇尾迹。只提交有群落的格子。
+    private void DrawSeabed(SpriteRenderer renderer, int batchStart, int count)
+    {
+        int active = 0;
+        for (int k=0; k<count; k++) active |= _habitats[batchStart+k];
+        if (active == 0) return;
+        for(int bit=1;bit<=(ShelfIce==null?8:16);bit*=2)
+        {
+            if ((active & bit) == 0) continue;
+            int points=0;
+            for(int slot=0;slot<count;slot++)
+            {
+                if((_habitats[batchStart+slot]&bit)==0)continue;
+                int first=slot*_grid.VerticesPerTile;
+                int start = points;
+                uint visible = 0;
+                for(int j=first;j<first+_grid.VerticesPerTile;j++,points++)
+                {
+                    int source=batchStart*_grid.VerticesPerTile+j;
+                    ref readonly var p=ref _vertices[_computed ? source : j];
+                    var layer=bit==16?_iceLayer[source]:bit==8?_openingLayer[source]:bit==4?_wallLayer[source]:_groundLayer[source];
+                    float alpha=bit>=4?layer.Z:bit==1?layer.Z*.61f:layer.W*.67f;
+                    _groundPosition[3*points]=p.X;
+                    _groundPosition[3*points+1]=p.Y;
+                    _groundPosition[3*points+2]=p.Z;
+                    _groundUv[2*points]=layer.X;
+                    _groundUv[2*points+1]=layer.Y;
+                    uint value=bit>=4?Channel(layer.W):Channel(158+.86f*((p.Color>>8)&255));
+                    uint opacity = Channel(alpha*(p.Color>>24));
+                    visible |= opacity;
+                    _groundColor[points]=value*0x10101u | (opacity<<24);
+                }
+                if (visible == 0) points = start;
+            }
+            if(points==0)continue;
+            if(_groundGrid!=_grid)
+            {
+                _groundGrid=_grid;
+                _groundFaces=_grid.Faces.ToArray();
+            }
+            var texture=bit switch { 1=>_reefArt,2=>_grassArt,4=>_cliffArt,16=>ShelfIce,_=>Laboratory?.Karst()??_openingArt };
+            renderer.DrawColoredMesh(_groundPosition,_groundColor,_groundFaces,
+                points/_grid.VerticesPerTile*_grid.IndicesPerTile,texture,_groundUv,true,true);
+        }
+    }
+}
+#endif
