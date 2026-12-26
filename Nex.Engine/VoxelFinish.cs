@@ -8,15 +8,6 @@ namespace Nex.Engine;
 // 实时体素用的材质与局部遮蔽。凹凸信息只在建模时求一次，与 HVA 姿态和相机无关。
 internal static class VoxelFinish
 {
-    internal static readonly bool Enabled = Environment.GetEnvironmentVariable("NEX_VOXEL_FINISH") != "0";
-
-    // 旧素材的记录法线有时朝向薄板背面。保留曲面趋势，同时让朝上的甲板能接到天空光。
-    internal static Vector3 Normal(Vector3 stored, Vector3 face)
-    {
-        float agreement = Math.Clamp(Vector3.Dot(stored, face), 0, 1);
-        return Vector3.Normalize(Vector3.Lerp(face, stored, .32f + .46f * agreement));
-    }
-
     // 四角各一个字节，低位从左下开始。采样面外一层的三格，区分遮挡和外露的倒角。
     internal static uint Corners(int[] blocks, int k, int du, int dv, int outward,
         int x, int y, int w, int h, int width, int height, bool edge)
@@ -57,8 +48,10 @@ internal static class VoxelFinish
             // 按原始基色区分银灰装甲与彩漆。蓝灰钢板偏蓝约 24 级，不能只认纯灰。
             float neutral = Math.Clamp((48f - chroma) / 21f, 0, 1);
             float steel = team ? 0 : neutral * Math.Clamp((luma - 45f) / 32f, 0, 1);
+            // 混合斜面仅保留一半光泽与金属反射权重。先量化后折半，确保各距离下的色阶一致。
+            float gloss = team ? .49f : .12f + .88f * metal;
             result[i] = new(Vector3.Lerp(baseColor, new Vector3(luma), team ? .27f : .46f),
-                team ? .49f : .12f + .88f * metal, (byte)MathF.Round(255 * steel));
+                .5f * gloss, (byte)((int)MathF.Round(255 * steel) / 2));
         }
         return result;
     }

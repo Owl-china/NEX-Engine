@@ -33,6 +33,7 @@
     <Content Include="..\rules\Skills.ini" Link="rules\Skills.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\FlightCrash.json" Link="rules\FlightCrash.json" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\DeathTypes.json" Link="rules\DeathTypes.json" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\DeathTypes.ini;..\rules\DeathConditions.ini;..\rules\DeathEvents.ini;..\rules\CrashSurfaces.ini" Link="rules\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\artmd.ini" Link="rules\artmd.ini" CopyToOutputDirectory="PreserveNewest" />
     <!-- 征服模式的地形贴图 -->
     <Content Include="Modes\Terrain\*.png" Link="Modes\Terrain\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

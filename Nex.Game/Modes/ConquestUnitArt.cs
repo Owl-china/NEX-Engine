@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics;
 using Nex.Core;
 using Nex.Engine;
 using Nex.Engine.Formats;
@@ -9,13 +10,13 @@ namespace Nex.App;
 
 /// <summary>
 /// 征服模式的单位美术：盟军的 GI / 灰熊 / 光棱，苏军的动员兵 / 犀牛 / V3，
-/// 直接取原版 SHP 与 VXL 素材，按阵营换成蓝 / 红两套色带后预烘成贴图。
+/// 直接取原版 SHP 与 VXL 素材，按阵营换成蓝 / 红两套色带。
 /// 素材缺失时整体返回 null，棋盘会退回原来的矢量棋子，
 /// 所以没有 RA2 安装目录也能正常进入征服模式。
 /// </summary>
 internal sealed class ConquestUnitArt
 {
-    /// <summary>载具烘 16 个朝向：斜向棋盘上转向已经足够顺滑，显存只有测试模式的一半。</summary>
+    /// <summary>载具与脚下影子共用 16 个朝向。</summary>
     private const int VehicleFacings = 16;
 
     /// <summary>步兵 SHP 只有 8 个朝向。</summary>
@@ -29,8 +30,13 @@ internal sealed class ConquestUnitArt
 
     private sealed class Vehicle
     {
+#if NEX_BETA
+        public required VoxelUnitArt Body;
+        public VoxelUnitArt? Turret;
+#else
         public VoxelSprite?[] Body = Array.Empty<VoxelSprite?>();
         public VoxelSprite?[] Turret = Array.Empty<VoxelSprite?>();
+#endif
     }
 
     private sealed class InfantrySet
@@ -85,6 +91,23 @@ internal sealed class ConquestUnitArt
             return false;
 
         var index = FacingIndex(angle, VehicleFacings);
+#if NEX_BETA
+        var body = vehicle.Body;
+        var rotation = body.FacingRotation(index);
+        var bounds = body.SolidBounds(0, rotation * VoxelSurface.Projection(0, 0, 0, 1));
+        float width = bounds.Right - bounds.Left;
+        if (width <= 0 || hexRadius <= 0) return false;
+        float scale = hexRadius * 1.7f / width;
+        if (body.GetGroundShadow(0, index) is { } shadow)
+            renderer.Draw(shadow.Shadow,
+                MathF.Round(cx - shadow.AnchorX * scale + 1f),
+                MathF.Round(cy - shadow.AnchorY * scale + 2f),
+                shadow.Shadow.Width * scale, shadow.Shadow.Height * scale, alpha);
+        var model = rotation * Matrix4x4.CreateScale(scale);
+        var projection = VoxelSurface.Projection(cx, cy, 0, 2048f);
+        body.DrawSolid(renderer, 0, model, projection, alpha, 0);
+        vehicle.Turret?.DrawSolid(renderer, 0, model, projection, alpha, 0);
+#else
         var body = vehicle.Body[index];
         if (body is null)
             return false;
@@ -109,6 +132,7 @@ internal sealed class ConquestUnitArt
                 turret.Texture.Width * scale, turret.Texture.Height * scale, alpha);
         }
 
+#endif
         return true;
     }
 
@@ -152,14 +176,23 @@ internal sealed class ConquestUnitArt
             if (body is null)
                 return;
 
+#if NEX_BETA
+            var vehicle = new Vehicle { Body = body };
+            body.PrebakeGroundShadow();
+#else
             var vehicle = new Vehicle { Body = BakeFacing(body) };
+#endif
 
             if (turretName is not null)
             {
                 var turret = VoxelUnitArt.Load(library, turretName, HvaSidecar(turretName), palette,
                     vpl, VehicleFacings, Brightness, _ => CellWidth);
+#if NEX_BETA
+                vehicle.Turret = turret;
+#else
                 if (turret is not null)
                     vehicle.Turret = BakeFacing(turret);
+#endif
             }
 
             _vehicles[(side, kind)] = vehicle;
@@ -194,6 +227,7 @@ internal sealed class ConquestUnitArt
         _infantry[side] = set;
     }
 
+#if !NEX_BETA
     private static VoxelSprite?[] BakeFacing(VoxelUnitArt art)
     {
         var sprites = new VoxelSprite?[VehicleFacings];
@@ -203,6 +237,7 @@ internal sealed class ConquestUnitArt
         return sprites;
     }
 
+#endif
     private static string HvaSidecar(string fileName) => Path.ChangeExtension(fileName, ".hva");
 
     /// <summary>世界方向角折算成精灵朝向序号：0 为 +x，随后每张转 360/directions 度。</summary>

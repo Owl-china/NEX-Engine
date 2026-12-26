@@ -22,7 +22,14 @@ public sealed partial class VoxelUnitArt
 
     private record Cut(AirPart Part, VoxelSurface Mesh, Matrix4x4 Local, Vector3 Pivot);
     private Dictionary<CrashProfile,List<Cut>>? _cuts;
-    internal void PrepareFailure(CrashProfile profile) => _ = Sections(profile);
+    internal void PrepareFailure(CrashProfile profile,string type)
+    {
+        var centers=new Vector3?[5];
+        // 体素投影水平方向每格 30 像素。把所有肢体的共同质心转换到机体局部坐标。
+        foreach (var cut in Sections(profile))
+            centers[(int)cut.Part]=cut.Pivot/30f;
+        AirframeGeometry.Register(type,centers);
+    }
 
     // HVA 第零帧的可见肢体共用一个坐标系；同一分区所有肢体绕共同的体素质心旋转。
     private List<Cut> Sections(CrashProfile profile)
@@ -52,8 +59,8 @@ public sealed partial class VoxelUnitArt
         foreach(var (limb,local,origin) in limbs)
         {
             var sections=limb.Partition(5,(x,y,z)=>{
-                var p=Vector3.Transform(origin+new Vector3(x,y,z),local);
-                var uv=(Vector3.Transform(origin+new Vector3(x+.5f,y+.5f,z+.5f),local)-lo)/span;
+                var p=Vector3.Transform(origin+new Vector3(x+.5f,y+.5f,z+.5f),local);
+                var uv=(p-lo)/span;
                 float u=uv.X, v=uv.Y-.5f;
                 float seam=.013f*MathF.Sin(y*2.8f+z*1.7f+x*1.1f);
                 float root=profile.HalfWidth + profile.RootSweep*(u-.36f);
@@ -130,6 +137,8 @@ public sealed partial class Ra2Game
 
     private void DrawFailure(Unit unit,VoxelUnitArt art)
     {
+        if (!DrawCrashContact(unit)) return;
+        var quality=GraphicsQuality.Active;
         float z=Zoom;
         var light=LightAtUnit(unit);
         Vector2 Screen(Vector3 p)
@@ -152,7 +161,7 @@ public sealed partial class Ra2Game
             art.DrawSection(Renderer,unit,part,model,projection,light);
         }
 
-        var main=new Vector3(unit.X,unit.Y,unit.Altitude);
+        var main=new Vector3(unit.X,unit.Y,unit.IsCrashing ? unit.Altitude : unit.CrashRestHeight+unit.CrashFloatOffset);
         if(unit.SkidTrack is { Count: >1 } path)
         {
             for(int i=1;i<path.Count;i++)
@@ -169,18 +178,19 @@ public sealed partial class Ra2Game
             if(unit.ActiveDeath!.Fall.Restitution.Length>0 && unit.Altitude<1.5f)
                 Renderer.FillGlow(shadow.X,shadow.Y,35*z,15*z,0,0,0,.82f*(1-unit.Altitude/1.5f));
         }
-        else
+        else if (!unit.CrashInWater)
         {
             var pit=Screen(main);
             Renderer.FillGlow(pit.X,pit.Y,57*z,27*z,.07f,.035f,.015f,.94f);
         }
-        foreach(var f in unit.Fragments)
+        if (!unit.CrashInWater) foreach(var f in unit.Fragments)
         {
             var ground=Screen(new(f.Position.X,f.Position.Y,0));
             Renderer.FillGlow(ground.X,ground.Y,12*z,5*z,0,0,0,.64f);
         }
-        foreach(var m in unit.CrashParticles)
+        if (!unit.CrashInWater) foreach(var m in unit.CrashParticles)
         {
+            if (!quality.CrashParticleVisible(m.Seed,m.Kind==CrashParticle.Smoke)) continue;
             if(m.Kind!=CrashParticle.Smoke && m.Kind!=CrashParticle.Dust) continue;
             var s=Screen(m.P);
             float age=m.Age/m.Life;
@@ -194,14 +204,16 @@ public sealed partial class Ra2Game
         }
         foreach(var f in unit.Fragments)
         {
-            Body(f.Position,f.Angles,1+.23f*Math.Clamp(f.Position.Z/MathF.Max(.01f,unit.FlightAltitude),0,1),f.Part);
-            if(!f.Settled && f.Age<.65f && f.Part!=AirPart.Cabin)
+            float scale=1+.23f*Math.Clamp(f.Position.Z/MathF.Max(.01f,unit.FlightAltitude),0,1);
+            Body(f.Position+Vector3.UnitZ*unit.CrashFloatOffset,f.Angles,scale*unit.CrashFloatScale,f.Part);
+            if(!unit.CrashInWater && !f.Settled && f.Age<.65f && f.Part!=AirPart.Cabin)
                 Ember(Screen(f.Position),6*z*(1-f.Age/.65f),.92f);
         }
         if(unit.IsCrashing || unit.ActiveDeath!.Vxl==VxlMode.Intact)
-            Body(main,new(unit.CrashRoll,unit.PitchAngle,unit.BodyAngle),AircraftDrawScale(unit),null);
-        foreach(var m in unit.CrashParticles)
+            Body(main,new(unit.CrashRoll,unit.PitchAngle,unit.BodyAngle),AircraftDrawScale(unit)*unit.CrashFloatScale,null);
+        if (!unit.CrashInWater) foreach(var m in unit.CrashParticles)
         {
+            if (!quality.CrashParticleVisible(m.Seed,m.Kind==CrashParticle.Smoke)) continue;
             if(m.Kind==CrashParticle.Smoke || m.Kind==CrashParticle.Dust) continue;
             var s=Screen(m.P);
             var end=Screen(m.P-.033f*m.V);
@@ -213,7 +225,7 @@ public sealed partial class Ra2Game
             }
             else
             {
-                float t=m.Seed+m.Age*14;
+                float t=m.Seed+m.MotionAge*14;
                 float x=2.2f*z*m.Size*MathF.Cos(t),y=2.2f*z*m.Size*MathF.Sin(t);
                 float c=.31f+.2f*MathF.Sin(2*t);
                 Renderer.FillTriangle(s.X+x,s.Y+y,s.X-x,s.Y-y,s.X+y*.56f,s.Y-x*.56f,c,c,c*1.07f,a);

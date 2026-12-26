@@ -31,8 +31,14 @@ public sealed record GraphicsQuality
     public bool LightShafts => Allows(QualityLevel.High);
     public bool SceneryShadows => Allows(QualityLevel.Low);
     public bool MountainShadows => Allows(QualityLevel.Medium);
+    // 每舷的压水采样上限。只影响局部水纹，不改变舰体浮力的取样。
+    public int HullWashSamples => (int)Level + 1;
     public bool Allows(QualityLevel minimum) => minimum >= QualityLevel.VeryLow && Level >= minimum;
     public int ParticleCount(int full) => (int)((long)Math.Max(0, full) * ParticlePercent / 100);
+
+    // 同一粒子终生使用同一取样结果，缩放或切镜时不会反复出现。保留基本烟迹。
+    internal bool CrashParticleVisible(int seed,bool smoke) =>
+        ((uint)seed*37u)%100 < (smoke ? WeatherCount(100) : ParticleCount(100));
 
     // 雨、雪是天气提示，即使关闭装饰粒子也要保留可见降水。
     public int WeatherCount(int full) => Math.Max((full+3)/4, ParticleCount(full));

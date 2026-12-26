@@ -75,7 +75,7 @@ public sealed partial class GameWorld
             }
             source.DefenseCooldown=45f/WeaponTicks;
             _prismRays.Add(new(source,target.CenterX,target.CenterY,MatchSeconds,false));
-            DamageUnit(target,120f+count*200f*1.5f,source);
+            DamageUnit(target,120f+count*200f*1.5f,source,new DamageOrigin(DeathCause.Defense));
             _effects.Add(new Effect(EffectKind.Impact,target.CenterX,target.CenterY,1.2f,.3f,null,"PrismTowerAttack"));
             return;
         }

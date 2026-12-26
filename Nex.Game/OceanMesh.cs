@@ -412,7 +412,8 @@ internal sealed partial class OceanMesh
                 }
                 Vector2 point = new(x / (float)Steps, y / (float)Steps);
                 var disturbance = count > 0 ? Disturbance(point, nearby[..count], _bed[p]) : default;
-                height += disturbance.Lift + .048f * wake.Ripple;
+                float shortWave = Math.Clamp(wake.Ripple, -.95f, .95f);
+                height += disturbance.Lift + .050f * shortWave;
                 var lift = height * SeaWaves.HeightScale * size * damp;
                 var offset = h[SeaWaves.Index(x + 9, y)];
                 var u = ((x - y) * 2.5f + offset * warp) / DetailSize;
@@ -553,16 +554,16 @@ internal sealed partial class OceanMesh
                     float chill=Smooth((5f-depth)*.36f);
                     color=Pack((color&255)*(1-.28f*chill),((color>>8)&255)*(1-.15f*chill),(color>>16)+6*chill);
                 }
-                // 舷边保留一条暗水线，波峰反光随海面碎纹断续。与浪面共用深度和冰层衰减。
-                if (wake.Rim != 0 || wake.Ripple != 0)
+                // 碎光取自水面本身，只有受压较强的局部波峰带少量碎沫。
+                if (shortWave != 0)
                 {
-                    float glint = Saturate(.70f + .32f * _bed[p] + .21f * sample.Surf);
-                    float light = (wake.Rim + wake.Ripple) * damp;
-                    float crest = MathF.Max(0,light) * glint;
-                    float shade = MathF.Min(0,light);
-                    color = Pack((color & 255) + 83*crest + 28*shade,
-                        ((color >> 8) & 255) + 105*crest + 38*shade, (color >> 16) + 108*crest + 42*shade);
-                    cap = MathF.Max(cap,.58f*crest);
+                    float glint = Saturate(.66f + .38f * _bed[p] + .25f * sample.Surf + 3f * layer.Ripple);
+                    float light = shortWave * damp;
+                    float crest = MathF.Max(0, light) * glint;
+                    float shade = MathF.Min(0, light);
+                    color = Pack((color & 255) + 67*crest + 29*shade,
+                        ((color >> 8) & 255) + 84*crest + 42*shade, (color >> 16) + 87*crest + 48*shade);
+                    cap = MathF.Max(cap,.32f * MathF.Max(0,crest-.10f));
                 }
                 var alpha = Channel(cap * opacity);
                 if(habitat.Flags!=0)

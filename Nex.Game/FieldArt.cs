@@ -128,16 +128,30 @@ public sealed partial class Ra2Game
     }
 
     // 原地图 [Terrain] 中的非树石对象。仅匹配已知编号，其他类型继续走原版 SHP。
-    private static DecorationSprite? SceneryDetail(string type, bool winter)
+    private DecorationSprite? SceneryDetail(string type, bool winter)
     {
-        if (!DetailEnabled || type.Length < 3 || !char.IsAsciiDigit(type[^1]) || !char.IsAsciiDigit(type[^2]))
+        if (type.Length < 3 || !char.IsAsciiDigit(type[^1]) || !char.IsAsciiDigit(type[^2]))
             return null;
         string id = type.ToUpperInvariant();
         if (id[..^2] is not ("LT_GEN" or "LT_SGN" or "LT_EUR" or "SIGN" or "POLE" or "TRFF"
             or "SPKR" or "TIBTRE" or "HDSTN")) return null;
-        if (DetailImage("scenery", winter ? "winter_" + id : id, 448, 480) is not { } sheet) return null;
-        // 静态地图原先只绘制本体。保留空投影，不给地图叠加额外阴影。
-        return new DecorationSprite(sheet.Rgba, new byte[112 * 120 * 4], 112, 120, 92, 1, 4);
+        var sheet = DetailImage("scenery", winter ? "winter_" + id : id, 448, 480);
+        // LT_EUR uses a full-height source canvas. Keep the same street scale when
+        // the detail tier or sheet is unavailable. Do not change the original map cell.
+        if (id is "LT_EUR01" or "LT_EUR02" &&
+            (_theater == TheaterProfile.Urban || _theater == TheaterProfile.NewUrban) &&
+            Environment.GetEnvironmentVariable("NEX_CIVIC_HD") != "0")
+        {
+            if (sheet is { } hd)
+                return new DecorationSprite(hd.Rgba, new byte[56 * 60 * 4], 56, 60, 53, 1, 8);
+            var lamp = CivicMesh.Build(CivicMesh.Streetscape["CIVILAMP"], GraphicsQuality.Active);
+            return new DecorationSprite(lamp.Pixels, new byte[lamp.W * lamp.H * 4],
+                lamp.W, lamp.H, TileHeight - 6 - lamp.Y, 1, lamp.Scale);
+        }
+        // Static map decorations have no baked projection in this path.
+        return sheet is { } art
+            ? new DecorationSprite(art.Rgba, new byte[112 * 120 * 4], 112, 120, 92, 1, 4)
+            : null;
     }
 
     // 原版地图的静态树石只参与绘制，不改变地图上的可通行格和可建造区域。

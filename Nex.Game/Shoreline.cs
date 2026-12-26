@@ -184,6 +184,28 @@ internal sealed class Shoreline
 
     internal bool HasChannel(int x,int y) => _channels.ContainsKey(y*_size+x);
 
+    // A low water diamond can have exactly the same projection as a higher quay
+    // several cells away. Test the existing tile canvas, including bridge extra pixels.
+    // Only the visible water mesh uses these two masks. Depth, tides and movement stay intact.
+    internal void ClipWater(IsoTileSurface surface, int originX, int originY, float scale, int x, int y)
+    {
+        int k=y*_size+x, z=_levels[k];
+        var patch=_patches[k];
+        int sx=originX+30*(x-y+1), sy=originY+15*(x+y-z);
+        for(int j=0;j<=N;j++)
+        for(int i=0;i<=N;i++)
+        {
+            int px=(int)((sx+30f*(i-j)/N)*scale)-surface.OffsetX;
+            int py=(int)((sy+15f*(i+j)/N)*scale)-surface.OffsetY;
+            if((uint)px>=surface.Width || (uint)py>=surface.Height ||
+                surface.HeightBuffer[py*surface.Width+px]<=15*z) continue;
+            patch??=new Point[(N+1)*(N+1)];
+            int v=j*(N+1)+i;
+            patch[v]=patch[v] with {WallMask=255,WaterMask=0};
+        }
+        _patches[k]=patch;
+    }
+
     internal float WetCorner(int x,int y)
     {
         float wet=0;

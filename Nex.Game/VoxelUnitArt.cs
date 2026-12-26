@@ -13,7 +13,7 @@ namespace Nex.App;
 ///
 /// 原版把车体、炮塔、炮管各自当成一个 VXL，每个 VXL 里还可能拆成多个肢体，
 /// 每个肢体在每一帧上都由 HVA 给出一个 3×4 变换矩阵。
-/// 这里把同一帧的所有肢体按锚点合成一张精灵，再按朝向烘焙，
+/// Beta 实时绘制共享三维表面和每帧的部件矩阵。需要贴图时再按朝向合成精灵，
 /// 绘制时和单肢体模型走完全相同的贴图路径。
 /// 多帧精灵是按需烘焙的：游戏里载具绝大多数只用到第 0 帧，没必要开局就把
 /// 所有帧 × 所有朝向都烘一遍。
@@ -145,18 +145,6 @@ public sealed partial class VoxelUnitArt
     public bool HasHva => _hva is not null;
 
     public int Facings => _facings;
-#if NEX_BETA
-    internal void ReleasePreview()
-    {
-        foreach(var frames in _frames.Values)
-            foreach(var sprite in frames)
-            {
-                sprite.Texture.Dispose();
-                sprite.Shadow.Dispose();
-            }
-        _frames.Clear();
-    }
-#endif
 
     /// <summary>指定帧的肢体数量；帧号越界时夹到有效范围。</summary>
     public int LimbCount(int frame) => LimbsAt(frame).Count;
@@ -276,6 +264,10 @@ public sealed partial class VoxelUnitArt
         }
         return _solidFrames[frame] = result;
     }
+
+    // 棋盘和资源浏览器共享 VXL 的朝向约定，沿用各自的帧数和取景范围。
+    internal Matrix4x4 FacingRotation(int facing) =>
+        Matrix4x4.CreateRotationZ(NormalizeFacing(facing) * MathF.Tau / _facings);
 
     internal void PrepareLabMeshes()
     {

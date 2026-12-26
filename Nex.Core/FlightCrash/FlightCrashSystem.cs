@@ -45,6 +45,7 @@ public static class FlightCrashSystem
             }
         }
         _config=next;
+        AirframeGeometry.Clear();
     }
 
     public static CrashProfile For(string type, bool helicopter) =>
@@ -88,15 +89,13 @@ public sealed partial class Unit
         // 仅保留旧回放编号。物理行为完全取自本次死亡快照。
         if (FlightCrashSystem.TryMode(DeathTypeId!,out var legacy)) CrashMode=legacy;
         if (motion.SpinDirection != 0) _crashSpin = motion.SpinDirection;
-        _crashLaunchSpeed = MathF.Max(Speed * motion.SpeedScale, motion.MinSpeed);
-        _crashVelocityX = MathF.Cos(_bodyAngle) * _crashLaunchSpeed;
-        _crashVelocityY = MathF.Sin(_bodyAngle) * _crashLaunchSpeed;
+        LaunchFromMotion();
         _yawMultiplier = _crashSpin * (1 + motion.YawVariation * ((Hash(Id,47)&255)/255f - .5f)*2);
         _parts=new(5);
         _motes=new(144);
         _debrisSeed=unchecked((uint)Id+3001);
         CrashRoll=-BankAngle;
-        _crashSink=motion.Sink;
+        EmitDeath(DeathEvent.OnFallStart);
         if (ActiveDeath.Vxl == VxlMode.Immediate) Scatter(false);
         ReleaseDue();
         Spray(CrashPosition,14,false);
@@ -104,9 +103,14 @@ public sealed partial class Unit
 
     private void AdvanceFailure(float dt)
     {
-        for(float left=dt;left>0;left-=1f/60f)
+        for(float left=dt;left>0;)
         {
-            float step=MathF.Min(left,1f/60f);
+            float step=MathF.Min(left,Motion.StepSeconds);
+            // 高速时加密沿途采样，避免一步跨过整格建筑、甲板或树木。
+            float speed=MathF.Sqrt(_crashVelocityX*_crashVelocityX+_crashVelocityY*_crashVelocityY);
+            if (IsCrashing && speed*step>Motion.MaxStepDistance)
+                step=MathF.Min(step,MathF.Max(.0001f,Motion.MaxStepDistance/speed));
+            left-=step;
             StepDebris(step);
             if (IsCrashing) StepAirframe(step);
         }

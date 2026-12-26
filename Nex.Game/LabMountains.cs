@@ -414,10 +414,9 @@ public sealed partial class Ra2Game
     {
         if(!HasRanges)return;
         float night=Math.Clamp((1-_lightField.Ambient.G)*2.1f,0,1);
-        if(night<.02f && (_eventSite!=BrightVent||_pools==0))return;
+        if(night<.02f)return;
         Renderer.BeginAdditive();
         DrawMeltLight(night);
-        if(night<.02f){Renderer.EndAdditive();return;}
         for(int i=12;i<_ranges.Length;i++)
         {
             if(_ranges[i] is not {} art)continue;

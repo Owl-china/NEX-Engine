@@ -46,29 +46,59 @@ internal static class SwellTests
         var pos = new Vector2(10,10);
         var hull = new HullProfile(1.3f,.42f,1.25f);
         var pose = new ShipMotion(0,0,0,0,0,1,0);
-        var history = new HullWash();
-        history.Advance(pose,.05f);
-        history.Advance(pose with { Heave=-.05f, Roll=.04f },.05f);
-        t.Check(history.Pressure(0,0,-.4f)>history.Pressure(0,0,.4f) && history.Pressure(.4f,0,0)==0,
-            "下压一舷的波纹更强，外侧水面延迟响应");
-        for(int i=0;i<8;i++)history.Advance(pose with { Heave=-.05f, Roll=.04f },.05f);
-        t.Check(history.Pressure(.4f,0,0)>history.Pressure(0,0,0),"压水作用向外传播");
+        var wash = new HullWash(hull,5,3);
+        var pressed = pose with { Heave=-.05f, Roll=.085f };
         field.Begin(0,water);
         var original = sea.SampleHull(pos,0,hull,water);
-        field.Waterline(pos,pose,hull,history,0,1,.55f,5);
-        var a=field.At(10,10.625f);
-        t.Check(a.Rim>0 && a.Height==0 && a.Foam==0 && sea.SampleHull(pos,0,hull,water)==original,
+        wash.Advance(field,pos,pose,0,1,0,.05f);
+        wash.Advance(field,pos,pose,0,1,.05f,.05f);
+        field.Begin(.1f,water);
+        t.Check(field.TileCount==0,"没有压水时不凭空刷新水纹");
+        wash.Advance(field,pos,pressed,0,1,.1f,.05f);
+        field.Begin(.35f,water);
+        var a=field.At(10,9.25f);
+        t.Check(a.Ripple>.2f && a.Ripple>field.At(10,10.75f).Ripple,"压水较深的一舷先起波");
+        t.Check(a.Height==0 && a.Foam==0 && sea.SampleHull(pos,0,hull,water)==original,
             "待命水纹不产生推进尾流和浮力反馈");
-        t.EqualFloat(field.Tile(9,10)!.Sample(1,.625f).Ripple,a.Ripple,"跨水格短波连续");
+        t.EqualFloat(field.Tile(9,9)!.Sample(1,.25f).Ripple,a.Ripple,"跨水格短波连续");
+        var control = new WakeField();
+        var still = new HullWash(hull,5,3);
+        control.Begin(0,water);
+        still.Advance(control,pos,pose,0,1,0,.05f);
+        still.Advance(control,pos,pressed,0,1,.1f,.05f);
+        var turned = pressed with { Cos=0, Sin=1 };
+        wash.Advance(field,pos+Vector2.UnitX,turned,0,1,.35f,.1f);
+        still.Advance(control,pos,pressed,0,1,.35f,.1f);
+        field.Begin(.75f,water);
+        control.Begin(.75f,water);
+        bool unchanged=true;
+        for(int j=-24;j<=24;j++)
+        for(int i=-24;i<=24;i++)
+            unchanged &= field.At(10+i/8f,10+j/8f).Ripple==control.At(10+i/8f,10+j/8f).Ripple;
+        t.Check(unchanged && field.At(10,8.875f).Ripple>.1f,
+            "转向九十度并平移后，旧波在世界坐标中独立外扩，与未转向对照逐点相同");
+        wash.Advance(field,pos+Vector2.UnitX,turned with {Heave=-.15f},0,1,.75f,.05f);
         field.Begin(1,water);
-        field.Waterline(pos,pose,hull,history,0,1,1,5);
-        t.Check(field.At(10,10.625f).Ripple!=a.Ripple,"待命水线随时间变化");
+        t.Check(field.At(11.75f,10).Ripple>.2f,"转向后的新波从新位置按新舷侧法向传播");
+        wash.Advance(field,pos,pose,1,1,1,.05f);
+        field.Begin(1.1f,water);
+        t.Check(field.At(11.875f,10).Ripple>.1f,"起航不抹除旧波");
+        field.Begin(2.6f,water);
+        t.Check(field.TileCount==0,"短波自然消退");
+        wash.Advance(field,pos,pose,0,1,2.6f,.05f);
+        wash.Advance(field,pos,pressed,1,1,2.65f,.05f);
+        wash.Advance(field,pos,pose,0,1,2.7f,.05f);
+        wash.Advance(field,pos,pressed,0,0,2.75f,.05f);
+        wash.Advance(field,pos,pose,0,1,2.8f,.05f);
+        wash.Reset();
+        wash.Advance(field,pos,pressed,0,1,2.85f,.05f);
+        field.Begin(3,water);
+        t.Check(field.TileCount==0,"起航、下潜、重新定位不制造假波");
+        wash.Advance(field,pos,pose,0,1,3,.05f);
+        field.Reset();
+        field.Begin(3.2f,water);
+        t.Check(field.TileCount==0,"换图清除尚未消散的水纹");
         field.Begin(2,water);
-        field.Waterline(pos,pose,hull,history,1,1,2,5);
-        field.Waterline(pos,pose,hull,history,0,0,2,5);
-        t.Check(field.TileCount==0,"已起航或下潜不显示待命水纹");
-        history.Reset();
-        t.Check(history.Pressure(.4f,0,0)==0,"重新定位清空上次压水记录");
         field.Hover(pos,0,hull,0,2,true);
         field.Hover(new Vector2(10,13.5f),0,hull with { Beam=.22f },3,2,true);
         t.Check(field.TileCount==0,"悬浮停车或完全上岸不产生新尾迹");

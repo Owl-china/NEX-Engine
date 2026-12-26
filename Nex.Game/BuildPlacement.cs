@@ -77,6 +77,25 @@ public static class BuildPlacement
     }
 #endif
 
+#if NEX_BETA
+    /// <summary>按行输出占地提示。整栋的限制与单格阻挡分开，点击仍以 Evaluate 为准。</summary>
+    public static void PreviewCells(GameWorld world, BuildingDefinition definition,
+        PlacementResult result, Span<bool> blocked)
+    {
+        int w = definition.Width, h = definition.Height;
+        blocked = blocked[..(w * h)];
+        blocked.Clear();
+        if (result.Status is PlacementStatus.Ready or PlacementStatus.NoCredits or
+            PlacementStatus.ConstructionLimit or PlacementStatus.Outside) return;
+
+        if (result.Status is PlacementStatus.Terrain or PlacementStatus.Occupied)
+            world.MarkBlockedFoundation(result.OriginX, result.OriginY, w, h, definition.NeedsWater, blocked);
+        // 范围与地形都可能先于单位判定返回，仍标出所有被单位占用的格。
+        for (int i = 0; i < blocked.Length; i++)
+            blocked[i] |= world.HasUnitAt(result.OriginX + i % w, result.OriginY + i / w);
+    }
+#endif
+
     /// <summary>按建筑类型直接判定落点。</summary>
     public static PlacementResult Evaluate(GameWorld world, string type, float tileX, float tileY) =>
         Evaluate(world, BuildingCatalog.Get(type), tileX, tileY);

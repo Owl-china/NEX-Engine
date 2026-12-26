@@ -10,6 +10,12 @@ public readonly record struct WeatherLabSlope(int Top, int Right, int Bottom, in
     public static WeatherLabSlope At(byte[,] corners, int x, int y) =>
         new(corners[x,y], corners[x+1,y], corners[x+1,y+1], corners[x,y+1]);
 
+    // 输入未抬升瓦片的包围盒上沿及半格屏幕高度（含缩放）。
+    public (float Top, float Right, float Bottom, float Left) ProjectY(float top, float halfHeight) =>
+        (top - Top * halfHeight, top + (1 - Right) * halfHeight,
+         top + (2 - Bottom) * halfHeight, top + (1 - Left) * halfHeight);
+
+
     public int Level => Math.Min(Math.Min(Top,Right), Math.Min(Bottom,Left));
 
     // 四个单角、四个相邻双角、四个内角、两种对角鞍部。全高时自动归入上一级平地。

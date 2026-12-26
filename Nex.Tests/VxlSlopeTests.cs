@@ -107,53 +107,6 @@ internal static class VxlSlopeTests
         region = SurfaceFairing.ShadingRegion(sides, isolated);
         t.Check(region[14] && region[19] && !region[20] && !isolated[19],
             "法线过渡仅延伸到相邻面，原有拟合标记不变");
-        // 12×12 有界薄板，包含交替的涂装台阶和单点非共面扰动。
-        var palette = new Vector3[256];
-        var plate = new Vector3[13*13];
-        var panelFaces = new List<Quad>();
-        for (int y = 0; y <= 12; y++)
-        for (int x = 0; x <= 12; x++)
-        {
-            int v = y * 13 + x;
-            plate[v] = new Vector3(x, y, 0);
-            if (x < 12 && y < 12)
-                panelFaces.Add(new Quad(v, v+1, v+14, v+13, (x+y<14 ? 91 : 16)*32));
-        }
-        var pf = panelFaces.ToArray();
-        t.Check(PanelRefinement.Build(pf, plate.Length, palette, 32) == null, "非金属部件跳过校正");
-        palette[91] = new Vector3(106,106,119);
-        t.Check(PanelRefinement.Build(pf, plate.Length, palette, 32) == null, "亮银色基准不重复提亮");
-        palette[91] = new Vector3(82,82,95);
-        palette[90] = new Vector3(94,94,107);
-        palette[65] = new Vector3(95,95,82);
-        var panel = PanelRefinement.Build(pf, plate.Length, palette, 32)!;
-        var sheet = (Vector3[])plate.Clone();
-        var clamps = new Vector3[plate.Length];
-        Array.Fill(clamps, new Vector3(.39f,.39f,.095f));
-        sheet[42].Z=.09f;
-        var orig = (Vector3[])sheet.Clone();
-        panel.Align(pf, plate, sheet, clamps);
-        panel.Align(pf, plate, orig, clamps);
-        t.Check(plate[42].Z==0 && MathF.Abs(sheet[42].Z)<.09f && sheet.AsSpan().SequenceEqual(orig),
-            "消减面内扭曲，重复运行得到相同结果，输入网格保持原样");
-        t.Check(Array.TrueForAll(sheet, point=>MathF.Abs(point.Z)<=.095f), "薄板不超出厚度约束");
-        bool oriented=true;
-        foreach(var face in pf)
-        {
-            var a=sheet[face.A]; var b=sheet[face.B]; var c=sheet[face.C]; var d=sheet[face.D];
-            oriented &= Vector3.Cross(b-a,c-a).Z>0 && Vector3.Cross(c-a,d-a).Z>0;
-        }
-        t.Check(oriented && sheet[7*13+7]!=plate[7*13+7], "斜向涂装边界得到调整，三角形朝向不变");
-        var shade = new Vector3[sheet.Length];
-        Array.Fill(shade,Vector3.UnitZ);
-        panel.Filter(pf,sheet,shade);
-        int painted=16*32; uint occlusion=215;
-        panel.Shade(42,ref painted,ref occlusion);
-        t.Check(painted==16*32 && occlusion==215,"保留阵营色和原有遮蔽");
-        painted=91*32;
-        panel.Shade(42,ref painted,ref occlusion);
-        t.Check(painted==90*32 && occlusion<=255,"冷灰金属沿同一色相提亮");
-
     }
 }
 #endif

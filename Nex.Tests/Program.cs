@@ -31,6 +31,12 @@ internal static class Program
         RunSuite(runner, "载具碾压步兵", CrushTests.Run);
         RunSuite(runner, "悬浮单位越水", HoverTests.Run);
         RunSuite(runner, "盟军战机", AircraftTests.Run);
+#if NEX_BETA
+        RunSuite(runner, "死亡模式条件", DeathConditionTests.Run);
+        RunSuite(runner, "坠毁惯性与分体", CrashMotionTests.Run);
+        RunSuite(runner, "坠毁环境碰撞", CrashSurfaceTests.Run);
+        RunSuite(runner, "死亡行为事件", DeathEventTests.Run);
+#endif
         RunSuite(runner, "开火抛壳", CasingTests.Run);
         RunSuite(runner, "载具吨位与掀翻", VehiclePhysicsTests.Run);
         RunSuite(runner, "运输船装载", TransportTests.Run);

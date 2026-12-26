@@ -13,7 +13,7 @@ public sealed partial class Ra2Game
     {
         public HullProfile Shape;
         public readonly HullResponse Motion = new();
-        public readonly HullWash Wash = new();
+        public required HullWash Wash;
         public Vector2 Position;
         public float Speed, Health, Emission, WaterDepth, Heading;
         public float Surface = 1;
@@ -85,10 +85,11 @@ public sealed partial class Ra2Game
             {
                 if (unit.IsDead || !_unitArts.TryGetValue(ArtKeyOf(unit), out var art)) continue;
                 var dimensions = art.Waterline();
+                var shape = HullProfile.FromDimensions(dimensions.X / TileHeight, dimensions.Y / TileHeight, unit.Weight);
                 track = new Voyage
                 {
-                    Shape = HullProfile.FromDimensions(dimensions.X / TileHeight,
-                    dimensions.Y / TileHeight, unit.Weight),
+                    Shape = shape,
+                    Wash = new HullWash(shape, unit.Id, GraphicsQuality.Active.HullWashSamples),
                     Health = unit.Hp / unit.MaxHp,
                     Heading = unit.BodyAngle,
                     Position = new Vector2(unit.X, unit.Y)
@@ -140,15 +141,11 @@ public sealed partial class Ra2Game
             var motion = track.Motion.Step(target, track.Shape, dt, hp, MathF.Max(0, track.Health - hp),
                 ship.ImpactBearing ?? (ship.Tilt > 0 || ship.TiltAngle != 0 ? ship.TiltAngle + MathF.PI : ship.BodyAngle + ship.Id * 2.4f), ship.IsDead, track.Speed);
             track.Health = hp;
-            if (ship.IsDead || ship.IsLoaded || track.Surface <= 0 || track.Speed >= .78f || IsHiddenFromPlayer(ship))
+            if (ship.IsDead || ship.IsLoaded || IsHiddenFromPlayer(ship))
                 track.Wash.Reset();
             else
-            {
-                var pose = HullMotion(ship);
-                track.Wash.Advance(pose, dt);
-                _sea.Wakes.Waterline(pos + new Vector2(.5f), pose, track.Shape, track.Wash,
-                    track.Speed, track.Surface, _sea.Time, ship.Id);
-            }
+                track.Wash.Advance(_sea.Wakes, pos + new Vector2(.5f), HullMotion(ship),
+                    track.Speed, track.Surface, _sea.Time, dt);
             if (!ship.IsSubmarine) continue;
             if (ship.IsDead || ship.IsLoaded || IsHiddenFromPlayer(ship) || !IsUnitInView(ship))
             {

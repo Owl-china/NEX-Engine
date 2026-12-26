@@ -94,6 +94,11 @@ public sealed class MapFile
     /// <summary>[Terrain] 里的矿、宝石、树木、路灯等叠加物。</summary>
     public IReadOnlyList<MapOverlay> Overlays => _overlays;
 #if NEX_BETA
+    // Preserve the original display layers without adding objects to the world.
+    public MapSection? OverlayPack { get; private init; }
+    public MapSection? OverlayDataPack { get; private init; }
+#endif
+#if NEX_BETA
     private readonly Dictionary<(int,int),int> _runtimeIndex=new();
     private readonly Dictionary<(int,int),MapOverlay> _runtime=new();
     public IReadOnlyDictionary<(int,int),MapOverlay> RuntimeOverlays=>_runtime;
@@ -149,6 +154,10 @@ public sealed class MapFile
             Width = width,
             Height = height,
             Theater = mapSection.Read("Theater") ?? "TEMPERATE",
+#if NEX_BETA
+            OverlayPack = ini.Get("OverlayPack"),
+            OverlayDataPack = ini.Get("OverlayDataPack"),
+#endif
         };
 
         map.ReadTiles(ini.Get("IsoMapPack5"));

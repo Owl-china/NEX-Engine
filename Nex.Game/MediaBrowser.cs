@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using Nex.Engine;
 using Nex.Engine.Formats;
 using Nex.Engine.Rendering;
@@ -112,7 +113,7 @@ internal sealed class MediaBrowser : IDisposable
     private void Release()
     {
         _picture?.Dispose();_picture=null;
-        _voxel?.ReleasePreview();_voxel=null;
+        _voxel=null;
         _lib?.Dispose();_lib=null;
         _audio?.Dispose();_audio=null;
         _movie?.Dispose();_movie=null;_font=null;
@@ -197,7 +198,7 @@ internal sealed class MediaBrowser : IDisposable
             {
                 _lib=Ra2AssetLibrary.Open(_dir);
                 var stem=e.Path[..^4];
-                _voxel=VoxelUnitArt.Load(_lib,stem+".vxl",stem+".hva",_palette,_lib.LoadVpl("voxels.vpl"),16,1f,_=>32f)
+                _voxel=VoxelUnitArt.Load(_lib,stem+".vxl",stem+".hva",_palette,_lib.LoadVpl("voxels.vpl"),16,1.5f,_=>32f)
                     ?? throw new InvalidDataException("未找到配套 VXL");
                 _count=_voxel.FrameCount;
                 _info=$"{_voxel.LimbCount(0)} 个部件    {_count} 帧    16 向"+(_voxel.HasHva?"":"    静态回退");
@@ -271,10 +272,23 @@ internal sealed class MediaBrowser : IDisposable
             _time=(((int)(_time*rate)%n+step+n)%n+0.01f)/rate;
         }
     }
+    private void DrawVoxelPreview(SpriteRenderer renderer, VoxelUnitArt art, float x, float y, float width, float height)
+    {
+        int tick = (int)(_time * 12), frame = tick % art.FrameCount;
+        var rotation = art.FacingRotation(tick / 2);
+        var bounds = art.SolidBounds(frame, rotation * VoxelSurface.Projection(0, 0, 0, 1));
+        float w = bounds.Right - bounds.Left, h = bounds.Bottom - bounds.Top;
+        if (w <= 0 || h <= 0) return;
+        float scale = Math.Min(Math.Min(width / w, height / h), 4) * _zoom;
+        if (scale <= 0) return;
+        var projection = VoxelSurface.Projection(x - (bounds.Left + bounds.Right) * scale * .5f,
+            y - (bounds.Top + bounds.Bottom) * scale * .5f, 0, 4096);
+        art.DrawSolid(renderer, frame, rotation * Matrix4x4.CreateScale(scale), projection, 1, 0);
+    }
+
     private Texture? Current()
     {
         int tick=(int)(_time*(_movie?.Rate ?? 12)), frame=tick%Math.Max(1,_count);
-        if(_voxel!=null)return _voxel.GetSprite(frame,(tick/2)%16)?.Texture;
         if(_frame==frame || (_tile==null && _shp==null && _font==null && _movie==null))return _picture;
         _frame=frame;_picture?.Dispose();_picture=null;
         if(_movie!=null)
@@ -335,7 +349,8 @@ internal sealed class MediaBrowser : IDisposable
             }
             try
             {
-                var pic=Current();
+                if (_voxel != null) DrawVoxelPreview(r, _voxel, cx, cy, w-left-54, h-245f);
+                var pic = _voxel == null ? Current() : null;
                 if(pic!=null)
                 {
                     float scale=Math.Min(Math.Min((w-left-54)/pic.Width,(h-245f)/pic.Height),pic.Width==16?20:4)*_zoom;

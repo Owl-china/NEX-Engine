@@ -29,7 +29,7 @@ public sealed partial class WakeField
     {
         public float Height, Foam;
         // 水线短波只参与绘制，不能再喂给舰体浮力。
-        public float Ripple, Rim;
+        public float Ripple;
         internal float Peak, Trough;
     }
 
@@ -53,8 +53,7 @@ public sealed partial class WakeField
             {
                 Height = float.Lerp(float.Lerp(a.Height, b.Height, x), float.Lerp(c.Height, d.Height, x), y),
                 Foam = float.Lerp(float.Lerp(a.Foam, b.Foam, x), float.Lerp(c.Foam, d.Foam, x), y),
-                Ripple = float.Lerp(float.Lerp(a.Ripple, b.Ripple, x), float.Lerp(c.Ripple, d.Ripple, x), y),
-                Rim = float.Lerp(float.Lerp(a.Rim, b.Rim, x), float.Lerp(c.Rim, d.Rim, x), y)
+                Ripple = float.Lerp(float.Lerp(a.Ripple, b.Ripple, x), float.Lerp(c.Ripple, d.Ripple, x), y)
             };
         }
     }
@@ -81,6 +80,7 @@ public sealed partial class WakeField
     public void Reset()
     {
         _pulses.Clear();
+        _shortWaves.Clear();
         _tiles.Clear();
         _pool.Clear();
         _water = null;
@@ -98,6 +98,7 @@ public sealed partial class WakeField
             _pool.Push(patch);
         }
         _tiles.Clear();
+        AdvanceShortWaves(time);
         int count = 0;
         for (int i = 0; i < _pulses.Count; i++)
         {

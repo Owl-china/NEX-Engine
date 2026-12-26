@@ -1,113 +1,164 @@
 #if NEX_BETA
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace Nex.Core;
 
-/// <summary>按固定时间间隔保存舰体的升沉与倾角速度，使外侧水纹能读到较早的压水动作。</summary>
+/// <summary>船只只记录水线各段的压水行程。离开船舷的短波归水面所有。</summary>
 public sealed class HullWash
 {
-    private const int Rate = 20;
-    private readonly Vector3[] _history = new Vector3[32];
-    private Vector3 _previous, _speed;
-    private int _head;
-    private float _fraction;
+    private struct Source
+    {
+        public Vector2 Offset, Normal;
+        public float Span, Threshold, Travel, NextTime;
+    }
+
+    private readonly Source[] _sources;
+    private Vector3 _previous;
     private bool _ready;
+
+    public HullWash(HullProfile hull, int id, int samplesPerSide)
+    {
+        float length = hull.Length * 1.09f, beam = hull.Beam * 1.19f + .045f;
+        int count = Math.Clamp((int)MathF.Ceiling(length * 2.7f), 2, Math.Clamp(samplesPerSide, 2, 6));
+        _sources = new Source[2 * count + 2];
+        int k = 0;
+        void Add(Vector2 offset, Vector2 normal, float span)
+        {
+            // 不同船壳部位的排水行程略有差异，不用游戏随机数或全局振荡相位。
+            float threshold = .0065f + .0035f * MathF.Sin(id * 2.39f + k * 4.14f);
+            _sources[k++] = new Source { Offset = offset, Normal = Vector2.Normalize(normal),
+                Span = span, Threshold = threshold };
+        }
+
+        float spacing = 2f * length / count;
+        for (int side = -1; side <= 1; side += 2)
+        for (int i = 0; i < count; i++)
+        {
+            float t = (2f * i + 1) / count - 1;
+            float taper = t > 0 ? .48f : .22f;
+            Add(new(t * length, side * beam * (1 - taper * t * t)),
+                new(2 * taper * t * beam / length, side), spacing * 1.1f);
+        }
+        Add(new(length, 0), Vector2.UnitX, beam * 1.1f);
+        Add(new(-length, 0), -Vector2.UnitX, beam * 1.35f);
+    }
 
     public void Reset()
     {
         if (!_ready) return;
-        Array.Clear(_history);
-        _speed = default;
-        _fraction = 0;
+        foreach (ref var source in _sources.AsSpan()) source.Travel = source.NextTime = 0;
         _ready = false;
     }
 
-    public void Advance(ShipMotion pose, float dt)
+    public void Advance(WakeField water, Vector2 center, ShipMotion pose, float speed,
+        float surface, float time, float dt)
     {
-        Vector3 next = new(pose.Heave, MathF.Sin(pose.Pitch), MathF.Sin(pose.Roll));
-        if (!_ready || dt > .25f)
+        if (speed >= .78f || surface <= 0 || dt > .25f)
         {
             Reset();
-            _previous = next;
+            return;
+        }
+        // 航向变化本身不产生垂向行程。局部高度与 ShipMotion.Orientation 的 Z 分量一致。
+        Vector3 level = new(pose.Heave, MathF.Sin(pose.Pitch) * MathF.Cos(pose.Roll), MathF.Sin(pose.Roll));
+        var drop = _previous - level;
+        _previous = level;
+        if (!_ready || dt <= 0)
+        {
             _ready = true;
             return;
         }
-        if (dt <= 0) return;
-        var speed = Vector3.Lerp(_speed, (_previous-next)/dt, 1-MathF.Exp(-11*dt));
-        _fraction += dt * Rate;
-        while (_fraction >= 1)
-        {
-            _fraction -= 1;
-            _head = (_head+1) & 31;
-            _history[_head] = Vector3.Lerp(_speed, speed, 1-_fraction/(dt*Rate));
-        }
-        _speed = speed;
-        _previous = next;
-    }
 
-    internal float Pressure(float age, float along, float across)
-    {
-        float sample = age * Rate - _fraction;
-        int i = Math.Max(0,(int)sample);
-        var velocity = sample < 0 ? Vector3.Lerp(_history[_head], _speed, -sample / _fraction)
-            : Vector3.Lerp(_history[(_head-i)&31], _history[(_head-i-1)&31], sample-i);
-        return velocity.X + along * velocity.Y + across * velocity.Z;
+        float travel = Math.Clamp((speed - .08f) / .70f, 0, 1);
+        float strength = surface * (1 - travel * travel * (3 - 2 * travel));
+        var forward = new Vector2(pose.Cos, pose.Sin);
+        var right = new Vector2(-pose.Sin, pose.Cos);
+        center += forward * pose.Surge + right * pose.Sway;
+        foreach (ref var source in _sources.AsSpan())
+        {
+            var p = source.Offset;
+            float dy = drop.X + p.X * drop.Y + p.Y * drop.Z;
+            if (dy * source.Travel < 0) source.Travel = 0;
+            source.Travel += dy;
+            if (time < source.NextTime || MathF.Abs(source.Travel) < source.Threshold || dy == 0) continue;
+
+            // 下压先隆起，抬升时水回填，先出现较轻的波谷。缓动时不会周期性刷出白圈。
+            float push = MathF.Abs(dy) / dt;
+            float power = strength * push / (.029f + push) * (dy > 0 ? 1f : -.68f);
+            var normal = forward * source.Normal.X + right * source.Normal.Y;
+            water.EmitShortWave(center + forward * p.X + right * p.Y, normal, source.Span, power, time);
+            source.Travel = 0;
+            source.NextTime = time + .32f + 18f * source.Threshold;
+        }
     }
 }
 
 public sealed partial class WakeField
 {
-    // 以水线长宽和船艏方向计算距离，外移时弧线在艏艉自然收拢。
-    public void Waterline(Vector2 center, ShipMotion pose, HullProfile hull, HullWash wash,
-        float speed, float surface, float time, int id)
+    // 不持有舰船或姿态引用。波峰的起点、法线及波速在产生时即固定在世界坐标中。
+    private readonly record struct ShortWave(Vector2 Origin, Vector2 Normal, float Span,
+        float Power, float Born, float Speed);
+    private readonly List<ShortWave> _shortWaves = new();
+    private const float ShortLifetime = 1.75f;
+
+    internal void EmitShortWave(Vector2 origin, Vector2 normal, float span, float power, float time)
     {
-        float travel = Math.Clamp((speed-.08f)/.70f,0,1);
-        float strength = surface * (1-travel*travel*(3-2*travel));
-        if (strength <= 0 || (_view is {} view && !view.Contains(center, 2*hull.Length+4))) return;
-        var forward = new Vector2(pose.Cos, pose.Sin);
-        var right = new Vector2(-pose.Sin, pose.Cos);
-        center += forward * pose.Surge + right * pose.Sway;
-        float beam = hull.Beam * 1.19f + .045f, length = hull.Length * 1.09f;
-        float reach = 1.04f + .18f*hull.Mass;
-        float half = MathF.Max(0, length-beam);
-        float rx = MathF.Abs(forward.X)*half + beam + reach;
-        float ry = MathF.Abs(forward.Y)*half + beam + reach;
-        float phase = time * (5.3f-.45f*hull.Mass) + id * 2.39f;
+        if (MathF.Abs(power) < .025f || _water?.WaveFactor(origin.X, origin.Y) <= 0) return;
+        _shortWaves.Add(new(origin, normal, MathF.Max(.38f, span), power, time,
+            .73f + .22f * MathF.Abs(power)));
+    }
+
+    private void AdvanceShortWaves(float time)
+    {
+        int keep = 0;
+        for (int i = 0; i < _shortWaves.Count; i++)
+        {
+            var wave = _shortWaves[i];
+            float age = time - wave.Born;
+            if (age < 0 || age >= ShortLifetime) continue;
+            float distance = age * wave.Speed;
+            Vector2 front = wave.Origin + wave.Normal * distance;
+            if (_water?.WaveFactor(front.X, front.Y) <= 0) continue;
+            if (keep != i) _shortWaves[keep] = wave;
+            keep++;
+            if (_view is {} view && !view.Contains(front, 2 * wave.Span + 2)) continue;
+            float fade = 1 - age / ShortLifetime;
+            float power = wave.Power * MathF.Min(1, age * 8) * fade * (.6f + .4f * fade);
+            if (MathF.Abs(power) > .004f)
+                StampArc(front, wave.Normal, wave.Span + .29f * distance, .43f + .11f * distance, power);
+        }
+        _shortWaves.RemoveRange(keep, _shortWaves.Count - keep);
+    }
+
+    // 单个弧形波峰与相邻波谷。两端自然收窄，沿传播方向的高度积分为零。
+    private void StampArc(Vector2 front, Vector2 normal, float span, float width, float power)
+    {
         int n = _steps;
-        for (int y=(int)MathF.Floor(center.Y-ry); y<=center.Y+ry; y++)
-        for (int x=(int)MathF.Floor(center.X-rx); x<=center.X+rx; x++)
+        float bend = .20f * span;
+        float rx = MathF.Abs(normal.X) * (width + bend) + MathF.Abs(normal.Y) * span;
+        float ry = MathF.Abs(normal.Y) * (width + bend) + MathF.Abs(normal.X) * span;
+        int x0 = (int)MathF.Floor(front.X - rx), x1 = (int)MathF.Floor(front.X + rx);
+        int y0 = (int)MathF.Floor(front.Y - ry), y1 = (int)MathF.Floor(front.Y + ry);
+        for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++)
         {
             if (_water?.KindAt(x,y) == WaterKind.None) continue;
+            int left = Math.Max(0, (int)MathF.Ceiling((front.X - rx - x) * n));
+            int top = Math.Max(0, (int)MathF.Ceiling((front.Y - ry - y) * n));
+            int endX = Math.Min(n, (int)((front.X + rx - x) * n));
+            int endY = Math.Min(n, (int)((front.Y + ry - y) * n));
             Patch? patch = null;
-            for (int j=0; j<=n; j++)
-            for (int i=0; i<=n; i++)
+            for (int j = top; j <= endY; j++)
+            for (int i = left; i <= endX; i++)
             {
-                var delta = new Vector2(x+i/(float)n,y+j/(float)n) - center;
-                float along = Vector2.Dot(delta, forward);
-                float across = Vector2.Dot(delta, right);
-                float end = MathF.Max(0, MathF.Abs(along)-half);
-                float taper = Math.Clamp((along/length-.28f)*1.65f,0,1);
-                float distance = MathF.Sqrt(end*end+across*across) - beam*(1-.28f*taper*taper);
-                if (distance >= reach || distance <= -.21f) continue;
-                float outward = MathF.Max(0,distance);
-                float side = Math.Clamp(across,-beam,beam);
-                float pressure = wash.Pressure(outward/1.12f,Math.Clamp(along,-length,length),side);
-                float push = Math.Clamp(MathF.Abs(pressure)*3.8f,0,1);
-                float falloff = 1-outward/reach;
-                float arc = along*3.9f+side*5.7f+id*1.29f;
-                float grain = MathF.Sin(arc+phase*.38f) + .48f*MathF.Sin(arc*2.7f-phase*.23f);
-                float wave = MathF.Sin(outward*12.6f - phase + .46f*grain);
-                float envelope = strength * falloff * Math.Clamp((distance+.19f)*6f,0,1);
-                float ripple = envelope * (.84f+.28f*grain) *
-                    (wave*(.65f+.58f*push) + Math.Clamp(pressure*1.6f,-.45f,.45f));
-                float contact = MathF.Max(0,1-MathF.Abs(distance-.105f)/.155f);
-                float rim = envelope * (contact*(.81f+.38f*grain+.4f*push)
-                    - 1.08f*MathF.Max(0,1-MathF.Abs(distance+.082f)/.16f));
+                float dx = x + i / (float)n - front.X, dy = y + j / (float)n - front.Y;
+                float t = (dy * normal.X - dx * normal.Y) / span;
+                float u = (dx * normal.X + dy * normal.Y + bend * t * t) / width;
+                float edge = 1 - t*t, profile = 1 - u*u;
+                if (edge <= 0 || profile <= 0) continue;
                 patch ??= GetPatch(x,y);
-                ref var cell = ref patch.Cells[j*Stride+i];
-                if (MathF.Abs(rim)>MathF.Abs(cell.Rim)) cell.Rim = rim;
-                if (MathF.Abs(ripple)>MathF.Abs(cell.Ripple)) cell.Ripple = ripple;
+                patch.Cells[j * Stride + i].Ripple += power * edge * edge * profile * profile * (1 - 7*u*u);
             }
         }
     }

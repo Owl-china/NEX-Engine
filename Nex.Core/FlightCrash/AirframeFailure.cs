@@ -14,35 +14,81 @@ public sealed class AirFragment
     public Vector3 Position, Velocity, Angles, Spin;
     public bool Settled;
     public float Age;
-    internal void Step(float dt, FragmentMotion f)
+    internal float Mass, Ground;
+    private bool _supported;
+
+    private void Rest()
     {
-        Age += dt;
+        Velocity=Spin=Vector3.Zero;
+        Settled=true;
+    }
+
+    private void AlignToSurface(Vector3 normal,FragmentMotion f,float dt)
+    {
+        // 先移除偏航。机腹和机背都能着地，选离当前姿态最近的支撑面。
+        // 累计的整圈旋转不应再倒放一遍。角度偏差按 π 取余，限制每秒总回正角。
+        var local=Vector3.Transform(normal,Quaternion.CreateFromAxisAngle(Vector3.UnitZ,-Angles.Z));
+        float pitch=MathF.IEEERemainder(MathF.Atan2(-local.X,local.Z)-Angles.Y,MathF.PI);
+        float target=Angles.Y+pitch;
+        float z=local.Z*MathF.Cos(target)-local.X*MathF.Sin(target);
+        float roll=MathF.IEEERemainder(MathF.Atan2(-local.Y,z)-Angles.X,MathF.PI);
+        var error=new Vector3(roll,pitch,0);
+        float length=error.Length();
+        if(length>0)
+            Angles+=error*MathF.Min(1-MathF.Exp(-f.LevelRate*dt),f.MaxLevelSpeed*dt/length);
+    }
+
+    internal void Step(float dt, FragmentMotion f, GameWorld? world, Vector3 wind)
+    {
         if (Settled) return;
+        Age += dt;
         float drag = Part switch
         {
             AirPart.Port or AirPart.Starboard => f.WingDrag,
             AirPart.Tail => f.TailDrag,
             _ => f.Drag
         };
-        Velocity /= 1 + drag * Velocity.Length() * dt;
-        Velocity.Z -= f.Gravity * dt;
+        // 持续接触时由支撑面承重。只有腾空才再施加自由落体和风力。
+        if (!_supported)
+        {
+            if (Position.Z>0) Velocity += wind*(f.WindResponse*dt/MathF.Max(.001f,Mass));
+            Velocity /= 1 + drag * Velocity.Length() * dt;
+            Velocity.Z -= f.Gravity * dt;
+        }
         Position += Velocity * dt;
         Angles += Spin * dt;
         Spin *= MathF.Exp(-f.SpinDrag * dt);
-        if (Position.Z > 0) return;
-        Position.Z = 0;
-        if (Velocity.Z < -.92f)
+        var surface=CrashSurfaces.Sample(world, Position.X,Position.Y);
+        Position.Z+=Ground-surface.Ground;
+        Ground=surface.Ground;
+        if (Position.Z > surface.Height+(_supported?f.ContactMargin:0))
         {
-            Velocity *= new Vector3(.64f,.64f,-f.Restitution);
-            Spin *= .52f;
+            _supported=false;
             return;
         }
-        Velocity.Z = 0;
-        Velocity *= MathF.Exp(-f.Friction * dt);
-        Spin *= MathF.Exp(-7 * dt);
-        Angles.X *= MathF.Exp(-10 * dt);
-        Angles.Y *= MathF.Exp(-10 * dt);
-        Settled = Velocity.LengthSquared() < .003f && MathF.Abs(Angles.X)+MathF.Abs(Angles.Y) < .04f;
+        Position.Z=surface.Height;
+        float vn=Vector3.Dot(Velocity,surface.Normal);
+        if (surface.Water || surface.Stop)
+        {
+            Rest();
+            return;
+        }
+        if (!_supported && vn < -f.BounceThreshold && f.Restitution*surface.Restitution>0)
+        {
+            Velocity=(Velocity-vn*surface.Normal)*f.TangentRetention - surface.Normal*(vn*f.Restitution*surface.Restitution);
+            Spin*=f.BounceSpin;
+            return;
+        }
+        _supported=true;
+        Velocity-=vn*surface.Normal;
+        Velocity*=MathF.Exp(-f.Friction*surface.Friction*dt);
+        Spin*=MathF.Exp(-f.SpinFriction*dt);
+        if (Velocity.LengthSquared()<=f.RestSpeed*f.RestSpeed && Spin.LengthSquared()<=f.RestSpin*f.RestSpin)
+        {
+            Rest();
+            return;
+        }
+        AlignToSurface(surface.Normal,f,dt);
     }
 }
 
@@ -50,7 +96,8 @@ public struct CrashMote
 {
     public CrashParticle Kind;
     public Vector3 P, V;
-    public float Age, Life, Size;
+    public float Age, Life, Size, RestAge;
+    public readonly float MotionAge => RestAge>0 ? RestAge : Age;
     public int Seed;
 }
 
@@ -69,6 +116,7 @@ public sealed partial class Unit
     public IReadOnlyList<Vector3>? SkidTrack => _track;
     private int _nozzle;
     private float _yawMultiplier;
+    private Vector3 _worldSpin;
     private FallMotion Motion => ActiveDeath!.Fall;
 
     private void Scatter(bool impact)
@@ -98,13 +146,14 @@ public sealed partial class Unit
 
     public int GroundBounces { get; private set; }
     // 首次接地保留前冲速度，法向速度按恢复系数反向。最后一次落地才提交撞击事件。
-    private void SkipOverGround()
+    private void SkipOverGround(CrashSurface surface)
     {
-        float incoming = _crashSink;
-        _crashSink = -incoming * Motion.Restitution[GroundBounces];
-        _crashVelocityX *= Motion.BounceRetention;
-        _crashVelocityY *= Motion.BounceRetention;
+        var outgoing=Bounce(CrashVelocity,surface.Normal,Motion.Restitution[GroundBounces]*surface.Restitution,Motion.BounceRetention);
+        _crashSink=-outgoing.Z;
+        _crashVelocityX=outgoing.X;
+        _crashVelocityY=outgoing.Y;
         GroundBounces++;
+        EmitDeath(DeathEvent.OnBounce);
         ReleaseDue(true);
         Spray(CrashPosition, GroundBounces == 1 ? 32 : 18, true);
         for (int j=0;j<15;j++)
@@ -114,16 +163,21 @@ public sealed partial class Unit
             _motes!.Add(new CrashMote {Kind=CrashParticle.Dust, P=CrashPosition, V=drift,
                 Size=1.2f+SampleDebris()*.65f, Life=1.06f, Seed=j});
         }
-        CrashRoll = _crashSpin * (GroundBounces == 1 ? .42f : -.32f);
+        CrashRoll = _crashSpin * (GroundBounces == 1 ? Motion.BounceBank : Motion.RepeatBank);
     }
 
     private void Slide(float dt)
     {
         _slideTime+=dt;
-        _crashVelocityX*=MathF.Exp(-Motion.Friction*dt);
-        _crashVelocityY*=MathF.Exp(-Motion.Friction*dt);
-        X+=_crashVelocityX*dt;
-        Y+=_crashVelocityY*dt;
+        var normal=_lastSurface.Normal;
+        float friction=MathF.Exp(-Motion.Friction*_lastSurface.Friction*dt);
+        _crashVelocityX=(_crashVelocityX+Motion.Gravity*normal.X*normal.Z*dt)*friction;
+        _crashVelocityY=(_crashVelocityY+Motion.Gravity*normal.Y*normal.Z*dt)*friction;
+        var surface=MoveOverTerrain(dt,true);
+        if (surface.Kind!=_lastSurface.Kind || surface.Target!=_lastSurface.Target)
+            RecordContact(surface);
+        else _lastSurface=surface;
+        if (!surface.AllowSlide) { FinishAirframe(); return; }
         _bodyAngle+=_crashSpin*Motion.SlideYaw*dt;
         CrashRoll=MoveTowards(CrashRoll,_crashSpin*Motion.SlideBank,dt);
         PitchAngle=MoveTowards(PitchAngle,0,dt);
@@ -161,23 +215,34 @@ public sealed partial class Unit
         if (_parts == null || Detached(part)) return;
         DetachedMask |= 1 << (int)part;
         float side = part == AirPart.Port ? -1 : part == AirPart.Starboard ? 1 : 0;
-        float along = part == AirPart.Tail ? -.61f : part == AirPart.Cabin ? .54f : -.08f;
-        var origin = CrashPosition + CrashAxis(along, side * .55f);
-        origin.Z = MathF.Max(0, origin.Z);
-        var velocity = CrashVelocity * (impact ? .63f : .86f)
-            + CrashAxis(along * 1.6f, side * ActiveDeath!.Fragments.Spread);
+        var f=ActiveDeath!.Fragments;
+        float along=part==AirPart.Tail ? f.TailArm : part==AirPart.Cabin ? f.CabinArm : f.BodyArm;
+        float fraction=part switch
+        {
+            AirPart.Port or AirPart.Starboard => f.WingMass,
+            AirPart.Cabin => f.CabinMass,
+            AirPart.Center => f.CenterMass,
+            _ => f.TailMass
+        };
+        var arm=SeparationArm(part,CrashAxis(along,side*f.SideArm));
+        var origin=CrashPosition+arm;
+        float ground=CrashSurfaces.GroundAt(CrashWorld,origin.X,origin.Y);
+        origin.Z=MathF.Max(0,origin.Z+CrashSurfaces.GroundAt(CrashWorld,X,Y)-ground);
+        var velocity=CrashVelocity*(impact?f.ImpactRetention:f.LaunchRetention)
+            + CrashAxis(along*f.LongitudinalSpread,side*f.Spread)
+            + Vector3.Cross(_worldSpin,arm)*f.TangentialInertia;
         if (impact)
         {
-            origin.Z = .03f;
-            velocity.Z = .6f + SampleDebris() * 1.3f;
+            velocity.Z=f.ImpactEjectSpeed+SampleDebris()*f.ImpactEjectVariation;
         }
-        else velocity.Z += .45f + SampleDebris() * 1.1f;
+        else velocity.Z+=f.EjectSpeed+SampleDebris()*f.EjectVariation;
         float sign = side == 0 ? _crashSpin : side;
         _parts.Add(new AirFragment {
-            Part=part, Position=origin, Velocity=velocity, Angles=CrashAngles,
+            Part=part, Position=origin, Velocity=velocity, Angles=CrashAngles, Mass=CrashMass*fraction, Ground=ground,
             Spin=ActiveDeath.Fragments.Spin * new Vector3(sign * (2 + SampleDebris()*4), 2.8f - SampleDebris()*6, sign * (1 + SampleDebris()*3))
         });
         if (side != 0 && !IsHelicopter) _crashTornWings++;
+        EmitDeath(DeathEvent.OnPartDetach,origin,part);
         if (!impact) Spray(origin, 18, false);
     }
 
@@ -197,27 +262,38 @@ public sealed partial class Unit
     private void StepDebris(float dt)
     {
         if (_parts == null || _motes == null) return;
-        foreach (var p in _parts) p.Step(dt, ActiveDeath!.Fragments);
+        var wind=CrashWind();
+        foreach (var p in _parts) p.Step(dt, ActiveDeath!.Fragments, CrashWorld, wind);
         for (int i=_motes.Count-1;i>=0;--i)
         {
             var m=_motes[i];
             m.Age+=dt;
             if (m.Age>=m.Life) { _motes.RemoveAt(i); continue; }
+            if (m.RestAge>0) { _motes[i]=m; continue; }
             bool hot=m.Kind==CrashParticle.Smoke, dust=m.Kind==CrashParticle.Dust;
             m.V *= MathF.Exp(-(hot?1.4f:dust?2.4f:.66f)*dt);
             m.V.Z += (hot?1.6f:dust?.18f:-5.4f)*dt;
             m.P += m.V*dt;
-            if (m.P.Z < 0) { m.P.Z=0; m.V *= new Vector3(.58f,.58f,-.24f); }
+            if (m.P.Z < 0)
+            {
+                m.P.Z=0;
+                if (!hot && !dust && -m.V.Z<=ActiveDeath!.Fragments.BounceThreshold)
+                {
+                    m.V=Vector3.Zero;
+                    m.RestAge=m.Age;
+                }
+                else m.V *= new Vector3(.58f,.58f,-.24f);
+            }
             _motes[i]=m;
         }
-        if (!IsCrashing && DeadTime>3) return;
+        if (CrashInWater || (!IsCrashing && DeadTime>3)) return;
         _nextPuff-=dt;
         while (_nextPuff<=0)
         {
             _nextPuff+=IsCrashing?.019f:.05f;
             float side=Detached(AirPart.Tail) ? 0 : (++_nozzle%2==0 ? 1 : -1)*FailureProfile.ExhaustSpacing;
             float offset=Detached(AirPart.Center)?.32f:Detached(AirPart.Tail)?-.21f:FailureProfile.ExhaustX;
-            Vector3 start=IsCrashing?CrashPosition+CrashAxis(offset,side):CrashPosition;
+            Vector3 start=IsCrashing?CrashPosition+CrashAxis(offset,side):new Vector3(X,Y,CrashRestHeight);
             start.Z=MathF.Max(.06f,start.Z);
             _motes.Add(new CrashMote { Kind=CrashParticle.Smoke, P=start,
                 V=new Vector3(-.62f+SampleDebris()*.62f, SampleDebris()*.64f-.32f,.55f+SampleDebris()*.75f),
@@ -229,14 +305,20 @@ public sealed partial class Unit
     private void StepAirframe(float dt)
     {
         if (_track!=null) { Slide(dt); return; }
+        var prior=CrashAngles;
+        float before=Altitude;
         _crashTime+=dt;
         float t=_crashTime;
         var m = Motion;
         ReleaseDue();
         float lift = GroundBounces == 0 ? m.Lift * MathF.Exp(-m.LiftDecay*t) : 0;
+        float stability=Detached(AirPart.Tail) ? m.TailStability : 1;
+        if (t>=m.MaxAirTime) lift=0;
         float drag = t < m.InitialDragTime ? m.InitialDrag ?? m.Drag : m.Drag;
-        if (t < m.PullUpTime) _crashSink -= m.PullUp*dt;
+        if (t < m.PullUpTime && t<m.MaxAirTime) _crashSink -= m.PullUp*dt;
 
+        CrashRoll-=_freeRoll;
+        PitchAngle-=_freePitch;
         if (m.Bank is float bank)
         {
             float target = _crashTornWings == 0 ? bank : m.TornBank ?? bank;
@@ -250,17 +332,17 @@ public sealed partial class Unit
         _bodyAngle += (_yawMultiplier*yaw + m.BankTurn*CrashRoll)*dt;
 
         float speed = MathF.Sqrt(_crashVelocityX*_crashVelocityX+_crashVelocityY*_crashVelocityY);
-        float angle = RotateTowards(MathF.Atan2(_crashVelocityY,_crashVelocityX),_bodyAngle,m.Turn*dt);
-        float q=speed/MathF.Max(.001f,_crashLaunchSpeed);
-        float support=lift*q*q*(1-.47f*_crashTornWings)*MathF.Cos(CrashRoll);
+        float angle = RotateTowards(MathF.Atan2(_crashVelocityY,_crashVelocityX),_bodyAngle,m.Turn*stability*dt);
+        float q=MathF.Min(1,speed/MathF.Max(.001f,_crashLaunchSpeed));
+        float support=lift*q*q*(1-m.WingLiftLoss*_crashTornWings)*MathF.Cos(CrashRoll+_freeRoll);
         _crashSink+=dt*(m.Gravity*(1-support)-m.VerticalDrag*_crashSink*MathF.Abs(_crashSink));
-        speed*=MathF.Exp(-(drag*FailureProfile.DragScale+.095f*_crashTornWings)*dt);
-        _crashVelocityX=speed*MathF.Cos(angle);
-        _crashVelocityY=speed*MathF.Sin(angle);
+        speed*=MathF.Exp(-(drag*FailureProfile.DragScale+m.WingDrag*_crashTornWings)*dt);
+        var wind=CrashWind()*(m.WindResponse*dt*m.ReferenceMass/CrashMass);
+        _crashVelocityX=speed*MathF.Cos(angle)+wind.X;
+        _crashVelocityY=speed*MathF.Sin(angle)+wind.Y;
         float step=_crashSink>0 ? MathF.Min(dt,Altitude/_crashSink) : dt;
-        X+=_crashVelocityX*step;
-        Y+=_crashVelocityY*step;
-        Altitude=MathF.Max(0,Altitude-_crashSink*step);
+        var surface=MoveOverTerrain(step,false);
+        CheckDeathAltitude(before);
         if (m.PitchRate != 0)
             PitchAngle += m.PitchRate*MathF.Min(1,t/m.PitchRamp)*dt;
         else
@@ -268,18 +350,25 @@ public sealed partial class Unit
             float pitch = m.Pitch ?? -MathF.Atan2(_crashSink,speed);
             pitch += m.PitchWave*MathF.Sin(t*m.PitchFrequency) + m.Flare*Math.Clamp(1-Altitude/m.FlareHeight,0,1);
             if (t < m.InitialPitchTime) pitch = m.InitialPitch ?? pitch;
-            if (GroundBounces > 0 && m.BouncePitch != 0) pitch=Math.Clamp(-_crashSink*m.BouncePitch,-.32f,.49f);
-            PitchAngle=MoveTowards(PitchAngle,pitch,m.PitchSpeed*dt);
+            if (GroundBounces > 0 && m.BouncePitch != 0) pitch=Math.Clamp(-_crashSink*m.BouncePitch,m.MinBouncePitch,m.MaxBouncePitch);
+            PitchAngle=MoveTowards(PitchAngle,pitch,m.PitchSpeed*stability*dt);
         }
-        if (Altitude>.0001f) return;
-        Altitude=0;
-        if (GroundBounces<m.Restitution.Length && _crashSink>m.BounceThreshold)
+        InertialRotation(dt,q);
+        var angular=(CrashAngles-prior)/dt;
+        _worldSpin=CrashAxis(angular.X,0)+new Vector3(MathF.Sin(_bodyAngle)*angular.Y,
+            -MathF.Cos(_bodyAngle)*angular.Y,angular.Z);
+        if (Altitude>surface.Height+.0001f) return;
+        Altitude=surface.Height;
+        RecordContact(surface);
+        if (!surface.Stop && surface.Restitution>0 && GroundBounces<m.Restitution.Length &&
+            -Vector3.Dot(CrashVelocity,surface.Normal)>m.BounceThreshold)
         {
-            SkipOverGround();
+            SkipOverGround(surface);
             return;
         }
-        if(m.SlideTime>0)
+        if(m.SlideTime>0 && surface.AllowSlide)
         {
+            EmitDeath(DeathEvent.OnSlide);
             _track=new(32) { CrashPosition };
             _crashSink=0;
             return;
@@ -289,10 +378,10 @@ public sealed partial class Unit
 
     private void FinishAirframe()
     {
-        CrashImpactSpeed=MathF.Sqrt(_crashVelocityX*_crashVelocityX+_crashVelocityY*_crashVelocityY);
+        CrashRestHeight=Altitude;
         Scatter(true);
-        Spray(CrashPosition,60,true);
+        if (!CrashInWater) Spray(CrashPosition,60,true);
         ImpactCrash();
-        ImpactActionsPending = true;
+        NotifyDeathImpact();
     }
 }

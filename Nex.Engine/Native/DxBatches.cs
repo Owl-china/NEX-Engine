@@ -284,22 +284,23 @@ internal sealed unsafe partial class DxRenderer
     }
 
     internal void DrawModel(Geometry mesh, Matrix4x4 model, Matrix4x4 projection, Matrix4x4 inverse,
-        float brightness, float alpha, float flash, bool finish, in UnitLight lighting)
+        float brightness, float alpha, float flash, in UnitLight lighting)
     {
         var transform = model * projection;
         if (mesh.Outside(transform, _width, _height)) return;
         Flush();
-        bool lit = finish && lighting.Sun.Z > 0;
+        // 棋盘和素材预览没有战场光源，使用同一着色器的白昼光照。
+        var light = lighting.Sun.Z > 0 ? lighting : new UnitLight(SceneLight.UnitSun, 1, Vector3.UnitZ, Vector3.Zero);
         var normal = new NormalRows(
             new(inverse.M11, inverse.M21, inverse.M31, 0),
             new(inverse.M12, inverse.M22, inverse.M32, 0),
             new(inverse.M13, inverse.M23, inverse.M33, 0),
             WaterPass == 2 ? Ocean : default);
         var pose = new Pose(transform, normal,
-            lit ? new(lighting.Sun, SceneLight.Alpha) : new(SceneLight.DirectionX, SceneLight.DirectionY, SceneLight.DirectionZ, SceneLight.Alpha),
+            new(light.Sun, SceneLight.Alpha),
             new(SceneLight.LevelScale, brightness, flash, MathF.Floor(Math.Clamp(alpha, 0f, 1f) * 255) / 255),
-            new(WaterPass == 2 ? 1 : 0, lighting.Direct, finish ? 1 : 0, lit ? 1 : 0),
-            new(lighting.LocalDirection, 0), new(lighting.Radiance, 0));
+            new(WaterPass == 2 ? 1 : 0, light.Direct, 0, 0),
+            new(light.LocalDirection, 0), new(light.Radiance, 0));
         _cmd.SetGraphicsRoot32BitConstants(1, pose, 0);
         _cmd.IASetVertexBuffers(0, mesh.Vertices);
         _cmd.IASetIndexBuffer(mesh.Indices);

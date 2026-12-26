@@ -33,7 +33,7 @@ public sealed partial class VoxelSurface
     private readonly int[] _starts = new int[7];
     private static readonly Vector3[] Axes = { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ };
 
-    internal static bool UseContour(float scale) => Smooth && scale >= .72f;
+    internal static bool UseContour(float scale) => scale >= .72f;
 
     public int FaceCount => _faces.Length;
     private readonly Vector3[] _extents = new Vector3[8];
@@ -48,7 +48,7 @@ public sealed partial class VoxelSurface
         _source = palette;
         _vpl = vpl;
         _brightness = brightness;
-        _materials = VoxelFinish.Enabled ? VoxelFinish.Materials(palette, vpl) : [];
+        _materials = VoxelFinish.Materials(palette, vpl);
         var table = vpl?.ShadeTable(Levels, palette) ?? palette.ShadeTable(Levels);
         _palette = new uint[table.Length];
         uint Scale(byte value) => (uint)Math.Clamp(value * brightness, 0f, 255f);
@@ -56,7 +56,7 @@ public sealed partial class VoxelSurface
         {
             var rgb = table[i];
             // 同一基色在所有 VPL 档位使用同一金属权重。透明度仍由单位姿态控制。
-            uint steel = _materials.Length == 0 ? 0u : _materials[i / Levels].Steel;
+            uint steel = _materials[i / Levels].Steel;
             _palette[i] = Scale(rgb.R) | Scale(rgb.G) << 8 | Scale(rgb.B) << 16 | steel << 24;
         }
 
@@ -119,22 +119,18 @@ public sealed partial class VoxelSurface
                         int index = value >> 8;
                         var valid = VxlNormals.TryGet(limb.NormalType, index, out var nx, out var ny, out var nz);
                         int key = valid ? index : 256 + side;
-                        if (VoxelFinish.Enabled) key += side * 512;
                         if (!lookup.TryGetValue(key, out var id))
                         {
                             id = normals.Count;
                             lookup[key] = id;
                             var face = Axes[axis] * sign;
                             var normal = valid ? new Vector3(nx, ny, nz) : face;
-                            normals.Add(VoxelFinish.Enabled ? VoxelFinish.Normal(normal, face) : normal);
+                            normals.Add(normal);
                         }
                         faces.Add((id, (value & 255) * Levels));
-                        if (VoxelFinish.Enabled)
-                        {
-                            int block = plane * stride[axis] + x * stride[u] + y * stride[v];
-                            corners.Add(VoxelFinish.Corners(blocks, block, stride[u], stride[v],
-                                sign * stride[axis], x, y, w, h, width, height, edge));
-                        }
+                        int block = plane * stride[axis] + x * stride[u] + y * stride[v];
+                        corners.Add(VoxelFinish.Corners(blocks, block, stride[u], stride[v],
+                            sign * stride[axis], x, y, w, h, width, height, edge));
                         x += w - 1;
                     }
             }
@@ -181,7 +177,7 @@ public sealed partial class VoxelSurface
     {
         int row = offset / Levels;
         // AO 的符号仅标记重建区域，顶点着色器在插值前取回绝对值。
-        var paint = VoxelFinish.Enabled ? _materials[row] : default;
+        var paint = _materials[row];
         return new(point, normal, new Vector4(paint.Albedo, paint.Gloss), new Vector2(row, (ao + 1) / (filtered ? -256f : 256f)));
     }
 
@@ -195,7 +191,7 @@ public sealed partial class VoxelSurface
             {
                 int p = f * 4, k = f * 6;
                 var face = _faces[f];
-                var ao = VoxelFinish.Enabled ? _corners[f] : uint.MaxValue;
+                var ao = _corners[f];
                 for (int corner = 0; corner < 4; corner++)
                     points[p + corner] = Vertex(_vertices[p + corner], _normals[face.Normal], face.Color, (ao >> (8 * corner)) & 255);
                 int b = p + ((side & 1) == 0 ? 3 : 1), d = p + ((side & 1) == 0 ? 1 : 3);
@@ -210,7 +206,7 @@ public sealed partial class VoxelSurface
         if (_faces.Length == 0 || !Matrix4x4.Invert(model, out var inverse)) return;
         var device = DxRenderer.Current;
         var mesh = GeometryFor(device, rounded);
-        device.DrawModel(mesh, model, projection, inverse, _brightness, alpha, flash, VoxelFinish.Enabled, lighting);
+        device.DrawModel(mesh, model, projection, inverse, _brightness, alpha, flash, lighting);
     }
 
     // 在地图载入时创建与实际绘制共用的网格，不提交模型绘制命令。

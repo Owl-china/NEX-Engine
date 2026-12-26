@@ -34,6 +34,27 @@ public sealed record DeathAction
 
 public sealed record FallMotion
 {
+    // 旧 JSON 未声明时保留原行为。Beta 的 INI 默认启用实测惯性。
+    public float LinearInertia { get; init; }
+    public float VerticalInertia { get; init; }
+    public float AngularInertia { get; init; }
+    public float AngularDamping { get; init; } = 2;
+    public float WingLiftLoss { get; init; } = .47f;
+    public float WingDrag { get; init; } = .095f;
+    public float WingTorque { get; init; }
+    public float TailStability { get; init; } = 1;
+    public float TailPitchTorque { get; init; }
+    public float TailYawTorque { get; init; }
+    public float WindResponse { get; init; }
+    public float Mass { get; init; }
+    public float ReferenceMass { get; init; } = 3.5f;
+    public float MaxAirTime { get; init; } = 30;
+    public float StepSeconds { get; init; } = 1f/60f;
+    public float MaxStepDistance { get; init; } = .25f;
+    public float BounceBank { get; init; } = .42f;
+    public float RepeatBank { get; init; } = -.32f;
+    public float MinBouncePitch { get; init; } = -.32f;
+    public float MaxBouncePitch { get; init; } = .49f;
     public float SpeedScale { get; init; } = .95f;
     public float MinSpeed { get; init; } = 2.2f;
     public float Sink { get; init; } = .68f;
@@ -84,6 +105,33 @@ public sealed record FallMotion
 
 public sealed record FragmentMotion
 {
+    public float WindResponse { get; init; }
+    public float WingMass { get; init; } = .14f;
+    public float TailMass { get; init; } = .12f;
+    public float CabinMass { get; init; } = .22f;
+    public float CenterMass { get; init; } = .38f;
+    public float LaunchRetention { get; init; } = .86f;
+    public float ImpactRetention { get; init; } = .63f;
+    public float TangentRetention { get; init; } = .64f;
+    public float BounceThreshold { get; init; } = .92f;
+    public float BounceSpin { get; init; } = .52f;
+    public float SpinFriction { get; init; } = 7;
+    public float LevelRate { get; init; } = 10;
+    public float MaxLevelSpeed { get; init; } = 3.2f;
+    public float RestSpeed { get; init; } = .1f;
+    public float RestSpin { get; init; } = .2f;
+    public float ContactMargin { get; init; } = .015f;
+    public float TangentialInertia { get; init; }
+    public float UseCentroids { get; init; }
+    public float SideArm { get; init; } = .55f;
+    public float TailArm { get; init; } = -.61f;
+    public float CabinArm { get; init; } = .54f;
+    public float BodyArm { get; init; } = -.08f;
+    public float LongitudinalSpread { get; init; } = 1.6f;
+    public float EjectSpeed { get; init; } = .45f;
+    public float EjectVariation { get; init; } = 1.1f;
+    public float ImpactEjectSpeed { get; init; } = .6f;
+    public float ImpactEjectVariation { get; init; } = 1.3f;
     public float Gravity { get; init; } = 4.8f;
     public float Drag { get; init; } = .06f;
     public float WingDrag { get; init; } = .23f;
@@ -114,6 +162,16 @@ public sealed record DeathType
         ArgumentNullException.ThrowIfNull(Fragments);
         var m = Fall;
         var f = Fragments;
+        Require(m.LinearInertia is >=0 and <=1 && m.VerticalInertia is >=0 and <=1 &&
+            m.AngularInertia is >=0 and <=1 && m.AngularDamping>=0 && m.WingLiftLoss is >=0 and <=.5f &&
+            m.WingDrag>=0 && m.TailStability is >=0 and <=1 && m.Mass>=0 && m.ReferenceMass>0 &&
+            m.WindResponse>=0 && m.MinBouncePitch<=m.MaxBouncePitch && m.MaxAirTime>0 &&
+            m.StepSeconds is >=.001f and <=.05f && m.MaxStepDistance is >=.01f and <=1, "Fall.Inertia");
+        Require(f.WindResponse>=0 && f.WingMass>0 && f.TailMass>0 && f.CabinMass>0 && f.CenterMass>0 &&
+            f.LaunchRetention>=0 && f.ImpactRetention>=0 && f.TangentRetention is >=0 and <=1 &&
+            f.BounceSpin is >=0 and <=1 && f.BounceThreshold>=0 && f.SpinFriction>=0 && f.LevelRate>=0 &&
+            f.MaxLevelSpeed>=0 && f.RestSpeed>=0 && f.RestSpin>=0 && f.ContactMargin>=0 &&
+            f.TangentialInertia is >=0 and <=1 && f.UseCentroids is >=0 and <=1, "Fragments.Motion");
         Require(m.Gravity > 0 && m.MinSpeed >= 0 && m.SpeedScale >= 0 && m.Drag >= 0 &&
             m.VerticalDrag >= 0 && m.InitialDrag is not < 0 && m.LiftDecay >= 0 &&
             m.InitialPitchTime >= 0 && m.PullUpTime >= 0 && m.InitialDragTime >= 0 && m.RollDelay >= 0 &&
@@ -153,7 +211,7 @@ public sealed record DeathType
     }
 }
 
-public static class DeathTypes
+public static partial class DeathTypes
 {
     private sealed record Source(Dictionary<string,JsonObject> Types, Dictionary<string,string[]> Bindings);
     private sealed record Catalog(Dictionary<string,DeathType> Types, Dictionary<string,string[]> Bindings);
@@ -166,15 +224,35 @@ public static class DeathTypes
         Converters = { new JsonStringEnumConverter(allowIntegerValues:false) }
     };
     private static Catalog? _active;
-    private static Catalog Active => _active ??= Parse(DefaultText());
+    private static Catalog Active
+    {
+        get
+        {
+            if (_active == null) Load(null);
+            return _active!;
+        }
+    }
     internal static string DefaultText()
     {
         using var stream = typeof(DeathTypes).Assembly.GetManifestResourceStream("Nex.DeathTypes.json")!;
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
     }
-    public static void Load(string? path) =>
-        LoadText(path != null && File.Exists(path) ? File.ReadAllText(path) : DefaultText());
+    public static void Load(string? path)
+    {
+        if (path != null && File.Exists(path))
+        {
+            if (path.EndsWith(".ini",StringComparison.OrdinalIgnoreCase)) LoadIni(File.ReadAllText(path));
+            else LoadText(File.ReadAllText(path));
+            return;
+        }
+        using var stream = typeof(DeathTypes).Assembly.GetManifestResourceStream("Nex.DeathTypes.ini")!;
+        using var reader = new StreamReader(stream);
+        LoadIni(reader.ReadToEnd());
+    }
+    internal static bool HasBinding(string key) => Active.Bindings.ContainsKey(key);
+    internal static bool Contains(string id) => Active.Types.ContainsKey(id);
+    internal static (string,DeathType) Named(string id) => (id,Active.Types[id]);
     internal static void LoadText(string json) => _active = Parse(json);
     private static Catalog Parse(string json)
     {

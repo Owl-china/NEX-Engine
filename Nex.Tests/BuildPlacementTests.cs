@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Nex.App;
 using Nex.Core;
 
@@ -12,6 +13,33 @@ internal static class BuildPlacementTests
 {
     public static void Run(TestRunner t)
     {
+#if NEX_BETA
+        BuildingAnchorProjection(t);
+        CellPreview(t);
+        // 高度、缩放和镜头偏移不能让吸附网格与同格建筑脱开。
+        foreach (float zoom in new[] { .5f, 1f, 1.7f, 4f })
+        foreach (int level in new[] { 0, 1, 4, 6 })
+        {
+            float h = 15 * zoom, top = 563.75f;
+            var flat = new WeatherLabSlope(level,level,level,level).ProjectY(top,h);
+            t.EqualFloat(top-level*h, flat.Top, "崖顶网格与建筑抬升一致");
+            t.EqualFloat(top+2*h-level*h, flat.Bottom, "占地底角与建筑锚点一致");
+            t.EqualFloat(flat.Right, flat.Left, "平地左右等高");
+            for (int mask=0;mask<15;mask++)
+            {
+                var slope = WeatherLabSlope.FromMask(level,mask);
+                var p = slope.ProjectY(top,h);
+                // 占地红叉落在地面中心，与同格两三角形共用的对角线中点一致。
+                t.EqualFloat(top+h-slope.Height(.5f,.5f)*h,(p.Top+p.Bottom)*.5f,
+                    "受阻格中心与地表投影重合");
+                var east = new WeatherLabSlope(slope.Right,level,level,slope.Bottom).ProjectY(top+h,h);
+                var south = new WeatherLabSlope(slope.Left,slope.Bottom,level,level).ProjectY(top+h,h);
+                t.Check(MathF.Abs(p.Right-east.Top)<.001f && MathF.Abs(p.Bottom-east.Left)<.001f &&
+                    MathF.Abs(p.Left-south.Top)<.001f && MathF.Abs(p.Bottom-south.Right)<.001f,
+                    "坡面与相邻吸附格共享边界");
+            }
+        }
+#endif
         SnapOriginCentersFootprint(t);
         ClampsAtMapEdge(t);
         RejectsOutsideMap(t);
@@ -26,6 +54,97 @@ internal static class BuildPlacementTests
         PreviewMatchesPlacement(t);
         HeightRules(t);
     }
+
+#if NEX_BETA
+    private static void BuildingAnchorProjection(TestRunner t)
+    {
+        void Verify(BuildingDefinition d)
+        {
+            foreach (float zoom in new[] { .5f, 1f, 1.7f, 4f })
+            foreach (int level in new[] { 0, 4 })
+            {
+                float x = 358.25f, y = 447.5f, lift = 15 * level * zoom;
+                var a = Ra2Game.ProjectBuilding(x,y,lift,d.Width,d.Height,110,zoom);
+                var b = Ra2Game.ProjectBuilding(x,y,lift,d.Width,d.Height,246,zoom);
+                float rear = y-lift;
+                t.Check(MathF.Abs(a.CenterX-(x+30*zoom)) < .001f &&
+                    MathF.Abs(a.BottomY-55*zoom-rear) < .001f &&
+                    MathF.Abs(b.BottomY-123*zoom-rear) < .001f && b.CenterX == a.CenterX,
+                    d.Type + " 更换画布和动画不改变占地后顶点");
+                float front = rear+(d.Width+d.Height)*15*zoom;
+                t.Check(MathF.Abs(a.FrontY-front)<.001f && a.FrontY==b.FrontY,
+                    d.Type + " 地格前缘只由占地和高度决定");
+            }
+        }
+        foreach (var d in BuildingCatalog.All) Verify(d);
+        Verify(BuildingCatalog.ConstructionYardDef);
+        Verify(BuildingCatalog.SovietConstructionYardDef);
+    }
+
+
+    private static void CellPreview(TestRunner t)
+    {
+        var world = NewWorld();
+        var def = BuildingCatalog.PowerPlantDef;
+        void Check(PlacementStatus status, string expected, string sample)
+        {
+            var result = BuildPlacement.Evaluate(world, def, 5.5f, 5.5f);
+            t.Equal(status, result.Status, sample + "，整体判定");
+            var cells = new bool[def.Width * def.Height];
+            Array.Fill(cells, true);
+            BuildPlacement.PreviewCells(world, def, result, cells);
+            t.Equal(expected, string.Concat(cells.Select(b => b ? "X" : ".")), sample);
+            t.Equal(result, BuildPlacement.Evaluate(world, def, 5.5f, 5.5f), sample + "，点击判定一致");
+        }
+        Check(PlacementStatus.Ready, "....", "平地可建");
+        world.FillTerrain(5, 5, 1, 1, TerrainType.Rock);
+        Check(PlacementStatus.Terrain, "X...", "仅首格岩石");
+        world.Spawn("gi", Scenario.PlayerOwner, 6.5f, 6.5f, 1f);
+        Check(PlacementStatus.Terrain, "X..X", "地形与单位同时阻挡");
+        world.FillTerrain(5, 5, 1, 1, TerrainType.Clear);
+        Check(PlacementStatus.Blocked, "...X", "仅末格站人");
+        world = NewWorld();
+        Place(world, def, 4, 4);
+        Check(PlacementStatus.Occupied, "X...", "与现有建筑重叠一格");
+        world = NewWorld();
+        Place(world, def, 12, 12);
+        Check(PlacementStatus.OutOfRange, "....", "离基地过远不涂红地面");
+        world = NewWorld();
+        var levels = new byte[world.Width * world.Height];
+        var kinds = new FoundationKind[levels.Length];
+        Array.Fill(levels, (byte)4);
+        world.SetTileLevels(levels, kinds);
+        int first = 5 * world.Width + 5;
+        levels[first] = 0;
+        Check(PlacementStatus.Terrain, "X...", "跨崖时首格为低地");
+        levels[first] = 5;
+        Check(PlacementStatus.Terrain, "X...", "跨崖时首格为高地");
+        levels[first] = 4;
+        kinds[first+1] = FoundationKind.Slope;
+        Check(PlacementStatus.Terrain, ".X..", "坡口仅一格倾斜");
+        kinds[first+1] = FoundationKind.Dune;
+        levels[first+1] = 3;
+        Check(PlacementStatus.Ready, "....", "一级沙丘仍允许施工");
+        levels[first+1] = 2;
+        Check(PlacementStatus.Terrain, ".X..", "超高差沙丘");
+        world = NewWorld();
+        world.PlaceStructure(def.Type, Scenario.PlayerOwner, 2, 5, 2, 2, world.Credits);
+        Check(PlacementStatus.NoCredits, "....", "资金不足不误报阻挡");
+        world = NewWorld();
+        for (int i = 0; i < GameWorld.MaxSimultaneousConstruction; i++)
+            world.PlaceStructure(def.Type, Scenario.PlayerOwner, 0, 2*i, 2, 2, def.Cost, complete: false);
+        Check(PlacementStatus.ConstructionLimit, "....", "施工已满不误报阻挡");
+        world = NewWorld();
+        def = BuildingCatalog.NavalYardDef;
+        world.FillTerrain(0, 0, world.Width, world.Height, TerrainType.Water);
+        world.FillTerrain(5, 5, 1, 1, TerrainType.Clear);
+        var naval = BuildPlacement.Evaluate(world, def, 5.5f, 5.5f);
+        var water = new bool[def.Width * def.Height];
+        BuildPlacement.PreviewCells(world, def, naval, water);
+        t.Check(water.Count(b => b) == 1 && water[(5-naval.OriginY)*def.Width+5-naval.OriginX],
+            "船坞只标出混入的陆地格");
+    }
+#endif
 
     /// <summary>
     /// 行走检查相邻格高差，建筑检查完整地基。

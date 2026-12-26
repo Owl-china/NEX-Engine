@@ -238,7 +238,7 @@ internal sealed partial class TemperateView
         bool Flow(byte index)
         {
             int p=index*4;
-            return index!=0 && rgba[p+2]-rgba[p]>=(_atlas.Frozen?40:11) && rgba[p+1]>38;
+            return index!=0 && rgba[p+2]-rgba[p]>=(_atlas?.Frozen==true?40:11) && rgba[p+1]>38;
         }
         void Span(int x,int start,int count)
         {

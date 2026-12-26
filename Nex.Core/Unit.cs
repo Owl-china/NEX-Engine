@@ -735,7 +735,7 @@ public sealed partial class Unit : IDamageable
     /// <summary>已经撕裂的翼面数量（0~2）：世界层据此在撕裂瞬间抛出翼片碎片。</summary>
     public int CrashTornWings => _crashTornWings;
 
-    /// <summary>坠地时的水平速度（格/秒）：带着惯性砸下来时，爆炸和碎片会更凶。</summary>
+    /// <summary>接触瞬间的速度（格/秒），Beta 同时计入水平和法向速度。</summary>
     public float CrashImpactSpeed { get; private set; }
 
     /// <summary>取走待生成的机翼撕裂事件数：每撕掉一块翼面记一次。</summary>
@@ -1713,6 +1713,9 @@ public sealed partial class Unit : IDamageable
     /// 强度达到 FlipImpulse 就直接掀翻，当场死亡。只有载具吃这一套。
     /// </summary>
     public void ApplyBlast(float damage, float fromX, float fromY, IDamageable? source = null)
+        => ApplyBlast(damage,fromX,fromY,source,new DamageOrigin(DeathCause.Splash, (fromX,fromY)));
+
+    internal void ApplyBlast(float damage, float fromX, float fromY, IDamageable? source, DamageOrigin hit)
     {
         if (IsDead || IsFlipped || !IsVehicle || damage <= 0f || Weight <= 0f)
             return;
@@ -1722,14 +1725,14 @@ public sealed partial class Unit : IDamageable
         Tilt = MathF.Min(1f, MathF.Max(Tilt, impulse / FlipImpulse));
 
         if (impulse >= FlipImpulse)
-            FlipOver(source);
+            FlipOver(source,hit with { Cause=DeathCause.Flip, Applied=damage });
     }
 
-    private void FlipOver(IDamageable? source)
+    private void FlipOver(IDamageable? source, DamageOrigin hit)
     {
         IsFlipped = true;
         Tilt = 1f;
-        TakeDamage(MaxHp * 2f, source);
+        TakeDamage(MaxHp * 2f, source, hit);
     }
 
     /// <summary>按弹头查这辆单位该吃的伤害倍率；没配护甲或没有弹头时返回 1。</summary>
@@ -2439,12 +2442,12 @@ public sealed partial class Unit : IDamageable
     public void CrushToDeath(IDamageable? source = null)
     {
         CrushKilled = true;
-        TakeDamage(Hp,source);
+        TakeDamage(Hp,source,new DamageOrigin(DeathCause.Crush));
     }
 
     public void TakeDamage(float amount) => TakeDamage(amount, null);
 
-    internal void TakeDamage(float amount, IDamageable? killer)
+    internal void TakeDamage(float amount, IDamageable? killer, DamageOrigin hit = default)
     {
         if (!IsDead && !IsInvulnerable)
         {
@@ -2456,6 +2459,9 @@ public sealed partial class Unit : IDamageable
 
             if (!(Hp > 0f))
             {
+#if NEX_BETA
+                RecordFatalHit(hit,killer,amount,Hp);
+#endif
                 Hp = 0f;
 #if NEX_BETA
                 CaptureDeath(killer);
@@ -2621,6 +2627,7 @@ public sealed partial class Unit : IDamageable
         var headingBefore = _bodyAngle;
 #if NEX_BETA
         float altitudeBefore = Altitude;
+        var flightBefore = SampleLivePose();
 #endif
 #if NEX_BETA
         if (IsSubmarine && !IsDead && !IsLoaded)
@@ -2781,6 +2788,9 @@ public sealed partial class Unit : IDamageable
                 PitchAngle += (targetPitch - PitchAngle) * MathF.Min(1f, PitchResponse * dt);
             }
         }
+#if NEX_BETA
+        if (IsAircraft && !IsDead && dt>0) TrackLiveMotion(flightBefore,dt);
+#endif
     }
 
     private void UpdateIdle(float dt)

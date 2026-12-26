@@ -31,14 +31,17 @@ internal sealed partial class TemperateView : IDisposable
         public int X => (Col-Row)*30-30;
         public int Y => (Col+Row)*15-15;
     }
-    private readonly Dictionary<(string Family,TmpFile Tmp),ushort> _artKeys = new();
+    private readonly Dictionary<(string Family,TmpFile Tmp,ushort Route),ushort> _artKeys = new();
     private readonly List<(string Family,TmpFile Tmp)> _templates = new();
     private readonly record struct Sprite(byte[] Pixels, int W, int H, int X, int Y);
     private readonly Dictionary<(int,int),List<Tile>> _tiles = new();
     private readonly Dictionary<(int, int), List<Sprite>> _sprites = new();
     private readonly Palette _palette;
     private readonly Shoreline? _shore;
-    private readonly TemperateHd _atlas;
+    private readonly TemperateHd? _atlas;
+    private readonly UrbanSurface? _city;
+    internal bool IsUrban => _city != null;
+    private readonly List<Palette> _urbanMasks=new();
     private TemperateHd.Transition? transition;
     internal TemperateHd.Transition? Zones => transition;
     public WeatherLabSurface? LabSurface { get; set; }
@@ -46,7 +49,7 @@ internal sealed partial class TemperateView : IDisposable
     {
         if(desert==null||meadow==null||snow==null)return;
         desert.transition=meadow.transition=snow.transition=new TemperateHd.Transition(
-            desert._atlas,meadow._atlas,snow._atlas,west,east);
+            desert._atlas!,meadow._atlas!,snow._atlas!,west,east);
     }
     private readonly ConcurrentBag<TemperateHd.Chunk> _scratch = new();
     private readonly ConcurrentBag<TemperateHd.Chunk> _cliffScratch = new();
@@ -61,18 +64,38 @@ internal sealed partial class TemperateView : IDisposable
         this.trackPalette=trackPalette;
         _palette = palette;
         _shore = shore;
-        _atlas = Atlases.GetOrAdd(climate,key => new Lazy<TemperateHd>(() =>
-            new TemperateHd(Path.Combine(AppContext.BaseDirectory,"Assets",TemperatePack.Folder),key))).Value;
+        _atlas = ClimateAtlas(climate);
     }
 
-    public void Register(string family, TmpFile tmp, MapTileEntry tile)
+    private static TemperateHd ClimateAtlas(string climate) =>
+        Atlases.GetOrAdd(climate,key => new Lazy<TemperateHd>(() =>
+            new TemperateHd(Path.Combine(AppContext.BaseDirectory,"Assets",TemperatePack.Folder),key))).Value;
+
+    internal TemperateView(Palette palette, Shoreline shore, bool modern)
+    {
+        _palette=palette;
+        _shore=shore;
+        tracks=new();
+        TemperateHd? parks=null;
+        try { parks=ClimateAtlas("tem"); }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or NotSupportedException
+            or ArgumentException or IndexOutOfRangeException or InvalidDataException)
+        {
+            Console.WriteLine($"City parks: procedural fallback ({e.Message})");
+        }
+        _city=new UrbanSurface(palette,modern,parks);
+    }
+
+    public void Register(string family, TmpFile tmp, MapTileEntry tile, int index=0)
     {
         // 世界投影坐标可为负。为过渡滤波保留 12 像素边界，并纳入崖壁和斜坡扩展。
-        if (!_artKeys.TryGetValue((family,tmp),out var key))
+        ushort route=_city==null?(ushort)0:UrbanSurface.RoadPhase(family,index,tile);
+        if (!_artKeys.TryGetValue((family,tmp,route),out var key))
         {
             key=checked((ushort)_templates.Count);
             _templates.Add((family,tmp));
-            _artKeys.Add((family,tmp),key);
+            if(_city!=null)_urbanMasks.Add(_city.Mask(family,index,route));
+            _artKeys.Add((family,tmp,route),key);
         }
         var t = new Tile(tile.X,tile.Y,key,tile.SubTileIndex,tile.Level);
         var image = tmp.Images[tile.SubTileIndex];
@@ -158,10 +181,26 @@ internal sealed partial class TemperateView : IDisposable
 
     private byte[] Bake(int left, int top,int factor,byte[]? output = null)
     {
+        byte[] pixels;
+        if(_city!=null)
+        {
+            int pad=UrbanSurface.Pad;
+            var mask=new Nex.Engine.Rendering.IsoTileSurface(W+2*pad,H+2*pad);
+            foreach(var t in _tiles[(left/W,top/H)])
+                mask.DrawTile(_templates[t.Art].Tmp,t.Sub,t.X-left+pad,t.Y-top+pad,
+                    t.Col+t.Row,t.Level,_urbanMasks[t.Art]);
+            pixels=_city.Render(mask,left,top,factor,_quality,output);
+        }
+        else pixels=BakeClimate(left,top,factor,output);
+        return AddSprites(left,top,factor,pixels);
+    }
+
+    private byte[] BakeClimate(int left,int top,int factor,byte[]? output)
+    {
         bool wide=_wideCliffs.Contains((left/W,top/H));
         var pool=wide?_cliffScratch:_scratch;
         if (pool.TryTake(out var chunk)) chunk.Reset(left,top,factor);
-        else chunk = new TemperateHd.Chunk(_atlas,W,H,left,top,_palette,factor,wide?56:12);
+        else chunk = new TemperateHd.Chunk(_atlas!,W,H,left,top,_palette,factor,wide?56:12);
         List<Tile>? walls=null;
         foreach (var t in _tiles[(left/W,top/H)])
         {
@@ -185,6 +224,11 @@ internal sealed partial class TemperateView : IDisposable
         }
         var pixels = chunk.Render(out _,_shore is null,transition,LabSurface,output);
         pool.Add(chunk);
+        return pixels;
+    }
+
+    private byte[] AddSprites(int left,int top,int factor,byte[] pixels)
+    {
         // Maintain original registration order within each pass.
         for (int pass = 0; pass < 2; pass++)
         if ((pass == 0 ? _shadows : _sprites).TryGetValue((left / W, top / H), out var visible))
@@ -293,6 +337,7 @@ internal sealed partial class TemperateView : IDisposable
         try
         {
             if (frame==1) FirstView(x0,y0,x1,y1,factor);
+            else if(_city!=null) CompleteUrbanView(x0,y0,x1,y1,factor);
             StreamGround(renderer,x,y,zoom,x0,y0,x1,y1,factor);
         }
         catch (AggregateException ex)
@@ -300,6 +345,34 @@ internal sealed partial class TemperateView : IDisposable
             Console.Error.WriteLine(ex);
             failed=true;
             Dispose();
+        }
+    }
+
+    // On a city map, never show the legacy unshaded base during a pan.
+    private void CompleteUrbanView(int x0,int y0,int x1,int y1,int factor)
+    {
+        List<(int X,int Y)>? missing=null;
+        for(int j=y0;j<=y1;j++)
+        for(int i=x0;i<=x1;i++)
+        {
+            var key=(i,j);
+            if(!_tiles.ContainsKey(key) || cache.TryGetValue(key,out var item) && item.Factor==factor)continue;
+            (missing??=new()).Add(key);
+        }
+        if(missing==null)return;
+        var ready=new byte[missing.Count][];
+        var pending=new (int Factor,Task<byte[]> Job)[missing.Count];
+        for(int i=0;i<missing.Count;i++)jobs.Remove(missing[i],out pending[i]);
+        Parallel.For(0,missing.Count,new ParallelOptions{MaxDegreeOfParallelism=6},i=>{
+            var (x,y)=missing[i];
+            var (level,job)=pending[i];
+            if(job!=null && level!=factor)PixelPool(level).Return(job.Result);
+            ready[i]=level==factor?job!.Result:Bake(x*W,y*H,factor);
+        });
+        for(int i=0;i<missing.Count;i++)
+        {
+            Upload(missing[i],factor,ready[i]);
+            if(pending[i].Factor==factor)PixelPool(factor).Return(ready[i]);
         }
     }
 

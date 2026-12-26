@@ -398,14 +398,11 @@ public sealed partial class VoxelSprite
 
                 var footprint = ComposeRasters(local.Parts);
 #if NEX_BETA
-                if (VoxelFinish.Enabled)
-                {
-                    composed[direction] = SoftShadow(footprint);
-                    return local;
-                }
-#endif
+                composed[direction] = SoftShadow(footprint);
+#else
                 composed[direction] = new ShadowRaster(footprint.Width, footprint.Height, footprint.Pixels,
                     footprint.AnchorX, footprint.AnchorY);
+#endif
                 return local;
             },
             _ => { });
@@ -414,8 +411,7 @@ public sealed partial class VoxelSprite
         {
             var raster = composed[direction];
 #if NEX_BETA
-            var shadow = VoxelFinish.Enabled ? Texture.FromShadow(raster.Width, raster.Height, raster.Pixels)
-                : Texture.FromPixels(raster.Width, raster.Height, ShadowPixels(raster.Pixels));
+            var shadow = Texture.FromShadow(raster.Width, raster.Height, raster.Pixels);
 #else
             var shadow = Texture.FromPixels(raster.Width, raster.Height, ShadowPixels(raster.Pixels));
 #endif

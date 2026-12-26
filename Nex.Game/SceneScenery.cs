@@ -9,7 +9,7 @@ public sealed partial class Ra2Game
 {
     // 中立建筑和立体地物只参与绘制，不占用寻路或战斗格。
     private sealed record MapProp(string Type, string? Climate, int Left, int Top,
-        int Width, int Height, byte[] Pixels, SceneItem Layer);
+        int Width, int Height, byte[] Pixels, SceneItem Layer, int Scale=1);
 
     private readonly List<MapProp> _scenery = new();
     private readonly Dictionary<byte[], Texture> _sceneryTextures = new();
@@ -63,7 +63,7 @@ public sealed partial class Ra2Game
         }
 #endif
         if (!_sceneryTextures.TryGetValue(a.Pixels, out var t))
-            _sceneryTextures[a.Pixels] = t = Texture.FromPixels(a.Width, a.Height, a.Pixels);
+            _sceneryTextures[a.Pixels] = t = Texture.FromPixels(a.Width*a.Scale, a.Height*a.Scale, a.Pixels);
         Renderer.Draw(t,x,y,a.Width*z,a.Height*z);
     }
 
@@ -72,6 +72,9 @@ public sealed partial class Ra2Game
         foreach (var texture in _sceneryTextures.Values) texture.Dispose();
         _sceneryTextures.Clear();
         _scenery.Clear();
+#if NEX_BETA
+        _deckShadows.Clear();
+#endif
     }
 }
 

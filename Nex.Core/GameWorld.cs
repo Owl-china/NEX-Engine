@@ -1359,6 +1359,7 @@ public sealed partial class GameWorld
 
         // 体积碰撞：单位每次迈步前问世界层「前面有没有别的车挡着」，自己不必认识地图与同伴
 #if NEX_BETA
+        unit.CrashWorld=this;
         if (!unit.IsAircraft) unit.TerrainProbe = PathfinderFor(unit);
         else unit.FlightTerrain = _flightTerrain;
 #endif
@@ -2038,6 +2039,59 @@ public sealed partial class GameWorld
     /// <summary>检查一块矩形区域是否可以放置建筑（不检查资金）。needsWater 时只认水面。</summary>
     public bool CanPlace(int x, int y, int width, int height, bool needsWater = false) =>
         CheckBuildSite(x, y, width, height, needsWater) == BuildSiteStatus.Ready;
+
+#if NEX_BETA
+    /// <summary>只在整块地基被拒后诊断各格，不改变施工判定和首个失败原因。</summary>
+    public void MarkBlockedFoundation(int x, int y, int width, int height, bool needsWater, Span<bool> blocked)
+    {
+        // 单格复用施工的海岸、冰层、占位、地形和坡形规则。
+        int min = int.MaxValue, max = int.MinValue;
+        bool hasPlatform = false;
+        for (int i = 0; i < width * height; i++)
+        {
+            int tx = x + i % width, ty = y + i / width;
+            blocked[i] = CheckBuildSite(tx, ty, 1, 1, needsWater) != BuildSiteStatus.Ready;
+            if (blocked[i]) continue;
+            int level = LevelAt(tx, ty);
+            min = Math.Min(min, level);
+            max = Math.Max(max, level);
+            hasPlatform |= FixedHeight(tx, ty);
+        }
+        if (min >= max) return;
+
+        // 以可用平地中最常见的高度为基准，避免首格恰好是孤立的异高格。
+        // 纯沙丘或水面以容纳格数最多的合法高度带为准。平票优先高处。
+        int anchor = min, low = min, best = -1;
+        for (int candidate = min; candidate <= max; candidate++)
+        {
+            int same = 0, below = 0, above = 0;
+            for (int i = 0; i < width * height; i++)
+            {
+                if (blocked[i]) continue;
+                int tx = x + i % width, ty = y + i / width;
+                int delta = LevelAt(tx, ty) - candidate;
+                bool fixedHeight = FixedHeight(tx, ty);
+                if (delta == 0 && (!hasPlatform || fixedHeight)) same++;
+                if (fixedHeight || Math.Abs(delta) > TerrainHeight.SlopeRise) continue;
+                if (delta < 0) below++;
+                if (delta > 0) above++;
+            }
+            int score = hasPlatform ? same : same + below;
+            if (score < best) continue;
+            best = score;
+            anchor = candidate;
+            low = hasPlatform && above >= below ? candidate : candidate - TerrainHeight.SlopeRise;
+        }
+        for (int i = 0; i < width * height; i++)
+        {
+            if (blocked[i]) continue;
+            int tx = x + i % width, ty = y + i / width, level = LevelAt(tx, ty);
+            blocked[i] = FixedHeight(tx, ty) ? level != anchor : level < low || level > low + TerrainHeight.SlopeRise;
+        }
+
+        bool FixedHeight(int tx, int ty) => !needsWater && _foundations?[ty * Width + tx] != FoundationKind.Dune;
+    }
+#endif
 
     /// <summary>预览、施工和基地车展开共用整块占地的地形与建筑判定。</summary>
     public BuildSiteStatus CheckBuildSite(int x, int y, int width, int height, bool needsWater = false,
@@ -5085,6 +5139,10 @@ public sealed partial class GameWorld
         PerfStamp(11);
 #endif
         RemoveDestroyedStructures();
+#if NEX_BETA
+        // OnDeath 可以先释放乘员。仍在船内的乘员按原有规则阵亡。
+        FlushDeathActions();
+#endif
 
         // 运输船被击沉时船上的载具一并损失：沉船不会把乘客完好地吐出来
         foreach (var ship in _units)
@@ -5096,7 +5154,7 @@ public sealed partial class GameWorld
             {
                 var passenger = ship.Cargo[i];
                 passenger.ExitTransport(ship.X, ship.Y);
-                passenger.TakeDamage(passenger.MaxHp * 2f);
+                passenger.TakeDamage(passenger.MaxHp * 2f,null,new DamageOrigin(DeathCause.TransportLoss));
                 ship.Cargo.RemoveAt(i);
             }
         }
@@ -5125,6 +5183,7 @@ public sealed partial class GameWorld
 
 #if NEX_BETA
             // 当帧就被抹掉的单位赶不上本节末尾的战况统计，先在这里记一次阵亡
+            ExpireWreck(unit);
             RecordDeath(unit);
 #endif
 
@@ -5137,6 +5196,9 @@ public sealed partial class GameWorld
 #endif
             return true;
         });
+#if NEX_BETA
+        FlushExpiredDeaths();
+#endif
         RemoveFinishedJobs();
 
         // 选择与编队里阵亡的单位就地剔除，面板与指令不会再指向已消失的目标
@@ -5439,7 +5501,8 @@ public sealed partial class GameWorld
                 if (target is Unit hit && shell.Damage * multiplier > 0)
                     hit.NoteImpact(shell.StartX, shell.StartY);
 #endif
-                DamageUnit(target, shell.Damage * multiplier, shell.Originator ?? shell.Shooter);
+                DamageUnit(target, shell.Damage * multiplier, shell.Originator ?? shell.Shooter,
+                    DamageOrigin.FromShell(shell, false));
 
                 // 这一发把目标打死了才算击杀：开火者累计击杀数，够门槛就当场晋升
                 if (target.IsDead)
@@ -5555,10 +5618,11 @@ public sealed partial class GameWorld
 #if NEX_BETA
             if (damage > 0f) unit.NoteImpact(shell.TargetX, shell.TargetY);
 #endif
-            DamageUnit(unit, damage, shell.Originator ?? shell.Shooter);
+            var hitOrigin = DamageOrigin.FromShell(shell, true);
+            DamageUnit(unit, damage, shell.Originator ?? shell.Shooter, hitOrigin);
 
             // 冲击同样来自这一跳伤害：轻车会被震得歪一下，够猛就直接掀翻
-            unit.ApplyBlast(damage, shell.TargetX, shell.TargetY, shell.Originator ?? shell.Shooter);
+            unit.ApplyBlast(damage, shell.TargetX, shell.TargetY, shell.Originator ?? shell.Shooter, hitOrigin);
 
             if (unit.IsDead)
                 AwardKill(shell.Shooter, unit);
@@ -5630,6 +5694,7 @@ public sealed partial class GameWorld
                     effect.Altitude = 0f;
                     effect.Lift = 0f;
                     effect.SpinRate = 0f;
+                    if (effect.DeathParticle.HasValue) effect.VelocityX=effect.VelocityY=0f;
                 }
                 else
                 {
@@ -6009,7 +6074,7 @@ public sealed partial class GameWorld
             if (dx * dx + dy * dy > radiusSquared)
                 continue;
 
-            DamageUnit(unit, NuclearMissileDamage);
+            DamageUnit(unit, NuclearMissileDamage,null,new DamageOrigin(DeathCause.Nuclear,(nuke.X,nuke.Y)));
         }
 
         foreach (var structure in _structures)
@@ -6140,7 +6205,7 @@ public sealed partial class GameWorld
             else
 #endif
                 _effects.Add(new Effect(EffectKind.Impact, target.X, target.Y, 1f, 0.25f));
-            DamageUnit(target, damage, structure);
+            DamageUnit(target, damage, structure,new DamageOrigin(DeathCause.Defense));
         }
     }
 
@@ -6262,7 +6327,7 @@ public sealed partial class GameWorld
             if (dx * dx + dy * dy > radiusSquared)
                 continue;
 
-            DamageUnit(unit, damage);
+            DamageUnit(unit, damage,null,new DamageOrigin(DeathCause.Lightning,(x,y)));
         }
 
         foreach (var structure in _structures)
@@ -6513,7 +6578,7 @@ public sealed partial class GameWorld
             {
                 // 母舰自带的子机（鱼鹰）没有别处可去，跟着母舰一起坠毁
                 if (unit.IsSpawned)
-                    unit.TakeDamage(unit.MaxHp);
+                    unit.TakeDamage(unit.MaxHp,null,new DamageOrigin(DeathCause.TransportLoss));
 
                 unit.ClearHomeCarrier();
             }
@@ -7084,7 +7149,7 @@ public sealed partial class GameWorld
                 if (unit.IsDead || unit.IsLoaded || unit.IsVehicle)
                     continue;
 
-                DamageUnit(unit, infantryDamage);
+                DamageUnit(unit, infantryDamage,null,new DamageOrigin(DeathCause.AcidRain));
             }
 
             var structureDamage = AcidRainStructureDamage * intensity * dt;
@@ -7107,9 +7172,9 @@ public sealed partial class GameWorld
 
                 // 空地上的步兵躲不开冰粒；飞行中的直升机同样会被砸到，地面/甲板上的有遮挡
                 if (!unit.IsVehicle)
-                    DamageUnit(unit, infantryDamage);
+                    DamageUnit(unit, infantryDamage,null,new DamageOrigin(DeathCause.Hail));
                 else if (unit.IsHelicopter && unit.IsAirborne)
-                    DamageUnit(unit, helicopterDamage);
+                    DamageUnit(unit, helicopterDamage,null,new DamageOrigin(DeathCause.Hail));
             }
         }
     }
@@ -7119,7 +7184,7 @@ public sealed partial class GameWorld
     /// 对目标结算一次伤害。航母中弹时甲板上的飞机也一起掉血——炸弹砸在飞行甲板上，
     /// 停在上面的飞机不可能毫发无伤，按 20% 传递。
     /// </summary>
-    internal void DamageUnit(IDamageable target, float amount, IDamageable? killer = null)
+    internal void DamageUnit(IDamageable target, float amount, IDamageable? killer = null, DamageOrigin hit = default)
     {
         if (target is not Unit unit)
         {
@@ -7128,7 +7193,7 @@ public sealed partial class GameWorld
         }
 
         var wasDead = unit.IsDead;
-        unit.TakeDamage(amount, killer);
+        unit.TakeDamage(amount, killer, hit);
 
         // 自爆卡车 / 恐怖分子：刚被打死时原地炸开，对周围单位结算一次溅射
         if (!wasDead && unit.IsDead && unit.ActiveDeath == null
@@ -7145,7 +7210,7 @@ public sealed partial class GameWorld
             if (aircraft.IsDead || !aircraft.IsDockedOnCarrier || aircraft.HomeCarrierId != unit.Id)
                 continue;
 
-            aircraft.TakeDamage(amount * CarrierDockedDamageShare,killer);
+            aircraft.TakeDamage(amount * CarrierDockedDamageShare,killer,hit);
         }
     }
 
@@ -7174,8 +7239,9 @@ public sealed partial class GameWorld
             if (warhead is not null)
                 applied *= other.DamageMultiplierFor(warhead);
 
-            DamageUnit(other, applied, source);
-            other.ApplyBlast(applied, source.X, source.Y, source);
+            var hitOrigin = new DamageOrigin(DeathCause.DeathExplosion,(source.X,source.Y),Warhead:warhead?.Name);
+            DamageUnit(other, applied, source,hitOrigin);
+            other.ApplyBlast(applied, source.X, source.Y, source,hitOrigin);
         }
     }
 
@@ -9041,6 +9107,7 @@ public sealed class Effect
 
     public EffectKind Kind { get; }
     public float? DeathScale { get; init; }
+    public int? DeathParticle { get; init; }
 
     public float X { get; set; }
 

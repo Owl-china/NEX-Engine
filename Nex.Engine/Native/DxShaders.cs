@@ -140,9 +140,6 @@ internal static unsafe class DxShaders
         float3 b=image.Load(int3(k+1,row,0)).rgb;
         return float4(lerp(a.rgb,b,level-k)*255,a.a);
     }
-    float3 ramp(int row, float level) {
-        return materialRamp(row,level).rgb;
-    }
     // 保留 VPL 阵营色和接缝遮蔽。昼夜总亮度、天气色调在世界合成时处理一次。
     float3 illuminated(float3 n, float4 paint, int row, out float steel) {
         float3 eye=normalize(float3(1,1,1/1.2247));
@@ -297,34 +294,7 @@ internal static unsafe class DxShaders
         o.pointAO=float4(p,meta.y);
         float steel=0;
         float3 n=normalize(mul(local,(float3x3)inverseTranspose));
-        float3 sun=sunPower.xyz;
-        float3 color;
-        if(params1.w > 0) {
-            color=illuminated(n,paint,(int)meta.x,steel);
-        } else if(params1.z > 0) {
-            sun=normalize(float3(sun.xy,max(.001,.78-sun.z)));
-            float3 eye=normalize(float3(1,1,1/1.2247));
-            float sky=.5+.5*n.z;
-            float diffuse=saturate(dot(n,sun));
-            float grazing=1-saturate(dot(n,eye));
-            float shine=pow(saturate(dot(n,normalize(sun+eye))),7*sunPower.w);
-            float light=(.15+.24*sky+.68*diffuse)*params0.x/16;
-            float3 tint=lerp(float3(.74,.86,1.12),float3(1.01,1.02,1.05),diffuse);
-            float rz=2*dot(n,eye)*n.z-eye.z;
-            float band=saturate(1-abs(rz-.26)*3.5);
-            float gloss=115*shine + 46*grazing*grazing*sky + 34*band*band;
-            color=lerp(paint.rgb*tint*light*params0.y,ramp((int)meta.x,min(light*17,31)),.22);
-            color+=float3(.92,.97,1)*(gloss*paint.a*params0.y/1.5);
-            color*=1.15*(1+max(0,params0.z));
-            float3 excess=max(0,color-205);
-            color=floor(color-excess*excess/(excess+50));
-        } else {
-            float3 h=sun+float3(0,0,1);
-            float hn=dot(n,dot(h,h)<1e-12?float3(0,0,1):normalize(h));
-            float spec=max(0,hn/(sunPower.w-(sunPower.w-1)*hn));
-            color=floor(ramp((int)meta.x,clamp(params0.x*(max(0,dot(n,sun))+spec),0,31)));
-            color=min(255,floor(color*(1+max(0,params0.z))));
-        }
+        float3 color=illuminated(n,paint,(int)meta.x,steel);
         if(params1.x>0 && ocean.z<=0) {
             float lum=floor(dot(color,float3(.25,.5,.25)));
             color=floor(float3(lum/11,17+lum*.4,29+lum*.5));

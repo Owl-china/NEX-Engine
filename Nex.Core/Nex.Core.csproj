@@ -9,6 +9,8 @@
     <!-- 测试工程需要直接验证队形槽位生成器（内部实现细节，不对外暴露） -->
     <InternalsVisibleTo Include="Nex.Tests" />
     <EmbeddedResource Include="../rules/DeathTypes.json" LogicalName="Nex.DeathTypes.json" />
+    <EmbeddedResource Include="../rules/DeathTypes.ini" LogicalName="Nex.DeathTypes.ini" />
+    <EmbeddedResource Include="../rules/CrashSurfaces.ini" LogicalName="Nex.CrashSurfaces.ini" />
     <EmbeddedResource Include="Assets/Ocean.nxm" LogicalName="Nex.Ocean.nxm" Condition="'$(Configuration)' == 'Beta'" />
     <EmbeddedResource Include="Assets/Wind/*.nxw" LogicalName="Nex.Wind.%(Filename)%(Extension)" Condition="'$(Configuration)' == 'Beta'" />
   </ItemGroup>

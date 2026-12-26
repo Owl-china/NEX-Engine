@@ -10,10 +10,6 @@ namespace Nex.Engine;
 
 public sealed partial class VoxelSurface
 {
-    private static readonly bool Smooth = VoxelFinish.Enabled &&
-        Environment.GetEnvironmentVariable("NEX_VOXEL_SMOOTH") != "0";
-    private static readonly bool AdaptivePanels = Environment.GetEnvironmentVariable("NEX_VXL_PANELS") != "0";
-    private static readonly bool Slopes = Environment.GetEnvironmentVariable("NEX_VXL_SLOPES") != "0";
     // 只在近景重建细网格。按实际外表面积限制超大型 MOD 的临时内存。
     private bool? _canSmooth;
     private bool CanSmooth()
@@ -127,19 +123,7 @@ public sealed partial class VoxelSurface
             }
 
             // 在原始边界上检测连续台阶。只替换已拟合坐标，材质分界、HVA 原点不动。
-            var ramps = Slopes ? Staircase.Reconstruct(grid, faces, position, limit) : null;
-            PanelRefinement? panels = null;
-            if (ramps != null && AdaptivePanels && faces.Length >= 96)
-            {
-                var metals = new Vector3[256];
-                for (int row = 0; row < source._materials.Length; row++)
-                {
-                    var paint = source._materials[row];
-                    if (paint.Steel > 100) metals[row] = paint.Albedo;
-                }
-                panels = PanelRefinement.Build(faces, position.Length, metals, Levels);
-                panels?.Align(faces, grid, position, limit);
-            }
+            var ramps = Staircase.Reconstruct(grid, faces, position, limit);
 
             // 用松弛后的面面积加权求共享法线，再混入素材的原始法线，保留装甲纹理。
             Array.Clear(sum);
@@ -149,8 +133,8 @@ public sealed partial class VoxelSurface
                 sum[q.A] += n; sum[q.B] += n; sum[q.C] += n; sum[q.D] += n;
             }
             // 斜面交界的法线只在相近的方向之间过渡，保留大角度的装甲折线。
-            var region = ramps == null ? null : SurfaceFairing.ShadingRegion(faces, ramps);
-            if (region != null) Staircase.FilterNormals(faces, region, sum);
+            var region = SurfaceFairing.ShadingRegion(faces, ramps);
+            Staircase.FilterNormals(faces, region, sum);
             var normals = new Vector3[grid.Length];
             var ao = new uint[grid.Length];
             // 共享面已累加完毕，各分区独立生成法线与遮蔽，薄小部件直接在当前线程计算。
@@ -159,9 +143,9 @@ public sealed partial class VoxelSurface
             {
                 for (int i = grid.Length * part / jobs; i < grid.Length * (part + 1) / jobs; i++)
                 {
-                    bool ramp = ramps != null && ramps[i];
-                    bool continuous = region != null && region[i];
-                    var n = continuous ? sum[i] : sum[i] + .68f * authored[i];
+                    bool ramp = ramps[i];
+                    bool continuous = region[i];
+                    var n = sum[i] + 1.5f * authored[i];
                     n = n.LengthSquared() < .00001f ? Vector3.UnitZ : Vector3.Normalize(n);
                     // 用八面体坐标量化方向。保持上版材质反光的量化精度。
                     var oct = n / (MathF.Abs(n.X) + MathF.Abs(n.Y) + MathF.Abs(n.Z));
@@ -181,7 +165,6 @@ public sealed partial class VoxelSurface
             }
             if (jobs == 1) Finish(0);
             else System.Threading.Tasks.Parallel.For(0, jobs, Finish);
-            panels?.Filter(faces, position, normals);
             var vertices = new List<DxRenderer.ModelVertex>(grid.Length);
             var seams = new Dictionary<long, int>();
             int Vertex(int i, int color)
@@ -189,9 +172,7 @@ public sealed partial class VoxelSurface
                 long key = ((long)i << 16) | (uint)color;
                 if (seams.TryGetValue(key, out int index)) return index;
                 seams.Add(key, index = vertices.Count);
-                uint light = ao[i];
-                panels?.Shade(i, ref color, ref light);
-                vertices.Add(source.Vertex(position[i] + origin, normals[i], color, light, region != null && region[i]));
+                vertices.Add(source.Vertex(position[i] + origin, normals[i], color, ao[i], region[i]));
                 return index;
             }
             _indices = new int[faces.Length * 6];
