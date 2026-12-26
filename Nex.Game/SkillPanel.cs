@@ -273,11 +273,18 @@ public sealed partial class Ra2Game
     {
         if (_skillTarget is not {} cmd) return;
         var (x,y) = SurfacePointAt(Input.MouseX,Input.MouseY);
-        if (!_world.IsInside(x,y)) return;
+        IDamageable? target = null;
+        if (_skillBuilding == null && cmd != Move)
+        {
+            target = PickUnitAtScreen(Input.MouseX,Input.MouseY);
+            target ??= PickStructureAtScreen(Input.MouseX,Input.MouseY);
+        }
+        if (!_world.IsInside(x,y) && target is not Structure) return;
         if (_skillBuilding is {} s)
         {
             if (cmd == Rally) _world.SetRallyPoint(s,x,y);
             else if (cmd != Pack || PickWorldUnit(x,y,.9f) != null || PickWorldStructure(x,y) != null ||
+                PickStructureAtScreen(Input.MouseX,Input.MouseY) != null ||
                 !_world.BeginPackStructure(s,x,y)) return;
         }
         else
@@ -292,8 +299,6 @@ public sealed partial class Ra2Game
             }
             else
             {
-                IDamageable? target = PickUnitAtScreen(Input.MouseX,Input.MouseY);
-                target ??= PickStructureAtScreen(Input.MouseX,Input.MouseY,x,y) ?? PickWorldStructure(x,y);
                 bool force = cmd == Attack && Input.IsKeyDown(Key.Control);
                 if (cmd is Capture or Infiltrate && target is not Structure { IsUnderConstruction:false }) return;
                 if (target == null)

@@ -35,6 +35,7 @@ public sealed partial class Ra2Game
 
     private IdleClip? V1Clip(string id,string climate,bool red)
     {
+        if (!_drawV1) return null;
         var key=(id,climate,red);
         if (_v1Idle.TryGetValue(key,out var v)) return v;
         if (!_v1IdleLayout.TryGetValue(climate+"/"+id,out var m) || m==null ||
@@ -46,7 +47,9 @@ public sealed partial class Ra2Game
         try
         {
             int rows=(m.Count-1)/m.Columns+1;
-            return _v1Idle[key]=new(m,V1Upload(ReadV1Image(path,m.Columns*m.Fw,rows*m.Fh,red)));
+            var image=ReadV1Image(path,m.Columns*m.Fw,rows*m.Fh,red);
+            if (!m.MapOnly) PickArt(id,climate).Remember(".idle.png",image,2);
+            return _v1Idle[key]=new(m,V1Upload(image));
         }
         catch (Exception e) when (V1AssetError(e))
         {
@@ -55,10 +58,13 @@ public sealed partial class Ra2Game
         }
     }
 
+    private static int V1IdleFrame(IdleLayout m,double seconds) =>
+        (int)(Math.Max(0,seconds)*1000.0/m.StepMs)%m.Count;
+
     private void DrawV1Frame(IdleClip clip,double seconds,float x,float y)
     {
         var m=clip.Data;
-        int k=(int)(Math.Max(0,seconds)*1000.0/m.StepMs)%m.Count;
+        int k=V1IdleFrame(m,seconds);
         float scale=Zoom*.5f;
         Renderer.DrawRegion(clip.Atlas,k%m.Columns*m.Fw,k/m.Columns*m.Fh,m.Fw,m.Fh,
             x+m.Left*scale,y+m.Top*scale,m.Fw*scale,m.Fh*scale);
@@ -71,13 +77,18 @@ public sealed partial class Ra2Game
             return true;
         var clip=V1Clip(sprite.Id,V1Climate(s.X,s.Y),s.Owner==EnemyOwner);
         if (clip==null || clip.Data.MapOnly) return false;
+        DrawV1Frame(clip,V1IdleSeconds(s),x,y);
+        return true;
+    }
+
+    private double V1IdleSeconds(Structure s)
+    {
         if (!_v1Starts.TryGetValue(s,out var start))
         {
             start=new IdleStart(_world.MatchSeconds);
             _v1Starts.Add(s,start);
         }
-        DrawV1Frame(clip,_world.MatchSeconds-start.At,x,y);
-        return true;
+        return _world.MatchSeconds-start.At;
     }
 
     private void ReleaseV1Idle()

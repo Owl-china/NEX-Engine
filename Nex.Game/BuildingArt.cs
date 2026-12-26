@@ -45,23 +45,26 @@ internal sealed class BuildingAnimation
 
     /// <summary>按运行时间与建筑编号取当前帧；同一栋建筑每帧结果稳定，不同建筑相位错开。</summary>
     public Texture Frame(float time, bool damaged, int seed)
+        => Frames[FrameIndex(time, damaged, seed, Rate, HealthyCount, SwitchOnDamage, Frames.Length)];
+
+    internal static int FrameIndex(float time, bool damaged, int seed, float rate,
+        int healthyCount, bool switchOnDamage, int length)
     {
         var start = 0;
-        var count = HealthyCount;
-        if (damaged && SwitchOnDamage && Frames.Length > HealthyCount)
+        var count = healthyCount;
+        if (damaged && switchOnDamage && length > healthyCount)
         {
-            start = HealthyCount;
-            count = Frames.Length - HealthyCount;
+            start = healthyCount;
+            count = length - healthyCount;
         }
 
         if (count <= 0)
         {
             start = 0;
-            count = Frames.Length;
+            count = length;
         }
 
-        var index = start + (int)(time / Rate + seed) % count;
-        return Frames[index];
+        return start + (int)(time / rate + seed) % count;
     }
 }
 
@@ -90,6 +93,9 @@ internal sealed class BuildingAnimationSource
     public bool SwitchOnDamage { get; }
 
     public bool BehindBody { get; }
+
+    internal ShpFrame Frame(float time, bool damaged, int seed) =>
+        Frames[BuildingAnimation.FrameIndex(time, damaged, seed, Rate, HealthyCount, SwitchOnDamage, Frames.Count)];
 
     public BuildingAnimation Build(Palette palette, int canvasWidth, int canvasHeight)
     {

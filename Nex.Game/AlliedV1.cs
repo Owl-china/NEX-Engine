@@ -13,7 +13,13 @@ public sealed partial class Ra2Game
 {
     // 贴图用 2x，所有尺寸、锚点和建造图集按游戏的 1x 逻辑像素记录。
     private sealed record V1Layout(int X, int Y, int W, int H, int PadX, int PadY,
-        int Count, int Columns, int Bw, int Bh, int Sw, int Sh);
+        int Count, int Columns, int Bw, int Bh, int Sw, int Sh)
+    {
+        public int Left(BuildingArt art) => art.CanvasWidth/2 + X;
+        public int Top(BuildingArt art) => art.CanvasHeight/2 - TileHeight/2 + Y;
+    }
+
+    private readonly bool _drawV1 = Environment.GetEnvironmentVariable("NEX_ALLIED_V1") != "0";
 
     private static readonly string V1Root = Path.Combine(AppContext.BaseDirectory, "Assets", "AlliedV1");
     private readonly Dictionary<string, V1Layout> _v1Layout = ReadV1Layout();
@@ -22,7 +28,7 @@ public sealed partial class Ra2Game
     private static Dictionary<string, V1Layout> ReadV1Layout()
     {
         var path = Path.Combine(V1Root, "layout.json");
-        if (Environment.GetEnvironmentVariable("NEX_ALLIED_V1") == "0" || !File.Exists(path))
+        if (!File.Exists(path))
             return new();
         try { return JsonSerializer.Deserialize<Dictionary<string,V1Layout>>(File.ReadAllBytes(path)) ?? new(); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
@@ -92,7 +98,7 @@ public sealed partial class Ra2Game
         public readonly string Id;
         public readonly V1Layout Layout;
         public readonly Texture Body, Shadow;
-        private readonly byte[] _alpha;
+        private readonly V1PickArt _pick;
         private readonly string _path;
         private readonly bool _red;
         private bool _tried;
@@ -102,15 +108,17 @@ public sealed partial class Ra2Game
         public long AtlasBytes => Motion is {} a && Cast is {} b
             ? 4L * (a.Width * a.Height + b.Width * b.Height) : 0;
 
-        public V1Sprite(string path, V1Layout layout, bool red)
+        public V1Sprite(string path, V1Layout layout, bool red, V1PickArt pick)
         {
+            _pick = pick;
             Id = Path.GetFileName(path);
             Layout = layout;
             _path = path;
             _red = red;
             var image = ReadV1Image(path+".png",layout.W*2,layout.H*2,red);
             var shadow = PngDecoder.Decode(path+".shadow.png");
-            _alpha = new byte[layout.W*layout.H];
+            pick.Remember(".png", image, 2);
+            var _alpha = new byte[layout.W*layout.H];
             for (int y=0; y<layout.H; y++)
             for (int x=0; x<layout.W; x++)
             {
@@ -128,25 +136,19 @@ public sealed partial class Ra2Game
             }
         }
         // 原版 SHP 的投影原点在画布中心上方半格，沿用原引擎的坡道尖点和地形高度。
-        public int Left(BuildingArt art) => art.CanvasWidth/2 + Layout.X;
-        public int Top(BuildingArt art) => art.CanvasHeight/2 - TileHeight/2 + Layout.Y;
-        public bool Hit(BuildingArt art, int x, int y)
-        {
-            x -= Left(art);
-            y -= Top(art);
-            return (uint)x < Layout.W && (uint)y < Layout.H && _alpha[y*Layout.W+x] > 32;
-        }
+        public int Left(BuildingArt art) => Layout.Left(art);
+        public int Top(BuildingArt art) => Layout.Top(art);
         public Texture? Aim;
         private bool _aimTried;
-        public int PosePadding => Id=="GTGCAN"?26:4;
-        public bool LoadAim()
+        public bool LoadAim(int pad)
         {
             if (_aimTried) return Aim!=null;
             _aimTried=true;
             try
             {
-                int pad=PosePadding;
-                Aim=V1Upload(ReadV1Image(_path+".aim.png",(Layout.W+2*pad)*16,(Layout.H+2*pad)*8,_red));
+                var image=ReadV1Image(_path+".aim.png",(Layout.W+2*pad)*16,(Layout.H+2*pad)*8,_red);
+                _pick.Remember(".aim.png",image,2);
+                Aim=V1Upload(image);
                 return true;
             }
             catch(Exception ex) when(V1AssetError(ex))
@@ -170,6 +172,7 @@ public sealed partial class Ra2Game
                 var frames = ReadV1Image(MotionScale==2 ? hd : _path+".body.atlas.png",
                     m.Columns*m.Bw*MotionScale,rows*m.Bh*MotionScale,_red);
                 var shadows = ReadV1Image(_path+".shadow.atlas.png",m.Columns*m.Sw,rows*m.Sh,false);
+                _pick.Remember(MotionScale==2 ? ".body2x.atlas.png" : ".body.atlas.png",frames,MotionScale);
                 Motion = V1Upload(frames);
                 Cast = V1Upload(shadows);
                 return true;
@@ -199,13 +202,13 @@ public sealed partial class Ra2Game
 
     private V1Sprite? V1For(string type,int owner,int x,int y)
     {
-        if (V1Id(type) is not {} id || !_v1Layout.TryGetValue(id,out var layout)) return null;
+        if (!_drawV1 || V1Id(type) is not {} id || !_v1Layout.TryGetValue(id,out var layout)) return null;
         string climate = V1Climate(x,y);
         bool red = owner == EnemyOwner;
         var key = (id,climate,red);
         if (_v1Sprites.TryGetValue(key,out var found)) return found;
         string path = Path.Combine(V1Root,climate,id);
-        try { return _v1Sprites[key] = new V1Sprite(path,layout,red); }
+        try { return _v1Sprites[key] = new V1Sprite(path,layout,red,PickArt(id,climate)); }
         catch (Exception e) when (V1AssetError(e))
         {
             Console.Error.WriteLine($"AlliedV1: {path}: {e.Message}");
@@ -217,6 +220,7 @@ public sealed partial class Ra2Game
     {
         foreach (var sprite in _v1Sprites.Values) sprite?.Dispose();
         _v1Sprites.Clear();
+        _pickArt.Clear();
         ReleaseV1Idle();
         ReleaseFootings();
     }
@@ -234,17 +238,22 @@ public sealed partial class Ra2Game
             DrawFoot(edge,m,x,y,alpha,true);
             if (ground == true) return;
         }
-        if (structure is { Type: BuildingCatalog.GrandCannon or BuildingCatalog.Patriot, LastAim: >=0 } gun &&
-            sprite.LoadAim())
+        if (structure != null && V1AimPose(structure) is int k && sprite.LoadAim(V1AimPadding(structure.Type)))
         {
-            // 32 个姿态来自同一 VXL/HVA 的独立深度采样，0 朝屏幕右方，顺时针。
-            float dx=gun.AimX-gun.CenterX,dy=gun.AimY-gun.CenterY;
-            int k=(int)MathF.Round(MathF.Atan2(dx+dy,dx-dy)*16/MathF.PI)&31;
-            int p=sprite.PosePadding,w=2*(m.W+2*p),h=2*(m.H+2*p);
+            int p=V1AimPadding(structure.Type),w=2*(m.W+2*p),h=2*(m.H+2*p);
             Renderer.DrawRegion(sprite.Aim!,k%8*w,k/8*h,w,h,x-p*Zoom,y-p*Zoom,w*.5f*Zoom,h*.5f*Zoom,alpha);
         }
         else if (structure == null || !DrawV1Idle(structure,sprite,x,y))
             Renderer.Draw(sprite.Body,x,y,m.W*Zoom,m.H*Zoom,alpha);
+    }
+
+    private static int V1AimPadding(string type) => type==BuildingCatalog.GrandCannon ? 26 : 4;
+
+    internal static int? V1AimPose(Structure gun)
+    {
+        if (gun.Type is not (BuildingCatalog.GrandCannon or BuildingCatalog.Patriot) || gun.LastAim < 0) return null;
+        float dx=gun.AimX-gun.CenterX,dy=gun.AimY-gun.CenterY;
+        return (int)MathF.Round(MathF.Atan2(dx+dy,dx-dy)*16/MathF.PI)&31;
     }
 
     // 仅在首次请求新图集时回收闲置动画。静态建筑和正在播放的动画保持常驻。
@@ -265,13 +274,18 @@ public sealed partial class Ra2Game
         }
     }
 
+    private static (float Time,float Duration,int Index) V1BuildPose(Structure s,V1Layout m)
+    {
+        float time = Math.Clamp(s.BuildProgress,0f,1f)*s.BuildSeconds + s.BuildupSkipSeconds;
+        float duration = Math.Min(m.Count*BuildupFrameSeconds,s.BuildSeconds+s.BuildupSkipSeconds);
+        return (time,duration,duration<=0 ? 0 : Math.Clamp((int)(time/duration*m.Count),0,m.Count-1));
+    }
+
     private bool DrawV1Construction(Structure s,V1Sprite sprite,float x,float y,float centerX,bool ground)
     {
         var m = sprite.Layout;
-        float time = Math.Clamp(s.BuildProgress,0f,1f)*s.BuildSeconds + s.BuildupSkipSeconds;
-        float duration = Math.Min(m.Count*BuildupFrameSeconds,s.BuildSeconds+s.BuildupSkipSeconds);
+        var (time,duration,k) = V1BuildPose(s,m);
         if (duration<=0) return false;
-        int k = Math.Clamp((int)(time/duration*m.Count),0,m.Count-1);
         // GAWALL has no original Buildup. Keep its finished sprite still during construction.
         if (k == m.Count-1 || sprite.Id=="GAWALL")
         {
@@ -314,7 +328,7 @@ public sealed partial class Ra2Game
             "GABRCK" => "GAPILE", "GAGWALL" => "GAWALL", "GASPST" => "GASPYSAT",
             var name => name
         };
-        if (!_v1Layout.TryGetValue(id,out var m)) return false;
+        if (!_drawV1 || !_v1Layout.TryGetValue(id,out var m)) return false;
         string climate = V1Climate(x,y);
         if (!cache.TryGetValue((id,climate),out var images))
         {

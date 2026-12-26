@@ -3092,6 +3092,9 @@ public sealed partial class Ra2Game : GameHost
     /// </summary>
     internal static void LoadRules(Ra2AssetLibrary? library)
     {
+#if NEX_BETA
+        BuildingPickRules.Active = new();
+#endif
         var data = library?.ReadFile("rules(md).ini") ?? library?.ReadFile("rules.ini");
         if (data is not null)
         {
@@ -3133,6 +3136,9 @@ public sealed partial class Ra2Game : GameHost
         UnitRules.LoadFromIni(iniText);
 
         var sections = UnitRules.ParseSections(iniText);
+#if NEX_BETA
+        BuildingPickRules.Active = BuildingPickRules.Active.Apply(sections);
+#endif
         WeaponRules.LoadFromSections(sections);
         ProjectileRules.LoadFromSections(sections, WeaponRules.ReferencedProjectiles);
         WarheadRules.LoadFromSections(sections, WeaponRules.ReferencedWarheads);
@@ -4852,7 +4858,11 @@ public sealed partial class Ra2Game : GameHost
         // 点到空地留在模式里方便继续找目标，右键随时取消
         if (CursorModeActive)
         {
+#if NEX_BETA
+            var target = PickStructureAtScreen(Input.MouseX, Input.MouseY);
+#else
             var target = PickWorldStructure(tile.X, tile.Y);
+#endif
             if (target is not null && target.Owner == PlayerOwner)
             {
                 if (_repairMode)
@@ -4932,7 +4942,7 @@ public sealed partial class Ra2Game : GameHost
 
 #if NEX_BETA
         // 普通命令统一在松手时提交，拖框不向起点误发攻击。Ctrl 强制攻击保留按下时的修饰键。
-        if (Input.IsKeyDown(Key.Control) && TryLeftClickAttack())
+        if (Input.IsKeyDown(Key.Control) && TryLeftClickAttack(pickNow: true))
             return;
 #else
         // 已选中自己的单位时，左键就是攻击键：点到敌方单位或建筑就下达攻击。
@@ -4946,7 +4956,7 @@ public sealed partial class Ra2Game : GameHost
         // 只认鼠标落在单位可见像素上的点击，不再按格心距离兜底
         _boxStartUnit = PickUnitAtScreen(Input.MouseX, Input.MouseY);
         _boxStartStructure = _boxStartUnit is null
-            ? PickStructureAtScreen(Input.MouseX, Input.MouseY, tile.X, tile.Y)
+            ? PickStructureAtScreen(Input.MouseX, Input.MouseY)
             : null;
 
         if (_boxStartUnit is null)
@@ -5357,14 +5367,24 @@ public sealed partial class Ra2Game : GameHost
     /// 按住 Ctrl 是强制攻击，友军、自己的建筑与空地都能打（空地按射击地面处理）。
     /// 点空地不按 Ctrl 时留给松手时按移动处理。
     /// </summary>
-    private bool TryLeftClickAttack(Unit? pressedUnit = null, Structure? pressedStructure = null)
+    private bool TryLeftClickAttack(Unit? pressedUnit = null, Structure? pressedStructure = null, bool pickNow = false)
     {
         var attackers = OwnSelectedUnits();
         if (attackers.Count == 0)
             return false;
 
         var tile = ScreenToTile(Input.MouseX, Input.MouseY);
+#if NEX_BETA
+        // Ctrl 在按下时立即下令。普通单击沿用按下时的目标，松开不重新拾取邻格建筑。
+        if (pickNow)
+        {
+            pressedUnit = PickUnitAtScreen(Input.MouseX, Input.MouseY);
+            if (pressedUnit == null) pressedStructure = PickStructureAtScreen(Input.MouseX, Input.MouseY);
+        }
+        if (pressedStructure == null && !_world.IsInside(tile.X, tile.Y))
+#else
         if (!_world.IsInside(tile.X, tile.Y))
+#endif
             return false;
 
         // Ctrl 强制攻击：不看归属，友军与自己的建筑也能打；点空地则是强制开火射击地面
@@ -5399,7 +5419,11 @@ public sealed partial class Ra2Game : GameHost
             return true;
         }
 
+#if !NEX_BETA
         var structure = pressedStructure ?? PickWorldStructure(tile.X, tile.Y);
+#else
+        var structure = pressedStructure;
+#endif
         if (structure is not null && (forceAttack || structure.Owner != PlayerOwner))
         {
             _world.OrderAttack(attackers, structure);
@@ -5556,7 +5580,7 @@ public sealed partial class Ra2Game : GameHost
     /// 楼体本身明明在眼前却选不中，看起来就是「模型往左上偏移」；
     /// 改成按贴图像素判定后，鼠标落在楼体任何一处都能选中它。
     /// </summary>
-    private Structure? PickStructureAtScreen(float mouseX, float mouseY, float tileX, float tileY)
+    private Structure? PickStructureAtScreen(float mouseX, float mouseY)
     {
         // 反向读取上次呈现的队列，重叠像素优先命中眼前那座楼。
         for (int i = _drawOrder.Count - 1; i >= 0; --i)
@@ -5577,23 +5601,29 @@ public sealed partial class Ra2Game : GameHost
             var canvasX = (int)MathF.Floor((mouseX - left) / Zoom);
             var canvasY = (int)MathF.Floor((mouseY - top) / Zoom);
 
+#if NEX_BETA
+            if (!HitStructureArt(art, canvasX, canvasY, structure, mouseX, mouseY))
+#else
             if (!HitStructureArt(art, canvasX, canvasY, structure))
+#endif
                 continue;
 
             return structure;
         }
 
+#if NEX_BETA
+        if (!BuildingPickRules.Active.FootprintFallback) return null;
+        var (tileX, tileY) = SurfacePointAt(mouseX, mouseY);
+#else
+        var (tileX, tileY) = ScreenToTile(mouseX, mouseY);
+#endif
         return PickWorldStructure(tileX, tileY);
     }
 
+#if !NEX_BETA
     /// <summary>画布坐标是否落在建筑本体或基座（Bib）的不透明像素上。</summary>
     private bool HitStructureArt(BuildingArt art, int canvasX, int canvasY, Structure structure)
     {
-#if NEX_BETA
-        if ((structure.IsUnderConstruction || DamageState(structure)==0 || UsesAlliedAttachment(structure.Type))
-            && V1For(structure.Type,structure.Owner,structure.X,structure.Y) is {} v1)
-            return v1.Hit(art,canvasX,canvasY);
-#endif
         var damage = DamageState(structure);
         if (HitShpFrame(art.Frames[Math.Clamp(damage, 0, art.Frames.Count - 1)], canvasX, canvasY))
             return true;
@@ -5602,6 +5632,7 @@ public sealed partial class Ra2Game : GameHost
             && HitShpFrame(bib[Math.Clamp(damage, 0, bib.Count - 1)], canvasX, canvasY);
     }
 
+#endif
     private static bool HitShpFrame(ShpFrame frame, int canvasX, int canvasY)
     {
         var x = canvasX - frame.X;
@@ -7442,12 +7473,16 @@ public sealed partial class Ra2Game : GameHost
         if (Input.MouseX >= SidebarLeft && Input.MouseY < SidebarUiBottom)
             return false;
 
-        // 与点选同一套判定：必须落在单位可见像素上，或落在建筑占格里
+        // 与点选共用可见轮廓和地基判定。
         if (PickUnitAtScreen(Input.MouseX, Input.MouseY) is not null)
             return true;
 
+#if NEX_BETA
+        return PickStructureAtScreen(Input.MouseX, Input.MouseY) is not null;
+#else
         var tile = ScreenToTile(Input.MouseX, Input.MouseY);
         return PickWorldStructure(tile.X, tile.Y) is not null;
+#endif
     }
 
     /// <summary>
@@ -11830,6 +11865,8 @@ public sealed partial class Ra2Game : GameHost
         {
             Texture body;
 #if NEX_BETA
+            if (!ground && v1 == null && V1Id(structure.Type) != null)
+                _ = V1IdleSeconds(structure); // 回退素材同样从建筑首次显示时计时
             if (v1 != null)
             {
                 left += v1.Left(art)*Zoom;
@@ -12059,15 +12096,19 @@ public sealed partial class Ra2Game : GameHost
         }
     }
 
+    private int DoorFrameIndex(Structure structure, float rate, int count)
+    {
+        var start = _world.DoorAnimationStart(structure);
+        var age = _world.MatchSeconds - start;
+        if (start < 0f || age < 0f || rate <= 0f) return 0;
+        int index = (int)(age / rate);
+        return index < count ? index : 0;
+    }
+
     private void DrawBuildingAnimations(Structure structure, BuildingArt art, BuildingTextures textures,
         float left, float top, float width, float height)
     {
         var damaged = DamageState(structure) > 0;
-
-        var doorAge = -1f;
-        var doorStart = _world.DoorAnimationStart(structure);
-        if (doorStart >= 0f)
-            doorAge = _world.MatchSeconds - doorStart;
 
         for (var i = 0; i < textures.Animations.Count; i++)
         {
@@ -12080,14 +12121,7 @@ public sealed partial class Ra2Game : GameHost
             if (i == art.DoorAnimationIndex && animation.Frames.Length > 0)
             {
                 // 出厂后按动画速度走一遍；播完（或还没出过厂）回到首帧，门保持关闭
-                var index = 0;
-                if (doorAge >= 0f && animation.Rate > 0f)
-                {
-                    var played = (int)(doorAge / animation.Rate);
-                    if (played < animation.Frames.Length)
-                        index = played;
-                }
-
+                var index = DoorFrameIndex(structure, animation.Rate, animation.Frames.Length);
                 Renderer.Draw(animation.Frames[index], left, top, width, height);
                 continue;
             }
@@ -12099,6 +12133,12 @@ public sealed partial class Ra2Game : GameHost
         if (special is not null && _world.IsUnloadingAt(structure))
             Renderer.Draw(special.Frame(_elapsed, false, structure.Id), left, top, width, height);
     }
+
+    private static int BuildupIndex(float seconds, int count) =>
+        Math.Clamp((int)(seconds / BuildupFrameSeconds), 0, count - 1);
+
+    private static float ConstructionReveal(float height, float topInset, float progress) =>
+        MathF.Max(1f, height - topInset) * Math.Clamp(progress, .04f, 1f);
 
     /// <summary>
     /// 在建建筑：原版 Buildup 动画（art.ini 的 Buildup，素材为 GAxxxMK）按建造进度播一遍，
@@ -12120,7 +12160,7 @@ public sealed partial class Ra2Game : GameHost
             // 工期取建筑自己登记的值：基地车展开出来的主建筑会跳过动画开头的静止帧，
             // 从更靠后的帧起步，播完的同一刻正好完工
             var builtSeconds = progress * structure.BuildSeconds + structure.BuildupSkipSeconds;
-            var index = Math.Clamp((int)(builtSeconds / BuildupFrameSeconds), 0, buildup.Length - 1);
+            var index = BuildupIndex(builtSeconds, buildup.Length);
 
             // Buildup 也有预裁阴影，和本体一样先铺阴影再铺楼
             if (ground && art.BuildupShadows is { } buildupShadows
@@ -12156,8 +12196,7 @@ public sealed partial class Ra2Game : GameHost
         {
             // 只按建筑本体的可见高度计算，避免把画布顶部的透明留白也算进施工进度
             var texture = textures.Frames[0];
-            var visibleHeight = MathF.Max(1f, drawHeight - art.TopInset * Zoom);
-            var revealed = visibleHeight * Math.Clamp(progress, 0.04f, 1f);
+            var revealed = ConstructionReveal(drawHeight, art.TopInset * Zoom, progress);
 
             // 基座（原版只有精炼厂、战车工厂有）跟着本体一起从地面升起来，
             // 否则完工的瞬间会突然多出一整块混凝土垫层
@@ -14635,7 +14674,11 @@ public sealed partial class Ra2Game : GameHost
             return true;
         }
 
+#if NEX_BETA
+        var structure = PickStructureAtScreen(Input.MouseX, Input.MouseY);
+#else
         var structure = PickWorldStructure(tileX, tileY);
+#endif
         if (structure is not null)
         {
             ApplyMirageDisguiseToSelection(DisguiseForm.Structure, structure.Type);

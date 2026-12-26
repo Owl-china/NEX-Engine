@@ -15,6 +15,7 @@ internal static class BuildPlacementTests
     {
 #if NEX_BETA
         BuildingAnchorProjection(t);
+        BuildingSelection(t);
         CellPreview(t);
         // 高度、缩放和镜头偏移不能让吸附网格与同格建筑脱开。
         foreach (float zoom in new[] { .5f, 1f, 1.7f, 4f })
@@ -56,6 +57,39 @@ internal static class BuildPlacementTests
     }
 
 #if NEX_BETA
+    private static void BuildingSelection(TestRunner t)
+    {
+        var defaults = new BuildingPickRules();
+        var disabled = defaults.Apply(UnitRules.ParseSections(
+            "[BuildingPicking]\nFootprintFallback=No\nAlphaThreshold=96\n"));
+        var next = disabled.Apply(UnitRules.ParseSections("[BuildingPicking]\nAlphaThreshold=900\n"));
+        t.Check(defaults.FootprintFallback && defaults.AlphaThreshold == 32, "建筑选取默认保留地基和低透明边缘过滤");
+        t.Check(!disabled.FootprintFallback && disabled.AlphaThreshold == 96, "建筑选取读取 Beta 覆盖层");
+        t.Check(!next.FootprintFallback && next.AlphaThreshold == 254, "建筑选取保留前层开关且限制阈值");
+
+        // 四个相邻的 5×4 图块，跨过位数组字边界。在非左上角子像素写入不透明值。
+        foreach (int scale in new[]{1,2})
+        {
+            int w=10*scale, h=8*scale;
+            var rgba=new byte[w*h*4];
+            void Mark(int x,int y,byte a) =>
+                rgba[4*(((y+1)*scale-1)*w+(x+1)*scale-1)+3]=a;
+            Mark(4,3,32);
+            Mark(5,3,33);
+            Mark(1,4,255);
+            Mark(9,7,96);
+            var mask = new BuildingPickMask(w,h,rgba,scale,defaults.AlphaThreshold);
+            t.Check(!mask.Frame(4,3,5,4,2,0) && mask.Frame(0,3,5,4,2,1), "建筑透明度使用严格大于阈值");
+            t.Check(!mask.Frame(5,3,5,4,2,0) && !mask.Frame(-1,3,5,4,2,1), "炮塔帧越界不能串到相邻朝向");
+            t.Check(mask.Frame(1,0,5,4,2,2) && mask.Frame(4,3,5,4,2,3), "动画下排与末端像素可命中");
+            var strict = new BuildingPickMask(w,h,rgba,scale,disabled.AlphaThreshold);
+            t.Check(!strict.Hit(9,7) && strict.Hit(1,4), "改变选取阈值后只过滤半透明边缘");
+        }
+        t.Equal(1, BuildingAnimation.FrameIndex(.25f,false,0,.25f,3,true,6), "健康建筑待机帧");
+        t.Equal(4, BuildingAnimation.FrameIndex(.25f,true,0,.25f,3,true,6), "受损建筑待机帧");
+        t.Equal(2, BuildingAnimation.FrameIndex(.25f,true,1,.25f,3,false,6), "无损坏分段的动画保留建筑相位");
+    }
+
     private static void BuildingAnchorProjection(TestRunner t)
     {
         void Verify(BuildingDefinition d)
