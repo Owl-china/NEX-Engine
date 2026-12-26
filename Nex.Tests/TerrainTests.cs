@@ -15,6 +15,7 @@ internal static class TerrainTests
     public static void Run(TestRunner t)
     {
 #if NEX_BETA
+        CliffTerrainTests.Run(t);
         DdsTests.Run(t);
         CheckGroundV4(t);
         CheckSnowMaterial(t);

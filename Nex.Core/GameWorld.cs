@@ -7799,6 +7799,10 @@ public sealed partial class GameWorld
     /// </summary>
     private (int X, int Y)? FindDoorCell(Structure structure, bool waterOnly = false)
     {
+#if NEX_BETA
+        var rules = CliffTerrainRules.Active;
+        if (rules.ConnectedExits) return ConnectedExit(structure, waterOnly, rules.ExitRadius);
+#endif
         if (structure.HasDoor)
         {
             var doorX = structure.DoorX;

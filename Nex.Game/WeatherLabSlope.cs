@@ -23,7 +23,18 @@ public readonly record struct WeatherLabSlope(int Top, int Right, int Bottom, in
 
     public static ReadOnlySpan<int> Templates => [0,6,5,2,8,17,1,9,7,3,18,10,4,11,12,0];
 
-    // 原版图的 TMP 坡形转回四角，和生成图使用同一条对角线。特殊模板保留原高度。
+    // 陡坡的最高角与最低角相差两级，不能压缩成四位的单级角点掩码。
+    public static WeatherLabSlope FromRamp(int z, int type) => type switch
+    {
+        13 => new(z,   z+1, z+2, z+1),
+        14 => new(z+1, z,   z+1, z+2),
+        15 => new(z+2, z+1, z,   z+1),
+        16 => new(z+1, z+2, z+1, z),
+        _ => FromMask(z,MaskForRamp(type))
+    };
+
+    // 普通单级坡形的角点掩码。
+
     public static byte MaskForRamp(int rampType)
     {
         int mask = Templates.IndexOf(rampType);
@@ -42,7 +53,12 @@ public readonly record struct WeatherLabSlope(int Top, int Right, int Bottom, in
         : Top + (Left-Top)*v + (Bottom-Left)*u;
 
     // 屏幕反投影沿 (1,1) 前进，始终在同一半坡上。解 z=Height(u+z/2,v+z/2)。
-    public float RayLift(float u,float v) => Height(u,v)/(2+Top-Bottom);
+    public float RayLift(float u,float v)
+    {
+        // 13 型沿视线投影成线，没有可点击的面，交给下一格。
+        int span=2+Top-Bottom;
+        return span==0 ? float.NegativeInfinity : Height(u,v)/span;
+    }
 
     // 垂直射线与左右半坡的交点。输入是相对于未抬升瓦片的像素坐标。
     public float ProjectedHeight(float px, float py)
@@ -51,6 +67,7 @@ public readonly record struct WeatherLabSlope(int Top, int Right, int Bottom, in
         float edge = px<30 ? Left : Right;
         float upper = float.Lerp(Top,edge,t);
         float span = 2+Top-Bottom;
+        if (span==0) return upper;
         return upper + (Bottom-Top)*Math.Clamp((py/15f-t+upper)/span,0,1-t);
     }
 

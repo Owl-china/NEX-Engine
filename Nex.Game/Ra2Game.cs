@@ -1824,7 +1824,7 @@ public sealed partial class Ra2Game : GameHost
     /// </summary>
     private byte[]? _tileLevel;
 #if NEX_BETA
-    private byte[]? _rampMasks;
+    private byte[]? _rampTypes;
 #endif
 
     /// <summary>整张地图的最高高度等级；雾霾按它把绝对高度换算成浓淡。</summary>
@@ -3094,6 +3094,7 @@ public sealed partial class Ra2Game : GameHost
     {
 #if NEX_BETA
         BuildingPickRules.Active = new();
+        CliffTerrainRules.Active = new();
 #endif
         var data = library?.ReadFile("rules(md).ini") ?? library?.ReadFile("rules.ini");
         if (data is not null)
@@ -3138,6 +3139,7 @@ public sealed partial class Ra2Game : GameHost
         var sections = UnitRules.ParseSections(iniText);
 #if NEX_BETA
         BuildingPickRules.Active = BuildingPickRules.Active.Apply(sections);
+        CliffTerrainRules.Active = CliffTerrainRules.Active.Apply(sections);
 #endif
         WeaponRules.LoadFromSections(sections);
         ProjectileRules.LoadFromSections(sections, WeaponRules.ReferencedProjectiles);
@@ -7035,7 +7037,7 @@ public sealed partial class Ra2Game : GameHost
         ReleaseSun();
         _weatherOverlay.ReleaseClouds();
         _plateaus.Clear();
-        _rampMasks = null;
+        _rampTypes = null;
         _shoreline = null;
         _lastContact.Clear();
         _washMarks.Clear();
@@ -9539,7 +9541,7 @@ public sealed partial class Ra2Game : GameHost
         _maxTileLevel = 0;
         _theaterFallback = fallbackTheater;
 #if NEX_BETA
-        _rampMasks = null;
+        _rampTypes = null;
         // 布景早于地表烘焙，先备好共享地表和建造判定需要的坡形。
         var labSurface = _weatherLab ? new WeatherLabSurface(_labCorners, _earth, _map, _zoneCatalogs[ZoneDesert]) { Plateaus=_plateaus.ToArray(), CastOpacity=ObjectShadow } : null;
         _weatherOverlay.LabSurface = labSurface;
@@ -9586,17 +9588,25 @@ public sealed partial class Ra2Game : GameHost
                 else if (terrain == TerrainType.Clear)
                 {
                     var tmp = catalog.GetTileVariant(setNumber, markVariant, 0);
-                    int ramp = tmp != null && tile.SubTileIndex < tmp.Images.Count
-                        ? tmp.Images[tile.SubTileIndex].RampType : 0;
+                    var image = tmp != null && tile.SubTileIndex < tmp.Images.Count
+                        ? tmp.Images[tile.SubTileIndex] : null;
+                    // 同一坡口模板同时包含可走的路面和不可走的侧壁。只认当前子格。
+                    if (image is { IsEmpty:false, TerrainType:15 }
+                        && CliffTerrainRules.Active.IsCliffSet(catalog.GetSet(setNumber)?.FileName))
+                        terrain = TerrainType.Rock;
+                    byte ramp = image?.RampType ?? 0;
                     int cell = tile.Y * _mapSize + tile.X;
                     if (setNumber == catalog.RampBase || ramp != 0)
                         foundations[cell] = FoundationKind.Slope;
                     if (ramp != 0)
                     {
-                        _rampMasks ??= new byte[_tileLevel.Length];
-                        _rampMasks[cell] = WeatherLabSlope.MaskForRamp(ramp);
-                        if (_rampMasks[cell]!=0)
-                            _maxTileLevel = Math.Max(_maxTileLevel,tile.Level+TerrainHeight.SlopeRise);
+                        _rampTypes ??= new byte[_tileLevel.Length];
+                        bool steep = ramp is >=13 and <=16;
+                        if (steep ? CliffTerrainRules.Active.SteepSlopes : WeatherLabSlope.MaskForRamp(ramp)!=0)
+                        {
+                            _rampTypes[cell] = ramp;
+                            _maxTileLevel = Math.Max(_maxTileLevel,tile.Level+(steep ? 2 : TerrainHeight.SlopeRise));
+                        }
                     }
                 }
 #endif
@@ -9639,8 +9649,8 @@ public sealed partial class Ra2Game : GameHost
         if (_labCorners is { } h && _world.TerrainAt(x,y)!=TerrainType.Rock)
             return WeatherLabSlope.At(h,x,y);
         int z=TileLevelAtCell(x,y);
-        int mask=_rampMasks?[y*_mapSize+x] ?? 0;
-        return mask==0 ? new(z,z,z,z) : WeatherLabSlope.FromMask(z,mask);
+        int type=_rampTypes?[y*_mapSize+x] ?? 0;
+        return type==0 ? new(z,z,z,z) : WeatherLabSlope.FromRamp(z,type);
     }
 #endif
 
@@ -9765,6 +9775,8 @@ public sealed partial class Ra2Game : GameHost
         else _temperateView = _temperatePack?.CreateView(palette, _shoreline);
         var beaches = new List<MapTileEntry>();
         var ground = new List<IsoTileSurface.TileDraw>(_earth==null ? _map!.Tiles.Count : 0);
+        var baseCliffs = labSurface != null && CliffTerrainRules.Active.PreserveBase
+            ? new List<IsoTileSurface.TileDraw>() : null;
         var soil = _launchMode == "lunar" && _theater == TheaterProfile.Lunar && scale == 1f
             ? new LunarSoil(TerrainAnchorX+30,TerrainAnchorY+_mapSize*15) : null;
 #endif
@@ -9886,6 +9898,9 @@ public sealed partial class Ra2Game : GameHost
             else view?.Register(family,tmp,tile,indexInSet);
             if (_earth==null)
                 ground.Add(new(tmp, tile.SubTileIndex, nativeX, nativeY, tile.X + tile.Y, tile.Level, tilePalette));
+            if (baseCliffs != null && setNumber == catalog.CliffSet)
+                baseCliffs.Add(new(tmp, tile.SubTileIndex, nativeX, nativeY,
+                    tile.X + tile.Y - (_earth==null ? 0 : 2*EarthMap.Center), tile.Level, tilePalette));
 #else
             surface.DrawTile(tmp, tile.SubTileIndex,
                 nativeX, nativeY,
@@ -9924,6 +9939,8 @@ public sealed partial class Ra2Game : GameHost
         }
         labSurface?.PaintBase(surface, scale, TerrainAnchorX + TileWidth/2, TerrainAnchorY + TileHeight/2,
             _temperateView?.Zones, _map.Tiles);
+        // 混色只覆盖连续地表。使用原有深度和子格绘制顺序恢复墙面及 TMP 扩展区。
+        if (baseCliffs is { Count: >0 }) surface.DrawTiles(baseCliffs, scale);
         _shoreline.ClipInsets(surface, TerrainAnchorX, TerrainAnchorY, scale);
         _shoreline.Build(_world);
         foreach (var tile in beaches)
