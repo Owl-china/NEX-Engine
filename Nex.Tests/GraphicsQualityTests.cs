@@ -73,6 +73,59 @@ internal static class GraphicsQualityTests
         }
     }
 
+    private static void CheckCliffChart(TestRunner t,int id)
+    {
+        if(id==0)
+        {
+            // A three-pixel shelf reaches 3/5 occupancy in the 5x5 TMP filter.
+            // The fourth component holds a cave pool unrelated to support.
+            var strip=Enumerable.Repeat(new Vector4(-3,0,0,1),225).ToArray();
+            int k=112;
+            strip[k]=new Vector4(-1.8f,0,0,1);
+            bool isolated=CliffSurface.LedgeSupport(strip,k,15)==0;
+            for(int x=0;x<15;x++)strip[7*15+x]=new Vector4(1,0,0,0);
+            t.Check(isolated && CliffSurface.LedgeSupport(strip,k,15)==1 &&
+                CliffSurface.LedgeSupport(strip,k-3*15,15)==1,"不把孤点扩展为悬空碎片，保留狭窄岩台及其边缘");
+        }
+        string name=new[]{"Sandstone","Alpine","Glacier"}[id];
+        string root=System.IO.Path.Combine(System.AppContext.BaseDirectory,"Assets","GroundV4","CliffFaces");
+        string prefix=System.IO.Path.Combine(root,"Relief",name);
+        bool present=System.IO.File.Exists(prefix+"_Color.png") && System.IO.File.Exists(prefix+"_Profile.png");
+        var off=new CliffArt().Apply(UnitRules.ParseSections("[CliffArt]\nFieldModels=0"));
+        var on=off.Apply(UnitRules.ParseSections("[CliffArt]\nFieldModels=1"));
+        t.Check(new CliffArt().FieldModels && !off.FieldModels && on.FieldModels &&
+            !off.Apply(UnitRules.ParseSections("[CliffArt]\nFieldModels=bad")).FieldModels,"实景模型开关支持覆盖和无效值回退 "+name);
+        string climate=id==0?"des":"sno";
+        foreach(int tier in new[]{1,5})
+        {
+            var q=GraphicsQuality.Resolve((QualityLevel)tier,0,1920,1080);
+            var kit=new CliffKit(on,q,climate,root);
+            var chart=kit.Projection(id);
+            t.Check(new CliffKit(off,q,climate,root).Projection(id)==null &&
+                new CliffKit(on with {ModelStrength=0},q,climate,root).Projection(id)==null &&
+                new CliffKit(on,q,"lun",root).Projection(id)==null &&
+                new CliffKit(on,q,climate,System.IO.Path.Combine(root,"absent")).Projection(id)==null,
+                "关闭或缺失实景模型时不装入贴图 "+name+tier);
+            t.Check(present==(chart!=null),"成对装入色彩图和深度图 "+name+tier);
+            if(chart==null)continue;
+            t.Check(chart==kit.Projection(id) && chart.Bytes==(tier==1?4:16)*1024*1024,
+                "同一局复用投影且按档位限制驻留大小 "+name+tier);
+            bool stable=true,raised=false,cut=false,light=false,occluded=false;
+            for(int j=-86;j<123;j+=5)
+            for(int i=-313;i<293;i+=7)
+            {
+                var uv=new Vector2(i-.0625f,j+.1875f);
+                var a=chart.Sample(uv,out var c);
+                var b=chart.Sample(uv+new Vector2(512,256),out var d);
+                stable&=Vector4.Distance(a,b)<.0001f && Vector3.Distance(c,d)<.0001f &&
+                    System.MathF.Abs(a.X-chart.Depth(uv))<.0001f && a.X>0 && a.X<=20;
+                raised|=a.W>.06f;cut|=a.W<-.06f;light|=a.Y>.5f;occluded|=a.Z>.2f;
+            }
+            t.Check(stable && raised && cut && light && occluded,
+                "模型负坐标与环绕采样一致，岩棱、裂口、向光与遮挡均保留 "+name+tier);
+        }
+    }
+
     public static void Run(TestRunner t)
     {
         {
@@ -85,6 +138,7 @@ internal static class GraphicsQualityTests
             t.Check(!shore.HasChannel(2,2) && shore.HasChannel(3,2),"同色的冰壁不漏水，冰岸保留水面");
             foreach(int id in new[]{0,1,2})
             {
+                CheckCliffChart(t,id);
                 var model=Outcrop.For(id);
                 bool raised=false,cut=false,stable=true;
                 for(int j=-30;j<=30;j+=3)

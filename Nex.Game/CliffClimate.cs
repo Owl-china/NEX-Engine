@@ -16,10 +16,12 @@ internal sealed partial class CliffSurface
         return new(a,b);
     }
 
-    static Vector4 ModelSample(int kind,float x,float y,float macro,float wash,float chip,float grit)
+    float ModelDepth(int kind,float x,float y,float macro,float wash,float chip,float grit)
     {
+        if(Survey(kind) is {} projection)
+            return projection.Depth(SurveyCoord(kind,x,y,macro,wash,chip));
         var uv=FaceCoord(kind,x,y,macro,wash,chip,grit);
-        return Outcrop.For(kind).Sample(uv.X,uv.Y);
+        return Outcrop.For(kind).Sample(uv.X,uv.Y).X;
     }
 
     // Sample in world space across TMP and chunk borders. Keep separate scales
