@@ -14,6 +14,9 @@ internal sealed class Outcrop
     static readonly Lazy<Outcrop>[] Models=[new(()=>new(0)),new(()=>new(1)),new(()=>new(2))];
     internal static Outcrop For(int kind)=>Models[kind].Value;
     readonly Vector4[] surface=new Vector4[W*H];
+    // Signed local relief, in the model's own coordinates. No halo across
+    // the terrain silhouette: every neighbour belongs to the same model.
+    readonly sbyte[] ridge=new sbyte[W*H];
     static int Index(int x,int y)=>(x&(W-1))+W*(y&(H-1));
     static float Sat(float t)=>Math.Clamp(t,0,1);
     internal Vector4 Sample(float x,float y)
@@ -23,6 +26,15 @@ internal sealed class Outcrop
         float u=x-i,v=y-j;
         return Vector4.Lerp(Vector4.Lerp(surface[Index(i,j)],surface[Index(i+1,j)],u),
             Vector4.Lerp(surface[Index(i,j+1)],surface[Index(i+1,j+1)],u),v);
+    }
+
+    internal float Ridge(float x,float y)
+    {
+        x*=Scale;y*=Scale;
+        int i=(int)Floor(x),j=(int)Floor(y);
+        float u=x-i,v=y-j;
+        return float.Lerp(float.Lerp(ridge[Index(i,j)],ridge[Index(i+1,j)],u),
+            float.Lerp(ridge[Index(i,j+1)],ridge[Index(i+1,j+1)],u),v)/127f;
     }
 
     // Rasterize the visible triangles with wrapping on both axes. Front, bevel
@@ -101,7 +113,7 @@ internal sealed class Outcrop
         for(int i=0;i<W;i++)
         {
             var p=raw[Index(i,j)];
-            float shade=0,occlusion=0;
+            float shade=0,occlusion=0,profile=0;
             for(int d=2;d<=71;d+=1+d/4)
             {
                 float dz=raw[Index(i-d,j-(int)(.72f*d+.5f))].X-p.X;
@@ -110,6 +122,10 @@ internal sealed class Outcrop
                 float q=raw[Index(i+d,j)].X+raw[Index(i-d,j)].X+
                     raw[Index(i,j+d)].X+raw[Index(i,j-d)].X-4*p.X;
                 occlusion+=.085f*Sat(q/(2+2*d));
+                // Convex lips face the sky. Recessed joints receive less
+                // bounced light. Broad flat facets stay flat.
+                if(d is 2 or 4 or 8)
+                    profile+=Math.Clamp(-q/(1.5f*d),-1f,1f)*(d==2?.36f:d==4?.39f:.25f);
             }
             // Snow builds up on shelf tops and rounds off the lip. A depth
             // discontinuity prevents powder from bridging separate stacks.
@@ -124,6 +140,7 @@ internal sealed class Outcrop
                 }
                 powder=.73f*powder+.135f*(raw[Index(i-1,j)].Z+raw[Index(i+1,j)].Z);
             }
+            ridge[Index(i,j)]=(sbyte)Round(127*profile);
             surface[Index(i,j)]=new(p.X/Scale,p.Y*(1-shade)-.21f*shade-occlusion*.52f,
                 powder*(1-.48f*shade),p.W);
         }

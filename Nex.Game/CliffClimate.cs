@@ -8,12 +8,18 @@ namespace Nex.App;
 
 internal sealed partial class CliffSurface
 {
-    static Vector4 ModelSample(int kind,float x,float y,float macro,float wash,float chip,float grit)
+    static Vector2 FaceCoord(int kind,float x,float y,float macro,float wash,float chip,float grit)
     {
         bool ice=kind==2,sand=kind==0;
         float a=x+(ice?.065f:.026f)*y+3.1f*macro+1.29f*wash+.49f*chip+.13f*grit;
         float b=y+(sand?.021f:ice?-.04f:-.145f)*x+2.65f*macro+1.22f*wash+.41f*chip+.11f*grit;
-        return Outcrop.For(kind).Sample(a,b);
+        return new(a,b);
+    }
+
+    static Vector4 ModelSample(int kind,float x,float y,float macro,float wash,float chip,float grit)
+    {
+        var uv=FaceCoord(kind,x,y,macro,wash,chip,grit);
+        return Outcrop.For(kind).Sample(uv.X,uv.Y);
     }
 
     // Sample in world space across TMP and chunk borders. Keep separate scales
@@ -22,14 +28,18 @@ internal sealed partial class CliffSurface
         float chip,float mineral,float rim,float lee,float edge,float aspect,float wet,float strength,float shadow,float ao)
     {
         bool ice=kind==2,sand=kind==0;
-        var face=ModelSample(kind,x,y,macro,wash,chip,grit);
+        var uv=FaceCoord(kind,x,y,macro,wash,chip,grit);
+        var model=Outcrop.For(kind);
+        var face=model.Sample(uv.X,uv.Y);
+        float definition=art.Definition;
+        float ridge=definition>0 ? model.Ridge(uv.X,uv.Y)*definition*art.Shade : 0;
         float a=x+2.1f*macro+.65f*wash+.25f*chip,b=y+1.5f*macro+.57f*wash+.23f*chip;
         float high=Sat((face.X-2)/11);
         float sun=face.Y;
         float grain=.093f*chip+.049f*grit+.115f*mineral+.081f*wash;
         float side=.103f*aspect+.073f*macro-.19f*shadow-.28f*ao;
         float exposure=1+art.Shade*(.63f*(sun-.41f)+.41f*(high-.54f)+side);
-        float crest=Sat(.76f*rim+.21f*wash+.17f*chip+.13f*grit);
+        float crest=Sat(.76f*rim+.21f*wash+.17f*chip+(.13f-.07f*definition)*grit);
         Vector3 result;
         if(sand)
         {
@@ -40,6 +50,7 @@ internal sealed partial class CliffSurface
             float patina=Sat(.68f*face.W+.23f*wash+.16f*bands+.13f*mineral);
             var color=Mix(new(128,82,56),new(191,141,96),patina);
             color+=new Vector3(16,15,12)*(bands+.32f*cross);
+            color+=new Vector3(6,5,4)*((bands+.85f*cross)*definition);
             result=color*Max(.26f,exposure+grain)+new Vector3(8,8,11)*(1-high);
             float drift=Sat(.36f*face.Z+.53f*crest+.44f*lee+.12f*chip)*(1-wet);
             result=Mix(result,new Vector3(201,156,104)*(.86f+.19f*sun+grain),drift);
@@ -50,21 +61,36 @@ internal sealed partial class CliffSurface
             float clear=Sat(.24f+.49f*high+.34f*sun+.14f*face.W+.054f*vein+.1f*wash);
             var core=Mix(new(10,55,79),new(61,138,173),S(.09f,.74f,clear));
             var shell=Mix(core,new(180,212,225),S(.48f,1.13f,clear));
-            float frost=S(.31f,.81f,face.Z+.87f*crest+.13f*chip+.12f*grit);
+            float frost=S(.31f+.105f*definition,.81f-.115f*definition,
+                face.Z+.87f*crest+.13f*chip+(.12f-.045f*definition)*grit);
             result=Mix(shell,new(206,229,237),frost)*(.76f+.24f*exposure+.57f*grain);
-            result+=new Vector3(7,9,10)*(vein+sun);
+            result+=new Vector3(7,9,10)*(vein+sun+definition*.61f*vein);
         }
         else
         {
             var schist=Mix(new(55,58,62),new(106,110,113),Sat(face.W+.23f*wash));
             var rock=schist*Max(.32f,exposure+grain)+new Vector3(8,13,22)*(1-.67f*sun);
             float cap=face.Z+.74f*crest+.18f*lee+.08f*wash+.07f*chip+.038f*grit;
-            float pack=S(.255f,.68f,cap);
+            float pack=S(.255f+.101f*definition,.68f-.091f*definition,cap);
             var snow=Mix(new(118,142,173),new(222,231,237),Sat(.50f+.43f*sun+.20f*high+.09f*wash));
             result=Mix(rock,snow*(1+.033f*grit+.04f*chip),pack);
         }
         result*=1-wet*.24f-.13f*shadow-.15f*ao;
-        return Mix(old,result,strength*S(-3,4,edge));
+        if(definition>0)
+        {
+            float gain=art.Quality.FieldDetail?1:.77f;
+            float fissure=Min(0,ridge),lip=Max(0,ridge);
+            result*=1+gain*(.29f*fissure+.15f*lip);
+            result+=new Vector3(gain*(4f*lip+6f*fissure));
+            // Keep the cool tint and fine structure in bright snow and ice.
+            float peak=Max(result.X,Max(result.Y,result.Z));
+            if(peak>210)
+            {
+                float over=peak-210;
+                result*=float.Lerp(1,(210+over/(1+over/52))/peak,definition);
+            }
+        }
+        return Mix(old,result,strength*S(-3+1.9f*definition,4-3.1f*definition,edge));
     }
 
     // Native-pixel relief, before normal and occlusion sampling. The smoothed

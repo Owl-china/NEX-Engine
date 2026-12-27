@@ -86,6 +86,17 @@ internal static class GraphicsQualityTests
             foreach(int id in new[]{0,1,2})
             {
                 var model=Outcrop.For(id);
+                bool raised=false,cut=false,stable=true;
+                for(int j=-30;j<=30;j+=3)
+                for(int i=-73;i<=73;i+=2)
+                {
+                    var profile=model.Ridge(i+.25f,j-.125f);
+                    var wrapped=model.Ridge(i+.25f+1024f/3,j-.125f+512f/3);
+                    stable&=System.MathF.Abs(profile-wrapped)<.001f && System.MathF.Abs(profile)<=1;
+                    raised|=profile>.15f;
+                    cut|=profile<-.15f;
+                }
+                t.Check(stable && raised && cut,"岩棱和裂缝有正负起伏且跨越模型边界连续 "+id);
                 var a=model.Sample(-24,-12);
                 t.Check(model==Outcrop.For(id) && Vector4.Distance(a,model.Sample(-24+1024f/3,-12+512f/3))<.001f,
                     "三维崖体投影周期与负坐标一致 "+id);
