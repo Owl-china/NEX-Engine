@@ -75,6 +75,22 @@ internal static class GraphicsQualityTests
 
     public static void Run(TestRunner t)
     {
+        {
+            var palette=new int[256];palette[1]=2;
+            var shore=new Shoreline(6,new byte[36],palette);
+            var waterBlue=new TmpImage{TileData=Enumerable.Repeat((byte)1,900).ToArray()};
+            var world=new GameWorld(6,6);
+            shore.RegisterInset(new MapTileEntry{X=2,Y=2},waterBlue,"clifx",world);
+            shore.RegisterInset(new MapTileEntry{X=3,Y=2},waterBlue,"wclifx",world);
+            t.Check(!shore.HasChannel(2,2) && shore.HasChannel(3,2),"同色的冰壁不漏水，冰岸保留水面");
+            foreach(int id in new[]{0,1,2})
+            {
+                var model=Outcrop.For(id);
+                var a=model.Sample(-24,-12);
+                t.Check(model==Outcrop.For(id) && Vector4.Distance(a,model.Sample(-24+1024f/3,-12+512f/3))<.001f,
+                    "三维崖体投影周期与负坐标一致 "+id);
+            }
+        }
         Urban(t);
         UrbanArtTests.Run(t);
         int[] old = [1,3,1,2,4,1,1];

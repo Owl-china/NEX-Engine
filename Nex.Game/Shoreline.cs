@@ -75,10 +75,12 @@ internal sealed class Shoreline
 
     public void RegisterInset(MapTileEntry tile, TmpImage image, string family, GameWorld world)
     {
+        // Deep blue in inland glacial ice is solid. Coastal wclifx still uses the sea mask.
+        if (family is "clifx" or "clifxl" or "mclfx") return;
         if (family is "wbrdge" or "w-a-" or "w-b-" or "w-c-" or "w-d-")
             RegisterWaterMask(tile, image);
         else if (family.StartsWith("wclif", StringComparison.Ordinal) ||
-            family is "dcliff" or "wcave" or "ovrps" or "ovrpsb" or "pshore" or "cliffc" or "clifx" ||
+            family is "dcliff" or "wcave" or "ovrps" or "ovrpsb" or "pshore" or "cliffc" ||
             HasEmbeddedWater(image))
             RegisterWaterMask(tile, image, wall:true);
         else if (image.IsFlatGround && family is ("clear" or "clerx" or "green" or "glat" or "dlat" or "sandy" or "droads"))
