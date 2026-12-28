@@ -10,7 +10,7 @@ namespace Nex.App;
 // 停靠物沿用母体占地，只在同一落点内提高顺序。
 internal readonly record struct SceneItem(
     float X, float Y, float W, float H, Structure? Structure, Unit? Unit,
-    int Decoration, int Scenery = -1, float Bias = 0)
+    int Decoration, int Scenery = -1, float Bias = 0, int DrawSlot = 0)
 {
     public static SceneItem Building(Structure s, Unit? occupant = null) =>
         new(s.X, s.Y, s.Width, s.Height, occupant == null ? s : null, occupant, -1);
@@ -23,16 +23,31 @@ internal readonly record struct SceneItem(
     private int Rank => Structure != null || Scenery >= 0 ? 0 : Decoration >= 0 ? 1 : Unit == null ? 2 : 3;
     private int Id => Structure?.Id ?? Unit?.Id ?? (Scenery >= 0 ? Scenery : Decoration);
 
-    public static int Compare(SceneItem a, SceneItem b)
+    // No Unit or Structure references in the hot comparison loop.
+    internal readonly struct SortKey(SceneItem item, int index) : IComparable<SortKey>
     {
-        int c = a.Air.CompareTo(b.Air);
-        if (c == 0) c = a.Depth.CompareTo(b.Depth);
-        if (c == 0) c = a.Rank.CompareTo(b.Rank);
-        if (c == 0) c = a.X.CompareTo(b.X);
-        if (c == 0) c = a.Id.CompareTo(b.Id);
-        if (c == 0) c = a.Scenery.CompareTo(b.Scenery);
-        return c;
+        private readonly int _air = item.Air ? 1 : 0;
+        private readonly float _depth = item.Depth;
+        private readonly int _rank = item.Rank;
+        private readonly float _x = item.X;
+        private readonly int _id = item.Id;
+        private readonly int _scenery = item.Scenery;
+        internal readonly int Index = index;
+
+        public int CompareTo(SortKey b)
+        {
+            int c = _air.CompareTo(b._air);
+            if (c == 0) c = _depth.CompareTo(b._depth);
+            if (c == 0) c = _rank.CompareTo(b._rank);
+            if (c == 0) c = _x.CompareTo(b._x);
+            if (c == 0) c = _id.CompareTo(b._id);
+            if (c == 0) c = _scenery.CompareTo(b._scenery);
+            return c;
+        }
     }
+
+    public static int Compare(SceneItem a, SceneItem b) =>
+        new SortKey(a, 0).CompareTo(new SortKey(b, 0));
 
     // 两轴分别判断。正好落在左/上边界属于占地内，右/下边界已走出。
     private static bool EndsBefore(float start, float size, float other) =>
@@ -56,10 +71,23 @@ internal sealed class SceneOrder
     private readonly PriorityQueue<int, int> _ready = new();
     private int[] _head = Array.Empty<int>(), _degree = Array.Empty<int>();
 
+    private SceneItem.SortKey[] _keys = [];
+
     public void Sort(List<SceneItem> items)
     {
-        items.Sort(SceneItem.Compare);
         int n = items.Count;
+        if (n < 256) items.Sort(SceneItem.Compare);
+        else
+        {
+            if (_keys.Length < n) Array.Resize(ref _keys, Math.Max(n, _keys.Length * 2));
+            for (int i = 0; i < n; i++) _keys[i] = new(items[i], i);
+            _keys.AsSpan(0, n).Sort();
+            _result.EnsureCapacity(n);
+            for (int i = 0; i < n; i++) _result.Add(items[_keys[i].Index]);
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_result).CopyTo(
+                System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items));
+            _result.Clear();
+        }
         float radius = 0;
         foreach (var item in items)
             radius = Math.Max(radius, (item.W + item.H) * .5f);

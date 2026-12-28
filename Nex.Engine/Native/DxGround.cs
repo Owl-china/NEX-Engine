@@ -23,17 +23,17 @@ internal sealed unsafe partial class DxRenderer
             DescriptorRangeType.ShaderResourceView, MaxViews, 0, 1)), ShaderVisibility.Pixel)];
     }
 
-    private static readonly string GroundProgram = $$"""
+    private static readonly string GroundProgram = SceneResponse.Shader + $$"""
         cbuffer Frame : register(b0) { float4 viewport; };
         SamplerState sampling : register(s0);
         Texture2D ground[{{MaxViews}}] : register(t0, space1);
-        struct Tile { float4 pos:SV_POSITION; float2 uv:TEXCOORD; nointerpolation uint slot:TEXCOORD1; };
+        struct Tile { float4 pos:SV_POSITION; float2 uv:TEXCOORD; nointerpolation uint slot:TEXCOORD1; nointerpolation float tone:TEXCOORD2; };
         Tile GroundVS(float3 p:POSITION, float2 uv:TEXCOORD, float4 color:COLOR) {
             Tile o; o.pos=float4(p.xy * viewport.xy + float2(-1,1), .5, 1);
-            o.uv=uv; o.slot=(uint)p.z; return o;
+            o.uv=uv; o.slot=(uint)p.z; o.tone=color.r; return o;
         }
         float4 GroundPS(Tile i):SV_Target {
-            return ground[NonUniformResourceIndex(i.slot)].SampleLevel(sampling,i.uv,0);
+            return groundColor(ground[NonUniformResourceIndex(i.slot)].SampleLevel(sampling,i.uv,0),i.tone);
         }
         """;
 
@@ -83,8 +83,10 @@ internal sealed unsafe partial class DxRenderer
         // Keep the original sprite path for nonstandard render states and Tier 1 hardware.
         bool batch = _groundBatch && WaterPass == 0 && BlendMode == 0 && _images[id].Sampler == 0;
         float slot = batch ? _images[id].Slot : 0;
-        Quad(batch ? GroundBatch : id, new(x,y,slot,0,0,uint.MaxValue),new(x+w,y,slot,1,0,uint.MaxValue),
-            new(x+w,y+h,slot,1,1,uint.MaxValue),new(x,y+h,slot,0,1,uint.MaxValue));
+        // GroundBatch has no per-picture bind. Carry the weight with each tile in its unused colour.
+        uint color=batch ? (uint)MathF.Round(_images[id].Tone.Y*255) : uint.MaxValue;
+        Quad(batch ? GroundBatch : id, new(x,y,slot,0,0,color),new(x+w,y,slot,1,0,color),
+            new(x+w,y+h,slot,1,1,color),new(x,y+h,slot,0,1,color));
     }
 
     private ID3D12Resource? _snowBuffer;

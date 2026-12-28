@@ -76,7 +76,7 @@ public static class BuildTabCatalog
         new(null, BuildingCatalog.Barracks, ProductCatalog.TanyaType),
         new(null, BuildingCatalog.Barracks, ProductCatalog.ChronoLegionType),
         new(null, BuildingCatalog.Barracks, ProductCatalog.ChronoCommandoType),
-        new(null, BuildingCatalog.Barracks, ProductCatalog.PsiTrooperType),
+        new(null, BuildingCatalog.Barracks, ProductCatalog.ChronoIvanType),
         new(null, BuildingCatalog.Barracks, ProductCatalog.SniperType),
 #endif
     };
@@ -95,10 +95,19 @@ public static class BuildTabCatalog
         new(null, BuildingCatalog.NavalYard, ProductCatalog.DestroyerType),
         new(null, BuildingCatalog.NavalYard, ProductCatalog.AegisType),
         new(null, BuildingCatalog.NavalYard, ProductCatalog.CarrierType),
+#if NEX_BETA
+        new(null, BuildingCatalog.NavalYard, ProductCatalog.DolphinType),
+        new(null, BuildingCatalog.WarFactory, ProductCatalog.TankDestroyerType),
+#else
         new(null, BuildingCatalog.NavalYard, ProductCatalog.SubmarineType),
+#endif
         new(null, BuildingCatalog.Airfield, ProductCatalog.IntruderType),
         new(null, BuildingCatalog.Airfield, ProductCatalog.BlackEagleType),
+#if NEX_BETA
+        new(null, BuildingCatalog.WarFactory, ProductCatalog.NightHawkType),
+#else
         new(null, BuildingCatalog.Airfield, ProductCatalog.NightHawkType),
+#endif
         new(null, BuildingCatalog.Airfield, ProductCatalog.CarrierIntruderType),
         new(null, BuildingCatalog.Airfield, ProductCatalog.CarrierBlackEagleType),
     };
@@ -139,12 +148,15 @@ public static class BuildTabCatalog
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.ConscriptType),
         // 原版 ENGINEER 两阵营共用（前置 Barracks），苏军兵营同样能造工程师
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.EngineerType),
+        new(null, BuildingCatalog.SovietBarracks, ProductCatalog.AttackDogType),
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.FlakTrooperType),
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.TeslaTrooperType),
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.CrazyIvanType),
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.DesolatorType),
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.TerroristType),
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.BorisType),
+        new(null, BuildingCatalog.SovietBarracks, ProductCatalog.ChronoCommandoType),
+        new(null, BuildingCatalog.SovietBarracks, ProductCatalog.ChronoIvanType),
         new(null, BuildingCatalog.SovietBarracks, ProductCatalog.LunarType),
     };
 
@@ -160,9 +172,9 @@ public static class BuildTabCatalog
         new(null, BuildingCatalog.SovietWarFactory, ProductCatalog.FlakTrackType),
         new(null, BuildingCatalog.SovietWarFactory, ProductCatalog.DemoTruckType),
         new(null, BuildingCatalog.SovietWarFactory, ProductCatalog.SovietMcvType),
-        new(null, BuildingCatalog.Airfield, ProductCatalog.KirovType),
-        new(null, BuildingCatalog.Airfield, ProductCatalog.SiegeChopperType),
-        new(null, BuildingCatalog.Airfield, ProductCatalog.HindType),
+        new(null, BuildingCatalog.SovietWarFactory, ProductCatalog.KirovType),
+        new(null, BuildingCatalog.SovietWarFactory, ProductCatalog.SiegeChopperType),
+        new(null, BuildingCatalog.SovietWarFactory, ProductCatalog.HindType),
         new(null, BuildingCatalog.Airfield, ProductCatalog.SpyPlaneType),
         new(null, BuildingCatalog.SovietNavalYard, ProductCatalog.SovietTransportType),
         new(null, BuildingCatalog.SovietNavalYard, ProductCatalog.SeaScorpionType),

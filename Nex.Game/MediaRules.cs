@@ -33,7 +33,9 @@ internal sealed class MediaRules
             {
                 if(Clean(value) is not {} id) continue;
                 var section=Rules.GetSection(id);
-                var image=Field(section,"Image") ?? id;
+                var data = group is "InfantryTypes" or "VehicleTypes" or "AircraftTypes" ? OriginalUnits.Active : null;
+                if (data?.Excluded(id)==true) continue;
+                var image=Clean(data?.FindCode(id)?.Effective.GetValueOrDefault("Image")) ?? Field(section,"Image") ?? id;
                 var art=Art.GetSection(image);
                 Items.Add(new(id,group,(Field(art,"Image")??image).ToLowerInvariant(),
                     Field(art,"Cameo"),Field(art,"Sequence"),section));
@@ -56,16 +58,20 @@ public sealed partial class Ra2Game
         if(_map!=null)
             foreach(var placed in _map.Units) wanted.Add(MapScenario.EngineName(placed.Type));
         foreach(var u in _world.Units) wanted.Add(u.Type);
+        // Purchasable units may first appear after the map has loaded.
+        foreach(var item in ProductCatalog.All)
+            if(UnitArtRules.Get(item.UnitType)==null)wanted.Add(item.UnitType);
         var icons=library.LoadPalette("cameo.pal") ?? library.LoadPalette("sidebar.pal");
         foreach(var item in registry.Items)
         {
             if(item.Group=="Animations") continue;
             var building=item.Group=="BuildingTypes";
+            if(!building && OriginalUnits.Active?.Excluded(item.Id)==true) continue;
             var key=building?MapScenario.BuildingName(item.Id):MapScenario.EngineName(item.Id);
             var stem=item.Image;
             if(icons!=null && !_cameos.ContainsKey(key) && item.Icon is {} icon &&
                 library.LoadShp(WithArtExtension(icon,".shp")) is {Frames.Count:>0} shp)
-                _cameos[key]=FrameTexture(shp,0,icons);
+                _cameos[key]=FrameTexture(shp,0,icons,portrait:!building);
             if(building)
             {
                 if (_buildingArt.TryGetValue(key,out var mapped))
@@ -89,8 +95,8 @@ public sealed partial class Ra2Game
                     InfantryArtRules.RegisterMedia(key,stem,sequence,table);
                 }
                 UnitCatalog.RegisterMediaInfantry(key);
-                _extraInfantryArt[key]=new UnitArt(body,friendly);
-                _otherInfantry[key]=new UnitArt(body,hostile);
+                _extraInfantryArt[key]=new UnitArt(body,friendly).WaterFrames(key);
+                _otherInfantry[key]=new UnitArt(body,hostile).WaterFrames(key);
                 continue;
             }
             var artRule=registry.Art.GetSection(stem);

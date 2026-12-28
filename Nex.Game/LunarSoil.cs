@@ -267,6 +267,7 @@ internal sealed partial class LunarSoil(int originX,int originY)
     public LunarDetail Detail { get; private set; }=null!;
     private void Shade(int sunMode)
     {
+        var z=cliffZ??this.z;
         // 三档均使用同一高度场。右侧低角度光反向扫描，正午光缩短投影。
         int dir=sunMode==1 ? -1 : 1;
         float slope=sunMode switch { 1=>.79f, 2=>3.45f, _=>1.22f };
@@ -280,7 +281,7 @@ internal sealed partial class LunarSoil(int originX,int originY)
                 int k=j*w+x,prev=x-2*dir;
                 float top=(j>0 && (uint)prev<w)?horizon[prev]-slope:z[k];
                 horizon[x]=Max(top,z[k]);
-                light[k]=albedo[k]*exposure*(1-.89f*Sat((top-z[k])*1.8f));
+                light[k]=RockAlbedo(k)*exposure*(1-.89f*Sat((top-z[k])*1.8f));
                 flux[k]=(byte)Math.Clamp(light[k],0,255);
             }
         }
@@ -303,6 +304,7 @@ internal sealed partial class LunarSoil(int originX,int originY)
     // 沿视线从远到近光栅化，连续填充陡壁，近侧遮住远侧。垂直方向双采样。
     private void Project(IsoTileSurface s)
     {
+        var z=cliffZ??this.z;
         Parallel.For(0,(w+31)/32,workers,band=>{
             int x0=band*32,x1=Math.Min(x0+32,w);
             var lines=new float[s.Height*64];
@@ -340,7 +342,8 @@ internal sealed partial class LunarSoil(int originX,int originY)
         Features();
         Surface.Sample(z,w,h,ox,oy);
         light=new float[w*h];
-        Detail=new LunarDetail(w,surface.Height,z,Padding);
+        PrepareScarps();
+        Detail=new LunarDetail(w,surface.Height,cliffZ??z,Padding,ox,(oy-Padding)/2);
         // 最后保留默认光照交由原地表上传路径处理。
         for(int preset=2;preset>=0;preset--)
         {

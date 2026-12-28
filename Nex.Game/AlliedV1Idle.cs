@@ -49,7 +49,7 @@ public sealed partial class Ra2Game
             int rows=(m.Count-1)/m.Columns+1;
             var image=ReadV1Image(path,m.Columns*m.Fw,rows*m.Fh,red);
             if (!m.MapOnly) PickArt(id,climate).Remember(".idle.png",image,2);
-            return _v1Idle[key]=new(m,V1Upload(image));
+            return _v1Idle[key]=new(m,V1Body(image));
         }
         catch (Exception e) when (V1AssetError(e))
         {

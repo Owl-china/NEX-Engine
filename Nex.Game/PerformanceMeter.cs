@@ -22,13 +22,13 @@ public sealed partial class Ra2Game
 
     private void DrawPerformance()
     {
-        _performance.Keys(Input.IsKeyDown(0x78), Input.IsKeyDown(0x79));
+
         if (!_performance.Visible) return;
         Renderer.Fill(14, 14, 456, 114, .025f, .05f, .09f, .9f);
         Renderer.Fill(14, 14, 3, 114, .25f, .87f, .76f, 1f);
         UiText.Draw(Renderer, _performance.Frames, 26, 19, 19, (128, 244, 216));
         UiText.Draw(Renderer, _performance.Loads, 26, 46, 16, (232, 241, 252));
-        UiText.Draw(Renderer, $"进图 {_performance.LoadTime}     F9 显隐    F10 上限 {1 / FramePeriod:F0}",
+        UiText.Draw(Renderer, $"进图 {_performance.LoadTime}     {Bindings.Label("NexPerformance")} 显隐    {Bindings.Label("NexLimit")} 上限 {1 / FramePeriod:F0}",
             26, 73, 16, (177, 202, 227));
         UiText.Draw(Renderer, _performance.GpuMs, 26, 98, 15, (177, 202, 227));
     }

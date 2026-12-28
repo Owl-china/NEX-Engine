@@ -147,6 +147,10 @@ public static class InfantryArtRules
     public static string SequenceNameFor(string type)
         => Rules.TryGetValue(type, out var rule) ? rule.Sequence : type;
 
+#if NEX_BETA
+    public static InfantrySequence? CheerFor(string type) =>
+        TableFor(type).TryGetValue("Cheer",out var cheer) ? cheer : null;
+#endif
     /// <summary>取直立动作组；未登记的类型退回 GI 的那一套。</summary>
     public static InfantrySequences SequencesFor(string type)
     {
@@ -182,6 +186,29 @@ public static class InfantryArtRules
     public static void LoadFromIni(string iniText)
     {
         var sections = Parse(iniText);
+#if NEX_BETA
+        // NXA infantry have their own tracks. Never inherit unrelated GI frames on a reload.
+        if (OriginalUnits.Active is {} roster)
+        foreach (var actor in roster.Entries)
+        {
+            if (InfantryRules.Get(actor.Type)?.Wildlife != true) continue;
+            Rules.Remove(actor.Type);
+            Sequences.Remove(actor.Type);
+            if (!actor.Effective.TryGetValue("Image", out var key) ||
+                !sections.TryGetValue(key, out var art) ||
+                !art.TryGetValue("Image", out var atlas) ||
+                !art.TryGetValue("Sequence", out var sequence) ||
+                !sections.TryGetValue(sequence, out var actions)) continue;
+            Sequences[actor.Type] = new(StringComparer.OrdinalIgnoreCase);
+            RegisterMedia(actor.Type, atlas, sequence, actions);
+            if (sections.TryGetValue("WildlifeSequenceAliases", out var aliases))
+            {
+                var tracks = Sequences[actor.Type];
+                foreach (var (alias, source) in aliases)
+                    if (tracks.TryGetValue(source, out var track)) tracks.TryAdd(alias, track);
+            }
+        }
+#endif
 
         foreach (var pair in SectionNames)
         {
@@ -204,6 +231,11 @@ public static class InfantryArtRules
     }
 
 #if NEX_BETA
+    public static bool TryAction(string type,string name,out InfantrySequence action)
+    {
+        action=default;
+        return Sequences.TryGetValue(type,out var actions)&&actions.TryGetValue(name,out action)&&action.FramesPerDirection>0;
+    }
     public static void RegisterMedia(string type,string image,string sequence,Dictionary<string,string> actions)
     {
         Rules[type]=new InfantryArtRule(image,sequence);
@@ -312,6 +344,8 @@ public static class InfantryArtRules
         // ── 盟军步兵 ────────────────────────────────────────────────────
         // 美术段名与 SHP 基名均取自原版 art(md).ini；序列缺失时由 TableFor 回落 GI
         Map("adog", "ADOG", "adog", "DogSequence");
+        Map("dog", "DOG", "dog", "DogSequence");
+        Map("civan", "CIVAN", "civan", "CIvanSequence");
         Map("ggi", "GGI", "ggi", "GuardianGISequence");
         // 火箭飞行兵的规则段是 JUMPJET，美术段是 [ROCK]（Image=ROCK）
         Map("jumpjet", "ROCK", "rock", "RocketeerSequence");

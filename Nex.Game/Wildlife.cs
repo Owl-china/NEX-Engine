@@ -16,19 +16,23 @@ public sealed partial class Ra2Game
 {
     // The renderer owns this population. It never issues orders, touches battle RNG, or occupies a cell.
     private Wildlife? _wildlife;
+    // Ground casts already contain this multiplier in the NXA. Apply only to separate passes.
+    private float _wildlifeShadowStrength;
     private bool _wildFocusHeld;
     private bool _wildLab => _weatherLab && _earth==null && _map!=null && _labStartSite>=0;
-    private void CreateWildlife()
+    private void CreateWildlife(PlantingMap? ground = null)
     {
         _wildlife?.Dispose();
         _wildlife=null;
         if (_coastPreview || _earth!=null || _weatherLab&&!_wildLab || _flatPerf&&!EcoStress ||
             !_weatherLab&&!_flatPerf&&(_map==null||(_theater!=TheaterProfile.Temperate&&_theater!=TheaterProfile.Snow&&_theater!=TheaterProfile.Desert))) return;
+        if (RemasterSkirmish && !MatchArt.Animals) return;
         bool custom=int.TryParse(Environment.GetEnvironmentVariable("NEX_WILDLIFE"),out int count);
         int total=custom?Math.Clamp(count,0,12000):_flatPerf?2000:
-            _weatherLab?int.MaxValue:Math.Clamp(_map!.Width*_map.Height/360,4,180);
+            _weatherLab || RemasterSkirmish ? int.MaxValue : Math.Clamp(_map!.Width*_map.Height/360,4,180);
+        if (RemasterSkirmish) total=Math.Min(total,MatchArt.AnimalLimit);
         if (total==0) return;
-        try { _wildlife=new Wildlife(this,total,custom||EcoStress); }
+        try { _wildlife=new Wildlife(this,total,custom||EcoStress,ground); }
         catch(Exception e) when(e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
         { Console.WriteLine("Wildlife disabled: "+e.Message); }
     }
@@ -43,7 +47,8 @@ public sealed partial class Ra2Game
     private sealed record Species(string Atlas,int Zone,int Group,float Walk,float Sprint,int Weight,
         string Name,float Scale,float Height,string Habitat,WildClip[] Clips,float MotionRate=1)
     {
-        internal readonly WildMotion Motion=new(Clips);
+        internal string Type { get; init; } = "";
+        internal WildMotion Motion { get; init; } = null!;
         // Only slow local motion. The world clock, detection and decision budgets stay unchanged.
         internal readonly float CycleTime=1f/MotionRate;
         internal readonly float PivotStep=.045f+.27f*(1-MotionRate);
@@ -92,21 +97,37 @@ public sealed partial class Ra2Game
             internal V Goal=home,Threat;
             internal float Change,Flight,Check,BlastCooldown;
             internal int Seen,Capacity;
-            internal float RefillAt;
+            internal float RefillAt,WindAlert;
         }
-        private sealed class Animal(V pos,V offset,float phase,Species kind)
+        private sealed class Animal(Unit unit,V pos,V offset,float phase,Species kind)
         {
             internal readonly Species Kind=kind;
-            internal V Position=pos,From=pos,To=pos,Offset=offset,Screen;
+            internal readonly Unit Body=unit;
+            internal V Position
+            {
+                get=>new(Body.X,Body.Y);
+                set=>Body.SetPosition(value.X,value.Y);
+            }
+            internal V From=pos,To=pos,Offset=offset,Screen;
             internal V Heading;
             internal float Phase=phase,Last,Due,Rest,FollowUntil;
-            internal int Facing=1,Frame;
+            private int _facing;
+            internal int Facing
+            {
+                get=>_facing;
+                set { _facing=value; Body.SetBodyAngle((value-1)*(MathF.PI/4)); }
+            }
+            internal int Frame;
             internal WildAct Action,LastAmbient;
             internal float Started,Duration,Stride,TrotUntil;
             internal bool LyingDown,LookBack;
             internal readonly float Tempo=(.92f+phase*.16f)*kind.CycleTime;
             internal WildlifeAtlas? Image;
             internal float Opacity=1;
+            internal VortexFlight? Carried;
+            internal VortexHeat Heat;
+            internal VortexSlip Slip;
+            internal float WindReady;
         }
 
         private Sheet GetSheet(string name,int slot,int frames)
@@ -166,7 +187,12 @@ public sealed partial class Ra2Game
             Bytes+=next.Bytes;
             return next;
         }
-        public void Dispose(){foreach(var s in _sheets)Release(s);}
+        public void Dispose()
+        {
+            foreach(var g in _packs)
+                foreach(var a in g.Members)_world.RemoveNeutralInfantry(a.Body);
+            foreach(var s in _sheets)Release(s);
+        }
         private V Direction(float angle)=>new(MathF.Cos(angle),MathF.Sin(angle));
         private V Scatter(float size)=>Direction(_rand.NextSingle()*MathF.Tau)*(_rand.NextSingle()*size);
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -181,7 +207,7 @@ public sealed partial class Ra2Game
         {
             int x=(int)p.X,y=(int)p.Y,key=y*_side+x;
             if(!_world.IsInside(p.X,p.Y)||(_game._mapCells!=null&&!_game._mapCells[key])||_built.Contains(key))return false;
-            if(Climate(x,y)!=kind.Zone)return false;
+            if(Climate(x,y)!=kind.Zone || _game.InVolcanoApron(x,y))return false;
             var terrain=_world.TerrainAt(x,y);
             if(terrain==TerrainType.Water)return kind.Habitat!="Land"&&_area[key]==Area.Fresh;
             if(terrain!=TerrainType.Clear)return false;
@@ -198,13 +224,14 @@ public sealed partial class Ra2Game
             if(x!=u&&y!=v&&(!Land(new(p.X,q.Y),g.Kind)||!Land(new(q.X,p.Y),g.Kind)))return false;
             return MathF.Abs(_game.GroundLevel(p.X,p.Y)-_game.GroundLevel(q.X,q.Y))<.65f;
         }
-        internal Wildlife(Ra2Game game,int total,bool custom)
+        internal Wildlife(Ra2Game game,int total,bool custom,PlantingMap? ground)
         {
             _game=game;_world=game._world;_side=_world.Width;
             _columns=(_side+Cell-1)/Cell;
             _sectors=new List<Pack>?[_columns*_columns];
             var kinds=JsonSerializer.Deserialize<Species[]>(File.ReadAllText(Path.Combine(_folder,"species.json")));
             if(kinds==null||kinds.Length is <1 or >128)throw new InvalidDataException("Invalid species manifest");
+            kinds=BindInfantry(kinds);
             foreach(var k in kinds)
             {
                 if(k==null||string.IsNullOrWhiteSpace(k.Atlas)||Path.GetFileName(k.Atlas)!=k.Atlas||
@@ -215,11 +242,15 @@ public sealed partial class Ra2Game
             }
             Buildings();
             _area=new Area[_side*_side];
-            Populate(kinds,total,custom);
+            try { Populate(kinds,total,custom,ground); }
+            catch { Dispose(); throw; }
             if(game._ecoTrace){
                 var totals=new Dictionary<string,int>();
                 foreach(var g in _packs)totals[g.Kind.Atlas]=totals.GetValueOrDefault(g.Kind.Atlas)+g.Members.Count;
                 Console.WriteLine("Wildlife habitats: "+JsonSerializer.Serialize(totals));
+                int clips=0;
+                foreach(var k in kinds)clips+=k.Clips.Length;
+                Console.WriteLine($"Wildlife infantry: types={kinds.Length} actions={clips} neutral={_world.NeutralInfantry.Count}");
             }
             Console.WriteLine($"Wildlife: population={Population} groups={_packs.Count} textures={_sheets.Count}");
         }
@@ -283,12 +314,26 @@ public sealed partial class Ra2Game
         // Age them independently of the camera. A dead lead is replaced by the next member.
         private readonly List<(Animal Body, Pack Group)> _fallen=new();
         private const float HoldSeconds=2.5f,FadeSeconds=1.5f;
-        private void Kill(Pack g,int index)
+        private void Kill(Pack g,int index,bool ash=false)
         {
             var a=g.Members[index];
+            if(!a.Body.IsDead)a.Body.TakeDamage(a.Body.Hp);
+            if(!a.Body.IsDead)return;
+            _world.RemoveNeutralInfantry(a.Body);
+            if(ash)
+            {
+                _game.AddWindContact(new(VortexContact.Ash,WeatherType.FireWhirl,a.Position,
+                    g.Kind.Scale,a.Carried?.Height??0,(int)(a.Phase*7919)),_world.MatchSeconds);
+            }
+            else if(a.Carried is {} fall)
+            {
+                a.Position=AnimalFooting(g,fall);
+                a.Carried=null;
+            }
             g.Members.RemoveAt(index);
             Population--;
             if(g.RefillAt==0)ScheduleRefill(g);
+            if(ash)return;
             a.From=a.To=a.Position;
             a.LookBack=false;
             Play(a,WildAct.Fall,a.Kind.Motion.Seconds(WildAct.Fall));
@@ -323,22 +368,7 @@ public sealed partial class Ra2Game
         internal void Blast(Effect effect)
         {
             float x=effect.X,y=effect.Y;
-            float lethal=effect.Kind==EffectKind.Impact ? .28f :
-                Math.Clamp(effect.Size*.64f,.42f,GameWorld.NuclearMissileRadius);
-            V impact=new(x,y);
-            float reach=Radius+lethal;
-            for(int cy=Math.Max(0,(int)(y-reach)/Cell);cy<=Math.Min(_columns-1,(int)(y+reach)/Cell);cy++)
-            for(int cx=Math.Max(0,(int)(x-reach)/Cell);cx<=Math.Min(_columns-1,(int)(x+reach)/Cell);cx++)
-            {
-                var groups=_sectors[cy*_columns+cx];
-                if(groups==null)continue;
-                foreach(var g in groups){
-                    if(g.Members.Count==0||V.DistanceSquared(impact,g.Home)>reach*reach)continue;
-                    for(int j=g.Members.Count-1;j>=0;j--)
-                        if(V.DistanceSquared(impact,g.Members[j].Position)<=lethal*lethal)Kill(g,j);
-                }
-            }
-            // Coalesce repeated alerts only. A cooldown must never grant immunity.
+            // Damage is resolved once by the world. Effects only alert nearby packs.
             if(_blasts.Count>=64)return;
             var screen=_game.TileToScreen(x,y);
             float border=420*_game.Zoom;
@@ -357,6 +387,7 @@ public sealed partial class Ra2Game
             g.Change=g.Flight+Settle*g.Kind.CycleTime;
             if(redirect)foreach(var a in g.Members)
             {
+                if(a.Carried!=null)continue;
                 // Interrupt the current segment at its interpolated point, never at its endpoint.
                 if(a.Due>a.Last)a.Position=V.Lerp(a.From,a.To,Math.Clamp((_clock-a.Last)/(a.Due-a.Last),0,1));
                 a.From=a.To=a.Position;
@@ -599,23 +630,38 @@ public sealed partial class Ra2Game
             if(best!=V.Zero)a.FollowUntil=_clock+(run?.48f:.3f);
             return best;
         }
-        // Use the occupied-cell map as a broad phase. Only inspect actual moving ground
-        // vehicles when a fox shares a cell. A parked tank or a turret turn cannot kill it.
-        private readonly List<Unit> _movingVehicles=new();
+        // 按车辆外接圆覆盖到的粗格登记。动物只读所在格，精确判定仍使用原车体。
+        private readonly Dictionary<(int,int),int> _treadHeads = new();
+        private readonly List<(Unit Vehicle, int Next)> _treadLinks = new();
         private int _vehicleGeneration=-1;
+        private static int TreadCell(float p) => (int)MathF.Floor(p / 4f);
         private bool UnderTreads(V pos)
         {
-            if(_vehicleGeneration!=_generation){
-                _vehicleGeneration=_generation;_movingVehicles.Clear();
-                var units=_world.Units;
-                for(int k=0;k<units.Count;k++){
-                    var u=units[k];
-                    if(u.IsVehicle&&u.MovedThisStep&&!u.IsDead&&!u.IsLoaded&&!u.IsAircraft&&
-                       !u.IsNaval&&!u.IsHovering&&!u.IsAirborne&&!u.IsTeleporter)
-                        _movingVehicles.Add(u);
+            if (_vehicleGeneration != _generation)
+            {
+                _vehicleGeneration = _generation;
+                _treadHeads.Clear();
+                _treadLinks.Clear();
+                var units = _world.Units;
+                for (int k = 0; k < units.Count; k++)
+                {
+                    var u = units[k];
+                    if (!u.IsVehicle || !u.MovedThisStep || u.IsDead || u.IsLoaded || u.IsAircraft ||
+                        u.IsNaval || u.IsHovering || u.IsAirborne || u.ExternallyLifted || u.IsTeleporter)
+                        continue;
+                    float r = .5f * (MathF.Max(.3f, u.FootprintLength) + MathF.Max(.3f, u.FootprintWidth));
+                    for (int y = TreadCell(u.Y-r); y <= TreadCell(u.Y+r); y++)
+                    for (int x = TreadCell(u.X-r); x <= TreadCell(u.X+r); x++)
+                    {
+                        _treadLinks.Add((u, _treadHeads.GetValueOrDefault((x,y), -1)));
+                        _treadHeads[(x,y)] = _treadLinks.Count - 1;
+                    }
                 }
             }
-            foreach(var u in _movingVehicles){
+            int first = _treadHeads.GetValueOrDefault((TreadCell(pos.X), TreadCell(pos.Y)), -1);
+            for (int k = first; k >= 0; k = _treadLinks[k].Next)
+            {
+                var u = _treadLinks[k].Vehicle;
                 float dx=pos.X-u.X,dy=pos.Y-u.Y;
                 float l=.5f*MathF.Max(.3f,u.FootprintLength),w=.5f*MathF.Max(.3f,u.FootprintWidth);
                 if(dx*dx+dy*dy>l*l+w*w)continue;
@@ -635,6 +681,10 @@ public sealed partial class Ra2Game
             {
                 Buildings();
                 _refresh=_clock+.24f;
+                // Off-camera deaths must free their slots even while the herd is asleep.
+                foreach(var g in _packs)
+                    for(int j=g.Members.Count-1;j>=0;j--)
+                        if(g.Members[j].Body.IsDead)Kill(g,j);
                 foreach(var sheet in _sheets)
                 {
                     if(_clock-sheet.Last>12)Release(sheet);
@@ -713,20 +763,21 @@ public sealed partial class Ra2Game
                 for(int member=0;member<g.Members.Count;member++)
                 {
                     var a=g.Members[member];
+                    if(a.Body.IsDead){Kill(g,member--);continue;}
                     if(wake){a.From=a.To=a.Position;a.Due=_clock;a.Last=_clock;}
                     float blend=a.Due>a.Last?Math.Clamp((_clock-a.Last)/(a.Due-a.Last),0,1):1;
                     a.Position=V.Lerp(a.From,a.To,blend);
-                    if(_world.HasVehicleAt((int)a.Position.X,(int)a.Position.Y)&&UnderTreads(a.Position))
+                    if(a.Body.Crushable&&a.Carried==null&&_world.HasVehicleAt((int)a.Position.X,(int)a.Position.Y)&&UnderTreads(a.Position))
                     {
                         Kill(g,member--);
                         continue;
                     }
                     var p=game.TileToScreen(a.Position.X,a.Position.Y);
-                    float sx=p.X+30*z,sy=p.Y-game.GroundLift(a.Position.X,a.Position.Y);
+                    float sx=p.X+30*z,sy=p.Y-game.GroundLift(a.Position.X,a.Position.Y)-(a.Carried?.Height??0)*z;
                     float span=z*g.Kind.Scale;
                     bool visible=sx>=-26*span&&sx<=width+26*span&&sy>=-19*span&&sy<=height+26*span;
                     bool near=_near&&MathF.Abs(sx-width*.5f)<width*.44f&&MathF.Abs(sy-height*.5f)<height*.44f;
-                    if(a.Due<=_clock+.00001f)
+                    if(a.Carried==null && a.Due<=_clock+.00001f)
                     {
                         if((Decisions&31)==0&&Decisions>0&&allowWork&&Stopwatch.GetTimestamp()>deadline)allowWork=false;
                         if(allowWork&&Decisions<MaxWork)
@@ -739,7 +790,7 @@ public sealed partial class Ra2Game
                     Active++;
                     int tx=(int)a.Position.X,ty=(int)a.Position.Y;
                     if(!game._weatherLab&&_world.Fog.StateAt(tx,ty)!=FogState.Visible)continue;
-                    if(!Land(a.Position,g.Kind)||_world.HasVehicleAt(tx,ty))continue;
+                    if(a.Carried==null && (!Land(a.Position,g.Kind)||_world.HasVehicleAt(tx,ty)))continue;
                     // Always keep a low-resolution fallback while the camera can see this pack.
                     var art=Touch(g.Far);
                     if(_near && (art!=null || g.Far.Failed))
@@ -748,7 +799,7 @@ public sealed partial class Ra2Game
                     if(WildMotion.Gait(a.Action))Moving++;
                     if(g.Flight>_clock&&WildMotion.Gait(a.Action))Fleeing++;
                     // Shore animals tread water while stopped. Never draw a dry pose and its cast on water.
-                    bool floating=g.Kind.Habitat=="Shore"&&_world.TerrainAt(tx,ty)==TerrainType.Water&&a.Action!=WildAct.Swim;
+                    bool floating=a.Carried==null&&g.Kind.Habitat=="Shore"&&_world.TerrainAt(tx,ty)==TerrainType.Water&&a.Action!=WildAct.Swim;
                     a.Frame=floating?a.Kind.Motion.Index(a.Facing,WildAct.Swim,(_clock*.45f+a.Phase)%1):
                         a.Kind.Motion.Index(a.Facing,a.Action,ClipPhase(a));
                     a.Screen=new(sx,sy); a.Image=art;
@@ -765,20 +816,29 @@ public sealed partial class Ra2Game
             for(int i=0;i<_draw.Count;i++)
             {
                 var a=_draw[i];
-                _game._drawOrder.Add(SceneItem.Point(a.Position.X,a.Position.Y,-2-i,a.Action==WildAct.Fall ? -.65f : 0));
+                _game._drawOrder.Add(SceneItem.Point(a.Position.X,a.Position.Y,-2-i,a.Action==WildAct.Fall ? -.65f : (a.Carried?.Height??0)/30));
             }
         }
         // Reuse the culled, fog-checked list including fading bodies. No wildlife in the fleet.
         internal void DrawWaterShadows()
         {
             foreach(var a in _draw)
-                if(a.Kind.Atlas=="Mallard")
+                if(a.Carried==null && a.Kind.Atlas=="Mallard")
                     _game.DrawMallardShadow(a.Position,a.Screen,Bearings[a.Facing],a.Opacity);
         }
         internal void Draw(int code)
         {
             var a=_draw[-2-code];
-            a.Image!.Draw(_game.Renderer,a.Frame,a.Screen.X,a.Screen.Y,_game.Zoom*a.Kind.Scale,a.Opacity);
+            float z=_game.Zoom*a.Kind.Scale;
+            if (a.Carried is {} flight)
+            {
+                _game.Renderer.FillGlow(a.Screen.X,a.Screen.Y+flight.Height*_game.Zoom,12*z,4*z,.04f,.03f,.02f,.24f*_game._wildlifeShadowStrength);
+                a.Image!.DrawTurned(_game.Renderer,a.Frame,a.Screen.X,a.Screen.Y,z,flight.Tumble);
+            }
+            else a.Image!.Draw(_game.Renderer,a.Frame,a.Screen.X,a.Screen.Y,z,a.Opacity);
+            float fire=a.Heat.Level;
+            if(a.Action==WildAct.Fall)fire*=MathF.Max(0,1-(_clock-a.Started)*.72f);
+            if(fire>0)_game.DrawWindFire(a.Screen.X,a.Screen.Y-3*z,z*.52f,fire,(int)(a.Phase*119));
         }
     }
 }

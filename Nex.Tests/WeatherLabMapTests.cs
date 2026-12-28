@@ -21,6 +21,24 @@ internal static class WeatherLabMapTests
         t.Check(all.Bodies.Count==ice.Pieces.Count(p=>!p.Attached&&!p.Berg),"浮冰模拟不包含岸冰与冰山");
         var d=NewDrift();
         var contact=new IceDrift.Hull(start-new Vector2(2.67f,0),0,profile,2.65f,37);
+        var other=contact with{Id=51};
+        foreach(var first in new[]{contact,other})
+        {
+            var ordered=NewDrift();
+            var second=first.Id==contact.Id?other:contact;
+            var away=contact with{Center=start-new Vector2(20,0)};
+            ordered.Advance(1f/60,[away,away,away],water);
+            ordered.Advance(0,[first,second],water);
+            ordered.Advance(1f/60,[],water);
+            t.Check(ordered.Hits.Count==0 && ordered.Fractures==0 && ordered.Bodies[0].Position==start,
+                "暂停和空船队不产生接触");
+            ordered.Advance(1f/60,[first,second],water);
+            t.Check(ordered.Fractures==1 && ordered.Hits.Count==1 && ordered.Hits[0].Id==first.Id,
+                $"缩小船队并调整顺序后，先碰撞的舰船 {first.Id} 获得破冰反馈");
+            ordered.Advance(1f/60,[away],water);
+            t.Check(ordered.Hits.Count==0 && ordered.Fractures==1,
+                "船只离开后不复用上一步的碰撞数据");
+        }
         d.Advance(0,[contact],water);
         t.Check(d.Contacts==0 && d.Bodies[0].Position==start,"暂停时不施加破冰冲量");
         d.Advance(1f/30,[contact],water);
@@ -386,6 +404,7 @@ internal static class WeatherLabMapTests
         TileSetCatalog Load(string ini, string ext) =>
             TileSetCatalog.Load(library, ini, ext) ?? TileSetCatalog.Load(library, "temperat.ini", ext)!;
         TileSetCatalog[] sets = [Load("desert.ini", ".des"), Load("temperat.ini", ".tem"), Load("snow.ini", ".sno")];
+        CliffRampTests.Run(t,sets);
         // 沙漠当前没有自然生成第十种坡形，仍需逐一校验三个剧场的全部方向。
         foreach (var catalog in sets)
         for (int mask=1; mask<=14; mask++)
@@ -538,17 +557,32 @@ internal static class WeatherLabMapTests
             world.CanPlace(cx-2,cy-2,4,4) && world.CanPlace(bx-2,by-2,4,4),"两座台地均有可建造的四级平台");
         t.Check(world.IsPassable(bx+11,by) && finder.FindPath(bx,by,bx+11,by)==null,
             "封闭台地任何方向都不能穿过，包括斜角");
+        var open=plateaus.Single(s=>s.Opening!=CliffPlateau.Gate.Closed);
+        var gate=open.Ramp;
+        int oppositeX=cx-12*gate.DX,oppositeY=cy-12*gate.DY;
         bool ViaGate(int a,int b,int c,int d) =>
             finder.FindPath(a,b,c,d) is {} path && path.All(p=>world.IsPassable(p.X,p.Y)) &&
-            path.Any(p=>p.X==cx+8 && p.Y>=cy-1 && p.Y<cy+3);
-        t.Check(ViaGate(cx-12,cy,cx,cy) && ViaGate(cx,cy,cx-12,cy),"背面绕行只经指定坡口往返平台");
-        for(int j=-1;j<3;j++)
-            t.Check(Enumerable.Range(0,4).All(i=>world.LevelAt(cx+7+i,cy+j)==3-i &&
-                WeatherLabSlope.At(corners,cx+7+i,cy+j).Mask==9 &&
-                world.IsPassable(cx+7+i,cy+j) && !world.CanPlace(cx+7+i,cy+j,1,1)),"坡口连续四级 "+j);
-        world.FillTerrain(cx+8,cy-1,1,4,TerrainType.Rock);
-        t.Check(finder.FindPath(cx,cy,cx+12,cy)==null,"封住坡口后没有侧面漏路");
-        world.FillTerrain(cx+8,cy-1,1,4,TerrainType.Clear);
+            path.Any(p=>gate.Contains(p.X,p.Y) && gate.Run(p.X,p.Y)==1);
+        t.Check(ViaGate(oppositeX,oppositeY,cx,cy) && ViaGate(cx,cy,oppositeX,oppositeY),"背面绕行只经指定坡口往返平台");
+        for(int lane=0;lane<CliffPlateau.LaneCount;lane++)
+        {
+            t.Check(Enumerable.Range(0,TerrainHeight.SlopesPerCliff).All(i=>{
+                var (x,y)=gate.Cell(i,lane);
+                return world.LevelAt(x,y)==3-i && WeatherLabSlope.At(corners,x,y).Mask==WeatherLabSlope.MaskForRamp((int)open.Opening) &&
+                    world.IsPassable(x,y) && !world.CanPlace(x,y,1,1);
+            }),"坡口连续四级 "+lane);
+        }
+        void Seal(TerrainType kind)
+        {
+            for(int lane=0;lane<CliffPlateau.LaneCount;lane++)
+            {
+                var (x,y)=gate.Cell(1,lane);
+                world.FillTerrain(x,y,1,1,kind);
+            }
+        }
+        Seal(TerrainType.Rock);
+        t.Check(finder.FindPath(cx,cy,cx+12*gate.DX,cy+12*gate.DY)==null,"封住坡口后没有侧面漏路");
+        Seal(TerrainType.Clear);
         // 从一级平地起步，中途每格都是同向整坡，必须能直达高台再沿原路返回。
         foreach (int target in new[] {3,4})
         {

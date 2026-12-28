@@ -143,6 +143,25 @@ internal sealed class Shoreline
         _channels[cell]=mask;
     }
 
+    // On steep urban quays the diamond includes a slice of the *next* wall.
+    // Use the same 3:2 projection as the facade for that submerged apron only.
+    // Keep the ordinary occlusion test below for overhanging objects and bridges.
+    internal void AlignQuay(int x,int y,TmpImage image,int slant)
+    {
+        int k=y*_size+x;
+        if(slant==0 || image.Height!=0 || !_walls.Contains(k))return;
+        var wet=(byte[])_channels[k].Clone();
+        for(int j=0;j<N;j++)
+        for(int i=0;i<N;i++)
+        {
+            float u=image.X+30+30f*(i-j)/N;
+            float v=image.Y+15f*(i+j+1)/N;
+            float depth=v-(slant>0?15+1.5f*u:105-1.5f*u);
+            if(depth>=0)wet[j*N+i]=1;
+        }
+        _channels[k]=wet;
+    }
+
     // 桥面与悬崖可能从高处伸到别的格内。按实际烘焙的高度裁掉遮挡区，
     // 拷贝后再裁，避免改到复用同一原图的其他岸格。
     internal void ClipInsets(IsoTileSurface surface, int originX, int originY, float scale)
@@ -184,14 +203,22 @@ internal sealed class Shoreline
         return sum/144f;
     }
 
-    internal bool HasChannel(int x,int y) => _channels.ContainsKey(y*_size+x);
+    internal bool HasChannel(int x,int y) => (uint)x<_size && (uint)y<_size && _channels.ContainsKey(y*_size+x);
+
+    // A steep quay's toe shares its lower edge with this channel, while its
+    // own map position represents the pavement four levels above the water.
+    internal static (int X,int Y) QuayChannel(int x,int y,int slant) =>
+        (x+(slant<0?1:0),y+(slant>0?1:0));
 
     // A low water diamond can have exactly the same projection as a higher quay
     // several cells away. Test the existing tile canvas, including bridge extra pixels.
     // Only the visible water mesh uses these two masks. Depth, tides and movement stay intact.
-    internal void ClipWater(IsoTileSurface surface, int originX, int originY, float scale, int x, int y)
+    internal void ClipWater(IsoTileSurface surface, int originX, int originY, float scale, int x, int y,
+        int? sourceHeight=null)
     {
         int k=y*_size+x, z=_levels[k];
+        // A lowered water template must not clip its own pixels as a foreground quay.
+        if(sourceHeight.HasValue && sourceHeight.Value!=z)return;
         var patch=_patches[k];
         int sx=originX+30*(x-y+1), sy=originY+15*(x+y-z);
         for(int j=0;j<=N;j++)
@@ -466,7 +493,6 @@ internal sealed class Shoreline
     {
         var patch = Patch(x, y);
         if (patch == null) return;
-        bool cleanShore = !snow && _channels.ContainsKey(y * _size + x);
         var left = Math.Max(surface.OffsetX, (int)(sx * scale));
         var right = Math.Min(surface.OffsetX + surface.Width, (int)MathF.Ceiling((sx + 60) * scale));
         var top = Math.Max(surface.OffsetY, (int)(sy * scale));
@@ -483,7 +509,7 @@ internal sealed class Shoreline
             var i = (int)v * (N+1) + (int)u;
             var dist = Bilinear(patch[i].Distance, patch[i+1].Distance,
                 patch[i+N+1].Distance, patch[i+N+2].Distance, u % 1, v % 1);
-            if (dist < -1.08f && !cleanShore) continue;
+            if (dist < -1.08f) continue;
             var k = (py - surface.OffsetY) * surface.Width + px - surface.OffsetX;
             if (surface.HeightBuffer[k] != _levels[y * _size + x] * 15) continue;
             k *= 4;
@@ -503,20 +529,14 @@ internal sealed class Shoreline
             var influence = Bilinear(patch[i].Weight, patch[i+1].Weight,
                 patch[i+N+1].Weight, patch[i+N+2].Weight, u % 1, v % 1);
             var cover = Clamp((1.08f + dist) * 2.6f) * Clamp(influence * (2.35f + drift * 0.6f));
-            // 原岸图自带绿色湿痕，水线退开后会在新湿沙外露出尖角。
-            // 只衰减原岸模板上的旧痕，保留草地、积雪和沙盘原貌。
-            if (cleanShore && dist < 0)
-            {
-                float stain = Clamp((pixels[k+1] - pixels[k] + 30f) / 16f)
-                    * Clamp((pixels[k+2] - pixels[k] + 90f) / 36f);
-                float tint = Clamp((1.42f + dist + .08f * bank) * 1.55f);
-                cover = Math.Max(cover, float.Lerp(tint, 1, stain) * Clamp(-dist * 4f)
-                    * Clamp(influence * 5f + stain));
-            }
+            // Native plates are already dry on land. Dilate wet sand by signed coast
+            // distance only, never by the boundary of a legacy shore template.
+            var edge=Clamp((dist+.96f+.09f*bank+.06f*drift)*1.65f);
+            cover*=edge*edge*(3-2*edge);
             var under = Clamp(dist * 3f);
-            var r = float.Lerp(snow ? 208 : 198, 143, wet);
-            var g = float.Lerp(snow ? 218 : 176, 131, wet);
-            var b = float.Lerp(snow ? 220 : 136, 107, wet);
+            var r = float.Lerp(snow ? 164 : 149, snow ? 104 : 111, wet);
+            var g = float.Lerp(snow ? 177 : 126, snow ? 119 : 96, wet);
+            var b = float.Lerp(snow ? 193 : 93, snow ? 134 : 76, wet);
             pixels[k] = Blend(pixels[k], float.Lerp(r, 125, under) + sand, cover);
             pixels[k+1] = Blend(pixels[k+1], float.Lerp(g, 144, under) + sand, cover);
             pixels[k+2] = Blend(pixels[k+2], float.Lerp(b, 130, under) + sand, cover);

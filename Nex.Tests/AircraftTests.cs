@@ -35,6 +35,7 @@ internal static class AircraftTests
         AircraftRearmsAtAirfield(t);
         AircraftReturnsWhenOrderedHome(t);
         AircraftLandsOnCarrier(t);
+        CarrierArrivesDuringLoiter(t);
         AircraftStrafesInsteadOfHovering(t);
         AircraftGroundBombAndAirMissilePools(t);
         KeepsLoiteringUntilAllAmmoSpent(t);
@@ -1410,6 +1411,29 @@ internal static class AircraftTests
 
         t.Check(!orca.IsAirborne, "接到返航指令后降落到机场");
         t.Check(IsOnPad(orca, airfield), "停在机场的机位内");
+    }
+
+    private static void CarrierArrivesDuringLoiter(TestRunner t)
+    {
+        var world = new GameWorld(40, 40);
+        world.FillTerrain(4, 4, 32, 32, TerrainType.Water);
+        var planes = new Unit[2];
+        for (int i = 0; i < planes.Length; i++)
+        {
+            var plane = world.Spawn(ProductCatalog.IntruderType, Scenario.PlayerOwner, 22.5f, 12.5f + i, 4f);
+            plane.ConfigureAircraftFlight(1, 4, 1, 0);
+            plane.TakeOff();
+            planes[i] = plane;
+        }
+        for (int i = 0; i < 60; i++) world.Update(.05f);
+        foreach (var plane in planes)
+            t.Check(plane.IsAirborne && plane.HomeCarrierId == null, "无母港时保持空中等待");
+        var carrier = world.Spawn(ProductCatalog.CarrierType, Scenario.PlayerOwner, 20.5f, 12.5f, 2f);
+        for (int i = 0; i < 400; i++) world.Update(.05f);
+        foreach (var plane in planes)
+            t.Check(plane.HomeCarrierId == carrier.Id && plane.ParkedPadIndex >= 0 && !plane.IsAirborne,
+                "空中等待的飞机可以找到后来加入的航母");
+        t.Check(planes[0].ParkedPadIndex != planes[1].ParkedPadIndex, "同批返航不重复占用甲板机位");
     }
 
     /// <summary>

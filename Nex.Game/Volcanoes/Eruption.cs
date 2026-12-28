@@ -17,7 +17,7 @@ public sealed partial class Ra2Game
     private float _nextBurn;
     private int _burns,_hits;
     private float _lavaDamage,_rockDamage;
-    private const float FlowStart=1.15f;
+    private float FlowStart=>_waves.FrontDelay;
     private static float HashE(int k)=>Abs(Sin(k*48.531f+29.25f)*2157.348f%1);
     private static float SquareE(float a)=>a*a;
     private static (float X,float Y) AtFoot(int site,float u,float v)

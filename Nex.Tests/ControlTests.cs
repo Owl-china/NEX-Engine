@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Nex.App;
 using Nex.Core;
 using Nex.Engine;
 
@@ -12,10 +13,51 @@ internal static class ControlTests
     public static void Run(TestRunner t)
     {
         Events(t);
+        Selection(t);
         Clock(t);
         Steering(t);
         MovingGun(t);
         Formation(t);
+    }
+
+    private static void Selection(TestRunner t)
+    {
+        var world = new GameWorld(40,40);
+        var a = world.Spawn("gi",0,5,5,1);
+        var b = world.Spawn("gi",0,8,5,1);
+        var c = world.Spawn("gtnk",0,12,5,1);
+        var d = world.Spawn("gi",0,14,5,1);
+        var dead = world.Spawn("gi",0,16,5,1);
+        var loaded = world.Spawn("gi",0,18,5,1);
+        dead.TakeDamage(dead.MaxHp);
+        loaded.EnterTransport(c);
+        world.SelectMany(new[] {a,b});
+        world.AssignControlGroup(3);
+        var keys = KeyBindings.Current;
+        t.Equal(SelectionChange.Toggle,keys.Selection(false,true,true,false),"Shift 单击反选");
+        t.Equal(SelectionChange.Toggle,keys.Selection(true,true,true,false),"Shift 拖框反选");
+        t.Equal(SelectionChange.Toggle,keys.Selection(true,true,false,false),"先松 Shift 仍按按下时处理");
+        t.Equal(SelectionChange.Toggle,keys.Selection(true,false,true,false),"拖动途中按 Shift 生效");
+        t.Equal(SelectionChange.Replace,keys.Selection(true,false,false,false),"普通框选仍替换");
+        t.Equal(SelectionChange.Add,keys.Selection(true,false,false,true),"保留 Ctrl 的选择后备处理");
+        var hits = new[] {b,c,c,d,dead,loaded};
+        var first = world.ModifySelection(hits,true);
+        t.Check(first==c && world.SelectedUnits.SequenceEqual(new[] {a,c,d}),
+            "框内成员仅切换一次，跳过阵亡和载员，保留框外成员与顺序");
+        world.ModifySelection(hits,true);
+        t.Check(world.SelectedUnits.SequenceEqual(new[] {a,b}),"相同框反选两次恢复成员");
+        world.ModifySelection(Array.Empty<Unit>(),true);
+        t.Check(world.SelectedUnits.SequenceEqual(new[] {a,b}),"Shift 空框不清选");
+        t.Check(world.ModifySelection(new[] {a},true)==null && world.SelectedUnits.Single()==b,
+            "Shift 减选不触发新语音");
+        world.ModifySelection(new[] {b},true);
+        t.Check(world.SelectedUnits.Count==0,"允许移除最后一个单位");
+        t.Check(world.ControlGroup(3).SequenceEqual(new[]{a,b}),"反选不修改已保存编队");
+        world.ModifySelection(new[] {b,c,b},false);
+        world.ModifySelection(new[] {b,d},false);
+        t.Check(world.SelectedUnits.SequenceEqual(new[] {b,c,d}),"追加选项不重复添加");
+        world.ModifySelection(world.SelectedUnits,true);
+        t.Check(world.SelectedUnits.Count==0,"可以安全移出整个选择列表");
     }
 
     private static void Events(TestRunner t)

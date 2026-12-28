@@ -52,7 +52,7 @@ public enum WeatherType
     /// <summary>极热：烈日炙烤，整屏热浪折射、画面发白偏橙，只在沙漠剧场出现。</summary>
     Heat,
 
-    /// <summary>磁暴极光：高空垂下流动的青绿光幕，带电粒子做布朗运动缓慢漂移明灭，只在雪地剧场出现。</summary>
+    /// <summary>极光：沿天际起伏的极光帘，随日照减弱，默认只在雪地自动出现。</summary>
     Aurora,
 
     /// <summary>冰雹：密集的白色冰粒斜砸下来，落地溅起碎冰，画面灰白压暗，温带与雪地都会出现。</summary>
@@ -60,18 +60,21 @@ public enum WeatherType
 
     /// <summary>酸雨：黄绿色的雨丝与地面腐蚀气泡，空气泛绿，只在温带与城市出现。</summary>
     AcidRain,
+
+    // 已发布的天气编号保持不变。新增项与 WeatherEvents.Defaults 同序。
+    Tornado, DustDevil, FireWhirl, Waterspout, ElectromagneticStorm,
 }
 
 /// <summary>
 /// 自动天气的剧场限定：每种地图只允许出现合适自己的天气。
-/// 温带 / 城市下雨刮风，雪地下雪刮风并偶发磁暴极光，沙漠有沙尘暴和极热，月球没有大气不安排天气。
+/// 保留剧场原有天气池，叠加配置允许的风柱和电磁风暴。月面不安排自动天气。
 /// 参数传剧场扩展名（.tem / .urb / .sno / .des / .lun），规则集中在这里，测试与运行共用同一份。
 /// </summary>
 public static class WeatherRules
 {
     public static bool IsExtreme(WeatherType type) =>
         type is WeatherType.Storm or WeatherType.Blizzard or WeatherType.Sandstorm
-            or WeatherType.AcidRain or WeatherType.Hail;
+            or WeatherType.AcidRain or WeatherType.Hail || WeatherEvents.Find(type)?.Warn == true;
 
     public static int SightPenalty(WeatherType type) =>
         type is WeatherType.Storm or WeatherType.Blizzard or WeatherType.Sandstorm or WeatherType.Smog ? 2 : 0;
@@ -91,7 +94,7 @@ public static class WeatherRules
     };
 
     // 雪地按雪势加权：小雪最常见、暴雪最少，刮风混在其中，
-    // 偶尔来一场极夜的磁暴极光——南北极最典型的天象，寒带也会落冰雹
+    // 偶尔来一场极夜的极光——南北极最典型的天象，寒带也会落冰雹
     private static readonly WeatherType[] Snow =
     {
         WeatherType.LightSnow, WeatherType.LightSnow, WeatherType.LightSnow, WeatherType.LightSnow,
@@ -111,21 +114,14 @@ public static class WeatherRules
     private static readonly WeatherType[] None = Array.Empty<WeatherType>();
 
     /// <summary>该剧场可以随机出现的天气列表；没有可出现的天气时返回空表。</summary>
-    public static IReadOnlyList<WeatherType> ForTheater(string? theaterExtension)
+    public static IReadOnlyList<WeatherType> ForTheater(string? theaterExtension, bool land = true, bool water = true)
     {
         var key = (theaterExtension ?? string.Empty).Trim().ToUpperInvariant();
-
-        if (key.Contains("SNO", StringComparison.Ordinal))
-            return Snow;
-
-        if (key.Contains("DES", StringComparison.Ordinal))
-            return Desert;
-
-        if (key.Contains("LUN", StringComparison.Ordinal))
-            return None;
-
-        // .tem 温带与 .urb 城市：小雨 / 中雨 / 大雨 / 暴雨与刮风，偶尔起雾霾
-        return Temperate;
+        if (key.Contains("LUN", StringComparison.Ordinal)) return None;
+        if (key.Contains("SNO", StringComparison.Ordinal)) return WeatherEvents.Pool("SNO", Snow, land, water);
+        if (key.Contains("DES", StringComparison.Ordinal)) return WeatherEvents.Pool("DES", Desert, land, water);
+        return WeatherEvents.Pool(key.Contains("URB", StringComparison.Ordinal) ? "URB" : "TEM",
+            Temperate, land, water);
     }
 
     /// <summary>
@@ -281,8 +277,15 @@ public sealed class WeatherScheduler
     private readonly Random _random;
     public const int WarningSeconds = 15;
     public WeatherWarning? Warning { get; private set; }
+#if NEX_BETA
+    // A read-only view. Looking at the forecast must never advance the scheduler.
+    public WeatherWarning? Forecast => _theater == null ? null :
+        _running ? new(WeatherType.Clear,(int)Math.Ceiling(_eventLeft)) :
+        _next == WeatherType.Clear ? null : new(_next,(int)Math.Ceiling(_gapLeft));
+#endif
 
     private string? _theater;
+    private bool _hasWater = true, _hasLand = true;
     private WeatherType _next;
     private double _gapLeft;
     private float _eventLeft;
@@ -305,7 +308,7 @@ public sealed class WeatherScheduler
     // 在晴天间隔开始时锁定下一场天气，预警和实际到来的天气始终一致。
     private void PlanNext(float gap)
     {
-        var pool = WeatherRules.ForTheater(_theater);
+        var pool = WeatherRules.ForTheater(_theater, _hasLand, _hasWater);
         _next = pool.Count == 0 ? WeatherType.Clear : pool[_random.Next(pool.Count)];
         _gapLeft = gap;
         Warning = null;
@@ -315,12 +318,14 @@ public sealed class WeatherScheduler
     /// 推进一个时间步。返回非空表示这一帧要换天气：开始一场新天气，
     /// 或 Type=Clear 表示时间到、该收晴了。
     /// </summary>
-    public WeatherRequest? Update(float dt, string? theaterExtension)
+    public WeatherRequest? Update(float dt, string? theaterExtension, bool land = true, bool water = true)
     {
         var key = (theaterExtension ?? string.Empty).Trim();
-        if (!string.Equals(key, _theater, StringComparison.OrdinalIgnoreCase))
+        if (land != _hasLand || water != _hasWater || !string.Equals(key, _theater, StringComparison.OrdinalIgnoreCase))
         {
             // 换地图（剧场变化）后重新排程；开局第一场来得比后续间隔快
+            _hasLand = land;
+            _hasWater = water;
             _theater = key;
             _running = false;
             _eventLeft = 0f;
@@ -355,6 +360,11 @@ public sealed class WeatherScheduler
         Warning = null;
         var type = _next;
         _running = true;
+        if (WeatherEvents.Find(type) is { } profile)
+        {
+            _eventLeft = RandomRange(profile.MinSeconds, profile.MaxSeconds);
+            return new WeatherRequest(type, RandomRange(profile.MinIntensity, profile.MaxIntensity));
+        }
         _eventLeft = type switch
         {
             WeatherType.Sandstorm => RandomRange(SandstormDurationMin, SandstormDurationMax),

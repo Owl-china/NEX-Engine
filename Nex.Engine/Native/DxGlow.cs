@@ -32,7 +32,7 @@ internal sealed unsafe partial class DxRenderer
     private void QueueGlow(Glow instance, bool fog = false)
     {
         int depth = SpriteDepth(0);
-        if (_calls != 0 || depth != _glowDepth || BlendMode != _glowBlend || _fogBatch != fog) Flush();
+        if (_modelCount != 0 || _calls != 0 || depth != _glowDepth || BlendMode != _glowBlend || _fogBatch != fog) Flush();
         _fogBatch = fog;
         if (_glowCount == _glows.Length) Array.Resize(ref _glows, _glowCount * 2);
         _glowBlend = BlendMode;
@@ -40,14 +40,34 @@ internal sealed unsafe partial class DxRenderer
         _glows[_glowCount++] = instance;
     }
 
-    private void FlushGlows()
+    private void EnsureDiamond()
     {
-        if (_fogBatch && _diamond == null)
+        if (_diamond == null)
         {
             Vertex[] corners = [new(0,-1,0,0,0,0),new(1,0,0,0,0,0),new(0,1,0,0,0,0),new(-1,0,0,0,0,0)];
             _diamond = Own(Immutable(corners, ResourceStates.VertexAndConstantBuffer));
             _diamondIndices = Own(Immutable(new ushort[] {0,1,2,0,2,3}, ResourceStates.IndexBuffer));
         }
+    }
+
+#if NEX_BETA
+    internal bool WeatherLines(SpriteRenderer.WeatherLine[] lines, int count)
+    {
+        if (count < 32 || _windDebris || _windWriting || _vs[(int)Pass.WeatherLines] == null) return false;
+        Flush();
+        EnsureDiamond();
+        var page = Stream(lines, count, out int offset, out _);
+        _cmd.IASetVertexBuffers(0, new VertexBufferView(_diamond!.GPUVirtualAddress, (uint)(4*sizeof(Vertex)), (uint)sizeof(Vertex)));
+        _cmd.IASetIndexBuffer(_diamondIndices!.GPUVirtualAddress, 12, Format.R16_UInt);
+        _cmd.SetGraphicsRootShaderResourceView(4, page.Address + (ulong)offset);
+        Pipeline(Pass.WeatherLines, BlendMode, SpriteDepth(0));
+        _cmd.DrawIndexedInstanced(6, (uint)count, 0, 0, 0);
+        return true;
+    }
+#endif
+    private void FlushGlows()
+    {
+        if (_fogBatch) EnsureDiamond();
         if (!_fogBatch && _unitRing == null)
         {
             var vertices = new Vertex[30];

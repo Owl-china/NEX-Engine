@@ -311,28 +311,33 @@ public sealed partial class Unit
         float t=_crashTime;
         var m = Motion;
         ReleaseDue();
-        float lift = GroundBounces == 0 ? m.Lift * MathF.Exp(-m.LiftDecay*t) : 0;
+        float blend=ApplyAirImpulse(dt);
+        float lift = GroundBounces == 0 ? m.Lift * MathF.Exp(-m.LiftDecay*t) * blend : 0;
         float stability=Detached(AirPart.Tail) ? m.TailStability : 1;
         if (t>=m.MaxAirTime) lift=0;
         float drag = t < m.InitialDragTime ? m.InitialDrag ?? m.Drag : m.Drag;
-        if (t < m.PullUpTime && t<m.MaxAirTime) _crashSink -= m.PullUp*dt;
+        if (t < m.PullUpTime && t<m.MaxAirTime) _crashSink -= m.PullUp*dt*blend;
 
         CrashRoll-=_freeRoll;
         PitchAngle-=_freePitch;
         if (m.Bank is float bank)
         {
             float target = _crashTornWings == 0 ? bank : m.TornBank ?? bank;
-            CrashRoll = MoveTowards(CrashRoll,_crashSpin*target,m.BankSpeed*dt);
+            CrashRoll = MoveTowards(CrashRoll,_crashSpin*target,m.BankSpeed*dt*blend);
         }
         else if (m.RollWave != 0)
-            CrashRoll = _crashSpin*m.RollWave*MathF.Sin(m.RollFrequency*t);
+        {
+            // 钟摆式坠机的横滚是绝对角。离柱时从真实侧倾过渡，防止首帧回正。
+            float wave=_crashSpin*m.RollWave*MathF.Sin(m.RollFrequency*t);
+            CrashRoll=_exitImpulse is {} f ? float.Lerp(f.StartRoll,wave,blend) : wave;
+        }
         else
-            CrashRoll += _crashSpin*(m.RollRate + m.RollGain*Math.Clamp((t-m.RollDelay)/m.RollRamp,0,1))*dt;
+            CrashRoll += _crashSpin*(m.RollRate + m.RollGain*Math.Clamp((t-m.RollDelay)/m.RollRamp,0,1))*dt*blend;
         float yaw = m.YawRate + m.YawGain*Math.Clamp(t/m.YawRamp,0,1);
-        _bodyAngle += (_yawMultiplier*yaw + m.BankTurn*CrashRoll)*dt;
+        _bodyAngle += (_yawMultiplier*yaw + m.BankTurn*CrashRoll)*dt*blend;
 
         float speed = MathF.Sqrt(_crashVelocityX*_crashVelocityX+_crashVelocityY*_crashVelocityY);
-        float angle = RotateTowards(MathF.Atan2(_crashVelocityY,_crashVelocityX),_bodyAngle,m.Turn*stability*dt);
+        float angle = RotateTowards(MathF.Atan2(_crashVelocityY,_crashVelocityX),_bodyAngle,m.Turn*stability*dt*blend);
         float q=MathF.Min(1,speed/MathF.Max(.001f,_crashLaunchSpeed));
         float support=lift*q*q*(1-m.WingLiftLoss*_crashTornWings)*MathF.Cos(CrashRoll+_freeRoll);
         _crashSink+=dt*(m.Gravity*(1-support)-m.VerticalDrag*_crashSink*MathF.Abs(_crashSink));
@@ -344,19 +349,17 @@ public sealed partial class Unit
         var surface=MoveOverTerrain(step,false);
         CheckDeathAltitude(before);
         if (m.PitchRate != 0)
-            PitchAngle += m.PitchRate*MathF.Min(1,t/m.PitchRamp)*dt;
+            PitchAngle += m.PitchRate*MathF.Min(1,t/m.PitchRamp)*dt*blend;
         else
         {
             float pitch = m.Pitch ?? -MathF.Atan2(_crashSink,speed);
             pitch += m.PitchWave*MathF.Sin(t*m.PitchFrequency) + m.Flare*Math.Clamp(1-Altitude/m.FlareHeight,0,1);
             if (t < m.InitialPitchTime) pitch = m.InitialPitch ?? pitch;
             if (GroundBounces > 0 && m.BouncePitch != 0) pitch=Math.Clamp(-_crashSink*m.BouncePitch,m.MinBouncePitch,m.MaxBouncePitch);
-            PitchAngle=MoveTowards(PitchAngle,pitch,m.PitchSpeed*stability*dt);
+            PitchAngle=MoveTowards(PitchAngle,pitch,m.PitchSpeed*stability*dt*blend);
         }
         InertialRotation(dt,q);
-        var angular=(CrashAngles-prior)/dt;
-        _worldSpin=CrashAxis(angular.X,0)+new Vector3(MathF.Sin(_bodyAngle)*angular.Y,
-            -MathF.Cos(_bodyAngle)*angular.Y,angular.Z);
+        TrackBreakupSpin((CrashAngles-prior)/dt);
         if (Altitude>surface.Height+.0001f) return;
         Altitude=surface.Height;
         RecordContact(surface);

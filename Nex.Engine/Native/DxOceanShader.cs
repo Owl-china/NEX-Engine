@@ -42,15 +42,16 @@ void ProjectOcean(uint index : SV_DispatchThreadID)
     float4 ground=0, layer=0;
     if(slots.x>=0)
     {
-        uint ptr=(slots.x*(uint)batch.z+local)*68;
+        uint ptr=(uint)slots.x+local*36;
+        uint plane=(uint)slots.x+(uint)batch.z*36+local*16;
         uint4 a=extra.Load4(ptr), b=extra.Load4(ptr+16);
         vertices.Store4(dst,a);
         vertices.Store4(dst+16,b);
         vertices.Store(dst+32,extra.Load(ptr+32));
         xyz=asfloat(a.xyz);
         alpha=b.y>>24;
-        if(slots.y>=0) ground=asfloat(extra.Load4(ptr+36));
-        if(slots.z>=0) layer=asfloat(extra.Load4(ptr+52));
+        if(slots.y>=0) { ground=asfloat(extra.Load4(plane)); plane+=(uint)batch.z*16; }
+        if(slots.z>=0) layer=asfloat(extra.Load4(plane));
     }
     else
     {
@@ -62,8 +63,13 @@ void ProjectOcean(uint index : SV_DispatchThreadID)
         int k=tx+ty*stride;
         float4 bed=lerp(lerp(corners[k],corners[k+1],u),lerp(corners[k+stride],corners[k+stride+1],u),v);
         float depth=lerp(lerp(depth4.x,depth4.y,u),lerp(depth4.z,depth4.w,u),v);
+        // Flat interior of an exhibit. The CPU has verified all four corners
+        // are past the last shore colour ramp before reusing the depth vector.
+        if (slots.x==-2) { bed.x=depth; bed.w=1; depth=18; }
         float d=saturate(bed.x)*smooth01((depth-3.5)*.09);
-        uint ptr=((x&255)+256*(y&255))*32;
+        uint pitch=16*n;
+        uint ptr=((tx*n+i)&(pitch-1))+pitch*((ty*n+j)&(pitch-1));
+        ptr*=32;
         uint4 wave=carrier.Load4(ptr);
         float h=asfloat(wave.x), offset=asfloat(wave.y), spec=asfloat(wave.z);
         float4 data=asfloat(carrier.Load4(ptr+16));
@@ -117,7 +123,12 @@ void ProjectOcean(uint index : SV_DispatchThreadID)
                        *(1-smooth01((d-.228)*4.5))*(1-saturate(data.y*1.4));
             ground=float4(world,cover,saturate(d*4.1));
         }
-        if(slots.z>=0)
+        if(slots.z>=0 && slots.w==39)
+        {
+            float edge=smooth01((depth-4.5)*.105)*smooth01((bed.z+18)*.16)*(1-smooth01((bed.z-24)*.12));
+            layer=float4(world,edge*(1-saturate(data.y))*bed.y,0);
+        }
+        else if(slots.z>=0)
         {
             float2 site=asfloat(tiles.Load2(src+48));
             float2 coords=saturate(.5+(world-site+.107*(warp+float2(.35,.33)*data.w))/64);

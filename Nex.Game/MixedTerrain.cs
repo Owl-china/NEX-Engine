@@ -7,23 +7,6 @@ using static System.Math;
 
 namespace Nex.App;
 
-/// <summary>台地中心、四周崖线和可选坡口。坡口原点为上端第一个坡格的顶角。</summary>
-public readonly record struct CliffPlateau(int X,int Y,int RadiusX,int RadiusY,CliffPlateau.Gate Opening)
-{
-    public enum Gate { Closed, X, Y }
-    public const int LaneCount=4;
-    internal int GapX => 2*(RadiusX/2);
-    internal int GapY => 2*(RadiusY/2);
-    public int RampX => Opening==Gate.X ? X+RadiusX-1 : X-RadiusX+GapX;
-    public int RampY => Opening==Gate.Y ? Y+RadiusY-1 : Y-RadiusY+GapY;
-    public bool OnRamp(int x,int y)
-    {
-        int run=Opening==Gate.X ? x-RampX : y-RampY;
-        int lane=Opening==Gate.X ? y-RampY : x-RampX;
-        return Opening!=Gate.Closed && (uint)run<TerrainHeight.SlopesPerCliff && (uint)lane<LaneCount;
-    }
-}
-
 // 先定整座台地的轮廓和坡口，再一次提交。任何一片缺失时保留原地形，不能留下漏口。
 internal sealed class MixedTerrain
 {
@@ -73,12 +56,18 @@ internal sealed class MixedTerrain
         for(int i=0;i<cat.CliffSet;i++) first+=cat.Sets[i].TilesInSet;
         var pieces=new Dictionary<int,MapTileEntry>();
         var site=new CliffPlateau(cx,cy,rx,ry,gate);
+        var ramp=site.Ramp;
+        if(gate!=CliffPlateau.Gate.Closed && !ramp.Open) return false;
+        int radiusAlong=ramp.DX!=0 ? rx : ry;
         var rand=new Random(unchecked(seed ^ (cx*73856093) ^ (cy*19349663)));
         double a=rand.NextDouble()*Tau,b=rand.NextDouble()*Tau,c=rand.NextDouble()*Tau;
         var high=new HashSet<(int x,int y)>();
-        bool AlongGate(int x,int y,int margin) =>
-            gate==CliffPlateau.Gate.X && x>=rx && y>=site.GapY-margin && y<site.GapY+CliffPlateau.LaneCount+margin ||
-            gate==CliffPlateau.Gate.Y && y>=ry && x>=site.GapX-margin && x<site.GapX+CliffPlateau.LaneCount+margin;
+        bool AlongGate(int x,int y,int margin)
+        {
+            if(!ramp.Open || ramp.Run(x0+x,y0+y)<1-radiusAlong)return false;
+            int lane=ramp.Lane(x0+x,y0+y);
+            return lane>=-margin && lane<CliffPlateau.LaneCount+margin;
+        }
         // 极角首尾连续。大尺度改变台地轮廓，小尺度形成岩岬和凹湾，坡口两肩留足直段。
         for(int y=-2;y<=d+2;y++)
         for(int x=-2;x<=w+2;x++)
@@ -86,7 +75,7 @@ internal sealed class MixedTerrain
             double u=(x-rx)/(double)rx,v=(y-ry)/(double)ry,t=Atan2(v,u);
             double radius=1+.125*Sin(3*t+a)+.105*Sin(5*t+b)+.07*Sin(8*t+c);
             bool inside=Pow(Abs(u),2.55)+Pow(Abs(v),2.55)<=Pow(radius,2.55);
-            if(AlongGate(x,y,2)) inside=gate==CliffPlateau.Gate.X ? x<=w : y<=d;
+            if(AlongGate(x,y,2)) inside=ramp.Run(x0+x,y0+y)<=1;
             if(inside) high.Add((x,y));
         }
         bool High(int x,int y) => high.Contains((x,y));
@@ -188,6 +177,16 @@ internal sealed class MixedTerrain
                 if(z>current) current=(byte)z;
             }
         }
+        // 谷口必须是完整同向直坡，弯角和鞍形只允许出现在通道以外。
+        if(ramp.Open)
+        for(int lane=0;lane<CliffPlateau.LaneCount;lane++)
+        for(int run=0;run<TerrainHeight.SlopesPerCliff;run++)
+        {
+            var (x,y)=ramp.Cell(run,lane);
+            var slope=WeatherLabSlope.At(relief,x-x0+6,y-y0+6);
+            if(slope.Level!=rise-(run+1)*TerrainHeight.SlopeRise ||
+               slope.Mask!=WeatherLabSlope.MaskForRamp((int)gate))return false;
+        }
         for(int y=-6;y<=d+6;y++)
         for(int x=-6;x<=w+6;x++)
         {
@@ -209,6 +208,7 @@ internal sealed class MixedTerrain
             var b=earth.Cell(x,y);
             return EarthMap.Water(b) || b==EarthMap.Biome.Ice ? -1 : EarthMap.Zone(b);
         }
+        var directions=CliffRampRules.Loaded;
         var centers=new List<(int x,int y)>();
         for(int y=20;y<size-20;y+=4)
         for(int x=20;x<size-20;x+=4)
@@ -216,7 +216,7 @@ internal sealed class MixedTerrain
             if(h[x,y]!=TerrainHeight.CliffRise || h[x+2,y]!=TerrainHeight.CliffRise || h[x,y+2]!=TerrainHeight.CliffRise ||
                Min(Min(h[x-12,y],h[x+12,y]),Min(h[x,y-12],h[x,y+12]))>2) continue;
             if(centers.Exists(c=>Max(Abs(x-c.x),Abs(y-c.y))<140)) continue;
-            var gate=(centers.Count%3) switch { 0=>CliffPlateau.Gate.X,1=>CliffPlateau.Gate.Y,_=>CliffPlateau.Gate.Closed };
+            var gate=directions.At(centers.Count);
             if(Plateau(x,y,6+(x%3),6+(y%3),gate,Land)) centers.Add((x,y));
         }
     }

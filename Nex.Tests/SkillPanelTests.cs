@@ -18,7 +18,7 @@ internal static class SkillPanelTests
         var dir = Path.Combine(AppContext.BaseDirectory,"rules");
         InfantryRules.LoadFromIni(File.ReadAllText(Path.Combine(dir,"rulesmd.ini")));
         float range = InfantryRules.Get("gi")!.DeployedRange;
-        InfantryRules.LoadFromIni(File.ReadAllText(Path.Combine(dir,"rulesmd.beta.ini")));
+        InfantryRules.LoadFromIni(MotionTests.ReadBetaRules() ?? throw new FileNotFoundException("Beta 单位表"));
         t.Check(InfantryRules.Get("gi") is { CanDeploy:true } after && after.DeployedRange == range &&
             InfantryRules.Get("ggi") is { CanDeploy:true }, "移动参数覆盖后保留部署与副武器");
         var world = new GameWorld(32,32);

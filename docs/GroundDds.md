@@ -5,7 +5,7 @@
 ## 资源
 
 - GroundV3 有 19 张 2048×1024 基础材质，GroundV4 有 210 张 1024×512 细节材质。两组使用 DX10 头的 BC7_UNORM，按原有像素颜色空间生成完整多级纹理。
-- FieldArt 有 412 张图，WaterImpacts 有 15 张水花动画图集。使用带透明度的 BC7 单层纹理，避免缩小层把相邻图像混在一起。
+- FieldArt 的独立投影位于 `GroundV3/FieldArt/Shadows`，只保留无损 PNG，批量烘焙时跳过。其余地形对象贴图和 WaterImpacts 的 15 张水花动画图集使用带透明度的单层 BC7，避免缩小层混入相邻图像。
 - Beta 构建同时复制源 PNG 和 DDS。设置环境变量 `NEX_GROUND_DDS=0` 后重新启动可对比 PNG 路径。缺少 DDS、源 PNG 更新、头部或长度不符、存在保留块模式时，按文件使用 PNG。
 - 保留原 PNG。编辑后在项目根目录运行 `python tools/GroundDds/bake.py --update`，然后重新构建 Beta。首次烘焙需要 Pillow 9.5 或更新版本及 ispc_texcomp 1.0.1。不带参数会重新生成所有相关 DDS。脚本先写临时文件，再替换目标。
 

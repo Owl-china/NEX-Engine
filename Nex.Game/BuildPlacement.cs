@@ -70,7 +70,7 @@ public static class BuildPlacement
         const int owner = Scenario.PlayerOwner;
         if (!world.HasCompletedStructure(owner, BuildingCatalog.ConstructionYard)
             || !world.IsUnlocked(owner, type)) return false;
-        if (GameWorld.IsSuperWeaponStructure(type))
+        if (BattleRules.For(type)==null && GameWorld.IsSuperWeaponStructure(type))
             foreach (var building in world.Structures)
                 if (building.Owner == owner && !building.IsDead && building.Type == type) return false;
         return true;
@@ -133,7 +133,11 @@ public static class BuildPlacement
         if (site != BuildSiteStatus.Ready)
             return PlacementStatus.Terrain;
 
-        if (!InBuildRadius(world, originX, originY, definition.Width, definition.Height))
+        int adjacent=Radius;
+#if NEX_BETA
+        adjacent=BattleRules.For(definition.Type)?.Adjacent ?? Radius;
+#endif
+        if (!InBuildRadius(world, originX, originY, definition.Width, definition.Height, adjacent))
             return PlacementStatus.OutOfRange;
 
         for (var ty = originY; ty < originY + definition.Height; ty++)
@@ -153,8 +157,11 @@ public static class BuildPlacement
     /// 施工中的建筑不算支点，拆掉基地后也不会凭空留下建造范围；
     /// 玩家还没有任何已完工建筑时不设限，避免开局或基地被夷平后无处可建。
     /// </summary>
-    public static bool InBuildRadius(GameWorld world, int originX, int originY, int width, int height)
+    public static bool InBuildRadius(GameWorld world, int originX, int originY, int width, int height, int adjacent=Radius)
     {
+#if NEX_BETA
+        return world.WithinBase(Scenario.PlayerOwner,originX,originY,width,height,adjacent);
+#else
         var hasAnchor = false;
         foreach (var structure in world.Structures)
         {
@@ -166,10 +173,11 @@ public static class BuildPlacement
             var gapX = Math.Max(Math.Max(originX - (structure.X + structure.Width), structure.X - (originX + width)), 0);
             var gapY = Math.Max(Math.Max(originY - (structure.Y + structure.Height), structure.Y - (originY + height)), 0);
 
-            if (gapX <= Radius && gapY <= Radius)
+            if (gapX <= adjacent && gapY <= adjacent)
                 return true;
         }
 
         return !hasAnchor;
+#endif
     }
 }

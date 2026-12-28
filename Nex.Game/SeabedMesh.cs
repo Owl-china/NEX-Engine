@@ -17,22 +17,34 @@ internal sealed partial class OceanMesh
     private Vector4[]? _iceVertices;
     private Vector4[] _iceLayer=>_iceVertices!;
     internal Texture? ShelfIce;
-    internal void EnableIce(bool on)=>_iceVertices=on?new Vector4[MaxPoints]:null;
+    private float _shoreIce;
+    internal void EnableIce(bool on,float shoreIce=0)
+    {
+        _shoreIce=on?shoreIce:0;
+        _iceVertices=on?new Vector4[MaxPoints]:null;
+    }
     private readonly Vector4[] _openingLayer=new Vector4[MaxPoints];
     private readonly int[] _habitats=new int[MaxProjectionTiles];
     private readonly Vector4[] _groundLayer=new Vector4[MaxPoints];
-    private readonly float[] _groundPosition=new float[3*MaxPoints],_groundUv=new float[2*MaxPoints];
-    private readonly uint[] _groundColor=new uint[MaxPoints];
-    private int[] _groundFaces=Array.Empty<int>();
-    private WaterGrid? _groundGrid;
+    private WaterLink[]? _groundLinks;
+    private readonly WaterOverlayVertex[] _groundPoints=new WaterOverlayVertex[MaxPoints];
 
+    private float _seabedCover;
     private void PrepareSeabed()
     {
         if(_openingArt==null)_openingTask??=Task.Run(DeepOpeningArt.Build);
-        if(_reefArt==null)_seabedTask??=Task.Run(()=>
+        var gardens=ShelfHabitats.Capture(OceanOptics.Config);
+        if((_reefArt!=null||_seabedTask!=null) && _seabedCover==gardens.Reefs)return;
+        // Rules can be reloaded between matches on the same mesh.
+        _seabedCover=gardens.Reefs;
+        _reefArt?.Dispose(); _reefArt=null;
+        _grassArt?.Dispose(); _grassArt=null;
+        bool needCliff=_cliffArt==null;
+        _seabedTask=Task.Run(()=>
         {
             var (reef,grass)=SeabedArt.Build();
-            return (reef,grass,BuildCliff());
+            gardens.ExistingBeds(reef,grass);
+            return (reef,grass,needCliff?BuildCliff():Array.Empty<byte>());
         });
     }
     private void UploadSeabed()
@@ -47,8 +59,8 @@ internal sealed partial class OceanMesh
         var (reef,grass,cliff)=_seabedTask!.GetAwaiter().GetResult();
         _reefArt=Texture.FromTiledPixels(SeabedArt.Width,SeabedArt.Height,reef);
         _grassArt=Texture.FromTiledPixels(SeabedArt.Width,SeabedArt.Height,grass);
-        _cliffArt=Texture.FromTiledPixels(CliffWidth,CliffHeight,cliff);
-        _openingArt=Texture.FromTiledPixels(DeepOpeningArt.Width,DeepOpeningArt.Height,
+        _cliffArt??=Texture.FromTiledPixels(CliffWidth,CliffHeight,cliff);
+        _openingArt??=Texture.FromTiledPixels(DeepOpeningArt.Width,DeepOpeningArt.Height,
             _openingTask!.GetAwaiter().GetResult());
         _openingTask=null;
         _seabedTask=null;
@@ -123,6 +135,9 @@ internal sealed partial class OceanMesh
         for(int bit=1;bit<=(ShelfIce==null?8:16);bit*=2)
         {
             if ((active & bit) == 0) continue;
+            var texture=bit switch { 1=>_reefArt,2=>_grassArt,4=>_cliffArt,16=>ShelfIce,_=>Laboratory?.Karst()??_openingArt };
+            bool linked=!_computed && renderer.CanLinkSea(_grid,_vertices,batchStart*_grid.VerticesPerTile,count,texture);
+            if(linked) _groundLinks??=new WaterLink[MaxPoints];
             int points=0;
             for(int slot=0;slot<count;slot++)
             {
@@ -133,30 +148,26 @@ internal sealed partial class OceanMesh
                 for(int j=first;j<first+_grid.VerticesPerTile;j++,points++)
                 {
                     int source=batchStart*_grid.VerticesPerTile+j;
-                    ref readonly var p=ref _vertices[_computed ? source : j];
+                    ref readonly var p=ref _vertices[source];
                     var layer=bit==16?_iceLayer[source]:bit==8?_openingLayer[source]:bit==4?_wallLayer[source]:_groundLayer[source];
                     float alpha=bit>=4?layer.Z:bit==1?layer.Z*.61f:layer.W*.67f;
-                    _groundPosition[3*points]=p.X;
-                    _groundPosition[3*points+1]=p.Y;
-                    _groundPosition[3*points+2]=p.Z;
-                    _groundUv[2*points]=layer.X;
-                    _groundUv[2*points+1]=layer.Y;
                     uint value=bit>=4?Channel(layer.W):Channel(158+.86f*((p.Color>>8)&255));
-                    uint opacity = Channel(alpha*(p.Color>>24));
+                    // 岸冰坐落在潮线上。覆盖率取自岸距，退潮时不随水膜一起消失。
+                    uint opacity=Channel(alpha*(bit==16 && _shoreIce>0 ? 255u : p.Color>>24));
                     visible |= opacity;
-                    _groundColor[points]=value*0x10101u | (opacity<<24);
+                    uint rgba=value*0x10101u | (opacity<<24);
+                    if(linked) _groundLinks![points]=new((uint)j,layer.X,layer.Y,rgba);
+                    else _groundPoints[points]=new(p.X,p.Y,p.Z,layer.X,layer.Y,rgba);
                 }
                 if (visible == 0) points = start;
             }
             if(points==0)continue;
-            if(_groundGrid!=_grid)
+            if(linked)
             {
-                _groundGrid=_grid;
-                _groundFaces=_grid.Faces.ToArray();
+                renderer.DrawLinkedSea(_grid,points/_grid.VerticesPerTile,_groundLinks!,texture!);
+                continue;
             }
-            var texture=bit switch { 1=>_reefArt,2=>_grassArt,4=>_cliffArt,16=>ShelfIce,_=>Laboratory?.Karst()??_openingArt };
-            renderer.DrawColoredMesh(_groundPosition,_groundColor,_groundFaces,
-                points/_grid.VerticesPerTile*_grid.IndicesPerTile,texture,_groundUv,true,true);
+            renderer.DrawWaterOverlay(_grid,points/_grid.VerticesPerTile,_groundPoints,texture);
         }
     }
 }

@@ -10,6 +10,7 @@ public sealed partial class Ra2Game
     private bool? CrashTreeAt(int x,int y)
     {
 #if NEX_BETA
+        if (InFrontier) return FrontierTree(x,y);
         if (_weatherLab && _map != null)
         {
             if (_earth!=null)

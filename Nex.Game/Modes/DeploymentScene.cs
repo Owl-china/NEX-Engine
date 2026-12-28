@@ -28,7 +28,7 @@ internal sealed class MapSelectScene
     private static readonly string[] Prefix=["苍鹰","雷霆","零点","利刃","风暴","赤焰","极光","晨星","长弓","暗影","铁幕","猎隼","深蓝","烽火","银翼","孤狼"];
     private static readonly string[] Suffix=["前哨","防线","交锋","走廊","封锁","突袭","据点","边境","警戒","哨站","阵地","战线"];
     private static readonly (float X,float Y)[] Nodes=[(.46f,.55f),(.61f,.34f),(.52f,.78f),(.35f,.30f),(.665f,.675f),(.406f,.812f)];
-    private static readonly string[] Levels=["简单","普通","困难"];
+    private static readonly string[] Levels=["简单","中等","困难","噩梦"];
     public Faction SelectedFaction { get;set; }
     public AiDifficulty SelectedDifficulty { get;set; }
     public MapEntry? SelectedMap=>visible.Count==0?null:source[visible[index]];
@@ -105,11 +105,11 @@ internal sealed class MapSelectScene
             }
             for(int i=0;i<2;i++)
                 if(g.Hit(x+i*160,top+370,156,44)){SelectedFaction=i==0?Faction.Allied:Faction.Soviet;CommandSettings.Signal();}
-            for(int i=0;i<3;i++)
-                if(g.Hit(x+i*107,top+458,103,44)){SelectedDifficulty=(AiDifficulty)i;CommandSettings.Signal();}
+            for(int i=0;i<Levels.Length;i++)
+                if(g.Hit(x+i*80,top+458,77,44)){SelectedDifficulty=(AiDifficulty)i;CommandSettings.Signal();}
         }
         if(keys[Key.Left]||keys[Key.Right])SelectedFaction=SelectedFaction==Faction.Allied?Faction.Soviet:Faction.Allied;
-        if(keys[9])SelectedDifficulty=(AiDifficulty)(((int)SelectedDifficulty+1)%3);
+        if(keys[9])SelectedDifficulty=(AiDifficulty)(((int)SelectedDifficulty+1)%Levels.Length);
         if(SelectedMap!=null&&(keys[13]||click&&g.Hit(x,top+545,317,54)))
         {CommandSettings.Signal();return MapSelectAction.Start;}
         return MapSelectAction.None;
@@ -209,7 +209,7 @@ internal sealed class MapSelectScene
         g.Option("盟军",x,top+370,156,44,SelectedFaction==Faction.Allied,Ice);
         g.Option("苏军",x+160,top+370,156,44,SelectedFaction==Faction.Soviet,Red);
         g.Text("敌军难度   /   AI",x,top+427,14,Mist);
-        for(int i=0;i<3;i++)g.Option(Levels[i],x+i*107,top+458,103,44,(int)SelectedDifficulty==i,Accent);
+        for(int i=0;i<Levels.Length;i++)g.Option(Levels[i],x+i*80,top+458,77,44,(int)SelectedDifficulty==i,Accent);
         g.Primary("部署部队    /    "+codes[selected],x,top+545,317,Accent);
     }
 

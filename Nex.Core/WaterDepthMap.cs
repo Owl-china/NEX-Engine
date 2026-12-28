@@ -6,9 +6,15 @@ namespace Nex.Core;
 public enum WaterKind : byte { None, Shallow, Deep, Beach, Coastal, Ocean }
 
 /// <summary>四角按上、右、下、左排列。以格为深度标尺，近岸为零。</summary>
-public readonly record struct WaterTile(WaterKind Kind, float Top, float Right, float Bottom, float Left,
-    byte ChannelEdges = 0, Seabed Bed = Seabed.Sand, bool OnBank = false, byte BeachRow = 0)
+public readonly record struct WaterTile(WaterKind Kind, bool Pond, float Top, float Right, float Bottom, float Left,
+    byte ChannelEdges, Seabed Bed, bool OnBank, byte BeachRow)
 {
+    // The pond flag shares the original padding before Top. A water cell stays
+    // 24 bytes, and a pond can retain its own sand, silt or gravel underneath.
+    public WaterTile(WaterKind Kind, float Top, float Right, float Bottom, float Left,
+        byte ChannelEdges = 0, Seabed Bed = Seabed.Sand, bool OnBank = false, byte BeachRow = 0)
+        : this(Kind,false,Top,Right,Bottom,Left,ChannelEdges,Bed,OnBank,BeachRow) { }
+
     public float Depth(float u, float v)
     {
         var d = float.Lerp(float.Lerp(Top, Right, u), float.Lerp(Left, Bottom, u), v);

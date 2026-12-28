@@ -43,6 +43,12 @@ public sealed class WeaponRule
 
     /// <summary>反潜武器（AntiSub=yes）：只有它锁得到潜航状态的潜艇，普通武器一律打不到。</summary>
     public bool AntiSub;
+#if NEX_BETA
+    public bool Suicide;
+    public float? EliteDamage;
+    public string? EliteWarhead;
+    public float MinimumRange;
+#endif
 }
 
 /// <summary>
@@ -85,6 +91,14 @@ public static class WeaponRules
     /// </summary>
     public static void LoadFromSections(Dictionary<string, Dictionary<string, string>> sections)
     {
+#if NEX_BETA
+        AbilityRules.Load(sections);
+        // Area effects use warheads directly without a weapon's Projectile= reference.
+        foreach(var (section,key) in new[]{("General","LightningWarhead"),("CombatDamage","IvanWarhead"),
+            ("CombatDamage","C4Warhead"),("Radiation","RadSiteWarhead")})
+            if(sections.TryGetValue(section,out var table) && table.TryGetValue(key,out var id) && sections.ContainsKey(id))
+                WarheadReferences.Add(id);
+#endif
         foreach (var pair in sections)
         {
             if (!pair.Value.ContainsKey("Projectile")
@@ -112,6 +126,17 @@ public static class WeaponRules
                 rule.Warhead = warhead;
                 WarheadReferences.Add(warhead.Trim());
             }
+
+#if NEX_BETA
+            if (UnitRules.TryParseFlag(pair.Value, "Suicide", out var suicide)) rule.Suicide = suicide;
+            if (UnitRules.TryParseFloat(pair.Value, "EliteDamage", out var eliteDamage)) rule.EliteDamage = eliteDamage;
+            if (UnitRules.TryParseFloat(pair.Value, "MinimumRange", out var minimum)) rule.MinimumRange = Math.Max(0, minimum);
+            if (pair.Value.TryGetValue("EliteWarhead", out var eliteHead) && eliteHead.Length > 0)
+            {
+                rule.EliteWarhead = eliteHead;
+                WarheadReferences.Add(eliteHead);
+            }
+#endif
 
             // 武器段自己的伤害 / 射程 / 射速：飞机对地与对空的双武器靠这三项区分手感；
             // 普通单位仍以单位段的数值为准（单位段没写时才用这里的值）

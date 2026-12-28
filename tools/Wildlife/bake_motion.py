@@ -17,6 +17,38 @@ motion_rate={'SikaDoe': 0.9, 'SikaStag': 0.87, 'WildBoar': 0.84, 'BrownBear': 0.
 root=Path(sys.argv[1]).resolve()
 out=Path(__file__).resolve().parents[2]/'Nex.Game/Assets/Wildlife'
 out.mkdir(exist_ok=True,parents=True)
+def shadow_strength():
+    # Local base then Beta overrides, as in Ra2Game.LoadRules. The files may repeat sections.
+    rules=Path(__file__).resolve().parents[2]/'rules'
+    value=345
+    for name in ('rulesmd.ini','rulesmd.beta.ini'):
+        path=rules/name
+        if not path.is_file():continue
+        active=False
+        for line in path.read_text(encoding='utf-8-sig').splitlines():
+            line=line.partition(';')[0].strip()
+            if line.startswith('['):
+                active=line.lower()=='[wildlifeshadows]'
+            elif active:
+                key,_,text=line.partition('=')
+                if key.strip().lower()=='strengthpct':
+                    try:value=max(0,min(350,int(text)))
+                    except ValueError:pass
+    return value/100
+
+# Only scale the original shadow mask. Opaque bodies are 255 before resampling.
+strength=shadow_strength()
+def shadow_lut(gain,cap):
+    return [min(255,round(strength*min(cap,round(gain*a)))) for a in range(255)]+[255]
+ground_lut=shadow_lut(.7,132)
+shore_fall_lut=shadow_lut(.26,55)
+def shadow_ink(lut):
+    # Beyond the former range, darken toward the neutral, opaque SHP shadow.
+    # Use original coverage to exclude fur/feet even when the new shadow reaches 255.
+    if strength<=1.5:return None
+    return [round(255*(a-a*1.5/strength)/(255-a*1.5/strength)) for a in lut[:255]]+[0]
+ground_ink=shadow_ink(ground_lut)
+shore_fall_ink=shadow_ink(shore_fall_lut)
 def align(x):return (x+3)&~3
 def read(f):return json.loads(f.read_text(encoding='utf-8-sig'))
 def pack(tiles,count,factor,path):
@@ -77,11 +109,14 @@ def bake(d):
                         if wet:
                             lut=[0]*255+[212 if i==25 else 255]
                         else:
-                            # Match ~30% mid-shadow in the proving ground, retain darker contact.
                             # Shore falls can finish in water. Keep only a faint contact there.
                             shoreFall=medium=='Shore' and c['tag']=='Fall'
-                            lut=[min(55,round(.26*a)) if shoreFall else min(132,round(.7*a)) for a in range(255)]+[255]
-                        tile.putalpha(tile.getchannel('A').point(lut))
+                            lut=shore_fall_lut if shoreFall else ground_lut
+                        alpha=tile.getchannel('A')
+                        if not wet:
+                            ink=shore_fall_ink if shoreFall else ground_ink
+                            if ink is not None:tile.paste((0,0,0,0),(0,0,*tile.size),alpha.point(ink))
+                        tile.putalpha(alpha.point(lut))
                     else:
                         # Legacy libraries only have flattened, antialiased sheets.
                         tile=sheet.crop((x,y,x+144,y+128))

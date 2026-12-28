@@ -117,12 +117,16 @@ internal static class SpecialUnitsTests
             "选回默认树木不挤占轮盘备选");
     }
 
-    /// <summary>神盾巡洋舰：只锁定空中目标，并且一次齐射可分打多架敌机。</summary>
+    /// <summary>神盾巡洋舰：只锁定空中目标，原版规则按轮次分配目标。</summary>
     private static void AegisOnlyTargetsAircraft(TestRunner t)
     {
         var rule = UnitRules.Get("aegis");
         t.Check(rule is { AirTargetsOnly: true }, "神盾巡洋舰只打空中目标");
+#if NEX_BETA
+        t.Check(rule is { ScatterTargets: 1 }, "神盾巡洋舰不复制每轮导弹，轮射由 DistributedFire 控制");
+#else
         t.Check(rule is { ScatterTargets: > 1 }, "神盾巡洋舰可同时瞄准多个空中目标");
+#endif
 
         var world = new GameWorld(32, 32);
         var aegis = world.Spawn("aegis", Scenario.PlayerOwner, 5.5f, 5.5f, 1f);

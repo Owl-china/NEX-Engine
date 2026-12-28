@@ -72,6 +72,26 @@ public sealed partial class GameWorld
 public sealed partial class WaterDepthMap
 {
     public const int BeachWidth=5;
+    private float _pondSpeed=1;
+
+    // Called once for each cell of a closed, shallow basin at map load.
+    // Never turn a dry, blocked or decorative tile into a path. Keep the
+    // original depth vertices, channel edges and shoreline mask intact.
+    public void MarkPond(int x,int y,float speed)
+    {
+        if(KindAt(x,y)==WaterKind.None)return;
+        ref var tile=ref _tiles[y*_width+x];
+        int row=(int)MathF.Ceiling(tile.Depth(.5f,.5f))+1;
+        tile=tile with {Kind=WaterKind.Beach,Pond=true,
+            BeachRow=tile.OnBank?(byte)0:(byte)Math.Clamp(row,1,BeachWidth)};
+        _pondSpeed=speed;
+    }
+
+    public static float PondImmersion(float bankDistance)
+    {
+        float t=Math.Clamp((bankDistance+.20f)/1.40f,0,1);
+        return .84f*t*t*(3-2*t);
+    }
 
     // 以格心为基准连续插值。最外排与浅海相接时保持浸水，回到岸上才降为零。
     public float WadingDepth(float x,float y)
@@ -85,6 +105,7 @@ public sealed partial class WaterDepthMap
             if(kind!=WaterKind.Beach)return 1;
             var cell=this[a,b];
             if(cell.OnBank)return .16f;
+            if(cell.Pond)return PondImmersion(cell.Depth(.5f,.5f)+.51f);
             return .26f+.74f*cell.BeachRow/BeachWidth;
         }
         int i=(int)MathF.Floor(x-.5f),j=(int)MathF.Floor(y-.5f);
@@ -115,6 +136,7 @@ public sealed partial class WaterDepthMap
             MarineAccess.Foot=>.65f, MarineAccess.HeavyFoot=>.50f, MarineAccess.Track=>.70f,
             MarineAccess.Heavy=>.55f, MarineAccess.Miner=>.60f, _=>.45f
         };
+        if(this[x,y].Pond)return speed*_pondSpeed;
         return speed*(bed switch {
             Seabed.Mud=>.72f,
             Seabed.Gravel=>access is MarineAccess.Foot or MarineAccess.HeavyFoot ? .95f : .81f,

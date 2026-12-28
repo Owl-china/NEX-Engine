@@ -86,7 +86,7 @@ public sealed partial class Ra2Game
 
     private bool OnBaseButton(int i)
     {
-        float left=LabPanelLeft+14+(i+2)*(LabButtonWidth+LabButtonGap),top=LabPanelTop+44+3*LabRowStep;
+        float left=LabPanelLeft+14+(i+2)*(LabButtonWidth+LabButtonGap),top=LabPanelTop+44+4*LabRowStep;
         return Input.MouseX>=left && Input.MouseX<left+104 && Input.MouseY>=top && Input.MouseY<top+40;
     }
 
@@ -94,7 +94,7 @@ public sealed partial class Ra2Game
     {
         for(int i=0;i<3;i++)
         {
-            float x=LabPanelLeft+14+(i+2)*(LabButtonWidth+LabButtonGap),y=LabPanelTop+44+3*LabRowStep;
+            float x=LabPanelLeft+14+(i+2)*(LabButtonWidth+LabButtonGap),y=LabPanelTop+44+4*LabRowStep;
             bool sel=i==_currentBase;
             Renderer.Fill(x,y,104,40,sel?.14f:.09f,sel?.32f:.19f,sel?.29f:.24f,.98f);
             Renderer.Fill(x,y,104,2,.83f,.76f,.49f,OnBaseButton(i)||sel?1:.45f);

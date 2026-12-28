@@ -11,7 +11,7 @@ namespace Nex.App;
 // 月面物件只生成一次。网格在物体坐标内建模，使用正交深度和三档光源投影。
 internal sealed class LunarArt
 {
-    internal enum Form { Gate, Archive, Ark, Mouth, Lander, Rover, Dish, Base, Solar, Drill, Satellite, Hatch, Ice, Iron, Boulder, Pillar, Broken, Bridge, Beacon, Machine, Scar }
+    internal enum Form { Mouth, Lander, Rover, Dish, Base, Solar, Drill, Satellite, Hatch, Ice, Iron, Boulder, Bridge, Beacon, Machine }
     internal sealed record Image(Texture Tex,float Left,float Top,float Width,float Height):IDisposable
     {
         public void Dispose()=>Tex.Dispose();
@@ -21,8 +21,8 @@ internal sealed class LunarArt
     private readonly Random rand=new(81294);
     private float yaw;
     private static readonly V X=V.UnitX,Y=V.UnitY,Z=V.UnitZ;
-    // 铁钛、火山玻璃、风化陶瓷、铜及发光铭文
-    private static readonly V[] colors=[new(54,62,76),new(23,28,42),new(167,171,171),new(186,119,56),new(84,246,235),
+    // 铁钛、火山玻璃、风化陶瓷、铜及设备灯
+    private static readonly V[] colors=[new(54,62,76),new(23,28,42),new(167,171,171),new(186,119,56),new(184,190,200),
         new(225,229,228),new(240,137,34),new(31,58,105),new(94,100,112),new(113,185,221),new(225,81,46),
         new(109,82,77),new(98,106,131),new(255,210,111),new(104,129,150),new(195,174,133),new(12,14,21)];
     static V Rad(float t)=>X*Cos(t)+Y*Sin(t);
@@ -68,109 +68,6 @@ internal sealed class LunarArt
             b[i]=p+d*r*(.38f+rand.NextSingle()*.33f)+Z*h*(.28f+.53f*rand.NextSingle());
         }
         for(int i=0;i<n;i++){int j=(i+1)%n;Q(a[i],a[j],b[j],b[i],mat);mesh.Add(new(b[i],b[j],tip,mat));}
-    }
-    private void Spire(V p,float h,bool broken)
-    {
-        float r=h*.154f;
-        Cone(p,r*1.8f,r*1.35f,h*.095f,1,6);
-        Cone(p+Z*(h*.097f),r*1.38f,r*1.3f,h*.025f,3,6);
-        Cone(p+Z*(h*.12f),r*1.33f,r*.73f,h*.73f,0,6);
-        Cone(p+Z*h*.85f,r*.8f,r*.66f,h*.045f,3,6);
-        Cone(p+Z*h*.89f,r*.67f,broken?r*.63f:0,h*(broken?.03f:.19f),broken?8:15,6);
-        for(int k=0;k<6;k++)
-        {
-            var e=Rad((k+.5f)*Tau/6);var t=V.Cross(Z,e);
-            V Line(float a)=>p+e*r*(1.27f-.7f*a)+Z*(a*h);
-            Rod(Line(.15f),Line(.83f),r*.094f,1);
-            Rod(Line(.22f),Line(.79f),r*.048f,broken?3:4);
-            for(int j=0;j<7;j++){
-                float a=.23f+j*.08f;
-                var s=Line(a)+e*r*.12f;
-                Rod(s,s+t*r*(j%3==0?.38f:.20f)+Z*(r*.11f),r*.037f,j%3==1?3:4);
-            }
-        }
-    }
-    private void Ring()
-    {
-        yaw=-.31f;
-        for(int i=0;i<4;i++)Cone(Z*(i*4),144-i*10,140-i*10,4,i%2==0?0:1,12);
-        Band(Z*16,98,2,1,4); Band(Z*16,76,7,1,3);
-        Cone(Z*16,58,53,3,1,12);
-        for(int i=0;i<24;i++)
-        {
-            V e=Rad(i*Tau/24), t=V.Cross(Z,e);
-            Block(e*118+Z*10,e*18,t*3,Z*2,i%3==1?3:8);
-            Block(e*86+Z*17,e*6,t*.86f,Z*.45f,4);
-        }
-        var center=Z*106;
-        for(int i=0;i<36;i++)
-        {
-            float a=i*Tau/36;
-            var e=X*Cos(a)+Z*Sin(a);var t=-X*Sin(a)+Z*Cos(a);
-            Block(center+e*81,e*2.6f,Y*7,t*7.35f,3);
-            Block(center+e*77,e*.82f,Y*7.2f,t*6.7f,4);
-            Block(center+e*93,e*9.3f,Y*13,t*9,1);
-            if(i==5 || i==6 || i==14 || i==30)continue;
-            float f=i%3==0?8:0;
-            Block(center+e*(100+f/2),e*(11+f/2),Y*(18+f*.5f),t*8.3f,i%3==0?15:8);
-            Block(center+e*92+Y*18,e*2.1f,Y*1.1f,t*7.8f,3);
-            Block(center+e*105+Y*(18.5f+f*.5f),e*6,Y*.7f,t*4.8f,0);
-            Block(center+e*105+Y*(19.4f+f*.5f),e*(i%3==0?5:2.7f),Y*.6f,t*.75f,4);
-            for(int j=-1;j<=1;j+=2)Block(center+e*104+Y*(19+f*.5f)+j*t*2.8f,e*3,Y*.5f,t*.36f,3);
-        }
-        for(int j=-1;j<=1;j+=2)
-        {
-            V p=new(j*99,0,0);
-            Spire(p+Y*23,74,false);
-            Spire(p-Y*43,113,j==1);
-            Rod(p+Y*56+Z*5,p+Z*85,10,0);
-            Rod(p+Y*53+Z*13,p+Y*10+Z*75,2,3);
-            for(int i=0;i<13;i++)Rock(p+new V(j*(rand.NextSingle()*54),rand.NextSingle()*88-34,0),3+rand.NextSingle()*15,rand.NextSingle()*24,8);
-        }
-        for(int i=0;i<9;i++)Box(0,73+i*8,16-i*1.8f,84+i*3,9,3,i%3==0?15:8);
-    }
-    private void Archive()
-    {
-        yaw=.32f;
-        Cone(V.Zero,116,110,6,0,16);Cone(Z*6,103,101,3,1,16);
-        for(int i=1;i<=5;i++)Band(Z*9,17*i,1.3f,1,i%2==0?4:3);
-        for(int i=0;i<12;i++){
-            var e=Rad(i*Tau/12);
-            Rod(e*19+Z*10,e*95+Z*10,.6f,i%3==0?4:3);
-            if(i<1 || i>5)Spire(e*89+Z*9,i%2==0?89:51,i==8);
-            else Rock(e*92+Z*9,8,12,15);
-        }
-        Spire(Z*10,165,false);
-    }
-    private void Vessel()
-    {
-        yaw=-.38f;
-        // 坠毁的长脊船体，起伏的尾壳、露出的肋骨与断开的外翼。
-        for(int i=0;i<23;i++)
-        {
-            float x=i*16-176,r=18+65*Sin((i+1)*PI/25);
-            if(i==8||i==9)r*=.57f;
-            Box(x,0,7,16,r*1.45f,17,1);
-            for(int j=-1;j<=1;j+=2)
-            {
-                var d=new V(0,j*.88f,-.475f);
-                var p=new V(x,j*r*.45f,7+r*.24f);
-                Block(p,X*7.6f,d*(r*.51f),V.Cross(X,d)*6,i%4==1?0:12);
-                Rod(p+Z*6-d*r*.4f,p+Z*6+d*r*.4f,1.2f,i%4==0?4:3);
-                if(i>10&&i<20)Rod(p+d*r*.45f,new V(x-62,j*r*1.72f,1),6,8);
-            }
-            Box(x,0,r*.45f+10,15,18,7,i%5==1?3:0);
-            if(i>10)Box(x,0,r*.45f+14,13,3,1,4);
-            if(i%3==0)Box(x,0,r*.45f+14.5f,3,14,1,3);
-            if(i!=8&&i!=9)for(int j=0;j<5;j++)
-            {
-                var angle=new V(0,.88f,-.475f);
-                var panel=new V(x,.45f*r,7+r*.24f)+angle*r*(j-2)*.162f+V.Cross(X,angle)*6.4f;
-                Block(panel,X*5.55f,angle*r*.061f,V.Cross(X,angle)*.62f,j%3==0?1:0);
-                if((i+j)%3==0)Block(panel+V.Cross(X,angle),X*3,angle*.56f,V.Cross(X,angle)*.48f,i%2==0?4:3);
-            }
-        }
-        for(int i=0;i<64;i++)Rock(new V(rand.NextSingle()*410-205,rand.NextSingle()*190-95,0),rand.NextSingle()*12+1,rand.NextSingle()*17, i%4==0?0:8);
     }
     private void Panels(V p,int count,int rows)
     {
@@ -250,30 +147,19 @@ internal sealed class LunarArt
             var d=Rad(i*PI/2);Rod(13*d+25*Z,36*d+Z*3,1.5f,3);Rod(14*d+10*Z,29*d+Z*12,1,8);Cone(36*d,6,4,3,2);
         }
     }
-    private void Talus(float radius,int n)
-    {
-        // 残基脚下是楔形堆积，留出大片裸露的刻纹。
-        for(int j=0;j<n;j++)
-        {
-            float a=rand.NextSingle()*Tau,k=rand.NextSingle();
-            float heap=Pow(Abs(Sin(a*2.5f+.39f)),3);
-            float size=(1+9*k*k*k)*(.5f+heap);
-            var e=Rad(a);
-            var v=e*(radius+rand.NextSingle()*38-19);
-            if(j%17==0)Block(v+Z*3,e*size*1.6f,V.Cross(Z,e)*size*.72f,Z*3,j%4==0?3:0);
-            else Rock(v,size*1.42f,size*(.32f+.92f*heap),j%5==0?0:8,6);
-        }
-    }
     private void Build(Form f)
     {
         switch(f)
         {
-            case Form.Gate: Ring();Talus(138,235);break;
-            case Form.Archive: Archive();Talus(113,148);break;
-            case Form.Ark: Vessel();Talus(136,106);break;
-            case Form.Pillar: Spire(V.Zero,88,false);break;
-            case Form.Broken: Spire(V.Zero,42,true);break;
-            case Form.Beacon: Spire(V.Zero,45,false);break;
+            case Form.Beacon:
+                yaw=.49f;
+                Box(0,0,3,54,43,6,0);
+                Box(0,0,14,42,34,18,4);Box(0,0,24,45,36,3,5);
+                Box(0,17,13,22,2,13,1);Box(0,18,17,16,1,2,13);
+                for(int i=-1;i<=1;i+=2)Box(15*i,0,26,5,36,2,6);
+                Rod(new(-19,-10,25),new(-19,-10,55),1,0);
+                Box(-19,-10,55,5,4,4,13);
+                break;
             case Form.Bridge:
                 Box(0,0,2,58,18,4,8);
                 for(int j=-1;j<=1;j+=2)Box(27*j,0,5,3,18,6,6);
@@ -301,17 +187,28 @@ internal sealed class LunarArt
                     float r=rand.NextSingle()*48;
                     Rock(Rad(i*2.4f)*r,4+rand.NextSingle()*11,(1-r/58)*(9+rand.NextSingle()*33),f==Form.Ice?(i%3==0?5:9):(i%3==0?3:11),5);
                 }break;
-            case Form.Scar:break;
             default:Human(f);break;
         }
     }
     private V Oriented(V p)=>new(p.X*Cos(yaw)-p.Y*Sin(yaw),p.X*Sin(yaw)+p.Y*Cos(yaw),p.Z);
     private static V Project(V p)=>new(p.X,p.Y*.5f-p.Z*.866f,p.Y*.866f+p.Z*.5f);
+    internal void PrepareShadow(Form form)
+    {
+        Build(form);
+        for(int i=0;i<mesh.Count;i++){
+            var tri=mesh[i];
+            mesh[i]=new Tri(Oriented(tri.A),Oriented(tri.B),Oriented(tri.C),tri.Mat);
+        }
+    }
+    internal void ProjectShadow(LunarShade shade,Vector2 at,float scale,Vector2 ray)
+    {
+        foreach(var tri in mesh)shade.Cast(tri.A,tri.B,tri.C,at,scale,ray);
+    }
     public Image Make(Form f,int mode)
     {
         Build(f);
-        var sun=V.Normalize(new V(mode==1?2:-2,-1,mode==1?.79f:mode==2?3.45f:1.22f));
-        V Shadow(V p)=>Project(p-sun*(p.Z/sun.Z));
+        var sun=V.Normalize(new V(mode==1?2:-2,-1,mode==1?.79f:mode>=2?3.45f:1.22f));
+        V Shadow(V p)=>mode==3?V.Zero:Project(p-sun*(p.Z/sun.Z));
         V min=V.Zero,max=V.Zero;
         foreach(var t in mesh)foreach(var v in new[]{t.A,t.B,t.C})
         {
@@ -342,8 +239,8 @@ internal sealed class LunarArt
                 uint hash=unchecked((uint)((x*73856093)^(y*19349663)));
                 hash=unchecked((hash^(hash>>15))*0x7feb352du);
                 float grain=(hash&255)/255f-.5f;
-                float wear=mat==4 || mat==13?0:grain*(mat==8?38:21)+5*Sin(.23f*x+.03f*y)*Sin(.11f*y);
-                if(mat!=4 && mat!=13 && Min(u*Abs(det)/Max(1,g.Length()),v*Abs(det)/Max(1,e.Length()))<.9f)wear+=23;
+                float wear=mat==13?0:grain*(mat==8?38:21)+5*Sin(.23f*x+.03f*y)*Sin(.11f*y);
+                if(mat!=13 && Min(u*Abs(det)/Max(1,g.Length()),v*Abs(det)/Max(1,e.Length()))<.9f)wear+=23;
                 data[o]=(byte)Math.Clamp(color.X+wear,0,255);data[o+1]=(byte)Math.Clamp(color.Y+wear,0,255);
                 data[o+2]=(byte)Math.Clamp(color.Z+wear,0,255);data[o+3]=255;
             }
@@ -356,8 +253,8 @@ internal sealed class LunarArt
             var diffuse=Max(0,V.Dot(n,sun));
             var col=colors[t.Mat];
             float shine=Pow(Max(0,V.Dot(n,V.Normalize(sun+new V(0,.866f,.5f)))),12);
-            if(t.Mat!=4 && t.Mat!=13)col=col*(.31f+diffuse*1.06f)+new V(2,5,10)+new V(shine*52);
-            Raster(Shadow(a),Shadow(b),Shadow(c),V.Zero,t.Mat,true);
+            if(t.Mat!=13)col=col*(.31f+diffuse*1.06f)+new V(2,5,10)+new V(shine*52);
+            if(mode!=3)Raster(Shadow(a),Shadow(b),Shadow(c),V.Zero,t.Mat,true);
             Raster(Project(a),Project(b),Project(c),col,t.Mat,false);
         }
         return new(Texture.FromGround(w,h,data),min.X,min.Y,w/(float)sc,h/(float)sc);

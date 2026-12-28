@@ -24,9 +24,9 @@ function pigment(m,k,x,y){
         const pores=smooth(.26,.78,.79*dust+.37*grain+.21*mottling)*
             smooth(-.24,.86,cloud-.57*mineral[k]+.41*streak);
         const seam=smooth(.38,.83,noise(x,sweep,17,106,299)+.31*dust)*smooth(-.14,.72,cloud+.54*strata);
-        const tone=26*strata+15*streak+14*mottling+14*dust+12*grain-36*varnish-19*joint[k]+16*cloud-35*pores-19*seam;
-        r=142+41*oxide+21*chalk+tone;
-        g=84+38*oxide+31*chalk+.89*tone;
+        const tone=17*strata+10*streak+12*mottling+11*dust+9*grain-37*varnish-22*joint[k]+18*cloud-35*pores-19*seam;
+        r=148+36*oxide+19*chalk+tone;
+        g=90+37*oxide+26*chalk+.89*tone;
         b=54+21*oxide+26*chalk+.68*tone;
         rough=.86+.07*dust-.17*varnish;
         detail=.062*streak+.021*dust+.012*grain-.092*pores-.046*seam;
@@ -43,11 +43,25 @@ function pigment(m,k,x,y){
         b=mix(stone+8-4*rust,pack+18,cap);
         rough=mix(.82+.07*dust,.71+.06*mottling,cap);
         detail=(.055*stripe+.045*dust+.019*grain)*(1-.71*cap);
+    }else if(kind===3){
+        const seams=joint[k],damper=mineral[k];
+        const water=noise(x,y,51,4,53)+.34*noise(x,y,115,11,698);
+        const sun=clamp(.44+.36*plane[k]+.36*cloud-.26*water);
+        const quartz=noise(x,v,32,86,957)+.31*noise(x,y,75,187,94);
+        const fleck=smooth(.58,.9,quartz+.45*mottling+.34*grain);
+        const moss=smooth(.28,.86,damper+.34*mottling+.16*dust+.13*grain);
+        const lichen=smooth(.48,.92,cloud*.46+mottling*.7+water*.36+.33*dust);
+        const dry=107+20*sun+17*cloud+12*mottling+11*dust+10*grain+27*fleck+7*quartz-19*seams-11*water;
+        r=dry+8*sun-22*moss+9*lichen;
+        g=dry+1-2*sun-5*moss+14*lichen;
+        b=dry+2-13*sun-29*moss-4*lichen;
+        rough=.81+.05*dust+.08*moss-.23*seams;
+        detail=.044*quartz+.029*dust+.017*grain+.026*fleck;
     }else{
         // Pale bubbly ice, interrupted by narrow blue tension cracks.
         // Slender, folded dirt bands are independent of the vertical breaks.
         const voids=smooth(.08,1.25,joint[k]);
-        const translucent=clamp(.21+.64*mineral[k]+.29*cloud+.08*mottling+.1*plane[k]);
+        const translucent=clamp(.135+.58*mineral[k]+.24*cloud+.072*mottling+.091*plane[k]);
         const bands=wrap(v+.86*noise(x,y,7,3,821)+.32*mottling,V);
         const fine=noise(x,bands,13,53,89)+.61*noise(x,bands,26,147,42);
         const vein=smooth(.39,.77,noise(x,bands,7,93,471)+.16*dust)*
@@ -55,10 +69,12 @@ function pigment(m,k,x,y){
         const silt=smooth(.51,.96,noise(x,bands,6,24,723)+.24*fine+.13*dust)*
             smooth(-.26,.65,noise(x,y,5,3,52));
         const pores=smooth(.43,.81,dust+.18*grain);
-        const tone=8*fine+12*mottling+10*dust+7*grain-11*pores+8*vein;
-        r=mix(196-98*translucent,52,voids)+tone-26*silt-21*vein;
-        g=mix(218-38*translucent,126,voids)+tone-34*silt-7*vein;
-        b=mix(231-16*translucent,169,voids)+tone-42*silt;
+        const debris=smooth(.54,.87,noise(x,bands,3,16,481)+.17*fine+.063*dust)*
+            smooth(-.38,.67,cloud+.32);
+        const tone=8*fine+12*mottling+9*dust+8*grain-12*pores+8*vein-21*debris;
+        r=mix(197-91*translucent,43,voids)+tone-26*silt-21*vein;
+        g=mix(217-40*translucent,100,voids)+tone-34*silt-7*vein;
+        b=mix(231-19*translucent,142,voids)+tone-42*silt;
         rough=.52-.21*voids+.14*pores+.05*cloud;
         detail=.028*fine+.022*dust-.042*pores-.044*vein+.01*grain;
     }
@@ -116,7 +132,7 @@ function shade(m) {
 function project(m,tex){
     const {vertices,kind}=m,depth=field();
     const color=Buffer.alloc(W*H*3),relief=Buffer.alloc(W*H*4);
-    const sx=-P*[.39,.35,.47][kind],sy=P*[.48,.45,.44][kind];
+    const sx=-P*[.39,.35,.42,.36][kind],sy=P*[.48,.46,.45,.46][kind];
     function triangle(i,j,right){
         const ax=i+(right?2:0),ay=j+(right?2:0),bx=i+2,by=j,cx=i,cy=j+2;
         const a=index(ax,ay),b=index(bx,by),c=index(cx,cy);

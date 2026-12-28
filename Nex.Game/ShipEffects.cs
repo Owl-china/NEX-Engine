@@ -9,29 +9,43 @@ namespace Nex.App;
 
 public sealed partial class Ra2Game
 {
+    private static ShipSinking _shipSinking=new();
     private sealed class Voyage
     {
         public HullProfile Shape;
-        public readonly HullResponse Motion = new();
+        public readonly HullResponse Motion = new(_shipSinking);
         public required HullWash Wash;
+        public readonly BowSpray Spray = new();
         public Vector2 Position;
-        public float Speed, Health, Emission, WaterDepth, Heading;
+        public float Speed, Health, Emission, WaterDepth, Heading, Turn;
         public float Surface = 1;
         public SubmarineTrail? Trail;
+        public List<(VoxelUnitArt Art, Matrix4x4 Local)>? DeckWrecks;
         public bool Present;
         public float IceTime,IceStrength,IceSide;
     }
     private readonly Dictionary<Unit, Voyage> _fleet = new();
+    private readonly Queue<Unit> _wrecks = new();
+    private readonly HashSet<Unit> _lostOnDeck = new();
     private readonly List<Unit> _prune = new();
     private GameWorld? _fleetWorld;
     private readonly HashSet<Unit> _activeVehicles = new();
-    private readonly Dictionary<Unit, float> _hitHealth = new();
+    private readonly Dictionary<Unit, (float Hp, long Frame)> _hitHealth = new();
+    private long _healthFrame;
     private readonly Dictionary<Unit, (float Time, float Strength)> _shock = new();
 
     private ShipMotion HullMotion(Unit ship) 
     {
         if(!_fleet.TryGetValue(ship,out var track))return _sea.MotionAt(ship,_waterDepth);
         var motion=track.Motion.Current;
+        if(ship.IsDead)return motion;
+        if(ship.VortexLean!=0)
+        {
+            float force=ship.VortexLean;
+            float oscillation=MathF.Sin(_sea.Time*4+ship.Id);
+            motion=motion with {Roll=motion.Roll+force*(.33f+.12f*oscillation),
+                Pitch=motion.Pitch+force*.13f*oscillation,Heave=motion.Heave+.12f*force*oscillation};
+        }
         float elapsed=_sea.Time-track.IceTime;
         if(track.IceStrength<=0||elapsed<0||elapsed>1.2f)return motion;
         float kick=track.IceStrength*MathF.Sin(13*elapsed)*MathF.Exp(-3.8f*elapsed);
@@ -47,6 +61,8 @@ public sealed partial class Ra2Game
         {
             _fleetWorld = _world;
             _fleet.Clear();
+            _wrecks.Clear();
+            _lostOnDeck.Clear();
             _hoverTracks.Clear();
             _sea.Wakes.Reset();
             _departures.Clear();
@@ -59,16 +75,21 @@ public sealed partial class Ra2Game
         var view = new WakeField.View(new Vector2(cx, cy), Width * .5f / size + 4f,
             Height * .5f / size + 4f + _maxTileLevel * .5f, Zoom < .95f);
         _sea.Wakes.Begin(_sea.Time, _waterDepth, view);
+        var wind = _sea.SurfaceWind;
+        var optics = OceanOptics.Config;
         _activeVehicles.Clear();
+        long frame = ++_healthFrame;
+        int seen = 0;
         foreach (var track in _fleet.Values) track.Present = false;
         foreach (var unit in _world.Units)
         {
             if (!unit.IsVehicle) continue;
-            _activeVehicles.Add(unit);
+            // 普通地面载具由受击记录本身标记存活，额外集合只跟踪甲板、舰艇和气垫单位。
+            if (unit.IsAircraft || unit.IsNaval || unit.IsHovering) _activeVehicles.Add(unit);
             if (unit.IsAircraft)
             {
                 if (unit.IsDockedOnCarrier && FindUnit(unit.HomeCarrierId) is { } carrier)
-                    _departures[unit] = (carrier, PadOnHull(unit, carrier));
+                    _departures[unit] = (carrier, PadOnHull(unit, carrier),AircraftDrawScale(unit),frame);
                 continue;
             }
             if (!unit.IsNaval || unit.IsHovering)
@@ -76,9 +97,12 @@ public sealed partial class Ra2Game
                 if (unit.IsDead) continue;
                 if (unit.IsHovering && !unit.IsLoaded && !IsHiddenFromPlayer(unit))
                     UpdateHoverWake(unit, dt, view.Distant);
-                if (_hitHealth.TryGetValue(unit, out var hp) && hp > unit.Hp)
-                    _shock[unit] = (_sea.Time, Math.Clamp((hp - unit.Hp) / unit.MaxHp * 2.2f, .04f, .24f));
-                _hitHealth[unit] = unit.Hp;
+                ref var previousHp = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                    _hitHealth, unit, out bool known);
+                if (known && previousHp.Hp > unit.Hp)
+                    _shock[unit] = (_sea.Time, Math.Clamp((previousHp.Hp - unit.Hp) / unit.MaxHp * 2.2f, .04f, .24f));
+                previousHp = (unit.Hp, frame);
+                seen++;
                 continue;
             }
             if (!_fleet.TryGetValue(unit, out var track))
@@ -104,25 +128,26 @@ public sealed partial class Ra2Game
         _prune.Clear();
         foreach (var (ship, track) in _fleet)
         {
-            if (!track.Present && (!ship.IsDead || track.Motion.Flooding >= 1)) { _prune.Add(ship); continue; }
+            if (!track.Present && !ship.IsDead) { _prune.Add(ship); continue; }
             if (track.Motion.Flooding >= 1) continue;
             var (x, y) = ship.RenderPosition(_battleClock.Fraction);
             var pos = new Vector2(x, y);
             var travel = Vector2.Distance(pos, track.Position);
-            if (travel > 1.2f) { track.Speed = 0; track.Trail = null; track.Wash.Reset(); }
+            if (travel > 1.2f) { track.Speed = 0; track.Trail = null; track.Wash.Reset(); track.Spray.Reset(); }
             var speed = travel > 1.2f ? 0f : MathF.Min(ship.Speed * 1.3f, travel / MathF.Max(.001f, dt));
             track.Speed = float.Lerp(track.Speed, speed, 1f - MathF.Exp(-8 * dt));
             track.Position = pos;
             float turn = MathF.IEEERemainder(ship.BodyAngle - track.Heading, MathF.Tau) / MathF.Max(dt, .001f);
             track.Heading = ship.BodyAngle;
+            track.Turn = float.Lerp(track.Turn, Math.Clamp(turn, -1f, 1f), 1-MathF.Exp(-7*dt));
             track.Surface = ship.IsSubmarine ? Math.Clamp(1 - 2.65f * ship.DiveDepth, 0, 1) : 1;
-            if (ship.IsDead || IsHiddenFromPlayer(ship) || track.Speed < .08f) continue;
+            if (ship.IsDead || ship.IsLoaded || IsHiddenFromPlayer(ship) || track.Speed < .08f) continue;
             track.Emission += dt;
             var period = view.Distant ? .155f : .115f;
             bool emit = track.Emission >= period;
             if (emit) track.Emission %= period;
             _sea.Wakes.Displace(pos + new Vector2(.5f), track.Heading, track.Shape,
-                track.Speed * track.Surface, turn, _sea.Time, emit);
+                track.Speed * track.Surface, turn, _sea.Time, emit, optics.WakeFoam, wind * optics.FoamDrift);
         }
         foreach (var unit in _prune) _fleet.Remove(unit);
         // 舰船先共同写入本帧水面，再读取同一时刻的浮力，避免依赖单位遍历顺序。
@@ -140,12 +165,27 @@ public sealed partial class Ra2Game
             float hp = Math.Clamp(ship.Hp / ship.MaxHp, 0, 1);
             var motion = track.Motion.Step(target, track.Shape, dt, hp, MathF.Max(0, track.Health - hp),
                 ship.ImpactBearing ?? (ship.Tilt > 0 || ship.TiltAngle != 0 ? ship.TiltAngle + MathF.PI : ship.BodyAngle + ship.Id * 2.4f), ship.IsDead, track.Speed);
+            if(ship.IsDead)
+            {
+                float bed=_shipSinking.BedDepth(_waterDepth.DepthAt(pos.X+.5f,pos.Y+.5f));
+                float keel=_unitArts.TryGetValue(ArtKeyOf(ship),out var hull)
+                    ? hull.LowestZ(VoxelFrameIndex(ship),motion.Orientation)*VoxelSurface.Vertical/TileHeight : 0;
+                track.Motion.RestOnBed(bed,keel);
+                if(track.Motion.Flooding>=1)_wrecks.Enqueue(ship);
+            }
             track.Health = hp;
-            if (ship.IsDead || ship.IsLoaded || IsHiddenFromPlayer(ship))
+            if (ship.IsDead || ship.IsLoaded || track.Surface <= 0 || IsHiddenFromPlayer(ship))
+            {
                 track.Wash.Reset();
+                track.Spray.Reset();
+            }
             else
-                track.Wash.Advance(_sea.Wakes, pos + new Vector2(.5f), HullMotion(ship),
-                    track.Speed, track.Surface, _sea.Time, dt);
+            {
+                var pose = HullMotion(ship);
+                var center = pos + new Vector2(.5f);
+                track.Wash.Advance(_sea.Wakes, center, pose, track.Speed, track.Surface, _sea.Time, dt);
+                track.Spray.Advance(this, ship, track, center, pose, wind, optics, dt);
+            }
             if (!ship.IsSubmarine) continue;
             if (ship.IsDead || ship.IsLoaded || IsHiddenFromPlayer(ship) || !IsUnitInView(ship))
             {
@@ -157,52 +197,86 @@ public sealed partial class Ra2Game
             track.Trail ??= new SubmarineTrail(ship.Id);
             track.Trail.Advance(this, ship, track, crossed);
         }
+        // 触底后不再求解浮力，残骸只由表现层持有。
+        int keep=_shipSinking.UnderwaterOpacity>0 ? _shipSinking.WreckLimit : 0;
+        while(_wrecks.Count>keep)_fleet.Remove(_wrecks.Dequeue());
         _prune.Clear();
-        foreach (var u in _departures.Keys) if (u.IsDead || !_activeVehicles.Contains(u) || u.Altitude >= 1.25f || !u.HomeCarrierId.HasValue) _prune.Add(u);
+        foreach (var (u,seat) in _departures)
+        {
+            // 只保留随母舰一起损毁的停机。离舰、自由起飞和正在坠毁的飞机仍由航空系统处理。
+            if(u.IsDead && u.IsSpawned && !u.IsCrashing && !u.HasAirframeFailure && seat.Ship.IsDead &&
+                seat.Docked==frame-1 && _fleet.TryGetValue(seat.Ship,out var carrierTrack) &&
+                _unitArts.TryGetValue(ArtKeyOf(u),out var plane))
+            {
+                var local=Matrix4x4.CreateScale(seat.Scale)*Matrix4x4.CreateTranslation(seat.Pad);
+                (carrierTrack.DeckWrecks??=new()).Add((plane,local));
+                _lostOnDeck.Add(u);
+            }
+            if (u.IsDead || !_activeVehicles.Contains(u) || u.Altitude >= 1.25f || !u.HomeCarrierId.HasValue) _prune.Add(u);
+        }
         foreach (var unit in _prune) _departures.Remove(unit);
+        if(_lostOnDeck.Count!=0)_lostOnDeck.RemoveWhere(u=>!_activeVehicles.Contains(u));
         _prune.Clear();
-        foreach (var u in _hitHealth.Keys) if (u.IsDead || !_activeVehicles.Contains(u)) _prune.Add(u);
+        if (seen != _hitHealth.Count)
+            foreach (var (u, health) in _hitHealth)
+                if (health.Frame != frame && (u.IsDead || !_activeVehicles.Contains(u))) _prune.Add(u);
         foreach (var unit in _prune) { _hitHealth.Remove(unit); _shock.Remove(unit); }
     }
 
-    private readonly List<Unit> _visibleSubs = new();
+    private readonly List<Unit> _underwaterModels = new();
 
     private void DrawSeaAndSubmarines()
     {
-        _visibleSubs.Clear();
+        _underwaterModels.Clear();
         foreach (var (ship, voyage) in _fleet)
-            if (ship.IsSubmarine && !ship.IsLoaded && voyage.Motion.Flooding < .8f
+            if ((ship.IsDead ? _shipSinking.UnderwaterOpacity>0 : ship.IsSubmarine) && !ship.IsLoaded
                 && !IsHiddenFromPlayer(ship) && IsUnitInView(ship))
-                _visibleSubs.Add(ship);
-        if (_visibleSubs.Count == 0)
-        {
-            DrawSeaWaves();
-            return;
-        }
-
-        Renderer.BeginWaterMask();
+                _underwaterModels.Add(ship);
+        // 水下模板在第一次写入后清空。先画近水面的船，再画沉船和海床上的残骸。
+        if(_underwaterModels.Count>1)
+            _underwaterModels.Sort((a,b)=>_fleet[b].Motion.Current.Heave.CompareTo(_fleet[a].Motion.Current.Heave));
+        bool mask = _underwaterModels.Count != 0;
+        if (mask) Renderer.BeginWaterMask();
         try
         {
-            DrawSeaWaves();
+            try { DrawSeaWaves(); }
+            finally
+            {
+                if (_oceanMesh.MappedSurface)
+                {
+                    Renderer.EndLabSurface();
+                    _oceanMesh.MappedSurface=false;
+                }
+            }
+            // 反光只作用于已经画好的地表。先停止写潜艇水面遮罩，再绘制反光，
+            // 避免整个天气矩形把遮罩写满。潜艇和水上单位随后覆盖这一层。
+            if (mask) Renderer.EndWaterMask();
+            if (!TerrainPreview) DrawGroundWeather(surface: true);
+            if (!mask) return;
             var origin = TileToScreen(0, 0);
             float size = TileHeight * Zoom;
-            foreach (var ship in _visibleSubs)
+            foreach (var ship in _underwaterModels)
             {
                 if (!TryNavalPose(ship, ArtKeyOf(ship), out var art, out var model, out var projection)) continue;
                 var track = _fleet[ship];
                 Renderer.BeginUnderwater(origin.X + size, origin.Y - GroundLift(track.Position.X, track.Position.Y),
-                    size, _sea.Time);
+                    size, _sea.Time,ship.IsDead);
+                if(ship.IsDead)
+                {
+                    DrawVehicle(ship,art,model,projection,_shipSinking.UnderwaterOpacity,true);
+                    continue;
+                }
                 float opacity = float.Lerp(.46f, .67f - .16f * track.WaterDepth, ship.DiveDepth)
-                    * (1 - .22f * _sea.Strength) * (1 - track.Motion.Flooding / .8f);
+                    * (1 - .22f * _sea.Strength);
                 var light = LightAtUnit(ship);
                 float throughWater = 1f - .8f * ship.DiveDepth;
                 art.DrawSolid(Renderer, VoxelFrameIndex(ship), model, projection, opacity, _world.AttackFlashOf(ship) * .4f,
                     light with { Direct = light.Direct * throughWater, Radiance = light.Radiance * throughWater });
             }
         }
-        finally { Renderer.EndWaterMask(); }
+        finally { if (mask) Renderer.EndWaterMask(); }
 
-        foreach (var ship in _visibleSubs) _fleet[ship].Trail?.DrawBubbles(this);
+        foreach (var ship in _underwaterModels) _fleet[ship].Trail?.DrawBubbles(this);
     }
 
     private bool WaterPoint(Vector2 p, out Vector2 screen, out float wave)
@@ -218,49 +292,11 @@ public sealed partial class Ra2Game
         return true;
     }
 
-    // 局部水面超过舷缘时，水花越过近侧舷墙。喷溅的垂直分量走抛物线。
     private void DrawShipSpray(Unit ship)
     {
         if (!_fleet.TryGetValue(ship, out var track)) return;
-        if (ship.IsSubmarine)
-        {
-            track.Trail?.DrawSpray(this);
-            return;
-        }
-        var m = HullMotion(ship);
-        var front = new Vector2(m.Cos, m.Sin);
-        var right = new Vector2(-front.Y, front.X);
-        var center = track.Position + new Vector2(.5f) + front * m.Surge + right * m.Sway;
-        var size = TileHeight * Zoom;
-        float sinking = track.Motion.Flooding;
-        if (sinking > .75f || track.Surface <= 0) return;
-        Renderer.BeginCircleBatch();
-        for (int i = 0; i < 9; i++)
-        {
-            var side = i == 0 ? 0 : (i % 2 == 0 ? 1 : -1);
-            var along = track.Shape.Length * (i == 0 ? 1f : .92f - ((i - 1) / 2) * .54f);
-            var cross = track.Shape.Beam * side * (i <= 2 ? .53f : 1f);
-            var p = center + front * along + right * cross;
-            if (!WaterPoint(p, out var point, out var wave)) continue;
-            var rail = m.Heave + VoxelSurface.Vertical * (along * MathF.Sin(m.Pitch) + cross * MathF.Sin(m.Roll));
-            var crest = wave - rail;
-            var force = Math.Clamp((crest - .025f) * 3.8f + (i <= 2 ? track.Speed * .32f : 0f), 0, 1) * (1 - sinking);
-            if (force < .05f) continue;
-            var over = Math.Clamp((crest - .135f) * 4f, 0, 1) * _sea.Strength;
-            var inward = side * new Vector2(right.X - right.Y, (right.X + right.Y) * .5f);
-            for (int j = 0; j < 12; j++)
-            {
-                float phase = _sea.Time * (1.3f + .07f * j) + i * .29f + j * .618f + ship.Id * .31f;
-                float t = phase - MathF.Floor(phase);
-                float height = 4 * t * (1 - t) * (.045f + .18f * force) * (.6f + .4f * MathF.Cos(j * 4f));
-                var offset = inward * (t * (.16f - over * .42f)) + new Vector2(MathF.Sin(j * 3.7f + i) * .18f * t, -height);
-                if (j < 3 && over > 0) offset = -inward * (t * .6f * track.Shape.Beam * over) + new Vector2(0, -.045f);
-                var q = point + offset * size;
-                Renderer.AddCircle(q.X, q.Y, (.55f + force * (1 - t) * 1.35f) * Zoom, .62f * Zoom,
-                    .87f, .96f, 1f, (1 - t) * force * .76f * track.Surface, 5);
-            }
-        }
-        Renderer.EndCircleBatch();
+        if (ship.IsSubmarine) track.Trail?.DrawSpray(this);
+        else track.Spray.Draw(this);
     }
 }
 #endif

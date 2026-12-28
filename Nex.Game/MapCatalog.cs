@@ -319,7 +319,7 @@ internal sealed partial class MapCatalog : IDisposable
             if (value == 0)
                 continue;
 
-            var (cr, cg, cb) = palette.GetColor(value);
+            var (cr, cg, cb) = tile.Images[0].GroundColor(i,palette);
             r += cr;
             g += cg;
             b += cb;

@@ -41,7 +41,8 @@ internal sealed class WildlifeAtlas : IDisposable
     }
     internal void Upload()
     {
-        _image=Texture.FromBc7(_pending!);
+        // The same atlas carries the cast. Preserve its point-sampled coverage at both distances.
+        _image=Texture.FromBc7(_pending!).Styled(SceneMaterial.Wildlife);
         _pending=null;
     }
     internal void Draw(SpriteRenderer renderer,int frame,float x,float y,float zoom,float opacity=1)
@@ -50,6 +51,13 @@ internal sealed class WildlifeAtlas : IDisposable
         float z=zoom/_scale;
         renderer.DrawRegion(_image!,b.X,b.Y,b.W,b.H,
             x+b.Left*z-26*zoom,y+b.Top*z-25.75f*zoom,b.W*z,b.H*z,opacity);
+    }
+    internal void DrawTurned(SpriteRenderer renderer,int frame,float x,float y,float zoom,float angle)
+    {
+        var b=_regions[frame%_regions.Length];
+        float z=zoom/_scale;
+        renderer.DrawTurned(_image!,b.X,b.Y,b.W,b.H,
+            x+b.Left*z-26*zoom,y+b.Top*z-25.75f*zoom,b.W*z,b.H*z,x,y-7*zoom,angle);
     }
     public void Dispose()=>_image?.Dispose();
 }

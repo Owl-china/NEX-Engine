@@ -13,6 +13,9 @@ public sealed partial class Ra2Game
         internal Vector2 Position;
         internal float Speed, Emission;
         internal HullProfile Shape;
+        internal float NextWash;
+        internal int Cycle;
+        internal List<SprayDrop>? Drops;
     }
 
     private readonly Dictionary<Unit,HoverTrack> _hoverTracks = new();
@@ -30,25 +33,85 @@ public sealed partial class Ra2Game
         if (!_hoverTracks.TryGetValue(unit,out var track))
         {
             if (!_unitArts.TryGetValue(ArtKeyOf(unit),out var art)) return;
-            _hoverTracks[unit] = new HoverTrack { Position=position, Shape=Skirt(unit,art) };
-            return;
+            _hoverTracks[unit] = track = new HoverTrack { Position=position, Shape=Skirt(unit,art) };
         }
         float travel = Vector2.Distance(position,track.Position);
         track.Position = position;
         if (travel > 1.2f || dt > .25f)
         {
             track.Speed = track.Emission = 0;
+            track.Drops?.Clear();
+            track.NextWash = 0;
             return;
         }
         if (dt > 0)
             track.Speed = float.Lerp(track.Speed, Math.Min(unit.Speed*1.3f,travel/dt), 1-MathF.Exp(-10*dt));
+        bool transport=unit.IsNaval && unit.CargoCapacity>0;
+        if (transport)
+            UpdateCushion(unit,track,UnitRules.Get(unit.Type)?.CushionWash ?? 1);
         if (track.Speed <= .06f) return;
         // 速度较快时缩短时间步，防止转弯或低帧率时尾迹断成点列。
         float interval = Math.Min(distant ? .14f : .105f, .42f/track.Speed);
         track.Emission += dt;
         bool emit = track.Emission >= interval;
         if (emit) track.Emission %= interval;
-        _sea.Wakes.Hover(position,unit.BodyAngle,track.Shape,track.Speed,_sea.Time,emit);
+        _sea.Wakes.Hover(position,unit.BodyAngle,track.Shape,track.Speed,_sea.Time,emit,transport);
+    }
+
+    private void UpdateCushion(Unit unit,HoverTrack track,float amount)
+    {
+        float time=_sea.Time;
+        if(track.Drops is {} active)
+        {
+            int keep=0;
+            for(int i=0;i<active.Count;i++)
+            {
+                var drop=active[i];
+                float t=time-drop.Born;
+                if(t<0 || t>=drop.Rise/3.8f)continue;
+                var p=drop.At(t);
+                if(_waterDepth.WaveFactor(p.X,p.Y)<=0 || _waterDepth.Ice?.Blocked((int)p.X,(int)p.Y)==true)continue;
+                active[keep++]=drop;
+            }
+            active.RemoveRange(keep,active.Count-keep);
+        }
+        if(amount<=0)return;
+        float radius=track.Shape.Length*.80f+track.Shape.Beam*.32f;
+        float gain=amount*(1-.44f*Math.Clamp(track.Speed/2,0,1));
+        _sea.Wakes.Cushion(track.Position,radius,gain,time+unit.Id*.73f);
+        if(time<track.NextWash)return;
+        track.NextWash=time+TransportSettings.Active.CushionInterval;
+        track.Cycle++;
+        var (s,c)=MathF.SinCos(unit.BodyAngle);
+        Vector2 carry=new Vector2(c,s)*(track.Speed*.38f);
+        int count=GraphicsQuality.Active.WeatherCount(8);
+        // 每次在不同方位释放三簇水花，采样方向与艇身朝向无关。
+        for(int k=0;k<3;k++)
+        {
+            float seed=unit.Id*.73f+track.Cycle*4.21f+k*1.7f;
+            float angle=unit.Id+track.Cycle*2.399963f+k*MathF.Tau/3+.44f*MathF.Sin(seed);
+            var (ny,nx)=MathF.SinCos(angle);
+            Vector2 normal=new(nx,ny);
+            float pulse=.79f+.21f*MathF.Sin(time*5.6f+seed);
+            float wet=_sea.Wakes.ReleaseCushion(track.Position+normal*radius,normal,radius,gain*pulse,time);
+            if(wet<.05f || !IsUnitInView(unit))continue;
+            for(int i=0;i<count;i++)
+            {
+                float drop=seed+i*2.4f;
+                var (dy,dx)=MathF.SinCos(angle+.48f*MathF.Sin(drop));
+                Vector2 outward=new(dx,dy);
+                var p=track.Position+outward*(radius+.074f*MathF.Cos(drop*2));
+                if(!WaterPoint(p,out _,out float h) || _waterDepth.Ice?.Blocked((int)p.X,(int)p.Y)==true) continue;
+                var velocity=outward*(1.08f+.42f*MathF.Cos(drop*3))+carry;
+                (track.Drops??=new()).Add(new(p,velocity,_sea.SurfaceWind,h+.015f,
+                    1.16f+.38f*MathF.Sin(drop*2),time,1.32f+.38f*MathF.Cos(drop),MathF.Min(.9f,1.14f*wet),default));
+            }
+        }
+    }
+
+    private void DrawCushionSpray(HoverTrack track)
+    {
+        if(track.Drops is {} drops) BowSpray.DrawDrops(this,drops);
     }
 
     // 气垫的投影始终落在承接面上。随模型连续旋转，艇身的悬浮高度和上下振动不传给阴影。
@@ -60,6 +123,7 @@ public sealed partial class Ra2Game
         float scale = TileHeight * Zoom;
         var anchor = RawFeetPosition(unit);
         float baseZ = GroundLift(x,y);
+        float shadow = ObjectShadowAt(anchor.X,anchor.Y);
         float sun = UseSun ? (_sunDawn*2-1)*_sunLow : 0;
         float shiftX = .11f+.18f*sun, shiftY = .21f+.04f*MathF.Abs(sun);
         // 复用海底投影网格的暂存区，提交后不保留顶点引用。
@@ -78,7 +142,7 @@ public sealed partial class Ra2Game
             float wave=cover>0 ? _sea.HeightAt(px+.5f,py+.5f,_waterDepth)*SeaWaves.HeightScale : 0;
             float a=f*f, c=b*b;
             float edge=Math.Clamp((1.97f-a*a-.72f*c*c)/1.89f,0,1);
-            float opacity=alpha*(.72f+.28f*SunShadow)*ObjectShadow*(.60f-.07f*cover)*edge*edge*(3-2*edge);
+            float opacity=alpha*(.72f+.28f*SunShadow)*shadow*(.60f-.07f*cover)*edge*edge*(3-2*edge);
             // 不把高台投影跨越崖壁拉到下层。
             opacity*=Math.Clamp(1.15f-2.2f*MathF.Abs(level)/scale,0,1);
             _shadeXY[2*v]=anchor.X+scale*(dx-dy+shiftX);

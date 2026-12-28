@@ -148,6 +148,18 @@ internal static class Win32
     [DllImport("user32.dll")]
     public static extern IntPtr SetCursor(IntPtr hCursor);
 
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    public static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
     {

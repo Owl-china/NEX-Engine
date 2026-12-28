@@ -39,6 +39,11 @@ public sealed class WeatherStormState
     public float Elapsed { get; internal set; }
     public float NextStrike { get; internal set; }
     internal int StrikeIndex { get; set; }
+#if NEX_BETA
+    internal float Previous,ScatterAt;
+    internal readonly List<(float X,float Y,float At)> Clouds=new();
+    internal Random Scatter {get;init;}=new(0);
+#endif
 }
 
 /// <summary>遭遇战的胜负状态。</summary>
@@ -212,7 +217,7 @@ public sealed partial class GameWorld
     /// 正在闪烁的目标（玩家刚下达攻击指令）。按引用相等的键记录：
     /// 单位与建筑的编号各自从 0 起，用编号会撞号。
     /// </summary>
-    private readonly Dictionary<IDamageable, float> _attackFlashes = new();
+    private readonly Dictionary<IDamageable, (float Left, float Duration)> _attackFlashes = new();
 
     /// <summary>遍历闪烁表时先收集已到期的目标，避免边遍历边删字典。</summary>
     private readonly List<IDamageable> _expiredFlashes = new();
@@ -263,14 +268,10 @@ public sealed partial class GameWorld
     private readonly HashSet<int> _retreated = new();
     private readonly TerrainType[] _terrain;
 
-    /// <summary>每格是否有活着的单位。每帧重建一次，供寻路绕开同伴与出厂找空位使用。</summary>
-    private readonly bool[] _unitCells;
-
-    /// <summary>每格是否有非步兵的地面单位（载具/船只）。步兵寻路时这些大格不可进入。</summary>
-    private readonly bool[] _vehicleCells;
-
-    /// <summary>每个小格是否有步兵：一个大格拆成 2×2，每小格最多站一个步兵。</summary>
-    private readonly bool[] _infantryCells;
+    // 大格占用、载具占用与四个步兵小格共用一个字节。步兵占地和中心小格独立登记。
+    private const byte Occupied = 1, VehicleCell = 2, InfantryMask = 0x3c;
+    private readonly byte[] _unitCells;
+    private static byte InfantryBit(int x, int y) => (byte)(4 << ((x & 1) | ((y & 1) << 1)));
 
     /// <summary>碰撞候选查询的桶边长（格）。载具占地最多 1×2，4×4 的桶既能圈住它，又不会一次捞出太多候选。</summary>
     private const int CollisionBucketSize = 4;
@@ -292,6 +293,7 @@ public sealed partial class GameWorld
     private readonly List<Unit>[] _unitBuckets;
     private readonly List<int> _occupiedBuckets = new();
 #if NEX_BETA
+    private readonly List<Unit>?[] _footBuckets;
     private readonly int?[] _bucketOwners;
     private bool _multipleOwners;
 
@@ -334,17 +336,34 @@ public sealed partial class GameWorld
     private int _moveOrderSequence;
 
     /// <summary>
-    /// 每个单位最近连续绕行失败的次数。只有在完全找不到路、也找不到侧移点时才累加；
-    /// 让路方原地等对方挤过去不算失败，否则一堵车就会把移动指令丢掉。
-    /// 单位重新自由移动或收到新指令时清零。
+    /// 连续存储交通记录。编号单调递增，移除保序，新增总在末尾。
     /// </summary>
-    private readonly Dictionary<int, int> _detourFailures = new();
+    private struct TrafficState
+    {
+        public int Id, Failures;
+        public float Cooldown;
+        public bool HasTracker;
+        public (float X,float Y,float Angle,float Time) Tracker;
+    }
+    private TrafficState[] _traffic = [];
+    private int _trafficCount, _trafficSequence;
 
-    /// <summary>
-    /// 绕行失败后的重试倒计时（秒）。卡住时每帧都重跑 A* 会把帧时间拖垮，
-    /// 这里按固定间隔重试，单位不会因为一次失败就放弃指令。
-    /// </summary>
-    private readonly Dictionary<int, float> _detourCooldowns = new();
+    private void AlignTraffic()
+    {
+        if (_trafficCount == _units.Count && _trafficSequence == _nextUnitId) return;
+        if (_traffic.Length < _units.Count)
+            Array.Resize(ref _traffic, Math.Max(_units.Count, _traffic.Length * 2));
+        int old = 0;
+        for (int i = 0; i < _units.Count; i++)
+        {
+            int id = _units[i].Id;
+            while (old < _trafficCount && _traffic[old].Id < id) old++;
+            _traffic[i] = old < _trafficCount && _traffic[old].Id == id
+                ? _traffic[old++] : new TrafficState { Id = id };
+        }
+        _trafficCount = _units.Count;
+        _trafficSequence = _nextUnitId;
+    }
 
     /// <summary>连续绕行失败多少次后放弃移动指令（配合重试间隔约等于 4 秒）。</summary>
     private const int MaxDetourFailures = 8;
@@ -366,7 +385,7 @@ public sealed partial class GameWorld
 
     private int _trafficFirst;
     // 原地转向也算前进准备，避免航母尚未对准方向就触发侧移。
-    private readonly Dictionary<int, (float X, float Y, float Angle, float Time)> _stallTrackers = new();
+
 
 
 
@@ -577,13 +596,12 @@ public sealed partial class GameWorld
         Width = width;
         Height = height;
         _terrain = new TerrainType[width * height];
-        _unitCells = new bool[width * height];
-        _vehicleCells = new bool[width * height];
-        _infantryCells = new bool[width * height * 4];
+        _unitCells = new byte[width * height];
         _bucketColumns = (width + CollisionBucketSize - 1) / CollisionBucketSize;
         _bucketRows = (height + CollisionBucketSize - 1) / CollisionBucketSize;
         _unitBuckets = new List<Unit>[_bucketColumns * _bucketRows];
 #if NEX_BETA
+        _footBuckets = new List<Unit>?[_unitBuckets.Length];
         _bucketOwners = new int?[_unitBuckets.Length];
 #endif
         for (var i = 0; i < _unitBuckets.Length; i++)
@@ -598,7 +616,24 @@ public sealed partial class GameWorld
 
     public int Height { get; }
 
+#if NEX_BETA
+    private int _balance = 10000;
+    public long ConsoleIncome { get; private set; }
+    public long ConsoleExpenses { get; private set; }
+    public int Credits
+    {
+        get => _balance;
+        private set
+        {
+            long change = (long)value - _balance;
+            if (change >= 0) ConsoleIncome += change;
+            else ConsoleExpenses -= change;
+            _balance = value;
+        }
+    }
+#else
     public int Credits { get; private set; } = 10000;
+#endif
 
     /// <summary>电脑对手的开局资金，与玩家一致。</summary>
     public const int AiStartingCredits = 10000;
@@ -695,6 +730,33 @@ public sealed partial class GameWorld
     public IReadOnlyList<Unit> Units => _units;
 
 #if NEX_BETA
+    // Keep neutral infantry out of the army census, path reservations and enemy scans.
+    // They share the world damage pass, including its spatial index for large battles.
+    public const int NeutralOwner = -1;
+    private readonly List<Unit> _neutralInfantry = new();
+    private int _nextNeutralId = -1;
+    public IReadOnlyList<Unit> NeutralInfantry => _neutralInfantry;
+    public IEnumerable<Unit> AllUnits => _units.Concat(_neutralInfantry);
+    private int BlastTargetCount => _units.Count + _neutralInfantry.Count;
+    private Unit BlastTargetAt(int index) => index < _units.Count ? _units[index] : _neutralInfantry[index - _units.Count];
+
+    public void RemoveNeutralInfantry(Unit unit)
+    {
+        int index = unit.NeutralIndex;
+        if ((uint)index >= (uint)_neutralInfantry.Count || _neutralInfantry[index] != unit) return;
+        var tail = _neutralInfantry[^1];
+        _neutralInfantry[index] = tail;
+        tail.NeutralIndex = index;
+        _neutralInfantry.RemoveAt(_neutralInfantry.Count - 1);
+        unit.NeutralIndex = -1;
+    }
+#else
+    public IReadOnlyList<Unit> AllUnits => _units;
+    private int BlastTargetCount => _units.Count;
+    private Unit BlastTargetAt(int index) => _units[index];
+#endif
+
+#if NEX_BETA
     /// <summary>
     /// 撤掉某一方的全部单位。天气实验室这类只看天气的场景用：敌方单位留在场上一开始就会互射，
     /// 残骸与弹道还会挡住观察。
@@ -738,7 +800,8 @@ public sealed partial class GameWorld
     /// <summary>取走并清空队列。无头模拟不取，所以队列本身也有上限。</summary>
     public void ClearSoundCues() => _soundCues.Clear();
 
-    public string VoiceTypeOf(Unit unit) => unit.Type switch
+    public string VoiceTypeOf(Unit unit) => OriginalUnits.Active?.FindType(unit.ProfileType) != null ?
+        unit.ProfileType : unit.Type switch
     {
         "harv" when FactionOf(unit.Owner) == Faction.Soviet => "harv_soviet",
         "engineer" when FactionOf(unit.Owner) == Faction.Soviet => "sengineer",
@@ -838,6 +901,9 @@ public sealed partial class GameWorld
         var total = 0;
         foreach (var structure in _structures)
             if (structure.Owner == owner && !structure.IsDead && !structure.IsUnderConstruction)
+#if NEX_BETA
+                if (!structure.Disconnected)
+#endif
                 total += BuildingCatalog.Get(structure.Type).Power;
 
         return total;
@@ -852,6 +918,9 @@ public sealed partial class GameWorld
             if (structure.Owner != owner || structure.IsDead || structure.IsUnderConstruction)
                 continue;
 
+#if NEX_BETA
+            if (structure.Disconnected) continue;
+#endif
             var power = BuildingCatalog.Get(structure.Type).Power;
             if (power > 0)
                 total += power;
@@ -869,6 +938,9 @@ public sealed partial class GameWorld
             if (structure.Owner != owner || structure.IsDead || structure.IsUnderConstruction)
                 continue;
 
+#if NEX_BETA
+            if (structure.Disconnected) continue;
+#endif
             var power = BuildingCatalog.Get(structure.Type).Power;
             if (power < 0)
                 total -= power;
@@ -878,10 +950,18 @@ public sealed partial class GameWorld
     }
 
     /// <summary>电力是否充足：净值为负说明发电量跟不上用电量。</summary>
+#if NEX_BETA
+    public bool HasPower(int owner) => !(owner==Scenario.PlayerOwner && BlackoutDrill) && !InBlackout(owner) && PowerFor(owner)>=0;
+#else
     public bool HasPower(int owner) => PowerFor(owner) >= 0;
+#endif
 
     /// <summary>电力不足时生产和施工都降速，这是本作唯一的电力惩罚。</summary>
-    public float SpeedFactorFor(int owner) => HasPower(owner) ? 1f : LowPowerSpeedFactor;
+    public float SpeedFactorFor(int owner) =>
+#if NEX_BETA
+        BattleRules.Active is {Timing:true} rules ? ProductionPower(owner,rules) :
+#endif
+        HasPower(owner) ? 1f : LowPowerSpeedFactor;
 
     /// <summary>把某个建筑的生产队列里最新一项的进度（0~1），没有任务时返回 -1。</summary>
     public float ProductionProgress(Structure structure)
@@ -998,7 +1078,7 @@ public sealed partial class GameWorld
             return false;
 
         // 机场只造陆基飞机：舰载型归航母自己的生产线，两边不互相代造
-        if (ProductCatalog.IsAircraft(product.UnitType))
+        if (ProductCatalog.NeedsBerth(product.UnitType))
         {
             if (product.CarrierDeck)
                 return false;
@@ -1193,6 +1273,14 @@ public sealed partial class GameWorld
 
     public Unit Spawn(string type, int owner, float x, float y, float speed, float? maxHpOverride = null)
     {
+#if NEX_BETA
+        return SpawnProfile(OriginalUnits.Active?.Profile(type, FactionOf(owner)) ?? type, owner, x, y, speed, maxHpOverride);
+    }
+
+    /// <summary>地图已有精确单位编号时，直接按该编号对应的资料生成，避免按当前所有者二次换型。</summary>
+    public Unit SpawnProfile(string type, int owner, float x, float y, float speed, float? maxHpOverride = null)
+    {
+#endif
         var (maxHp, range, damage, cooldown) = GetCombatStats(type);
 
         // 调试布景可以指定更厚的耐久上限，测试靶不会几发就被打下来
@@ -1205,7 +1293,14 @@ public sealed partial class GameWorld
         var actualSpeed = infantryRule?.Speed ?? vehicleRule?.Speed ?? speed;
 
         // UnitCatalog 根据当前单位的运动参数将旋转速度换算为度/秒。
-        var unit = new Unit(_nextUnitId++, type, owner, x, y, actualSpeed, maxHp, range, damage, cooldown,
+#if NEX_BETA
+        bool wildlife = infantryRule?.Wildlife == true;
+        if (wildlife) owner = NeutralOwner;
+        int id = wildlife ? _nextNeutralId-- : _nextUnitId++;
+#else
+        int id = _nextUnitId++;
+#endif
+        var unit = new Unit(id, type, owner, x, y, actualSpeed, maxHp, range, damage, cooldown,
             UnitCatalog.BodyTurnRateFor(type), UnitCatalog.TurretTurnRateFor(type),
             UnitCatalog.IdleTurretTurnRateFor(type));
 
@@ -1216,6 +1311,14 @@ public sealed partial class GameWorld
 #if NEX_BETA
         // 音效层按武器段名挑开火声；步兵与载具的主武器名字来源不同，这里统一记账
         unit.ConfigureWeaponName(vehicleRule?.PrimaryWeapon ?? infantryRule?.PrimaryWeapon);
+        if (wildlife)
+        {
+            unit.IsWildlife = true;
+            unit.InitializeAbilities();
+            unit.NeutralIndex = _neutralInfantry.Count;
+            _neutralInfantry.Add(unit);
+            return unit;
+        }
 #endif
 
         // 射高上限：普通单位取主武器；飞机对空看副武器（对空导弹），对地炸弹不限制
@@ -1223,9 +1326,6 @@ public sealed partial class GameWorld
 
         // 双管单位（天启）一次攻击打两发，弹数取自 rules 的 Salvo，武器段的 Burst 也认
         unit.ConfigureSalvo(Math.Max(vehicleRule?.Salvo ?? 1, weaponRule?.Burst ?? 1));
-
-        // 受损烟雾持续时长同样来自 rules；没写就是默认值
-        unit.ConfigureDamageSmoke(vehicleRule?.DamageSmokeTime ?? Unit.DefaultDamageSmokeDuration);
 
         // 重型载具能把树木/碎石压平，轻型车辆与步兵会被这类障碍挡住
         unit.ConfigureDecorationCrushing(UnitCatalog.CrushesDecorations(type));
@@ -1289,18 +1389,10 @@ public sealed partial class GameWorld
 #if NEX_BETA
         // 对空副武器（原版 Secondary=FlakTrackAAGun / FlakWeapon / MammothTusk）：
         // 地面与水面单位打飞机时改用这一门炮。飞机自带的对空导弹走上面的双挂载逻辑，不在这里处理
-        if (vehicleRule is { Aircraft: false, AntiAirSecondary: true, SecondaryWeapon: { Length: > 0 } antiAirName })
-        {
-            var antiAir = WeaponRules.Get(antiAirName);
-            if (antiAir is { Damage: > 0f, Range: > 0f })
-            {
-                unit.ConfigureAntiAirWeapon(antiAir.Range.Value, antiAir.Damage.Value,
-                    (antiAir.Cooldown ?? vehicleRule.Cooldown),
-                    ProjectileRules.Get(antiAir.Projectile),
-                    WarheadRules.Get(antiAir.Warhead),
-                    antiAir.MaxAltitude);
-            }
-        }
+        if (vehicleRule is { Aircraft: false, AntiAirSecondary: true })
+            unit.BindAntiAir(vehicleRule.SecondaryWeapon);
+        else if (infantryRule is { AntiAirSecondary: true })
+            unit.BindAntiAir(infantryRule.SecondaryWeapon);
 #endif
 
         // IFV 空车出厂：套上默认导弹档（0 号炮塔）；后续上下客再刷新
@@ -1345,7 +1437,7 @@ public sealed partial class GameWorld
         unit.ConfigureArmor(vehicleRule?.ArmorTier ?? 0);
 
 #if NEX_BETA
-        // 自愈（原版 SelfHealing=yes）：天启、基洛夫、乌贼、矿车这类单位半血以下缓慢回血
+        // 原版资料中的 SelfHealing 在 SetupTraining 中与晋升能力合并。
         unit.ConfigureSelfHealing(vehicleRule?.SelfHealing ?? false);
 #endif
 
@@ -1391,13 +1483,23 @@ public sealed partial class GameWorld
         if (vehicleRule?.DeployInto is { } deployInto)
             unit.ConfigureStructureDeployment(deployInto);
 
+#if NEX_BETA
+        unit.InitializeAbilities();
+        unit.SetupTraining();
+        unit.PrepareSpawns(SpawnFrame);
+        if (IsCarrier(unit) && unit.Ability is {Craft:not null} hangar) AddHangar(unit,hangar);
+#endif
         _units.Add(unit);
+        NoteAbilities(unit);
+#if NEX_BETA
+        TrackWater(unit);
+#endif
 
         // 新单位马上记入占格表与碰撞粗格，同一次生产里连续出厂的单位就不会抢同一格
         MarkUnitCell(unit);
         AddUnitToBuckets(unit);
 
-        if (type == "harv")
+        if (unit.Type == "harv")
             OrderHarvest(unit);
 
         // 自带子机（驱逐舰背上的鱼鹰）：出厂时直接停到母舰甲板机位上，
@@ -1612,6 +1714,9 @@ public sealed partial class GameWorld
         // 打包收起是有序撤离，不是战损：记下编号，表现层不会在原地留废墟焦痕
         _dismantled.Add(structure.Id);
 #if NEX_BETA
+        RemoveBomb(structure);
+#endif
+#if NEX_BETA
         ObstacleRevision++;
 #endif
         _structures.Remove(structure);
@@ -1761,6 +1866,27 @@ public sealed partial class GameWorld
             SelectedStructure = null;
     }
 
+#if NEX_BETA
+    /// <summary>一次手势中的每个有效单位仅切换一次。保留原队列顺序，再按拾取顺序加入新成员。</summary>
+    public Unit? ModifySelection(IEnumerable<Unit> hits, bool toggle)
+    {
+        var before = new HashSet<Unit>(_selection);
+        var seen = new HashSet<Unit>();
+        var added = new List<Unit>();
+        foreach (var unit in hits)
+        {
+            if (!unit.Selectable || unit.IsLoaded || !seen.Add(unit)) continue;
+            if (!before.Contains(unit)) added.Add(unit);
+        }
+
+        if (toggle && seen.Count != 0) _selection.RemoveAll(seen.Contains);
+        if (added.Count == 0) return null;
+        SelectedStructure = null;
+        _selection.AddRange(added);
+        return added[0];
+    }
+#endif
+
     /// <summary>清空全部选择：点空地、框选落空时使用，建筑与单位一起取消。</summary>
     public void ClearSelection()
     {
@@ -1774,10 +1900,16 @@ public sealed partial class GameWorld
         if (_selection.Count == 0)
         {
             _controlGroups.Remove(number);
+#if NEX_BETA
+            RememberTeam(number);
+#endif
             return;
         }
 
         _controlGroups[number] = new List<Unit>(_selection);
+#if NEX_BETA
+        RememberTeam(number);
+#endif
     }
 
     /// <summary>取编队里仍存活的单位，阵亡的成员在此自动剔除。</summary>
@@ -1799,7 +1931,12 @@ public sealed partial class GameWorld
     /// </summary>
     public int ControlGroupIndexOf(Unit unit)
     {
-        for (var number = 1; number <= 9; number++)
+#if NEX_BETA
+        const int lastGroup=10;
+#else
+        const int lastGroup=9;
+#endif
+        for (var number = 1; number <= lastGroup; number++)
         {
             if (!_controlGroups.TryGetValue(number, out var group))
                 continue;
@@ -1865,12 +2002,31 @@ public sealed partial class GameWorld
         var accepted = false;
         foreach (var unit in units)
         {
-            // 矿车没有武器：任何攻击指令（含 Ctrl 强制攻击）都不接受，继续安心采矿
-            if (unit.Type == ProductCatalog.HarvesterType)
+#if NEX_BETA
+            if (unit.InMotion) continue;
+#endif
+            // 无武装采矿车忽略攻击。武装矿车中断采矿，攻击结束后恢复原任务。
+            if (unit.Type == ProductCatalog.HarvesterType
+#if NEX_BETA
+                && unit.AttackDamage <= 0
+#endif
+                )
                 continue;
 
             // 只打空的单位（神盾巡洋舰）不接受对地面/建筑/水面的攻击指令
+#if NEX_BETA
+            if (unit.IsLoaded || unit.IsDead) continue;
+            unit.RepairDestination=null;
+            if (target is Structure building && !unit.CanTargetStructure(building)) continue;
+            if (target is GroundTarget cell && !CanTargetCell(unit,cell.CenterX,cell.CenterY)) continue;
+            if (target is Structure site && site.Owner!=unit.Owner &&
+                ((unit.Type==ProductCatalog.EngineerType && !CanCapture(site) && !BombCommand(unit,site)) ||
+                 (unit.IsInfiltrator && !CanInfiltrate(site)))) continue;
+            if (target is Unit foe && Concealed(foe,unit.Owner)) continue;
+            if (unit.AirTargetsOnly && target is not Unit { IsAirTarget: true })
+#else
             if (unit.AirTargetsOnly && target is not Unit { IsAircraft: true })
+#endif
                 continue;
 
             // 警犬/狙击手只接受对步兵的强制攻击
@@ -1899,20 +2055,27 @@ public sealed partial class GameWorld
             }
 
             accepted = true;
-
+#if NEX_BETA
+            _plans.Remove(unit);
+            if (unit.Type == ProductCatalog.HarvesterType) CancelHarvest(unit);
+#endif
             // 玩家重新下令即取消返航
             _returningAircraft.Remove(unit.Id);
 
             // 停在地面/甲板上、或还在降落进近中的飞机，接到攻击指令都先中断停靠起飞，
             // 否则残留的机位会一直被占着，变成别人停不进来的幽灵空位
-            if (unit.IsAircraft && !unit.IsDead)
+            if (unit.IsAircraft && !unit.IsDead
+#if NEX_BETA
+                && !unit.IsLandedArtillery
+#endif
+                )
                 unit.TakeOff();
 
             unit.Attack(target);
         }
 
         if (accepted)
-            _attackFlashes[target] = AttackOrderFlashDuration;
+            _attackFlashes[target] = (AttackOrderFlashDuration, AttackOrderFlashDuration);
     }
 
     /// <summary>
@@ -1921,8 +2084,12 @@ public sealed partial class GameWorld
     /// </summary>
     private bool LaunchSpawnedAircraftAt(Unit mother, Unit target)
     {
+#if NEX_BETA
+        if (!mother.CanLaunchAsw || mother.IsDead)
+#else
         var rule = UnitRules.Get(mother.Type);
         if (rule is not { Spawns: { Length: > 0 } } || rule.Carrier || mother.IsDead)
+#endif
             return false;
 
         foreach (var unit in _units)
@@ -1951,16 +2118,30 @@ public sealed partial class GameWorld
     {
         var target = new GroundTarget(x, y);
         foreach (var unit in units)
-            // 矿车没有武器，强制射击地面同样不接受
-            if (unit.Type != ProductCatalog.HarvesterType)
-                unit.Attack(target);
+        {
+            if (!CanTargetCell(unit,x,y)) continue;
+            if (unit.Type == ProductCatalog.HarvesterType)
+            {
+                if (unit.AttackDamage <= 0) continue;
+                CancelHarvest(unit);
+            }
+            _plans.Remove(unit);
+            unit.Attack(target);
+        }
     }
+
+    internal bool IsWaterTargetCell(float x,float y) =>
+        TerrainAt((int)x,(int)y)==TerrainType.Water && !IsBeach((int)x,(int)y);
+
+    public bool CanTargetCell(Unit unit,float x,float y) => IsInside(x,y) &&
+        !unit.AirTargetsOnly && !unit.TargetsInfantryOnly && !unit.AntiSubOnly &&
+        !unit.ParasiteAttack && unit.PermitsSurface(IsWaterTargetCell(x,y));
 #endif
 
     /// <summary>目标当前的闪烁强度（0~1）：1 表示刚被指定为攻击目标，0 表示没在闪。</summary>
     public float AttackFlashOf(IDamageable target) =>
         _attackFlashes.TryGetValue(target, out var remaining)
-            ? remaining / AttackOrderFlashDuration
+            ? remaining.Left / remaining.Duration
             : 0f;
 
     /// <summary>推进闪烁计时；到点或目标已经阵亡就把条目清掉。</summary>
@@ -1972,14 +2153,14 @@ public sealed partial class GameWorld
         _expiredFlashes.Clear();
         foreach (var pair in _attackFlashes)
         {
-            var remaining = pair.Value - dt;
+            var remaining = pair.Value.Left - dt;
             if (remaining <= 0f || pair.Key.IsDead)
             {
                 _expiredFlashes.Add(pair.Key);
                 continue;
             }
 
-            _attackFlashes[pair.Key] = remaining;
+            _attackFlashes[pair.Key] = (remaining, pair.Value.Duration);
         }
 
         foreach (var target in _expiredFlashes)
@@ -1990,6 +2171,11 @@ public sealed partial class GameWorld
 
     /// <summary>在指定位置生成一片菱形矿田。</summary>
     public void AddOreField(int centerX, int centerY, int radius, int amount)
+#if NEX_BETA
+        => SetOreField(centerX, centerY, radius, amount, false);
+
+    private void SetOreField(int centerX, int centerY, int radius, int amount, bool gem)
+#endif
     {
         for (var y = centerY - radius; y <= centerY + radius; y++)
         {
@@ -2001,7 +2187,14 @@ public sealed partial class GameWorld
                 if (Math.Abs(x - centerX) + Math.Abs(y - centerY) > radius)
                     continue;
 
-                _ore[CellKey(x, y)] = amount;
+                var key = CellKey(x, y);
+                _ore[key] = amount;
+#if NEX_BETA
+                if (gem && amount > 0)
+                    _gemOreCells.Add(key);
+                else
+                    _gemOreCells.Remove(key);
+#endif
             }
         }
     }
@@ -2025,7 +2218,12 @@ public sealed partial class GameWorld
         available -= taken;
 
         if (available <= 0)
+        {
             _ore.Remove(key);
+#if NEX_BETA
+            _gemOreCells.Remove(key);
+#endif
+        }
         else
             _ore[key] = available;
 
@@ -2152,6 +2350,11 @@ public sealed partial class GameWorld
         if (CreditsFor(owner) < cost || !CanPlace(x, y, width, height, definition.NeedsWater))
             return null;
 
+#if NEX_BETA
+        if (cost>0 && SiteLimitReached(owner,type)) return null;
+        if(!complete && cost>0 && BattleRules.For(type) is {} setup &&
+            (!IsUnlocked(owner,type) || !WithinBase(owner,x,y,width,height,setup.Adjacent)))return null;
+#endif
         if (!complete && cost > 0 && !CanStartConstruction(owner))
             return null;
 
@@ -2166,6 +2369,10 @@ public sealed partial class GameWorld
         _gapPresenceDirty = true;
 #endif
         TrySpendCredits(owner, cost);
+#if NEX_BETA
+        if (!complete && owner == Scenario.PlayerOwner && cost > 0 && Avionics != null)
+            structure.CommissionCost = cost;
+#endif
 
         if (!complete)
             structure.BeginConstruction();
@@ -2190,6 +2397,21 @@ public sealed partial class GameWorld
     /// <summary>某种单位对玩家是否已解锁：产品段登记的前置建筑必须已完工（可以有多条）。</summary>
     public bool IsProductUnlocked(int owner, string unitType)
     {
+#if NEX_BETA
+        if (NeedsUpgrade(owner, unitType)) return false;
+        var actor = ProductionProfile(owner,unitType);
+        if (BattleRules.Active?.CheckLimits!=false && actor?.BuildLimit is {} limit)
+        {
+            int count = QueuedCountFor(owner,unitType);
+            if (count >= limit) return false;
+            foreach (var unit in _units)
+                if (!unit.IsDead && unit.Owner == owner && unit.ProfileType == actor.Type && ++count >= limit)
+                    return false;
+        }
+        if (BattleRules.Active is {CheckTech:true} rules && actor is {Variant:false})
+            return !NeedsStolenTech(owner,unitType) && HasPrerequisites(owner,rules,actor.Id);
+        if (_stolenTech.Contains((owner,unitType))) return true;
+#endif
         var product = ProductCatalog.Get(unitType);
         if (product is null)
             return true;
@@ -2254,13 +2476,14 @@ public sealed partial class GameWorld
                 || structure.Type != BuildingCatalog.Airfield)
                 continue;
 
-            capacity += AirfieldPadCount;
+            capacity += DocksFor(structure);
         }
 
         var used = 0;
         foreach (var unit in _units)
         {
-            if (!unit.IsDead && unit.Owner == owner && unit.IsAircraft && unit.HomeCarrierId is null)
+            if (!unit.IsDead && !unit.IsSpawned && unit.Owner == owner && unit.IsAircraft &&
+                ProductCatalog.NeedsBerth(unit.Type) && unit.HomeCarrierId is null)
                 used++;
         }
 
@@ -2271,7 +2494,15 @@ public sealed partial class GameWorld
     /// <summary>该归属是否已解锁某种建筑：前置建筑必须已完工、还在场上，更上游的前置也要依次满足。</summary>
     /// 卖掉或打掉前置建筑后，依赖它的建筑会重新变回未解锁。
     /// </summary>
-    public bool IsUnlocked(int owner, string type) => IsUnlocked(owner, type, 0);
+    public bool IsUnlocked(int owner, string type)
+    {
+#if NEX_BETA
+        if (SiteLimitReached(owner,type)) return false;
+        if (BattleRules.Active is {CheckTech:true} rules && rules.Site(type) is {} site)
+            return HasPrerequisites(owner,rules,site.Id);
+#endif
+        return IsUnlocked(owner,type,0);
+    }
 
     private bool IsUnlocked(int owner, string type, int depth)
     {
@@ -2369,7 +2600,15 @@ public sealed partial class GameWorld
         _unitsLost[unit.Owner] = UnitsLost(unit.Owner) + 1;
 
 #if NEX_BETA
+        _airfieldRepair.Remove(unit.Id);
+        ResolveBombDeath(unit);
         // 阵亡音效与统计同一个节拍：每个单位只响一次
+        if (unit.Owner == Scenario.PlayerOwner) CombatLoss?.Invoke(unit.ProfileType, unit.X, unit.Y);
+        if (Drawer!=null && unit.Owner==Commander)
+        {
+            string key=ProductCatalog.Get(unit.ProfileType)!=null?unit.ProfileType:unit.Type;
+            AddCount(Lost,key);AddCount(RetiredKills,key,unit.Kills);
+        }
         PushSound(UnitSounds.Death(VoiceTypeOf(unit)), (unit.X, unit.Y));
 #endif
     }
@@ -2401,9 +2640,13 @@ public sealed partial class GameWorld
     public TerrainType TerrainAt(int x, int y) =>
         IsInside(x, y) ? _terrain[y * Width + x] : TerrainType.Clear;
 
+    // 仅追踪载具必定不能穿过的岩石和步兵占格。清除装饰不改变该集合。
+    internal long VehicleBarrierRevision { get; private set; }
+
     /// <summary>修改一块矩形区域的地形，用于地图生成。</summary>
     public void FillTerrain(int x, int y, int width, int height, TerrainType type)
     {
+        VehicleBarrierRevision++;
         for (var ty = y; ty < y + height; ty++)
             for (var tx = x; tx < x + width; tx++)
                 if (IsInside(tx, ty))
@@ -2741,7 +2984,11 @@ public sealed partial class GameWorld
                         continue;
 
                     // 飞机不在路面上：地面单位从它下方或旁边通过都不算被挡
+#if NEX_BETA
+                    if (unit.IsAirTarget || unit.ExternallyLifted)
+#else
                     if (unit.IsAircraft)
+#endif
                         continue;
 
                     // 步兵之间没有体积碰撞：互相穿过时不挡路、不推挤
@@ -2755,6 +3002,9 @@ public sealed partial class GameWorld
 
                     // 载具视敌方步兵为可通行：碾压在世界层按「本帧实际站位」结算，
                     // 不能放在这个候选落点探测里——探测失败的那一步其实没迈出去，步兵不该白死
+#if NEX_BETA
+                    if (self.IsVehicle && self.CanCrush(unit) && unit.Owner!=self.Owner) continue;
+#else
                     if (self.IsVehicle
                         && !unit.IsVehicle && unit.Owner != self.Owner)
                     {
@@ -2765,6 +3015,7 @@ public sealed partial class GameWorld
                     // 同样不能在探测阶段被挡下，碾压同样按本帧最终站位结算
                     if (self.RamsTargets && !unit.IsNaval && unit.Owner != self.Owner)
                         continue;
+#endif
 
                     // 已经压在对方身上时，允许朝「把重叠变浅」的方向挪出去：
                     // 贴在一起的两辆车否则任一步都在加深接触，就永远迈不出第一步。
@@ -2792,6 +3043,10 @@ public sealed partial class GameWorld
     private void CrushVictim(Unit crusher, Unit victim)
     {
         var wasVehicle = victim.IsVehicle;
+#if NEX_BETA
+        PushSound(Media.Cue(VoiceTypeOf(crusher),"CrushSound"),(victim.X,victim.Y));
+        PushSound(Media.Cue(VoiceTypeOf(victim),"CrushSound"),(victim.X,victim.Y));
+#endif
         victim.CrushToDeath(crusher);
         AwardKill(crusher, victim);
         _effects.Add(new Effect(EffectKind.Crush, victim.X, victim.Y, 1.6f, 0.5f));
@@ -2814,6 +3069,9 @@ public sealed partial class GameWorld
     {
         foreach (var unit in _units)
         {
+#if NEX_BETA
+            if (unit.ExternallyLifted) continue;
+#endif
             if (unit.IsDead || !unit.CanCrushDecorations)
                 continue;
 
@@ -2826,17 +3084,21 @@ public sealed partial class GameWorld
     /// 冲锋碾压的战斗要塞连敌方载具一起压死，己方单位不受伤。
     /// 和移动阻挡探测解耦，被别的单位挡住没迈出去的那一步不会误杀。
     /// </summary>
-    private void CrushInfantryUnderVehicles()
+    private bool CrushInfantryUnderVehicles()
     {
 #if NEX_BETA
         // 场上没有任何可被碾压的目标时整段跳过：省掉一次粗格重建，也不用让每辆载具扫一遍邻居
         if (!AnyCrushableVictim())
-            return;
+            return false;
 #endif
-        RebuildUnitBuckets();
+        RebuildUnitBuckets(forCrush: true);
 
+        bool reusable = true;
         foreach (var crusher in _units)
         {
+#if NEX_BETA
+            if (crusher.ExternallyLifted) continue;
+#endif
             if (crusher.IsDead || crusher.IsLoaded || !crusher.IsVehicle
                 || crusher.IsAircraft)
                 continue;
@@ -2850,27 +3112,42 @@ public sealed partial class GameWorld
             {
                 for (var bx = minBucketX; bx <= maxBucketX; bx++)
                 {
-                    foreach (var victim in _unitBuckets[by * _bucketColumns + bx])
+                    int cell = by * _bucketColumns + bx;
+                    var candidates = _unitBuckets[cell];
+#if NEX_BETA
+                    if (!crusher.RamsTargets && (candidates = _footBuckets[cell]) == null) continue;
+#endif
+                    foreach (var victim in candidates)
                     {
+#if NEX_BETA
+                        if (victim.IsVehicle && !crusher.RamsTargets) continue;
+                        if (!WithinCollisionRange(crusher, crusher.X, crusher.Y, victim) || victim.ExternallyLifted) continue;
+#endif
                         if (victim.IsDead || victim.IsLoaded || victim.Owner == crusher.Owner)
                             continue;
 
                         // 飞机在空中、船在水里：都不参与地面碾压
+#if NEX_BETA
+                        if (!crusher.CanCrush(victim) || crusher.Suspended)
+#else
                         if (victim.IsAircraft || victim.IsNaval)
+#endif
                             continue;
 
-                        // 普通载具只能压步兵；战斗要塞（冲锋碾压）连敌方载具一起压死
-                        if (victim.IsVehicle && !crusher.RamsTargets)
-                            continue;
+#if !NEX_BETA
+                        if (victim.IsVehicle && !crusher.RamsTargets) continue;
+#endif
 
                         if (!FootprintsOverlap(in box, FootprintBox.At(victim, victim.X, victim.Y)))
                             continue;
 
+                        reusable = false;
                         CrushVictim(crusher, victim);
                     }
                 }
             }
         }
+        return reusable;
     }
 
     /// <summary>
@@ -2878,7 +3155,7 @@ public sealed partial class GameWorld
     /// 推完的落点若不可通行（掉进水里、岩地或建筑里）就退回单轴推挤，都不行就保持原位。
     /// 每帧都跑，保证任何一帧结束后场上的占地矩形都不会互相压住。
     /// </summary>
-    private void SeparateOverlappingUnits()
+    private bool SeparateOverlappingUnits(bool bucketsCurrent)
     {
 #if NEX_BETA
         // 平时只让这一帧动过的单位发起分离；每隔若干帧做一次全场复查，
@@ -2887,9 +3164,7 @@ public sealed partial class GameWorld
 
         // 没到复查帧、全场又谁都没挪窝：不会产生新的重叠，整段（含两次粗格重建）直接跳过
         if (!fullSweep && !AnyUnitMovedSinceSeparation())
-            return;
-#else
-        const bool fullSweep = true;
+            return false;
 #endif
 
         // 两轮迭代：把 A 推开可能又让它压到 C，第二遍能把这类残余的重叠收干净。
@@ -2906,11 +3181,16 @@ public sealed partial class GameWorld
 
             var pushCount = 0;
 #endif
-            RebuildUnitBuckets();
+            // 仅清除装饰不改变站位。发生碾压、没有建桶或已经推挤过则重新登记。
+            if (pass != 0 || !bucketsCurrent) RebuildUnitBuckets();
 
             foreach (var a in _units)
             {
+#if NEX_BETA
+                if (a.IsDead || a.IsLoaded || a.IsAirTarget || a.ExternallyLifted)
+#else
                 if (a.IsDead || a.IsLoaded || a.IsAircraft)
+#endif
                     continue;
 
 #if NEX_BETA
@@ -2931,18 +3211,20 @@ public sealed partial class GameWorld
                     {
                         foreach (var b in _unitBuckets[by * _bucketColumns + bx])
                         {
-                            if (moving && b.IsTrafficMoving) continue;
+                            if (b == a || (!a.IsVehicle && !b.IsVehicle) ||
+                                !WithinCollisionRange(a, a.X, a.Y, b) || (moving && b.IsTrafficMoving)) continue;
 #if NEX_BETA
                             // 同一对单位只处理一次：两个都在动的对子按编号定先后；
                             // 动的车撞上静止的车，由动的一方负责处理这一对，不会漏
+#if NEX_BETA
+                            if (b.IsDead || b.IsAirTarget || b.ExternallyLifted)
+#else
                             if (b == a || b.IsDead || b.IsAircraft)
+#endif
                                 continue;
 
-                            if (fullSweep || HasMovedSinceSeparation(b))
-                            {
-                                if (b.Id < a.Id)
-                                    continue;
-                            }
+                            if (b.Id < a.Id && (fullSweep || HasMovedSinceSeparation(b)))
+                                continue;
 #else
                             // 同一对单位只处理一次：按编号定先后，不依赖桶里的登记顺序；
                             // 飞机有空中体积但不参与推挤
@@ -2953,10 +3235,6 @@ public sealed partial class GameWorld
                             // 载具和步兵之间按真实车体分离：车体不能压着步兵站
                             var aInfantry = !a.IsVehicle;
                             var bInfantry = !b.IsVehicle;
-
-                            // 步兵之间没有体积碰撞：重叠出生或走到一起也不会被推开
-                            if ((aInfantry && bInfantry) || !WithinCollisionRange(a, a.X, a.Y, b))
-                                continue;
 
                             var boxA = !aInfantry && bInfantry
                                 ? FootprintBox.RealBody(a, a.X, a.Y)
@@ -3001,10 +3279,7 @@ public sealed partial class GameWorld
 #endif
         }
 
-#if NEX_BETA
-        // 结算完再记锚点：这一帧被推挤出来的位移也算「动过」，下一帧还会再检查一次
-        RefreshSeparationAnchors();
-#endif
+        return true;
     }
 
 #if NEX_BETA
@@ -3032,17 +3307,6 @@ public sealed partial class GameWorld
         }
 
         return false;
-    }
-
-    /// <summary>把当前站位记成下一次分离的参照点。</summary>
-    private void RefreshSeparationAnchors()
-    {
-        foreach (var unit in _units)
-        {
-            unit.SeparationAnchorX = unit.X;
-            unit.SeparationAnchorY = unit.Y;
-            unit.SeparationAnchorValid = true;
-        }
     }
 
     /// <summary>
@@ -3121,7 +3385,7 @@ public sealed partial class GameWorld
                     if (other == self || other.IsDead)
                         continue;
 #if NEX_BETA
-                    if (!self.IsVehicle && !other.IsVehicle)
+                    if (other.ExternallyLifted || !self.IsVehicle && !other.IsVehicle)
                         continue;
 #endif
                     if (WithinCollisionRange(self, x, y, other) && FootprintsOverlap(in box, FootprintBox.At(other, other.X, other.Y)))
@@ -3146,12 +3410,14 @@ public sealed partial class GameWorld
 #endif
 
         // 超出预算的请求保留到下一帧，轮转起点，避免队尾长期抢不到重寻路机会。
+        AlignTraffic();
         var first = Math.Max(0, _trafficFirst);
         _trafficFirst = -1;
         for (var i = 0; i < _units.Count; i++)
         {
             var index = (first + i) % _units.Count;
             var unit = _units[index];
+            ref var state = ref _traffic[index];
 #if NEX_BETA
             // 临时让路的短程移动单独调度，不要再对同一辆车发侧移或绕行。
             if (unit.Yielding != null)
@@ -3166,9 +3432,9 @@ public sealed partial class GameWorld
 #endif
             if (unit.IsDead)
             {
-                _detourFailures.Remove(unit.Id);
-                _detourCooldowns.Remove(unit.Id);
-                _stallTrackers.Remove(unit.Id);
+                state.Failures = 0;
+                state.Cooldown = 0;
+                state.HasTracker = false;
 
                 continue;
             }
@@ -3177,9 +3443,9 @@ public sealed partial class GameWorld
             // 尤其不能把它们当成「卡住」而调用 Stop，否则会误清掉攻击指令
             if (unit.State != UnitState.Moving)
             {
-                _detourFailures.Remove(unit.Id);
-                _detourCooldowns.Remove(unit.Id);
-                _stallTrackers.Remove(unit.Id);
+                state.Failures = 0;
+                state.Cooldown = 0;
+                state.HasTracker = false;
 
                 unit.ClearSidestepRequest();
                 unit.ClearDetourRequest();
@@ -3190,18 +3456,18 @@ public sealed partial class GameWorld
             // 停滞检测：不管这一帧在侧移、重寻路还是等待，只要位置几乎没变就一直计时。
             // 侧移—撞回—再侧移的循环每一步都算「处理成功」，失败计数永远攒不满，
             // 只有这段独立的计时器能把它逼到强制推行，否则单位会原地转圈到永远
-            if (TryTrackStall(unit, dt))
+            if (TryTrackStall(unit, dt, ref state))
             {
-                _detourFailures.Remove(unit.Id);
-                _detourCooldowns.Remove(unit.Id);
+                state.Failures = 0;
+                state.Cooldown = 0;
                 continue;
             }
 
             // 能自由前进说明上一段卡顿已经解决，失败计数清零
             if (unit.Blocker is null && !unit.NeedsSidestep && !unit.NeedsDetour && !unit.NeedsResume)
             {
-                _detourFailures.Remove(unit.Id);
-                _detourCooldowns.Remove(unit.Id);
+                state.Failures = 0;
+                state.Cooldown = 0;
             }
 
             if (unit.NeedsResume)
@@ -3229,54 +3495,111 @@ public sealed partial class GameWorld
 
             // 上一次绕行刚刚失败：这半秒内先别重算路线，下一帧再试。卡住的单位每帧跑一次
             // A* 会把帧时间拖垮，而重试本身不可能这么快就变出新的走法
-            if (_detourCooldowns.TryGetValue(unit.Id, out var cooldown) && cooldown > dt)
+            if (state.Cooldown > dt)
             {
-                _detourCooldowns[unit.Id] = cooldown - dt;
+                state.Cooldown -= dt;
                 continue;
             }
 
-            _detourCooldowns.Remove(unit.Id);
+            state.Cooldown = 0;
             if (!TakeTrafficBudget())
                 continue;
 
             unit.ClearDetourRequest();
-            if (TryDetour(unit))
+            if (TryDetour(unit, index))
                 continue;
 
-            var failures = _detourFailures.TryGetValue(unit.Id, out var count) ? count + 1 : 1;
-            if (failures >= MaxDetourFailures)
+            FailedDetour(ref state);
+        }
+#if NEX_BETA
+        FinishRoutes();
+#endif
+    }
+
+    private static void FailedDetour(ref TrafficState state)
+    {
+        if (++state.Failures >= MaxDetourFailures) state.Failures = 0;
+        state.Cooldown = DetourRetryInterval;
+    }
+
+#if NEX_BETA
+    // 仅合并已尝试硬避让且仍在移动的大格单位。直到提交之前占格、地形和车体位置只读。
+    private readonly record struct RouteJob(Unit Actor, int Slot, int X, int Y, int GoalX, int GoalY);
+    private readonly List<RouteJob> _routes = new();
+    private readonly List<(int X,int Y)>?[] _answers = new List<(int,int)>?[TrafficBudgetPerFrame];
+    private readonly Pathfinder?[] _workers = new Pathfinder?[Math.Clamp(Environment.ProcessorCount / 2, 1, 4)];
+
+    private List<(int X,int Y)>? SoftRoute(Pathfinder finder, RouteJob job)
+    {
+        var u = job.Actor;
+        finder.UseMover(u);
+        return finder.FindPath(job.X, job.Y, job.GoalX, job.GoalY,
+            u.CanCrushDecorations, u.IsHovering, u.IsNaval, u.PathClearance);
+    }
+
+    private void FinishRoutes()
+    {
+        int count = _routes.Count;
+        if (count == 0) return;
+        try
+        {
+            if (count == 1 || _workers.Length == 1)
             {
-                // 连续几秒既绕不过去也侧移不了：这一片暂时没有空隙。
-                // 不推挤别的单位，也不静默停下丢掉指令——清零计数后按间隔继续尝试，
-                // 等周围单位让开或自己换个位置，就能重新找到路
-                _detourFailures.Remove(unit.Id);
-                _detourCooldowns[unit.Id] = DetourRetryInterval;
+                for (int i = 0; i < count; i++) _answers[i] = SoftRoute(_pathfinder, _routes[i]);
             }
             else
             {
-                _detourFailures[unit.Id] = failures;
-                _detourCooldowns[unit.Id] = DetourRetryInterval;
+                int next = -1;
+                System.Threading.Tasks.Parallel.For(0, Math.Min(_workers.Length, count), worker =>
+                {
+                    var finder = _workers[worker] ??= new Pathfinder(this);
+                    int i;
+                    while ((i = System.Threading.Interlocked.Increment(ref next)) < count)
+                        _answers[i] = SoftRoute(finder, _routes[i]);
+                });
+            }
+            // 依照交通轮转顺序提交。绕行前已试过侧移，寻路本身不改变阻挡或让路条件。
+            for (int i = 0; i < count; i++)
+            {
+                var job = _routes[i];
+                var u = job.Actor;
+                if (_answers[i] is not { Count: > 0 } cells)
+                {
+                    if (job.Slot < 0) u.RequestDetour();
+                    else FailedDetour(ref _traffic[job.Slot]);
+                    continue;
+                }
+                var waypoints = PathfinderFor(u).SmoothPath(u.X, u.Y, cells, false, ExemptCells(u),
+                    u.CanCrushDecorations, u.IsHovering, u.IsNaval, u.PathClearance);
+                u.MoveAlong(ToWaypoints(waypoints, 1));
             }
         }
+        finally
+        {
+            Array.Clear(_answers, 0, count);
+            _routes.Clear();
+        }
     }
+#endif
 
     /// <summary>
     /// 追踪移动单位的净位移：连续 StallDetourDelay 秒几乎没挪动就请求重新寻路，返回 true。
     /// 离目的地 1.5 格以内的单位不追踪——那种「停在旁边等人让开」是正常到位。
     /// </summary>
-    private bool TryTrackStall(Unit unit, float dt)
+    private bool TryTrackStall(Unit unit, float dt, ref TrafficState state)
     {
         var goalDx = unit.X - unit.GoalX;
         var goalDy = unit.Y - unit.GoalY;
         if (goalDx * goalDx + goalDy * goalDy <= unit.ArriveRadius * unit.ArriveRadius)
         {
-            _stallTrackers.Remove(unit.Id);
+            state.HasTracker = false;
             return false;
         }
 
         var time = 0f;
-        if (_stallTrackers.TryGetValue(unit.Id, out var tracker))
+        if (state.HasTracker)
         {
+            var tracker = state.Tracker;
             var traveled = MathF.Abs(unit.X - tracker.X) + MathF.Abs(unit.Y - tracker.Y);
             if (traveled < StallMoveEpsilon && tracker.Angle == unit.BodyAngle)
                 time = tracker.Time + dt;
@@ -3284,7 +3607,7 @@ public sealed partial class GameWorld
 
         if (time >= StallDetourDelay)
         {
-            _stallTrackers.Remove(unit.Id);
+            state.HasTracker = false;
 
             // 一直在小幅挪动却始终到不了目标：请世界层重新规划路线，从旁边绕过去。
             // 不推挤别的单位，也不静默停下——停下等于把玩家的移动指令丢掉
@@ -3292,7 +3615,8 @@ public sealed partial class GameWorld
             return true;
         }
 
-        _stallTrackers[unit.Id] = (unit.X, unit.Y, unit.BodyAngle, time);
+        state.HasTracker = true;
+        state.Tracker = (unit.X, unit.Y, unit.BodyAngle, time);
         return false;
     }
 
@@ -3316,6 +3640,13 @@ public sealed partial class GameWorld
 
         var cells = pathfinder.FindPathAroundUnits(startX, startY, goalX, goalY, exempt,
             unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, unit.PathClearance);
+#if NEX_BETA
+        if (cells == null && resolution == 1 && _units.Count >= 256 && _workers.Length > 1)
+        {
+            _routes.Add(new(unit, -1, startX, startY, goalX, goalY));
+            return;
+        }
+#endif
         var avoidUnits = cells is not null;
         cells ??= pathfinder.FindPath(startX, startY, goalX, goalY, unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, unit.PathClearance);
 
@@ -3438,7 +3769,7 @@ public sealed partial class GameWorld
     /// 绕行：先把同伴占着的格当成不可通行重新寻路，实在绕不过去就退回软代价寻路，
     /// 仍然找不到路就先侧移一格，下一帧再从新位置继续找路。
     /// </summary>
-    private bool TryDetour(Unit unit)
+    private bool TryDetour(Unit unit, int index)
     {
         if (unit.State != UnitState.Moving)
             return false;
@@ -3481,6 +3812,13 @@ public sealed partial class GameWorld
         var exempt = ExemptCells(unit);
         var cells = pathfinder.FindPathAroundUnits(startX, startY, goalX, goalY, exempt,
             unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, unit.PathClearance);
+#if NEX_BETA
+        if (cells == null && resolution == 1 && _units.Count >= 256 && _workers.Length > 1)
+        {
+            _routes.Add(new(unit, index, startX, startY, goalX, goalY));
+            return true;
+        }
+#endif
         var avoidUnits = cells is not null;
         cells ??= pathfinder.FindPath(startX, startY, goalX, goalY, unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, unit.PathClearance);
         if (cells is null || cells.Count == 0)
@@ -3625,18 +3963,18 @@ public sealed partial class GameWorld
 
     /// <summary>该格是否已经有活着的单位站着，供寻路评估与出厂找空位使用。</summary>
     public bool HasUnitAt(int x, int y) =>
-        IsInside(x, y) && _unitCells[y * Width + x];
+        IsInside(x, y) && (_unitCells[y * Width + x] & Occupied) != 0;
 
     /// <summary>该大格是否有非步兵的地面单位（载具、船只）；步兵不能走进这些格。</summary>
     public bool HasVehicleAt(int x, int y) =>
-        IsInside(x, y) && _vehicleCells[y * Width + x];
+        IsInside(x, y) && (_unitCells[y * Width + x] & VehicleCell) != 0;
 
     /// <summary>该小格是否已有步兵；每个小格最多站一个。</summary>
     public bool HasInfantryAtSubCell(int x, int y)
     {
         var gridWidth = Width * 2;
         return x >= 0 && y >= 0 && x < gridWidth && y < Height * 2
-            && _infantryCells[y * gridWidth + x];
+            && (_unitCells[(y >> 1) * Width + (x >> 1)] & InfantryBit(x, y)) != 0;
     }
 
     /// <summary>
@@ -3648,12 +3986,7 @@ public sealed partial class GameWorld
         if (!IsInside(x, y))
             return false;
 
-        var gridWidth = Width * 2;
-        var subX = x * 2;
-        var subY = y * 2;
-        var row = subY * gridWidth + subX;
-        return _infantryCells[row] || _infantryCells[row + 1]
-            || _infantryCells[row + gridWidth] || _infantryCells[row + gridWidth + 1];
+        return (_unitCells[y * Width + x] & InfantryMask) != 0;
     }
 
     /// <summary>
@@ -3662,6 +3995,9 @@ public sealed partial class GameWorld
     /// </summary>
     private void MarkUnitCell(Unit unit)
     {
+#if NEX_BETA
+        if (unit.ExternallyLifted) return;
+#endif
         // 飞在天上的飞机不占地面格：地面的车可以从它下方穿过去；
         // 停在航母甲板上的飞机由母舰带着走，同样不占世界格子
         if (unit.IsAirborne || unit.IsDockedOnCarrier)
@@ -3669,8 +4005,9 @@ public sealed partial class GameWorld
 
         var cellX = (int)MathF.Floor(unit.X);
         var cellY = (int)MathF.Floor(unit.Y);
+        byte footprint = unit.IsVehicle ? (byte)(Occupied | VehicleCell) : Occupied;
         if (IsInside(cellX, cellY))
-            _unitCells[cellY * Width + cellX] = true;
+            _unitCells[cellY * Width + cellX] |= footprint;
 
         // 步兵按 2×2 小格登记；载具/船只登记到大格表，供步兵寻路时整格绕开
         var isInfantry = !unit.IsVehicle;
@@ -3679,11 +4016,8 @@ public sealed partial class GameWorld
             var subGridWidth = Width * 2;
             var subX = Math.Clamp((int)MathF.Floor(unit.X * 2f), 0, subGridWidth - 1);
             var subY = Math.Clamp((int)MathF.Floor(unit.Y * 2f), 0, Height * 2 - 1);
-            _infantryCells[subY * subGridWidth + subX] = true;
-        }
-        else if (IsInside(cellX, cellY))
-        {
-            _vehicleCells[cellY * Width + cellX] = true;
+            VehicleBarrierRevision++;
+            _unitCells[(subY >> 1) * Width + (subX >> 1)] |= InfantryBit(subX, subY);
         }
 
         var box = FootprintBox.At(unit, unit.X, unit.Y);
@@ -3696,29 +4030,44 @@ public sealed partial class GameWorld
             for (var cx = minX; cx <= maxX; cx++)
                 if (box.Contains(cx + 0.5f, cy + 0.5f))
                 {
-                    _unitCells[cy * Width + cx] = true;
-
-                    // 大车体的整个占地都要挡住步兵：否则步兵会从小格钻进车体拐角
-                    if (!isInfantry)
-                        _vehicleCells[cy * Width + cx] = true;
+                    _unitCells[cy * Width + cx] |= footprint;
                 }
     }
 
-    /// <summary>重建单位占格表，每帧在推挤之后调用一次。</summary>
-    private void RebuildUnitCells()
+    private bool _hasEngineer, _hasSpy, _hasC4, _hasMindController;
+
+    private void NoteAbilities(Unit u)
     {
+        _hasEngineer |= u.Type == ProductCatalog.EngineerType;
+        _hasSpy |= u.IsInfiltrator;
+        _hasC4 |= u.HasC4;
+        _hasMindController |= u.IsMindController;
+    }
+
+    /// <summary>推挤完成后在登记占格时一并更新锚点与能力标记。跳过推挤的帧保留位移累计。</summary>
+    private void RebuildUnitCells(bool separated = false)
+    {
+        _hasEngineer = _hasSpy = _hasC4 = _hasMindController = false;
         Array.Clear(_unitCells);
-        Array.Clear(_vehicleCells);
-        Array.Clear(_infantryCells);
+        VehicleBarrierRevision++;
         foreach (var unit in _units)
         {
+#if NEX_BETA
+            if (separated)
+            {
+                unit.SeparationAnchorX = unit.X;
+                unit.SeparationAnchorY = unit.Y;
+                unit.SeparationAnchorValid = true;
+            }
+#endif
+            NoteAbilities(unit);
             if (!unit.IsDead && !unit.IsLoaded)
                 MarkUnitCell(unit);
         }
     }
 
     /// <summary>把一个单位的占地包围盒登记到它覆盖到的每个桶里。</summary>
-    private void AddUnitToBuckets(Unit unit)
+    private void AddUnitToBuckets(Unit unit, bool forCrush = false)
     {
         if (unit.IsDead || unit.IsLoaded || unit.IsDockedOnCarrier)
             return;
@@ -3736,6 +4085,10 @@ public sealed partial class GameWorld
                 var bucket = _unitBuckets[index];
                 if (bucket.Count == 0) _occupiedBuckets.Add(index);
                 bucket.Add(unit);
+#if NEX_BETA
+                if (forCrush && !unit.IsVehicle)
+                    (_footBuckets[index] ??= new List<Unit>()).Add(unit);
+#endif
             }
     }
 
@@ -3750,14 +4103,19 @@ public sealed partial class GameWorld
     }
 
     /// <summary>按场上所有活着的单位的最新站位重建粗格表。</summary>
-    private void RebuildUnitBuckets()
+    private void RebuildUnitBuckets(bool forCrush = false)
     {
         foreach (int index in _occupiedBuckets)
+        {
             _unitBuckets[index].Clear();
+#if NEX_BETA
+            _footBuckets[index]?.Clear();
+#endif
+        }
         _occupiedBuckets.Clear();
 
         foreach (var unit in _units)
-            AddUnitToBuckets(unit);
+            AddUnitToBuckets(unit, forCrush);
     }
 
     /// <summary>
@@ -3770,6 +4128,8 @@ public sealed partial class GameWorld
             return;
 
 #if NEX_BETA
+        if (unit.InMotion) return;
+        _plans.Remove(unit);
         // 即使玩家点的恰好是临时停靠点，也要取消之后的自动归位。
         if (unit.Yielding != null) unit.Stop();
 #endif
@@ -3778,10 +4138,17 @@ public sealed partial class GameWorld
 
         // 步兵只认 2×2 小格：先把点击点吸附到空小格，再按小格寻路
         var isInfantry = !unit.IsVehicle;
+#if NEX_BETA
+        if (unit.HasJetpack)
+        {
+            if (IsInside(x,y)) unit.MoveTo(x,y);
+            return;
+        }
+#endif
         if (isInfantry)
         {
 #if NEX_BETA
-            CollectInfantrySlots(unit, null);
+            RefreshReservations();
 #endif
             (x, y) = ResolveInfantryGoal(unit, x, y);
         }
@@ -3790,7 +4157,11 @@ public sealed partial class GameWorld
         if (unit.IsTeleporter)
         {
             unit.SetMovePriority(++_moveOrderSequence);
+#if NEX_BETA
+            Warp(unit,x,y);
+#else
             unit.TeleportTo(x, y);
+#endif
             return;
         }
 
@@ -3891,7 +4262,8 @@ public sealed partial class GameWorld
                     continue;
 
 #if NEX_BETA
-                if (_infantrySlots.Contains((sx, sy))) continue;
+                if (_reservations.TryGetValue((sx, sy), out int taken) &&
+                    (taken > 1 || unit.SlotChanges != _slotChanges || unit.LastReservation != (sx, sy))) continue;
 #else
                 if (HasInfantryAtSubCell(sx, sy) && (sx != ownX || sy != ownY))
                     continue;
@@ -3931,18 +4303,60 @@ public sealed partial class GameWorld
     private static (int X, int Y) SubCell(float x, float y) =>
         ((int)MathF.Floor(x * 2), (int)MathF.Floor(y * 2));
 
-    private void CollectInfantrySlots(Unit? mover, HashSet<Unit>? group)
+    private readonly Dictionary<(int X, int Y), int> _reservations = new();
+    private List<Unit> _slotChanges = new();
+    private int _reservationCount = -1, _reservationSequence;
+
+    private static (int X, int Y)? Reservation(Unit u)
+    {
+        if (u.IsDead || u.IsLoaded || u.HasJetpack) return null;
+        if (u.State == UnitState.Moving) return SubCell(u.GoalX, u.GoalY);
+        return u.IsTrafficMoving ? null : SubCell(u.X, u.Y);
+    }
+
+    // 单人下令只排除自己。多人共用一格时保留其他人的引用。
+    private void RefreshReservations()
+    {
+        // 新增单位必定递增序号。只移除时数量变化，同时增删也能识别。
+        if (_reservationCount != _units.Count || _reservationSequence != _nextUnitId)
+        {
+            _reservationCount = _units.Count;
+            _reservationSequence = _nextUnitId;
+            _reservations.Clear();
+            // 离场单位可能被外部继续引用，旧通知不能写入新表。
+            _slotChanges.Clear();
+            _slotChanges = new();
+            foreach (var u in _units)
+                if (!u.IsVehicle) Record(u);
+            return;
+        }
+        foreach (var u in _slotChanges)
+        {
+            if (u.LastReservation is {} prior)
+            {
+                int n = _reservations[prior];
+                if (n == 1) _reservations.Remove(prior);
+                else _reservations[prior] = n - 1;
+            }
+            Record(u);
+        }
+        _slotChanges.Clear();
+
+        void Record(Unit u)
+        {
+            u.SlotChanges = _slotChanges;
+            u.LastReservation = Reservation(u);
+            if (u.LastReservation is {} slot)
+                _reservations[slot] = _reservations.GetValueOrDefault(slot) + 1;
+        }
+    }
+
+    private void CollectInfantrySlots(HashSet<Unit> group)
     {
         _infantrySlots.Clear();
         foreach (var other in _units)
-        {
-            if (other.IsVehicle || other.IsDead || other.IsLoaded || other == mover ||
-                group?.Contains(other) == true) continue;
-            if (other.State == UnitState.Moving)
-                _infantrySlots.Add(SubCell(other.GoalX, other.GoalY));
-            else if (!other.IsTrafficMoving)
-                _infantrySlots.Add(SubCell(other.X, other.Y));
-        }
+            if (!other.IsVehicle && !group.Contains(other) && Reservation(other) is {} slot)
+                _infantrySlots.Add(slot);
     }
 
     private void SettleIdleInfantry()
@@ -3952,7 +4366,7 @@ public sealed partial class GameWorld
         // 先保留原有站位和正在架设、开火的单位。经过这里的步兵不占停靠位。
         foreach (var u in _units)
         {
-            if (u.IsVehicle || u.IsDead || u.IsLoaded || u.IsTrafficMoving) continue;
+            if (u.IsVehicle || u.HasJetpack || u.IsDead || u.IsLoaded || u.MovementControlled || u.IsTrafficMoving) continue;
             if (u.State != UnitState.Idle || u.IsDeployed)
                 _infantrySlots.Add(SubCell(u.X, u.Y));
             else if (u.NeedsInfantrySlot || !_infantrySlots.Add(SubCell(u.X, u.Y)))
@@ -4012,10 +4426,16 @@ public sealed partial class GameWorld
 
     public void OrderMoveGroup(IReadOnlyList<Unit> units, float x, float y)
     {
+#if NEX_BETA
+        foreach(var member in units) if (!member.InMotion) _plans.Remove(member);
+#endif
         var alive = new List<Unit>();
         foreach (var unit in units)
-            if (!unit.IsDead)
-                alive.Add(unit);
+            if (!unit.IsDead
+#if NEX_BETA
+                && !unit.InMotion
+#endif
+                ) alive.Add(unit);
 
         if (alive.Count == 0)
             return;
@@ -4027,10 +4447,18 @@ public sealed partial class GameWorld
         }
 
         // 飞机不参与地面队形：各自直线飞向点击点，其余单位再按槽位排布
+#if NEX_BETA
+        var aircraft = alive.FindAll(unit => unit.IsAirTarget);
+#else
         var aircraft = alive.FindAll(unit => unit.IsAircraft);
+#endif
         if (aircraft.Count > 0)
         {
+#if NEX_BETA
+            alive.RemoveAll(unit => unit.IsAirTarget);
+#else
             alive.RemoveAll(unit => unit.IsAircraft);
+#endif
             foreach (var plane in aircraft)
                 OrderMove(plane, x, y);
 
@@ -4213,7 +4641,7 @@ public sealed partial class GameWorld
         var slots = new List<(int X, int Y)>(units.Count);
         var assigned = new bool[subWidth * subHeight];
 #if NEX_BETA
-        CollectInfantrySlots(null, new HashSet<Unit>(units));
+        CollectInfantrySlots(new HashSet<Unit>(units));
         foreach (var (sx, sy) in _infantrySlots)
             if ((uint)sx < subWidth && (uint)sy < subHeight)
                 assigned[sy * subWidth + sx] = true;
@@ -4338,6 +4766,11 @@ public sealed partial class GameWorld
             if (!transport.CanCarry(unit))
                 continue;
 
+#if NEX_BETA
+            if (unit.Owner != transport.Owner || FindUnit(transport.Id) != transport || FindUnit(unit.Id) != unit)
+                continue;
+            transport.QueueBoarder(unit);
+#endif
             unit.BoardingTransport = transport;
             OrderMoveToShip(unit, transport);
         }
@@ -4349,6 +4782,9 @@ public sealed partial class GameWorld
     /// </summary>
     public void OrderUnloadAll(Unit transport)
     {
+#if NEX_BETA
+        _plans.Remove(transport);
+#endif
         if (transport.IsDead || transport.IsLoaded || transport.Cargo.Count == 0)
             return;
 
@@ -4357,6 +4793,10 @@ public sealed partial class GameWorld
             return;
 
         // 卸货时船必须停着：先停下再逐个放人
+#if NEX_BETA
+        transport.OnlyPassenger = null;
+        transport.RapidUnload = false;
+#endif
         transport.Stop();
         transport.BeginUnload();
         transport.UnloadDelay = UnloadInterval;
@@ -4369,6 +4809,9 @@ public sealed partial class GameWorld
         {
             if (!transport.IsUnloading)
                 continue;
+#if NEX_BETA
+            if (transport.MovementControlled) continue;
+#endif
 
             // 船开起来就不能继续卸货：有卸载任务但船在动时直接取消剩余队列
             if (transport.IsDead || transport.IsLoaded || transport.Cargo.Count == 0
@@ -4383,20 +4826,54 @@ public sealed partial class GameWorld
             if (transport.UnloadDelay > 0f)
                 continue;
 
-            // 逆向放人：最后上船的先下来
+#if NEX_BETA
+            // 每次到达卸载时刻才取当前队首。没有落点时保留顺序。
+            var passenger = transport.OnlyPassenger ?? transport.PassengerAtExit(0);
+            if (transport.OnlyPassenger != null && !transport.Cargo.Contains(passenger))
+            {
+                transport.StopUnload();
+                continue;
+            }
+#else
             var passenger = transport.Cargo[transport.Cargo.Count - 1];
+#endif
             var centerX = (int)MathF.Floor(transport.X);
             var centerY = (int)MathF.Floor(transport.Y);
+#if NEX_BETA
+            TransportDoor door=default;
+            (float X,float Y) position;
+            if (!(TransportSettings.Active.Enabled
+                ? DoorLanding(transport,passenger,false,out door,out position)
+                : TryFindDropCell(passenger,centerX,centerY,out position)))
+#else
             if (!TryFindDropCell(passenger, centerX, centerY, out var position))
+#endif
             {
                 transport.UnloadDelay = UnloadInterval;
                 continue;
             }
 
+#if NEX_BETA
+            if(!RampReady(transport,passenger,door,new(position.X,position.Y),dt))continue;
+            bool single = transport.OnlyPassenger != null;
+            if (single) MovePassenger(transport, passenger, 0, false);
+            if (transport.PassengerAtExit(0) != passenger) { transport.StopUnload(); continue; }
+            transport.RemovePassengerAtExit(passenger);
+            if (single) transport.StopUnload();
+#else
             transport.Cargo.RemoveAt(transport.Cargo.Count - 1);
+#endif
             passenger.ExitTransport(position.X, position.Y);
+#if NEX_BETA
+            passenger.ThroughDoor(transport,door,new(position.X,position.Y),false);
+            PushSound(Media.Cue(transport.Type,"LeaveTransportSound"),(transport.X,transport.Y));
+#endif
             MarkUnitCell(passenger);
-            transport.UnloadDelay = UnloadInterval;
+#if NEX_BETA
+            if (transport.RapidUnload && Avionics != null) transport.UnloadDelay = Avionics.UnloadMs * .001f;
+            else
+#endif
+                transport.UnloadDelay = UnloadInterval;
 
             // 卸掉乘客后 IFV 立刻换回对应档位（空车即默认导弹）
             transport.RefreshIfvMode();
@@ -4413,6 +4890,15 @@ public sealed partial class GameWorld
     /// </summary>
     private void OrderMoveToShip(Unit unit, Unit transport)
     {
+#if NEX_BETA
+        if(TransportSettings.Active.Enabled)
+        {
+            if(AtDoor(unit,transport)) unit.Stop();
+            else if(DoorLanding(transport,unit,true,out _,out var spot)) OrderMove(unit,spot.X,spot.Y);
+            else if(unit.State==UnitState.Moving) unit.Stop();
+            return;
+        }
+#endif
         if (CanStepOntoShip(unit, transport))
         {
             OrderMove(unit, transport.X, transport.Y);
@@ -4559,6 +5045,9 @@ public sealed partial class GameWorld
         // 先统一走计时，免得计时器挂在后面的运输船上、排在前面的乘客多等一帧
         foreach (var unit in _units)
         {
+#if NEX_BETA
+            if (unit.Boarders != null) TrimBoarders(unit);
+#endif
             if (unit.BoardDelay > 0f)
                 unit.BoardDelay = MathF.Max(0f, unit.BoardDelay - dt);
         }
@@ -4576,7 +5065,11 @@ public sealed partial class GameWorld
             if (transport is null)
                 continue;
 
+#if NEX_BETA
+            if (!MayBoard(transport, unit))
+#else
             if (unit.IsDead || unit.IsLoaded || transport.IsDead || !transport.CanCarry(unit))
+#endif
             {
                 unit.BoardingTransport = null;
                 continue;
@@ -4587,26 +5080,37 @@ public sealed partial class GameWorld
                 continue;
 
             // 能走到船上时要求真的走进船体，船停在水里够不着时只要靠到岸边就算上船
-            var range = CanStepOntoShip(unit, transport) ? BoardingOnFootRange : BoardingRange;
-            var dx = unit.X - transport.X;
-            var dy = unit.Y - transport.Y;
-            if (dx * dx + dy * dy <= range * range)
+            if (InBoardingRange(unit, transport))
             {
                 // 上一个刚进舱：等在原地，让船一个一个收
                 if (transport.BoardDelay > 0f)
                     continue;
 
-                transport.Cargo.Add(unit);
-                unit.EnterTransport(transport);
+#if NEX_BETA
+                var entering = FirstReadyBoarder(transport, unit);
+                var door=Entrance(transport,entering);
+                var start=new System.Numerics.Vector2(entering.X,entering.Y);
+                if(!RampReady(transport,entering,door,start,dt))continue;
+                transport.ForgetBoarder(entering);
+                transport.ExitOrder?.Add(entering);
+#else
+                var entering = unit;
+#endif
+                transport.Cargo.Add(entering);
+                entering.EnterTransport(transport);
+#if NEX_BETA
+                entering.ThroughDoor(transport,door,start,true);
+                PushSound(Media.Cue(transport.Type,"EnterTransportSound"),(transport.X,transport.Y));
+#endif
                 transport.BoardDelay = BoardingInterval;
 
                 // IFV 的炮塔与武器立刻按新乘客切换
                 transport.RefreshIfvMode();
 
                 // 上了船的载具从选择与编队里剔除，面板与指令不再指向它
-                _selection.Remove(unit);
+                _selection.Remove(entering);
                 foreach (var group in _controlGroups.Values)
-                    group.Remove(unit);
+                    group.Remove(entering);
                 continue;
             }
 
@@ -4614,6 +5118,15 @@ public sealed partial class GameWorld
             if (unit.State != UnitState.Moving)
                 OrderMoveToShip(unit, transport);
         }
+    }
+
+    private bool InBoardingRange(Unit unit, Unit transport)
+    {
+#if NEX_BETA
+        if(TransportSettings.Active.Enabled) return AtDoor(unit,transport);
+#endif
+        var range = CanStepOntoShip(unit, transport) ? BoardingOnFootRange : BoardingRange;
+        return DistanceSquaredTo(unit, transport.X, transport.Y) <= range * range;
     }
 
     private static float DistanceSquaredTo(Unit unit, float x, float y)
@@ -4821,6 +5334,9 @@ public sealed partial class GameWorld
     /// </summary>
     public void OrderHarvest(Unit unit, int cellX = -1, int cellY = -1)
     {
+#if NEX_BETA
+        _plans.Remove(unit);
+#endif
         if (unit.Type != "harv" || unit.IsDead)
             return;
 
@@ -4983,7 +5499,24 @@ public sealed partial class GameWorld
     {
         MatchSeconds += dt;
 #if NEX_BETA
+        if (Drawer!=null) DrawerTick();
+        _spawnTime+=(double)dt*UnitRules.LogicFramesPerSecond;
+#endif
+#if NEX_BETA
+        for(int ri=_lightRays.Count-1;ri>=0;--ri)
+            if(MatchSeconds-_lightRays[ri].At>=_lightRays[ri].Life)_lightRays.RemoveAt(ri);
+#endif
+#if NEX_BETA
         StepVolcanics(dt);
+        StartAbilityStep(dt);
+        if(BattleRules.Active is {} weapons)
+        {
+            RecoverUnits(dt,weapons);
+            TickBombs(weapons);
+            UpdateFields(dt,weapons);
+            TickParasites(weapons);
+            TickWaves(weapons);
+        }
         _scanFrame++;
 #endif
 
@@ -5000,6 +5533,7 @@ public sealed partial class GameWorld
         // 索敌与威胁表都吃这一份缓存：没有裂缝发生器时整轮建筑扫描直接省掉
         RefreshGapGeneratorPresence();
         RefreshBucketOwners();
+        StepTacticalOrders();
         PerfStamp(0);
 #endif
 
@@ -5020,14 +5554,26 @@ public sealed partial class GameWorld
         var windDirection = _weather.WindDirection;
 
         // 天气对单位的持续影响：酸雨的腐蚀与冰雹的砸伤
+        StepVortex(dt);
         ApplyWeatherDamage(dt);
 #endif
         foreach (var unit in _units)
         {
-            // 船上的乘客不参与世界更新：位置钉在船上，由运输船统一带着走
-            if (!unit.IsLoaded)
+            // 跳过移动和作战的单位仍消耗本轮烟雾时间，恢复行动时不会重播。
+#if NEX_BETA
+            unit.AdvanceTransfer(dt);
+#endif
+            if (unit.IsLoaded)
+                unit.AdvanceDamageSmoke(dt);
+            else
             {
 #if NEX_BETA
+                if (unit.MovementControlled || unit.IsMissileBody || unit.Suspended && !unit.IsDead)
+                {
+                    unit.AdvanceDamageSmoke(dt);
+                    if (unit.MovementControlled) unit.BeginWorldStep();
+                    continue;
+                }
                 unit.BeginWorldStep();
                 PaceColumn(unit);
                 AcquireOnMove(unit);
@@ -5042,15 +5588,19 @@ public sealed partial class GameWorld
 #endif
                 unit.Update(dt);
 #if NEX_BETA
+                TrackWater(unit);
                 if (!unit.IsVehicle && !wasIdle && unit.State == UnitState.Idle)
                     unit.NeedsInfantrySlot = true;
                 if (unit.IsDeployed != wasDeployed && !unit.IsDead)
-                    PushSound(UnitSounds.Deploy(unit.Type, unit.IsDeployed), (unit.X, unit.Y));
+                    PushSound(Media.Cue(unit.Type,unit.IsDeployed?"DeploySound":"UndeploySound",UnitSounds.Deploy(unit.Type, unit.IsDeployed)), (unit.X, unit.Y));
 #endif
             }
         }
 
 #if NEX_BETA
+        StepVortexUnits(dt);
+        StepUnitMotions(dt);
+        StepVortexPlants();
         PerfStamp(2);
 #endif
         UpdateBoarding(dt);
@@ -5061,7 +5611,7 @@ public sealed partial class GameWorld
 
         // 碾压按本帧实际站位结算：先按新位置重建粗格表，再让每条载具压死脚下和刚碾过的敌方步兵。
         // 放在移动阻挡的候选点探测里会误杀——那一步可能因为后面又碰到友军而根本没迈出去
-        CrushInfantryUnderVehicles();
+        bool bucketsCurrent = CrushInfantryUnderVehicles();
 
         // 重型单位压过树木/碎石：脚下的装饰障碍清成平地，树林里开出一条路
         CrushDecorationsUnderVehicles();
@@ -5072,8 +5622,8 @@ public sealed partial class GameWorld
 
         // 体积碰撞：先把这一帧造成的重叠（新出生、被挤到一起）推回各自的格子里，
         // 再按新的站位重建占格表，后面的追击重算寻路才会绕开同伴
-        SeparateOverlappingUnits();
-        RebuildUnitCells();
+        bool separated = SeparateOverlappingUnits(bucketsCurrent);
+        RebuildUnitCells(separated);
 
 #if NEX_BETA
         SettleIdleInfantry();
@@ -5090,10 +5640,16 @@ public sealed partial class GameWorld
         PerfStamp(6);
 #endif
 
-        UpdateEngineerCaptures();
-        UpdateInfiltrations();
-        UpdateC4Attacks();
+        if (_hasEngineer) UpdateEngineerCaptures();
+        if (_hasSpy) UpdateInfiltrations();
+#if NEX_BETA
+        UpdateGarrisons();
+#endif
+        if (_hasC4) UpdateC4Attacks();
         UpdateMindControls(dt);
+#if NEX_BETA
+        UpdateErasure(dt);
+#endif
 #if NEX_BETA
         RefreshBucketOwners();
         PerfStamp(7);
@@ -5121,18 +5677,37 @@ public sealed partial class GameWorld
 #endif
         UpdatePendingNukes(dt);
         UpdateInvulnerabilities(dt);
+#if NEX_BETA
+        UpdateOverflights(dt);
+#endif
         UpdateAircraft(dt);
         UpdateAircraftCrashImpacts();
         UpdateSpawners(dt);
+#if NEX_BETA
+        UpdateStrikeGroups();
+#endif
         UpdateConstruction(dt);
         UpdatePacking(dt);
         UpdateRepairs(dt);
-        UpdateIfvRepairs(dt);
-        UpdateDepotRepairs(dt);
+#if NEX_BETA
+        if(BattleRules.Active is {} service && service.Service.Has("RepairWeapon",true))
+            ServiceVehicles(service);
+        else
+#endif
+            UpdateIfvRepairs(dt);
+#if NEX_BETA
+        if(BattleRules.Active is {} dock && dock.Service.Has("DockRepairs",true))
+            ServiceDocks(dt,dock);
+        else
+#endif
+            UpdateDepotRepairs(dt);
 #if NEX_BETA
         PerfStamp(10);
 #endif
         UpdateShells(dt);
+#if NEX_BETA
+        SyncMissiles();
+#endif
         UpdateEffects(dt);
         UpdateAttackFlashes(dt);
 #if NEX_BETA
@@ -5168,9 +5743,10 @@ public sealed partial class GameWorld
         {
             // 被战斗要塞碾死的单位只播死亡动画，不留尸体或残骸，动画一结束就从战场抹掉
 #if NEX_BETA
+            if(unit.IsMissileBody)return unit.IsDead;
             // 没抽中留残骸的载具同样当帧清掉：大片交火时残骸会堆满地面，既挡视线又拖渲染
             if (unit.IsCrashing) return false;
-            var stay = unit.CrushKilled || (unit.IsVehicle && !unit.LeavesWreck)
+            var stay = unit.CrushKilled || unit.SkipGroundBody || (unit.IsVehicle && !unit.LeavesWreck)
                 ? 0f
                 : unit.IsVehicle ? Unit.WreckDuration : CorpseDuration;
 #else
@@ -5185,6 +5761,7 @@ public sealed partial class GameWorld
             // 当帧就被抹掉的单位赶不上本节末尾的战况统计，先在这里记一次阵亡
             ExpireWreck(unit);
             RecordDeath(unit);
+            _passengerReady.Remove(unit);
 #endif
 
             _chaseTimers.Remove(unit.Id);
@@ -5209,6 +5786,9 @@ public sealed partial class GameWorld
         // 胜负判定放在本帧所有阵亡清理之后：建筑与基地车都被拔掉的归属才算出局
         if (TrackOutcome)
             Outcome = EvaluateOutcome();
+#if NEX_BETA
+        if(Outcome==SkirmishOutcome.Victory && float.IsPositiveInfinity(WonAt))WonAt=MatchSeconds;
+#endif
 
         // 结算统计同样放在阵亡清理之后，尸体本帧刚刚出现时就能记上
         UpdateMatchStats();
@@ -5227,14 +5807,36 @@ public sealed partial class GameWorld
     {
         foreach (var unit in _units)
         {
+#if NEX_BETA
+            if (unit.Suspended || unit.IsDead || unit.IsLoaded) continue;
+            if (unit.HeadingForService(unit.Target)) { unit.TakePendingShot(); continue; }
+            if (unit.IsRadiationSource && BattleRules.Active is {} rules)
+            {
+                Radiate(unit,rules);
+                unit.TakePendingShot();
+                continue;
+            }
+            if (unit.Cargo.Count!=0) FireOpenWeapons(unit);
+#endif
             // 工程师与矿车没有实战武器：工程师只在贴到敌楼时占领，矿车专责采矿
             if (unit.Type == ProductCatalog.EngineerType || unit.AttackDamage <= 0f)
                 continue;
 
             var target = unit.TakePendingShot();
+#if NEX_BETA
+            if(unit.SpawnPool is {Missile:true} rack)
+            {
+                if(rack.MissileStep(unit,target,SpawnFrame,out var aim,out int slot))
+                    LaunchSalvoAt(unit,aim!,slot);
+                continue;
+            }
+#endif
             if (target is null || target.IsDead)
                 continue;
 
+#if NEX_BETA
+            if(target is Structure tower && unit.IsCharging(tower))continue;
+#endif
             // 散射防空：神盾巡洋舰把这一轮齐射分给射程内多架敌机，
             // 其余单位仍然只打锁定目标
             var aims = CollectScatterAims(unit, target);
@@ -5242,7 +5844,11 @@ public sealed partial class GameWorld
                 LaunchSalvoAt(unit, aims[i]);
 
             // 战斗要塞：车内步兵跟着要塞的射击节拍一起开火
+#if NEX_BETA
+            if (unit.Ability==null) FirePassengerSalvo(unit,aims[0]);
+#else
             FirePassengerSalvo(unit, aims[0]);
+#endif
         }
     }
 
@@ -5253,10 +5859,21 @@ public sealed partial class GameWorld
     private List<IDamageable> CollectScatterAims(Unit unit, IDamageable primary)
     {
         _scatterAims.Clear();
+#if NEX_BETA
+        if(unit.DistributedTargets is {} visited && primary is Unit {IsAirTarget:true} air)
+        {
+            _scatterAims.Add(DistributedAim(unit,air,visited));
+            return _scatterAims;
+        }
+#endif
         _scatterAims.Add(primary);
 
         var wanted = unit.ScatterTargets;
+#if NEX_BETA
+        if (wanted <= 1 || primary is not Unit { IsAirTarget: true })
+#else
         if (wanted <= 1 || primary is not Unit { IsAircraft: true })
+#endif
             return _scatterAims;
 
         var rangeSquared = unit.AttackRange * unit.AttackRange;
@@ -5266,7 +5883,11 @@ public sealed partial class GameWorld
                 break;
 
             if (other.IsDead || other == primary || other.Owner == unit.Owner
+#if NEX_BETA
+                || !other.IsAirTarget || !unit.CanTargetUnit(other) || !unit.CanReachAircraft(other))
+#else
                 || !other.IsAircraft || !unit.CanTargetUnit(other) || !unit.CanReachAircraft(other))
+#endif
             {
                 continue;
             }
@@ -5283,7 +5904,7 @@ public sealed partial class GameWorld
     }
 
     /// <summary>朝单个目标打出一轮齐射：弹道、炮口闪光与抛壳都在这里生成。</summary>
-    private void LaunchSalvoAt(Unit unit, IDamageable target)
+    private void LaunchSalvoAt(Unit unit, IDamageable target, int missileSlot = -1)
     {
         var dx = target.CenterX - unit.X;
         var dy = target.CenterY - unit.Y;
@@ -5296,6 +5917,28 @@ public sealed partial class GameWorld
         var projectile = unit.ProjectileAgainst(target);
         var shotDamage = unit.DamageAgainst(target);
         var shotWarhead = unit.WarheadAgainst(target);
+        string? name = unit.PendingWeapon ?? unit.WeaponName;
+        unit.RevealFirer(name);
+        if (BattleRules.Active is {} special &&
+            (PlaceBomb(unit,target,special) || Designate(unit,target,special) ||
+             TryParasite(unit,target,name,special) || TrySonic(unit,target,name,special))) return;
+        if (WeaponRules.Get(name) is { Suicide: true } suicide)
+        {
+            // 贴身攻击和被击毁走同一个一次性爆炸入口，绝不再额外发射一枚直接伤害炮弹。
+            if (unit.IsDead || unit.IsInvulnerable || unit.ContactDistance(target) > unit.RangeAgainst(target)) return;
+            if (shotWarhead is { CellSpread: > 0 } blast)
+                unit.ConfigureDeathExplosion(shotDamage, blast.CellSpread, blast);
+            DamageUnit(unit, unit.Hp, null,
+                new DamageOrigin(DeathCause.DeathExplosion, (unit.X,unit.Y), Warhead:suicide.Warhead));
+            return;
+        }
+        if (unit.IsAircraft && WeaponRules.Get(unit.PendingWeapon) is {} payload)
+        {
+            projectile=ProjectileRules.Get(payload.Projectile);
+            shotWarhead=WarheadRules.Get(payload.Warhead);
+            shotDamage=(payload.Damage??shotDamage)*unit.DamageBonus;
+        }
+        if (unit.Ability?.Bite==true && target is Unit {IsVehicle:false}) shotDamage=target.MaxHp;
 #else
         var projectile = unit.Projectile;
         var shotDamage = unit.AttackDamage;
@@ -5307,23 +5950,41 @@ public sealed partial class GameWorld
 
         // 双管单位（天启）一次扣扳机打出两发：起点沿炮管垂直方向一左一右分开，
         // 各自带一份 AttackDamage，命中时各结算一次伤害
+#if NEX_BETA
+        if(missileSlot>=0)travelTime=MissileDuration(unit,distance,travelTime);
+        var salvo = Math.Max(1, unit.UsesAntiAirWeapon(target)
+            ? WeaponRules.Get(name)?.Burst ?? unit.SalvoCount : unit.SalvoCount);
+#else
         var salvo = Math.Max(1, unit.SalvoCount);
+#endif
         var sideX = -dy / safeDistance;
         var sideY = dx / safeDistance;
-        for (var shot = 0; shot < salvo; shot++)
+        int start=missileSlot<0?0:missileSlot%salvo;
+        for (var shot = start; shot < (missileSlot<0?salvo:start+1); shot++)
         {
             var lateral = salvo > 1 ? (shot == 0 ? -SalvoSpread : SalvoSpread) : 0f;
             var shell = new Shell(unit.X + sideX * lateral, unit.Y + sideY * lateral,
                 shotDamage, travelTime, target, !unit.HasTurret, unit,
+#if NEX_BETA
+                projectile, shotWarhead) { FiredWeapon=name };
+            if(missileSlot>=0)RegisterMissile(shell,unit);
+#else
                 projectile, shotWarhead);
+#endif
 
             // 航空炸弹从飞机当前高度开始下落
             if (projectile is { Kind: ProjectileKind.Bomb })
                 shell.StartAltitude = unit.Altitude;
 
             _shells.Add(shell);
+#if NEX_BETA
+            shell.SalvoIndex = shot;
+            shell.SalvoSize = salvo;
+            PresentLaunch(shell,unit,shot==start?WeaponSounds.ForUnit(unit,target):null,shot,salvo);
+#endif
         }
 
+#if !NEX_BETA
         // 炮口闪光推到炮管前端（朝目标方向偏出），而不是压在车体中心；
         // 有炮管/炮塔体素登记过炮口长度时按真实长度取，没登记才退回旧的经验值。
         // 步兵的枪口在手部，偏移要小得多，否则火光会飘到身前
@@ -5333,9 +5994,6 @@ public sealed partial class GameWorld
             : (unit.HasTurret ? 0.55f : 0.16f);
 
         string? muzzleSound = null;
-#if NEX_BETA
-        muzzleSound = WeaponSounds.ForUnit(unit, target);
-#endif
 
         for (var shot = 0; shot < salvo; shot++)
         {
@@ -5344,6 +6002,7 @@ public sealed partial class GameWorld
             var muzzleY = unit.Y + dy / safeDistance * muzzleOffset + sideY * lateral;
             _effects.Add(new Effect(EffectKind.Muzzle, muzzleX, muzzleY, 0.45f, 0.12f, null, muzzleSound));
         }
+#endif
 
         // 抛壳：每发弹壳一颗，从炮塔右侧弹出、带一点后掠，再按重力落地。
         // 单位段 Casing= 写了美术名就记进特效，渲染端有对应的 vxl/shp 就画模型，
@@ -5408,12 +6067,65 @@ public sealed partial class GameWorld
 #endif
             );
 
-            string? passengerSound = null;
 #if NEX_BETA
-            passengerSound = WeaponSounds.ForUnit(passenger, target);
+            PresentLaunch(_shells[^1],transport,WeaponSounds.ForUnit(passenger,target),passenger:i);
+#else
+            _effects.Add(new Effect(EffectKind.Muzzle, startX, startY, 0.3f, 0.1f));
 #endif
-            _effects.Add(new Effect(EffectKind.Muzzle, startX, startY, 0.3f, 0.1f, null, passengerSound));
         }
+    }
+
+    private static bool AdvanceStandardShell(Shell shell, float dt)
+    {
+        shell.Elapsed += dt;
+
+        var progress = shell.Progress;
+        shell.X = shell.StartX + (shell.TargetX - shell.StartX) * progress;
+        shell.Y = shell.StartY + (shell.TargetY - shell.StartY) * progress;
+
+        // 抛物线弹按进度拱起再落下；直射弹始终贴地。
+        // 航空炸弹从投放高度往地面加速下落，落地时高度正好归零
+        shell.Altitude = shell.Projectile switch
+        {
+#if NEX_BETA
+            _ when shell.MissilePeak>0 => MathF.Sin(progress*MathF.PI)*shell.MissilePeak,
+            { Name: "AAHeatSeeker" } when shell.FiredWeapon=="RedEye2" && shell.Target is Unit plane =>
+                .84f*(1-progress)+plane.Altitude*progress,
+            { Name:"GrandCannonBall" } arc => .93f*(1-progress)+MathF.Sin(progress*MathF.PI)*arc.ArcHeight,
+#endif
+            { Kind: ProjectileKind.Bomb } => shell.StartAltitude * (1f - progress * progress),
+            { Kind: ProjectileKind.Arcing } arcing => MathF.Sin(progress * MathF.PI) * arcing.ArcHeight,
+            _ => 0f,
+        };
+
+#if NEX_BETA
+        if (shell.DeathShot && shell.Projectile?.Kind != ProjectileKind.Bomb)
+        {
+            float endZ = shell.Target is Unit tracked ? tracked.Altitude : 0;
+            shell.Altitude = shell.StartAltitude*(1-progress) + endZ*progress +
+                (shell.Projectile is { Kind:ProjectileKind.Arcing } arcShot
+                    ? MathF.Sin(progress*MathF.PI)*arcShot.ArcHeight : 0);
+        }
+#endif
+        // 拖尾采样：导弹沿途留点，渲染端据此画烟尾
+        if (shell.Projectile is { Trail: true } && progress < 1f)
+        {
+#if NEX_BETA
+            if(shell.Visual is {} flight)
+            {
+                var history=shell.FlightSamples??=new(25){(0,flight.To)};
+                history.Add((progress,flight.To));
+                if(history.Count>24)history.RemoveAt(0);
+            }
+            else
+#endif
+            {
+                shell.Trail.Add((shell.X, shell.Y));
+                if (shell.Trail.Count > 24)
+                    shell.Trail.RemoveAt(0);
+            }
+        }
+        return progress < 1f;
     }
 
     private void UpdateShells(float dt)
@@ -5424,52 +6136,41 @@ public sealed partial class GameWorld
         for (var i = 0; i < _shells.Count; i++)
         {
             var shell = _shells[i];
+#if NEX_BETA
+            if(shell.MissileBody is {IsDead:true} || shell.Target is Unit {IsMissileBody:true,IsDead:true})continue;
+#endif
 
+#if NEX_BETA
+            if (shell.Elapsed == 0 && shell.Motion == null) shell.BindMotion(this);
+#endif
             // 追踪弹：目标还活着就一路修正落点，导弹才不会打在空地上
-            if (shell.Projectile is { Homing: true } && shell.Target is { IsDead: false } chased)
+            if (shell.Projectile is { Homing: true } && shell.Target is { IsDead: false } chased
+#if NEX_BETA
+                && (shell.Motion == null || chased is not Unit { IsLoaded:true })
+#endif
+                )
             {
                 shell.TargetX = chased.CenterX;
                 shell.TargetY = chased.CenterY;
-            }
-
-            shell.Elapsed += dt;
-
-            var progress = shell.Progress;
-            shell.X = shell.StartX + (shell.TargetX - shell.StartX) * progress;
-            shell.Y = shell.StartY + (shell.TargetY - shell.StartY) * progress;
-
-            // 抛物线弹按进度拱起再落下；直射弹始终贴地。
-            // 航空炸弹从投放高度往地面加速下落，落地时高度正好归零
-            shell.Altitude = shell.Projectile switch
-            {
 #if NEX_BETA
-                { Name: "AAHeatSeeker" } when shell.FiredWeapon=="RedEye2" && shell.Target is Unit plane =>
-                    .84f*(1-progress)+plane.Altitude*progress,
-                { Name:"GrandCannonBall" } arc => .93f*(1-progress)+MathF.Sin(progress*MathF.PI)*arc.ArcHeight,
+                if(shell.Visual is {} visual)
+                    shell.Visual=visual with {To=Media.TargetPoint(chased,shell.TargetX,shell.TargetY),
+                        Air=chased is Unit {IsAirborne:true},Hull=Media.HullHit(chased)};
 #endif
-                { Kind: ProjectileKind.Bomb } => shell.StartAltitude * (1f - progress * progress),
-                { Kind: ProjectileKind.Arcing } arcing => MathF.Sin(progress * MathF.PI) * arcing.ArcHeight,
-                _ => 0f,
-            };
+            }
 
+            bool flying;
 #if NEX_BETA
-            if (shell.DeathShot && shell.Projectile?.Kind != ProjectileKind.Bomb)
+            if (shell.Motion != null)
             {
-                float endZ = shell.Target is Unit tracked ? tracked.Altitude : 0;
-                shell.Altitude = shell.StartAltitude*(1-progress) + endZ*progress +
-                    (shell.Projectile is { Kind:ProjectileKind.Arcing } arcShot
-                        ? MathF.Sin(progress*MathF.PI)*arcShot.ArcHeight : 0);
+                var result = AdvanceFlight(shell,dt);
+                if (result == FlightResult.Intercepted) continue;
+                flying = result == FlightResult.Flying;
             }
+            else
 #endif
-            // 拖尾采样：导弹沿途留点，渲染端据此画烟尾
-            if (shell.Projectile is { Trail: true } && progress < 1f)
-            {
-                shell.Trail.Add((shell.X, shell.Y));
-                if (shell.Trail.Count > 24)
-                    shell.Trail.RemoveAt(0);
-            }
-
-            if (progress < 1f)
+                flying = AdvanceStandardShell(shell,dt);
+            if (flying)
             {
                 if (write != i) _shells[write] = shell;
                 write++;
@@ -5478,9 +6179,10 @@ public sealed partial class GameWorld
 
             var target = shell.Target;
 #if NEX_BETA
-            if (!shell.DeathShot && shell.FiredWeapon=="RedEye2" && target is not Unit {IsAirborne:true,IsLoaded:false}) continue;
+            if (!shell.DeathShot && shell.FiredWeapon=="RedEye2" && !AirborneTarget(target)) continue;
             if (shell.FiredWeapon=="GrandCannonWeapon")
             {
+                if(BattleRules.Active==null)
                 foreach(var structure in _structures)
                 {
                     if (structure.IsDead) continue;
@@ -5488,21 +6190,29 @@ public sealed partial class GameWorld
                     float d=MathF.Sqrt(dx*dx+dy*dy);
                     if(d<2f) DamageUnit(structure,shell.Damage*(1f-d/2f));
                 }
-                _effects.Add(new Effect(EffectKind.Explosion,shell.TargetX,shell.TargetY,1.55f,1.2f));
+                PresentHeavyBlast(shell);
             }
 #endif
             if (target is not null && !target.IsDead)
             {
+#if NEX_BETA
+                if (!shell.Fragment && !shell.DeathShot) Refract(shell,target);
+#endif
                 // 弹头按目标护甲档位修正伤害；没配护甲（或不是单位）时倍率为 1
                 var multiplier = target is Unit targetUnit
                     ? targetUnit.DamageMultiplierFor(shell.Warhead)
                     : 1f;
 #if NEX_BETA
+                if (target is Structure && (BattleRules.Active!=null || shell.Shooter?.Ability!=null))
+                    multiplier=ArmorModifier(target,shell.Warhead);
                 if (target is Unit hit && shell.Damage * multiplier > 0)
                     hit.NoteImpact(shell.StartX, shell.StartY);
 #endif
                 DamageUnit(target, shell.Damage * multiplier, shell.Originator ?? shell.Shooter,
                     DamageOrigin.FromShell(shell, false));
+#if NEX_BETA
+                if (target is Unit victim) ApplyMotionImpact(shell, victim, false);
+#endif
 
                 // 这一发把目标打死了才算击杀：开火者累计击杀数，够门槛就当场晋升
                 if (target.IsDead)
@@ -5511,17 +6221,11 @@ public sealed partial class GameWorld
 
             var hitsStructure = target is Structure;
 #if NEX_BETA
-            if (!TryWaterImpact(shell))
-#endif
-            {
-                _effects.Add(new Effect(EffectKind.Impact, shell.TargetX, shell.TargetY,
-                    hitsStructure ? 1.4f : 0.8f, hitsStructure ? 0.6f : 0.4f,
-#if NEX_BETA
-                    shell.Warhead?.ImpactArt(shell.Damage)));
+            PresentLanding(shell);
 #else
-                    shell.Warhead?.Anim));
+            _effects.Add(new Effect(EffectKind.Impact, shell.TargetX, shell.TargetY,
+                hitsStructure ? 1.4f : 0.8f, hitsStructure ? 0.6f : 0.4f,shell.Warhead?.Anim));
 #endif
-            }
 
             // 载具被击毁时在它停下的位置炸开一团火球。坦克不会立刻消失：
             // 世界层会把它留在原地当残骸，过一段时间再抹除。
@@ -5555,11 +6259,11 @@ public sealed partial class GameWorld
     {
         _blastHeads ??= new int[_unitBuckets.Length];
         Array.Fill(_blastHeads, -1);
-        if (_blastNext.Length < _units.Count)
-            _blastNext = new int[Math.Max(_units.Count, _blastNext.Length * 2)];
-        for (int i = _units.Count - 1; i >= 0; i--)
+        if (_blastNext.Length < BlastTargetCount)
+            _blastNext = new int[Math.Max(BlastTargetCount, _blastNext.Length * 2)];
+        for (int i = BlastTargetCount - 1; i >= 0; i--)
         {
-            var unit = _units[i];
+            var unit = BlastTargetAt(i);
             if (unit.IsDead) continue;
             int bucket = BlastCell(unit.Y, _bucketRows) * _bucketColumns + BlastCell(unit.X, _bucketColumns);
             _blastNext[i] = _blastHeads[bucket];
@@ -5574,8 +6278,13 @@ public sealed partial class GameWorld
     private void ApplySplash(Shell shell, IDamageable? directTarget, WarheadRule warhead, ref bool indexed)
     {
         var radius = warhead.CellSpread;
+#if NEX_BETA
+        var battle=BattleRules.Active;
+        if(battle!=null)SplashSites(shell,directTarget,warhead,battle);
+        bool separate=battle?.Defense.Has("SeparateAirSplash",true)==true;
+#endif
 
-        bool useGrid = _shells.Count >= 8 && _units.Count >= 128;
+        bool useGrid = _shells.Count >= 8 && BlastTargetCount >= 128;
         if (useGrid)
         {
             if (!indexed)
@@ -5596,11 +6305,13 @@ public sealed partial class GameWorld
             if (x0 != x1 || y0 != y1) _blastHits.Sort();
         }
 
-        int count = useGrid ? _blastHits.Count : _units.Count;
+        int count = useGrid ? _blastHits.Count : BlastTargetCount;
         for (int i = 0; i < count; i++)
         {
-            var unit = _units[useGrid ? _blastHits[i] : i];
+            var unit = BlastTargetAt(useGrid ? _blastHits[i] : i);
 #if NEX_BETA
+            if (unit.IsLoaded || (separate ? AirborneTarget(directTarget)!=AirborneTarget(unit) :
+                shell.Shooter?.Ability!=null && directTarget is Unit direct && direct.IsAirTarget!=unit.IsAirTarget))continue;
             if (shell.FiredWeapon=="GrandCannonWeapon" && (unit.IsAirborne||unit.IsLoaded||unit.IsSubmerged)) continue;
 #endif
             if (unit.IsDead || ReferenceEquals(unit, directTarget) || ReferenceEquals(unit, shell.Shooter))
@@ -5613,13 +6324,22 @@ public sealed partial class GameWorld
             if (distance > radius)
                 continue;
 
+#if NEX_BETA
+            float edge=shell.Shooter?.Ability!=null ? Math.Min(1,AbilityRules.WeaponFor(warhead.Name)?.Number("PercentAtMax")??0) : 0;
+            var falloff=battle!=null ? BlastFactor(battle,warhead,distance) : 1f-(1-edge)*distance/radius;
+#else
             var falloff = 1f - distance / radius;
+#endif
             var damage = shell.Damage * falloff * unit.DamageMultiplierFor(warhead);
 #if NEX_BETA
             if (damage > 0f) unit.NoteImpact(shell.TargetX, shell.TargetY);
 #endif
             var hitOrigin = DamageOrigin.FromShell(shell, true);
             DamageUnit(unit, damage, shell.Originator ?? shell.Shooter, hitOrigin);
+#if NEX_BETA
+            if (unit.IsWildlife) continue;
+            ApplyMotionImpact(shell, unit, true);
+#endif
 
             // 冲击同样来自这一跳伤害：轻车会被震得歪一下，够猛就直接掀翻
             unit.ApplyBlast(damage, shell.TargetX, shell.TargetY, shell.Originator ?? shell.Shooter, hitOrigin);
@@ -5630,19 +6350,16 @@ public sealed partial class GameWorld
     }
 
     /// <summary>
-    /// 把一次击杀记到开火者头上（老兵晋升的唯一入口）：只认不同归属的击杀，
-    /// 开火者已经阵亡、目标还没死或双方同属一方时都不计入；
-    /// 打掉建筑不算战功（原版只有消灭敌方单位才累积老兵经验）。
+    /// 已经结算的敌方击毁才计入战功。原版规则下单位与建筑按实际造价结算。
     /// </summary>
-    private static void AwardKill(Unit? shooter, IDamageable target)
+    private void AwardKill(Unit? shooter, IDamageable target)
     {
-        if (shooter is null || shooter.IsDead || target is not Unit
-            || !target.IsDead || shooter.Owner == target.Owner)
-        {
+        if (shooter is null || shooter.IsDead || !target.IsDead || shooter.Owner == target.Owner)
             return;
-        }
-
-        shooter.RegisterKill();
+#if NEX_BETA
+        if(CreditKill(shooter,target)) return;
+#endif
+        if(target is Unit)shooter.RegisterKill();
     }
 
     /// <summary>抛壳的重力（格/秒²）：弹壳弹起后按这个加速度落回地面。</summary>
@@ -5674,9 +6391,16 @@ public sealed partial class GameWorld
         {
             var effect = _effects[i];
 #if NEX_BETA
-            if(effect.Age==0 && effect.Kind==EffectKind.Explosion) TriggerOverlay(OverlayTrigger.Explosion,effect.Anim??"Explosion",effect.X,effect.Y);
+            if(effect.Contact!=null && !effect.ContactActive)continue;
+            if(effect.Age==0 && (effect.Anchor==null || effect.FirstFrame) && effect.Kind==EffectKind.Explosion)
+                TriggerOverlay(OverlayTrigger.Explosion,effect.Anchor!=null?"Explosion":effect.Anim??"Explosion",effect.X,effect.Y);
 #endif
-            effect.Age += dt;
+#if NEX_BETA
+            // A release and effect update can occur in the same tick. Preserve the first SHP frame.
+            if(effect.Anchor.HasValue && effect.FirstFrame)effect.FirstFrame=false;
+            else
+#endif
+                effect.Age += dt;
 
             // 弹壳与坠机翼片：水平按初速滑出去、被空气慢慢拖住，竖直按重力落回地面，落地后停住
             if (effect.Kind is EffectKind.Casing or EffectKind.WingShard)
@@ -5773,7 +6497,16 @@ public sealed partial class GameWorld
             // 战损建筑记进结算统计；出售与打包是有序拆除，不算损失
             var dismantled = _dismantled.Contains(structure.Id);
 #if NEX_BETA
-            if(!dismantled)ScorchFoundation(structure);
+            if (!dismantled && structure.Owner == Scenario.PlayerOwner)
+            {
+                CombatLoss?.Invoke(structure.Type, structure.CenterX, structure.CenterY);
+                RecordRuin(structure);
+            }
+            if(!dismantled)
+            {
+                ScorchFoundation(structure);
+                SiteExplosion(structure);
+            }
 #endif
             if (!dismantled)
                 _structuresLost[structure.Owner] = StructuresLost(structure.Owner) + 1;
@@ -5781,7 +6514,7 @@ public sealed partial class GameWorld
 #if NEX_BETA
             // 只有被打掉的建筑才播倒塌声，卖楼与基地车打包不该响
             if (!dismantled)
-                PushSound(UnitSounds.BuildingDie, (structure.CenterX, structure.CenterY));
+                PushSound(Media.Cue(structure.Type,"DieSound",UnitSounds.BuildingDie), (structure.CenterX, structure.CenterY));
 #endif
 
             _repairs.Remove(structure.Id);
@@ -5795,7 +6528,11 @@ public sealed partial class GameWorld
         }
     }
 
+#if NEX_BETA
+    public enum HarvestPhase
+#else
     private enum HarvestPhase
+#endif
     {
         Approach,
         Mining,
@@ -5811,6 +6548,9 @@ public sealed partial class GameWorld
         public int CellY = -1;
         public float Timer;
         public int Cargo;
+#if NEX_BETA
+        public readonly CargoComposition OreMix = new();
+#endif
 
         /// <summary>玩家手动指定的精炼厂；-1 表示运去最近的矿场。</summary>
         public int RefineryId = -1;
@@ -5821,12 +6561,25 @@ public sealed partial class GameWorld
     }
 
     /// <summary>已释放、还在预警中的核弹。</summary>
+#if NEX_BETA
+    public sealed class PendingNuke
+    {
+        public int LaunchSite {get;internal set;}
+        public FirePoint Port {get;internal set;}
+        public string? Launcher {get;internal set;}
+        public string? Payload {get;internal set;}
+        public int Owner {get;internal set;}
+        public float X {get;internal set;}
+        public float Y {get;internal set;}
+        public float Remaining {get;internal set;}
+#else
     private sealed class PendingNuke
     {
         public int Owner;
         public float X;
         public float Y;
         public float Remaining;
+#endif
     }
 
     /// <summary>一个正在无敌的目标与剩余时间。</summary>
@@ -5867,13 +6620,24 @@ public sealed partial class GameWorld
     /// </summary>
     private void UpdateSuperWeapons(float dt)
     {
+#if NEX_BETA
+        if(BattleRules.Active is {SuperWeapons:true})
+        {
+            UpdateSupportPowers(dt);
+            return;
+        }
+#endif
         foreach (var structure in _structures)
         {
             if (structure.IsDead || structure.IsUnderConstruction
                 || !IsSuperWeaponStructure(structure.Type))
                 continue;
 
+#if NEX_BETA
+            if (structure.Disconnected || _erasing.ContainsKey(structure) || !HasPower(structure.Owner))
+#else
             if (!HasPower(structure.Owner))
+#endif
                 continue;
 
             structure.AdvanceSuperWeapon(dt / SuperWeaponChargeSecondsFor(structure.Type));
@@ -5885,7 +6649,11 @@ public sealed partial class GameWorld
         or BuildingCatalog.SovietIronCurtain or BuildingCatalog.Chronosphere or BuildingCatalog.SovietMissileSilo;
 
     /// <summary>超级武器充满所需的秒数；非超级武器返回 0。</summary>
-    public static float SuperWeaponChargeSecondsFor(string type) => type switch
+    public static float SuperWeaponChargeSecondsFor(string type) =>
+#if NEX_BETA
+        SupportFor(type) is {} power ? power.Value("RechargeTime",0,0)*60 :
+#endif
+        type switch
     {
         BuildingCatalog.WeatherControl => WeatherStormChargeSeconds,
         BuildingCatalog.SovietIronCurtain => IronCurtainChargeSeconds,
@@ -5895,7 +6663,11 @@ public sealed partial class GameWorld
     };
 
     /// <summary>超级武器的释放半径（格）：瞄准圈与作用范围共用同一套数值。</summary>
-    public static float SuperWeaponRadiusFor(string type) => type switch
+    public static float SuperWeaponRadiusFor(string type) =>
+#if NEX_BETA
+        SupportFor(type) is {} power ? power.Value("Range",0,0) :
+#endif
+        type switch
     {
         BuildingCatalog.WeatherControl => WeatherStormRadius,
         BuildingCatalog.SovietIronCurtain => IronCurtainRadius,
@@ -5907,6 +6679,12 @@ public sealed partial class GameWorld
     /// <summary>按建筑类型释放对应的超级武器；充能未满或落点越界时返回 false。</summary>
     public bool FireSuperWeapon(Structure source, float x, float y)
     {
+#if NEX_BETA
+        if(BattleRules.Active is {SuperWeapons:true} rules)
+            return GrantsSupport(source) && source.IsSuperWeaponReady && SupportPowered(source) &&
+                IsInside(x,y) && LaunchSupport(source,x,y,rules);
+        if (Avionics != null && source.Owner == Scenario.PlayerOwner && (source.Disconnected || !HasPower(source.Owner))) return false;
+#endif
         if (source.IsDead || source.IsUnderConstruction
             || !source.IsSuperWeaponReady || !IsInside(x, y))
             return false;
@@ -5968,7 +6746,11 @@ public sealed partial class GameWorld
             return false;
 
         source.ResetSuperWeapon();
+#if NEX_BETA
+        CurtainPulse(source, x, y, IronCurtainRadius);
+#else
         _effects.Add(new Effect(EffectKind.ChronoIn, x, y, IronCurtainRadius, 1f));
+#endif
         return true;
     }
 
@@ -5976,9 +6758,9 @@ public sealed partial class GameWorld
     /// 超时空传送：优先传送玩家选中的同归属地面单位，没选人时把传送仪周围的友军带走。
     /// 落点按黄金角散开，避免所有人叠在同一格。
     /// </summary>
-    private bool FireChronosphere(Structure source, float x, float y)
+    private void CollectChronoUnits(Structure source, List<Unit> targets)
     {
-        var targets = new List<Unit>();
+        targets.Clear();
 
         foreach (var unit in _selection)
         {
@@ -5988,9 +6770,14 @@ public sealed partial class GameWorld
             targets.Add(unit);
         }
 
+#if NEX_BETA
+        if (targets.Count == 0 && !(source.Owner == Scenario.PlayerOwner && Avionics?.RequireGroundSelection == true))
+#else
         if (targets.Count == 0)
+#endif
         {
-            var radiusSquared = ChronosphereRadius * ChronosphereRadius;
+            float radius=SuperWeaponRadiusFor(source.Type);
+            var radiusSquared = radius*radius;
             foreach (var unit in _units)
             {
                 if (unit.IsDead || unit.IsLoaded || unit.IsAircraft || unit.Owner != source.Owner)
@@ -6004,23 +6791,46 @@ public sealed partial class GameWorld
                 targets.Add(unit);
             }
         }
+    }
 
+    private (float X,float Y) ChronoPoint(int i,float x,float y)
+    {
+        var angle = i * 2.399963f;
+        var distance = i == 0 ? 0f : 0.9f * MathF.Sqrt(i);
+        return (Math.Clamp(x + MathF.Cos(angle) * distance, 0.5f, Width - 0.5f),
+                Math.Clamp(y + MathF.Sin(angle) * distance * 0.7f, 0.5f, Height - 0.5f));
+    }
+
+    private bool FireChronosphere(Structure source, float x, float y)
+    {
+        var targets = new List<Unit>();
+        CollectChronoUnits(source, targets);
         if (targets.Count == 0)
             return false;
+#if NEX_BETA
+        if (source.Owner == Scenario.PlayerOwner && !LandingClear(targets, x, y)) return false;
+#endif
 
         source.ResetSuperWeapon();
+#if NEX_BETA
+        PowerDischarged(source);
+#endif
 
         for (var i = 0; i < targets.Count; i++)
         {
             var unit = targets[i];
-            var angle = i * 2.399963f;
-            var distance = i == 0 ? 0f : 0.9f * MathF.Sqrt(i);
-            var targetX = Math.Clamp(x + MathF.Cos(angle) * distance, 0.5f, Width - 0.5f);
-            var targetY = Math.Clamp(y + MathF.Sin(angle) * distance * 0.7f, 0.5f, Height - 0.5f);
+#if NEX_BETA
+            if(BattleRules.Active is {SuperWeapons:true} rules && ChronoKills(source,unit,rules))continue;
+#endif
+            var (targetX, targetY) = ChronoPoint(i,x,y);
 
+#if NEX_BETA
+            TransferUnit(source, unit, targetX, targetY);
+#else
             _effects.Add(new Effect(EffectKind.ChronoOut, unit.X, unit.Y, 1f, ChronoEffectSeconds));
             unit.TeleportTo(targetX, targetY);
             _effects.Add(new Effect(EffectKind.ChronoIn, unit.X, unit.Y, 1f, ChronoEffectSeconds));
+#endif
         }
 
         return true;
@@ -6035,8 +6845,17 @@ public sealed partial class GameWorld
             Owner = source.Owner,
             X = x,
             Y = y,
+#if NEX_BETA
+            Remaining = NukeTravelTime,
+            Payload = BattleRules.Active?.Support["NuclearPayload"],
+#else
             Remaining = NuclearMissileWarningSeconds,
+#endif
         });
+#if NEX_BETA
+        PresentSilo(_pendingNukes[^1],source);
+        PowerDischarged(source);
+#endif
 
         return true;
     }
@@ -6059,12 +6878,25 @@ public sealed partial class GameWorld
     /// <summary>核弹落地：范围内敌方单位与建筑一起吃满伤害，并抛出两层爆炸特效。</summary>
     private void DetonateNuke(PendingNuke nuke)
     {
+#if NEX_BETA
+        if(BattleRules.Active is {SuperWeapons:true} rules &&
+           NuclearPayload(nuke.Owner,nuke.X,nuke.Y,nuke.Payload,1,null,rules))return;
+        NuclearFlash(nuke.Owner,nuke.X,nuke.Y,NuclearMissileRadius);
+        bool replacesNuke=PresentExplosion(new(nuke.X,nuke.Y),NuclearMissileRadius*2f,NuclearMissileDamage,
+            nuke.Payload,WarheadRules.Get(WeaponRules.Get(nuke.Payload)?.Warhead),powerLayer:true);
+        // Both original impulses still drive overlays, audio and wildlife. Only the first draws.
+        if(!replacesNuke)
+            _effects.Add(new Effect(EffectKind.Explosion,nuke.X,nuke.Y,NuclearMissileRadius*2f,2.2f){PowerLayer=true});
+        _effects.Add(new Effect(EffectKind.Explosion,nuke.X,nuke.Y,NuclearMissileRadius,1.4f)
+            {PowerLayer=true,NoSprite=replacesNuke,Anchor=replacesNuke?new FirePoint(nuke.X,nuke.Y):null});
+#else
         _effects.Add(new Effect(EffectKind.Explosion, nuke.X, nuke.Y, NuclearMissileRadius * 2f, 2.2f));
         _effects.Add(new Effect(EffectKind.Explosion, nuke.X, nuke.Y, NuclearMissileRadius, 1.4f));
+#endif
 
         var radiusSquared = NuclearMissileRadius * NuclearMissileRadius;
 
-        foreach (var unit in _units)
+        foreach (var unit in AllUnits)
         {
             if (unit.IsDead || unit.IsLoaded || unit.Owner == nuke.Owner)
                 continue;
@@ -6094,8 +6926,13 @@ public sealed partial class GameWorld
     }
 
     /// <summary>给目标挂上无敌；已经无敌时把持续时间刷新到更长的那个。</summary>
-    private void ApplyInvulnerability(IDamageable target, float seconds)
+    private void ApplyInvulnerability(IDamageable target, float seconds, bool curtain = true)
     {
+#if NEX_BETA
+        if (curtain)
+            PowerPresented?.Invoke(new(PowerBeat.Protected, MatchSeconds, target.CenterX, target.CenterY,
+                target.Owner, target, Seconds: seconds));
+#endif
         foreach (var state in _invulnerabilities)
         {
             if (!ReferenceEquals(state.Target, target))
@@ -6146,6 +6983,19 @@ public sealed partial class GameWorld
     {
         foreach (var structure in _structures)
         {
+#if NEX_BETA
+            if (structure.Disconnected || _erasing.ContainsKey(structure))continue;
+            if(BattleRules.Active is {WeaponDefenses:true} rules && rules.Site(structure.Type) is {} site)
+            {
+                if(!structure.IsDead && !structure.IsUnderConstruction && site.Primary!=null)
+                {
+                    structure.DefenseCooldown=Math.Max(0,structure.DefenseCooldown-dt);
+                    EngageSite(structure,site,rules);
+                }
+                continue;
+            }
+            if(InBlackout(structure.Owner)) continue;
+#endif
             if (structure.IsDead || structure.IsUnderConstruction)
                 continue;
 
@@ -6172,7 +7022,11 @@ public sealed partial class GameWorld
                 if (unit.IsDead || unit.IsLoaded || unit.Owner == structure.Owner)
                     continue;
 
+#if NEX_BETA
+                if (Concealed(unit,structure.Owner) || unit.IsSubmerged || unit.IsAirTarget && !hitsAir)
+#else
                 if (unit.IsAircraft && !hitsAir)
+#endif
                     continue;
 
                 var dx = unit.X - structure.CenterX;
@@ -6190,21 +7044,15 @@ public sealed partial class GameWorld
 
             structure.DefenseCooldown = cooldown;
 
+#if NEX_BETA
+            PresentDefense(structure,target,damage,WeaponSounds.ForStructure(structure.Type));
+#else
             var muzzleX = structure.CenterX + (target.X - structure.CenterX) * 0.4f;
             var muzzleY = structure.CenterY + (target.Y - structure.CenterY) * 0.4f;
 
-            string? defenseSound = null;
-#if NEX_BETA
-            defenseSound = WeaponSounds.ForStructure(structure.Type);
+            _effects.Add(new Effect(EffectKind.Muzzle, muzzleX, muzzleY, 1f, 0.12f));
+            _effects.Add(new Effect(EffectKind.Impact, target.X, target.Y, 1f, 0.25f));
 #endif
-            _effects.Add(new Effect(EffectKind.Muzzle, muzzleX, muzzleY, 1f, 0.12f, null, defenseSound));
-#if NEX_BETA
-            if (!target.IsAirborne && structure.Type != BuildingCatalog.SovietTeslaCoil
-                && TerrainAt((int)target.X,(int)target.Y) == TerrainType.Water)
-                EmitWaterImpact(target.X,target.Y,damage < 30f ? SplashTier.Bullet : SplashTier.Autocannon);
-            else
-#endif
-                _effects.Add(new Effect(EffectKind.Impact, target.X, target.Y, 1f, 0.25f));
             DamageUnit(target, damage, structure,new DamageOrigin(DeathCause.Defense));
         }
     }
@@ -6236,6 +7084,9 @@ public sealed partial class GameWorld
     /// </summary>
     public bool FireWeatherStorm(Structure source, float x, float y)
     {
+#if NEX_BETA
+        if(BattleRules.Active is {SuperWeapons:true} && (!SupportPowered(source) || _weatherStorms.Count>0))return false;
+#endif
         if (source.IsDead || source.IsUnderConstruction
             || source.Type != BuildingCatalog.WeatherControl)
             return false;
@@ -6245,13 +7096,23 @@ public sealed partial class GameWorld
 
         source.ResetSuperWeapon();
 
+#if NEX_BETA
+        PowerDischarged(source);
+#endif
         _weatherStorms.Add(new WeatherStormState
         {
             Owner = source.Owner,
             X = x,
             Y = y,
+#if NEX_BETA
+            Duration = StormLength,
+            NextStrike = StormWarning,
+            ScatterAt = StormWarning,
+            Scatter = new Random(unchecked(source.Id*65537+(int)(x*37+y*181+MatchSeconds*UnitRules.LogicFramesPerSecond))),
+#else
             Duration = WeatherStormDurationSeconds,
             NextStrike = WeatherStormWarningSeconds,
+#endif
         });
 
         return true;
@@ -6267,7 +7128,14 @@ public sealed partial class GameWorld
         {
             var storm = _weatherStorms[i];
             storm.Elapsed += dt;
-
+#if NEX_BETA
+            if(BattleRules.Active is {SuperWeapons:true} rules)
+            {
+                StepStockStorm(storm,rules);
+                if(storm.Elapsed>=storm.Duration)_weatherStorms.RemoveAt(i);
+                continue;
+            }
+#endif
             while (storm.NextStrike <= storm.Duration && storm.Elapsed >= storm.NextStrike)
             {
                 StrikeWeatherStorm(storm);
@@ -6294,7 +7162,10 @@ public sealed partial class GameWorld
             return;
 
         _effects.Add(new Effect(EffectKind.Lightning, strikeX, strikeY, 1f, 0.4f));
-        _effects.Add(new Effect(EffectKind.Explosion, strikeX, strikeY, 0.8f, 0.55f));
+#if NEX_BETA
+        if(!PresentLightning(strikeX,strikeY,0.8f))
+#endif
+            _effects.Add(new Effect(EffectKind.Explosion, strikeX, strikeY, 0.8f, 0.55f));
         DamageWeatherStrike(storm.Owner, strikeX, strikeY, 1.7f, WeatherStormStrikeDamage);
 
         // 同一时间再补一道纯视觉闪电，让整片云层下面都有电光，而不是只亮一个点
@@ -6305,7 +7176,10 @@ public sealed partial class GameWorld
         if (IsInside(extraX, extraY))
         {
             _effects.Add(new Effect(EffectKind.Lightning, extraX, extraY, 0.85f, 0.4f));
-            _effects.Add(new Effect(EffectKind.Explosion, extraX, extraY, 0.5f, 0.45f));
+#if NEX_BETA
+            if(!PresentLightning(extraX,extraY,0.5f))
+#endif
+                _effects.Add(new Effect(EffectKind.Explosion, extraX, extraY, 0.5f, 0.45f));
         }
 
         WeatherStrikeVersion++;
@@ -6316,7 +7190,7 @@ public sealed partial class GameWorld
     {
         var radiusSquared = radius * radius;
 
-        foreach (var unit in _units)
+        foreach (var unit in AllUnits)
         {
             // 原版闪电风暴打不到空中单位
             if (unit.IsDead || unit.IsLoaded || unit.IsAircraft || unit.Owner == owner)
@@ -6379,8 +7253,16 @@ public sealed partial class GameWorld
             if (busy)
                 continue;
 
+#if NEX_BETA
+            if (structure?.FactoryHeld == true || structure?.Disconnected == true) continue;
+            if (structure!=null && _erasing.ContainsKey(structure) || carrier is {Suspended:true}) continue;
+#endif
             var owner = carrier?.Owner ?? structure!.Owner;
+#if NEX_BETA
+            var speed = ProductionSpeed(owner,job);
+#else
             var speed = SpeedFactorFor(owner);
+#endif
 #if NEX_BETA
             if (job.Bill is { } bill)
             {
@@ -6397,7 +7279,7 @@ public sealed partial class GameWorld
 
             // 船只只能从水面出厂；飞机停在机场或航母的固定机位；其余单位从普通空地出厂
             var naval = UnitRules.Get(job.UnitType)?.Naval == true;
-            var aircraft = UnitRules.Get(job.UnitType)?.Aircraft == true;
+            var aircraft = ProductCatalog.NeedsBerth(job.UnitType);
 
             float spawnX;
             float spawnY;
@@ -6439,6 +7321,10 @@ public sealed partial class GameWorld
 
             var unit = Spawn(job.UnitType, owner, spawnX, spawnY,
                 DefaultSpeed(job.UnitType));
+#if NEX_BETA
+            TrainRecruit(unit);
+            var dispatch=ReleaseProduct(unit,job);
+#endif
 
             // 出厂了就让建造按钮上的图标闪一下，一眼能看出「单位已就绪」
             MarkReady(owner, job.UnitType);
@@ -6448,10 +7334,27 @@ public sealed partial class GameWorld
                 _doorAnimStart[structure.Id] = MatchSeconds;
 
             // 矿车出厂后直接进入采矿循环，Spawn 里已经下好指令
+#if NEX_BETA
+            if(dispatch is {} point && !aircraft)
+            {
+                if(unit.IsAircraft)unit.TakeOff();
+                if(unit.Type=="harv")CancelHarvest(unit);
+                OrderMove(unit,point.X,point.Y);
+                continue;
+            }
+#endif
             if (unit.Type == "harv")
                 continue;
 
-            // 飞机出厂后先停在机位上，等被选中（或收到指令）才起飞
+#if NEX_BETA
+            if (unit.IsAircraft && !aircraft)
+            {
+                unit.TakeOff();
+                if (structure!.HasRally) OrderMove(unit,structure.RallyX,structure.RallyY);
+                continue;
+            }
+#endif
+            // 机场和甲板生产的飞机停在分配的机位上。
             if (unit.IsAircraft)
             {
                 if (berthCarrierId >= 0)
@@ -6460,6 +7363,9 @@ public sealed partial class GameWorld
                     unit.SetHomeAirfield(berthAirfieldId >= 0 ? berthAirfieldId : structure?.Id ?? -1);
 
                 unit.SetParkedPad(padIndex);
+#if NEX_BETA
+                if(dispatch is {} sortie){unit.TakeOff();OrderMove(unit,sortie.X,sortie.Y);}
+#endif
                 continue;
             }
 
@@ -6503,18 +7409,29 @@ public sealed partial class GameWorld
     }
 
     /// <summary>单类弹仓在当前母港上的装填时长：在武器基线上折算，机场比航母快 25%。</summary>
-    private static float RearmSecondsFor(Unit unit, AircraftWeaponKind kind)
+    private float RearmSecondsFor(Unit unit, AircraftWeaponKind kind)
     {
+#if NEX_BETA
+        if(BattleRules.Active is {} stock && stock.Service.Has("AircraftSupply",true) &&
+            kind==AircraftWeaponKind.Ground && (unit.IsSpawned || stock.Actor(unit.ProfileType).Has("AirportBound")))
+            return GroundSupplySeconds(unit,stock);
+#endif
         var seconds = BaseRearmSecondsFor(unit, kind);
         return unit.HomeCarrierId is not null ? seconds : seconds / AirfieldRearmSpeedBonus;
     }
 
     /// <summary>装填计时初始化：只给打空的弹仓上计时，两类都空就同时开始补。</summary>
-    private static RearmTimers StartRearmTimers(Unit unit)
+    private RearmTimers StartRearmTimers(Unit unit)
     {
         return new RearmTimers
         {
-            Settle = AircraftRearmSettleSeconds,
+            Settle =
+#if NEX_BETA
+                BattleRules.Active is {} rules && rules.Service.Has("AircraftSupply",true) &&
+                (unit.IsSpawned || unit.HomeCarrierId==null && rules.Actor(unit.ProfileType).Has("AirportBound"))
+                    ? rules.Service.Value("AirfieldSettleSeconds",0,0,30) :
+#endif
+                    AircraftRearmSettleSeconds,
             Ground = unit.NeedsRearmFor(AircraftWeaponKind.Ground)
                 ? RearmSecondsFor(unit, AircraftWeaponKind.Ground)
                 : 0f,
@@ -6563,13 +7480,21 @@ public sealed partial class GameWorld
     /// </summary>
     private void UpdateAircraft(float dt)
     {
+        _returnCarriers.Clear();
+        _returnCarriersReady = false;
         AssignOrbitSlots();
+        _airPositionsReady = false;
 
         foreach (var unit in _units)
         {
             if (!unit.IsAircraft || unit.IsDead || unit.IsLoaded)
                 continue;
 
+#if NEX_BETA
+            // 风柱独占导航，保留返航、机位和目标，脱离时继续由本控制器接管。
+            if(unit.LiftedByVortex || unit.SupportFlight || BattleRules.Active is {Docks:true} && !ProductCatalog.NeedsBerth(unit.Type))continue;
+            ServiceParkedPlane(unit);
+#endif
             var hadCarrierHome = unit.HomeCarrierId is not null;
             var carrier = FindCarrier(unit.HomeCarrierId);
 
@@ -6593,6 +7518,8 @@ public sealed partial class GameWorld
             if (carrier is not null && !unit.IsLanding && unit.Altitude <= 0.01f && unit.ParkedPadIndex >= 0)
             {
                 var slot = CarrierPadPosition(carrier, unit.ParkedPadIndex);
+                if (_airPositionsReady && AirCell(unit.X, unit.Y) != AirCell(slot.X, slot.Y))
+                    _airPositionsReady = false;
                 unit.SetPosition(slot.X, slot.Y);
                 unit.SetBodyAngle(carrier.BodyAngle);
                 unit.SetDeckHeight(slot.Height);
@@ -6791,6 +7718,14 @@ public sealed partial class GameWorld
             // 进入进近范围：对准空机位降落。航母用甲板机位，机场用四个停机坪方框
             if (distance <= AircraftLandingApproachRange)
             {
+#if NEX_BETA
+                if (carrier!=null && unit.IsStrikeCraft)
+                {
+                    var landing=CarrierPadPosition(carrier,0);
+                    unit.BeginLanding(landing.X,landing.Y,landing.Index);
+                    continue;
+                }
+#endif
                 var pad = carrier is not null ? FindFreeCarrierPad(carrier) : FindFreeAirfieldPad(homeStructure!);
                 if (pad is null)
                     continue; // 机位都被占着：保持巡航高度在空中盘旋等机位，不往低空压
@@ -6903,29 +7838,43 @@ public sealed partial class GameWorld
     /// <summary>找离 seeker 最近的敌方飞机（返航装填不影响索敌），没有就返回 null。</summary>
     private Unit? FindNearestEnemyAircraft(Unit seeker)
     {
-        Unit? best = null;
-        var bestDistance = AircraftAutoEngageRange;
-
-        foreach (var other in _units)
+        if (!_airPositionsReady)
         {
-            if (other == seeker || other.IsDead || other.Owner == seeker.Owner || !other.IsAircraft)
-                continue;
-
-            // 导弹射高不够：高空目标不参与自动索敌
-            if (!seeker.CanReachAircraft(other))
-                continue;
-
-            var dx = other.X - seeker.X;
-            var dy = other.Y - seeker.Y;
-            var distance = MathF.Sqrt(dx * dx + dy * dy);
-            if (distance >= bestDistance)
-                continue;
-
-            best = other;
-            bestDistance = distance;
+            ResetAirGrid();
+            for (int i = 0; i < _units.Count; i++)
+            {
+                var u = _units[i];
+                // 收录停机、降落中的飞机。目标资格在查询时读取。
+                if (u.IsAircraft
+#if NEX_BETA
+                    || u.HasJetpack
+#endif
+                    )
+                    LinkAir(i, AirCell(u.X, u.Y));
+            }
+            _airPositionsReady = true;
         }
-
-        return best;
+        int best = -1;
+        float limit = AircraftAutoEngageRange;
+        var (cx, cy) = AirCell(seeker.X, seeker.Y);
+        for (int y = cy - 1; y <= cy + 1; y++)
+        for (int x = cx - 1; x <= cx + 1; x++)
+        for (int i = _airHeads.GetValueOrDefault((x, y), -1); i >= 0; i = _airNext[i])
+        {
+            var other = _units[i];
+            if (other == seeker || other.IsDead || other.Owner == seeker.Owner) continue;
+#if NEX_BETA
+            if (!other.IsAirTarget) continue;
+#endif
+            float dx = other.X - seeker.X, dy = other.Y - seeker.Y;
+            float distance = MathF.Sqrt(dx * dx + dy * dy);
+            // 距离相同时仍选原列表首项，正好等于最大距离的目标不入选。
+            if (distance > limit || (distance == limit && (best < 0 || i >= best))) continue;
+            if (!seeker.CanReachAircraft(other)) continue;
+            best = i;
+            limit = distance;
+        }
+        return best < 0 ? null : _units[best];
     }
 
     /// <summary>
@@ -6935,7 +7884,12 @@ public sealed partial class GameWorld
     private Unit? FindNearestEnemySubmarine(Unit seeker, float radius = AutoAcquireRadius)
     {
         Unit? best = null;
+#if NEX_BETA
+        if(radius<=0)return null;
+        var bestDistance = float.PositiveInfinity;
+#else
         var bestDistance = radius;
+#endif
 
         foreach (var other in _units)
         {
@@ -6946,7 +7900,7 @@ public sealed partial class GameWorld
             var dy = other.Y - seeker.Y;
             var distance = MathF.Sqrt(dx * dx + dy * dy);
 #if NEX_BETA
-            if (distance >= radius * SonarFactor(other)) continue;
+            if (distance > radius * SonarFactor(other) || HiddenInWater(other,seeker.Owner)) continue;
 #endif
             if (distance >= bestDistance)
                 continue;
@@ -7018,11 +7972,15 @@ public sealed partial class GameWorld
             // 母舰的视野内出现敌方潜艇：放飞鱼鹰，让它自己去追
             var sight = MathF.Max(4f, rule.Sight);
 #if NEX_BETA
-            sight = _weather.UnitSight(sight);
+            if (!mother.CanLaunchAsw) continue;
+            sight = mother.SensorRadius>0 ? mother.SensorRadius : _weather.UnitSight(sight);
 #endif
             if (FindNearestEnemySubmarine(mother, sight) is not { } submarine)
                 continue;
 
+#if NEX_BETA
+            if(mother.SpawnPool?.TryDispatch(SpawnFrame)==false)continue;
+#endif
             child.TakeOff();
             _returningAircraft.Remove(child.Id);
             child.Attack(submarine);
@@ -7073,6 +8031,9 @@ public sealed partial class GameWorld
             {
                 if (unit.IsDead || unit.HomeCarrierId != carrier.Id)
                     continue;
+#if NEX_BETA
+                if (unit.IsStrikeCraft) continue;
+#endif
 
                 if (unit.ParkedPadIndex != index)
                     continue;
@@ -7102,15 +8063,8 @@ public sealed partial class GameWorld
         if (carrierId is null)
             return null;
 
-        foreach (var unit in _units)
-        {
-            if (unit.Id != carrierId.Value)
-                continue;
-
-            return unit.IsDead || unit.IsLoaded ? null : unit;
-        }
-
-        return null;
+        var unit = FindUnit(carrierId.Value);
+        return unit is { IsDead: false, IsLoaded: false } ? unit : null;
     }
 
     /// <summary>航母挨打时，甲板上的飞机一并承受的伤害比例。</summary>
@@ -7143,7 +8097,7 @@ public sealed partial class GameWorld
         if (_weather.Type == WeatherType.AcidRain)
         {
             var infantryDamage = AcidRainInfantryDamage * intensity * dt;
-            foreach (var unit in _units)
+            foreach (var unit in AllUnits)
             {
                 // 只有血肉之躯怕酸雨：载具与飞机都密封着，不受影响
                 if (unit.IsDead || unit.IsLoaded || unit.IsVehicle)
@@ -7165,7 +8119,7 @@ public sealed partial class GameWorld
         {
             var infantryDamage = HailInfantryDamage * intensity * dt;
             var helicopterDamage = HailHelicopterDamage * intensity * dt;
-            foreach (var unit in _units)
+            foreach (var unit in AllUnits)
             {
                 if (unit.IsDead || unit.IsLoaded)
                     continue;
@@ -7186,6 +8140,13 @@ public sealed partial class GameWorld
     /// </summary>
     internal void DamageUnit(IDamageable target, float amount, IDamageable? killer = null, DamageOrigin hit = default)
     {
+#if NEX_BETA
+        if (amount > 0 && PowerPresented != null &&
+            (target is Unit {IsInvulnerable:true} victim && !victim.ForcedWindLoss(hit.Cause) ||
+             target is Structure {IsInvulnerable:true}))
+            PowerPresented.Invoke(new(PowerBeat.Blocked, MatchSeconds, target.CenterX, target.CenterY, target.Owner, target,
+                ToX: killer?.CenterX ?? target.CenterX, ToY: killer?.CenterY ?? target.CenterY));
+#endif
         if (target is not Unit unit)
         {
             target.TakeDamage(amount);
@@ -7193,10 +8154,27 @@ public sealed partial class GameWorld
         }
 
         var wasDead = unit.IsDead;
+#if NEX_BETA
+        float priorHp=unit.Hp;
+#endif
         unit.TakeDamage(amount, killer, hit);
+#if NEX_BETA
+        if(unit.IsMissileBody || unit.IsWildlife)return;
+        if(killer!=null && unit.Hp<priorHp)
+        {
+            Feedback(unit);
+            if(!unit.IsDead)ReturnFire(unit,killer);
+        }
+        if(!wasDead && unit.IsDead)ResolveBombDeath(unit);
+#endif
 
         // 自爆卡车 / 恐怖分子：刚被打死时原地炸开，对周围单位结算一次溅射
-        if (!wasDead && unit.IsDead && unit.ActiveDeath == null
+        if (!wasDead && unit.IsDead
+#if NEX_BETA
+            && !unit.IsLoaded && (unit.ActiveDeath == null || WeaponRules.Get(unit.WeaponName)?.Suicide == true)
+#else
+            && unit.ActiveDeath == null
+#endif
             && unit.TryConsumeDeathExplosion(out var deathDamage, out var deathRadius, out var deathWarhead))
         {
             ApplyDeathExplosion(unit, deathDamage, deathRadius, deathWarhead);
@@ -7220,10 +8198,18 @@ public sealed partial class GameWorld
     /// </summary>
     private void ApplyDeathExplosion(Unit source, float damage, float radius, WarheadRule? warhead)
     {
+#if NEX_BETA
+        string? bomb = WeaponRules.Get(source.WeaponName)?.Suicide == true ? source.WeaponName : null;
+        if (BattleRules.Active is {} rules)
+            Contaminate(source.X,source.Y,radius,rules.Row(bomb??rules.Actor(source.ProfileType)["DeathWeapon"]).Int("RadLevel"),source.Owner);
+        float edge = Math.Min(1f, AbilityRules.WeaponFor(warhead?.Name)?.Number("PercentAtMax") ?? 0f);
+        if(!PresentExplosion(new(source.X,source.Y,source.Altitude*Media.CellPixels),
+            MathF.Max(1.4f,radius*1.2f),damage,bomb ?? Media.Field("WeaponDeath",source.Type),warhead))
+#endif
         _effects.Add(new Effect(EffectKind.Explosion, source.X, source.Y,
             MathF.Max(1.4f, radius * 1.2f), 1.6f));
 
-        foreach (var other in _units)
+        foreach (var other in AllUnits)
         {
             if (other.IsDead || ReferenceEquals(other, source))
                 continue;
@@ -7234,7 +8220,12 @@ public sealed partial class GameWorld
             if (distance > radius)
                 continue;
 
+#if NEX_BETA
+            if (bomb != null && (other.IsAirTarget || other.IsLoaded || other.IsSubmerged)) continue;
+            float falloff = 1f - (1f - edge) * distance / radius;
+#else
             var falloff = 1f - distance / radius;
+#endif
             var applied = damage * falloff;
             if (warhead is not null)
                 applied *= other.DamageMultiplierFor(warhead);
@@ -7243,6 +8234,16 @@ public sealed partial class GameWorld
             DamageUnit(other, applied, source,hitOrigin);
             other.ApplyBlast(applied, source.X, source.Y, source,hitOrigin);
         }
+#if NEX_BETA
+        if (bomb == null) return;
+        foreach (var building in _structures)
+        {
+            if (building.IsDead) continue;
+            float distance = DistanceToStructure(source.X,source.Y,building);
+            if (distance > radius) continue;
+            DamageUnit(building, damage * ArmorModifier(building,warhead) * (1f - (1f - edge) * distance / radius), source);
+        }
+#endif
     }
 
     /// <summary>
@@ -7281,9 +8282,17 @@ public sealed partial class GameWorld
             }
         }
 
-        foreach (var unit in _units)
+        // 同一轮 UpdateAircraft 内只筛一次航母类型，保留原顺序和同距选择。
+        // 进近和降落会抢占机位，实际可用性仍须逐架判断。
+        if (!_returnCarriersReady)
         {
-            if (unit.IsDead || unit.IsLoaded || unit.Owner != aircraft.Owner || !IsCarrier(unit))
+            foreach (var candidate in _units)
+                if (IsCarrier(candidate)) _returnCarriers.Add(candidate);
+            _returnCarriersReady = true;
+        }
+        foreach (var unit in _returnCarriers)
+        {
+            if (unit.IsDead || unit.IsLoaded || unit.Owner != aircraft.Owner)
                 continue;
 
             if (FindFreeCarrierPad(unit) is null)
@@ -7384,25 +8393,47 @@ public sealed partial class GameWorld
     /// </summary>
     private void AssignOrbitSlots()
     {
-        foreach (var unit in _units)
+        ResetAirGrid();
+        // Spawn 递增分配 Id，删除不重排。已登记的正好是原来筛选的较小编号。
+        for (int i = 0; i < _units.Count; i++)
         {
-            if (!IsLoiteringAircraft(unit))
-                continue;
-
-            var slot = 0;
-            foreach (var other in _units)
+            var unit = _units[i];
+            if (!IsLoiteringAircraft(unit)) continue;
+            int cx = (int)MathF.Floor(unit.GoalX / 2), cy = (int)MathF.Floor(unit.GoalY / 2);
+            int slot = 0;
+            for (int y = cy - 1; y <= cy + 1; y++)
+            for (int x = cx - 1; x <= cx + 1; x++)
+            for (int j = _airHeads.GetValueOrDefault((x, y), -1); j >= 0; j = _airNext[j])
             {
-                if (!IsLoiteringAircraft(other) || other.Id >= unit.Id)
-                    continue;
-
-                if (MathF.Abs(other.GoalX - unit.GoalX) > 1f || MathF.Abs(other.GoalY - unit.GoalY) > 1f)
-                    continue;
-
-                slot++;
+                var other = _units[j];
+                if (MathF.Abs(other.GoalX - unit.GoalX) <= 1f && MathF.Abs(other.GoalY - unit.GoalY) <= 1f)
+                    slot++;
             }
-
             unit.SetOrbitSlot(slot);
+            LinkAir(i, (cx, cy));
         }
+    }
+
+    // 盘旋按目标点、接战按实时位置，两阶段复用同一块临时存储。
+    private readonly Dictionary<(int, int), int> _airHeads = new();
+    private int[] _airNext = [];
+    private bool _airPositionsReady;
+    private readonly List<Unit> _returnCarriers = new();
+    private bool _returnCarriersReady;
+    private static (int, int) AirCell(float x, float y) =>
+        ((int)MathF.Floor(x / AircraftAutoEngageRange), (int)MathF.Floor(y / AircraftAutoEngageRange));
+
+    private void ResetAirGrid()
+    {
+        _airHeads.Clear();
+        if (_airNext.Length < _units.Count)
+            Array.Resize(ref _airNext, Math.Max(_units.Count, _airNext.Length * 2));
+    }
+
+    private void LinkAir(int i, (int, int) cell)
+    {
+        _airNext[i] = _airHeads.GetValueOrDefault(cell, -1);
+        _airHeads[cell] = i;
     }
 
     /// <summary>是否正在某个目标点上空盘旋（活着、已离地、待机中且不在降落进近）。</summary>
@@ -7447,7 +8478,11 @@ public sealed partial class GameWorld
     private void MarkReady(int owner, string unitType)
     {
 #if NEX_BETA
-        if (owner == Scenario.PlayerOwner) PushSound("EVA_UnitReady");
+        if (owner == Scenario.PlayerOwner)
+        {
+            PushSound("EVA_UnitReady");
+            PushSound(Media.Cue(unitType,"CreateSound"));
+        }
 #endif
         for (var i = 0; i < _readyNotices.Count; i++)
         {
@@ -7489,10 +8524,33 @@ public sealed partial class GameWorld
         foreach (var structure in _structures)
         {
             // 正在打包的建筑进度是往回走的，交给 UpdatePacking 处理
+#if NEX_BETA
+            if (structure.UpgradeLeft > 0 && !structure.IsDead && !structure.IsPacking && !structure.Disconnected && HasPower(structure.Owner))
+            {
+                structure.UpgradeLeft = Math.Max(0, structure.UpgradeLeft - dt);
+                if (structure.UpgradeLeft == 0) structure.Upgraded = true;
+            }
+            if (structure.SiteHeld) continue;
+#endif
             if (structure.IsDead || !structure.IsUnderConstruction || structure.IsPacking)
                 continue;
 
-            structure.AdvanceConstruction(dt * SpeedFactorFor(structure.Owner), structure.BuildSeconds);
+#if NEX_BETA
+            if (structure.CommissionLeft > 0)
+                structure.CommissionLeft = Math.Max(0, structure.CommissionLeft - dt);
+            else
+#endif
+            {
+#if NEX_BETA
+                structure.AdvanceConstruction(dt * ConstructionSpeed(structure), structure.BuildSeconds);
+#else
+                structure.AdvanceConstruction(dt * SpeedFactorFor(structure.Owner), structure.BuildSeconds);
+#endif
+#if NEX_BETA
+                if (structure.BuildProgress >= 1 && structure.CommissionCost >= 0 && Avionics != null)
+                    structure.CommissionLeft = Avionics.OnlineMs * .001f;
+#endif
+            }
 
             if (!structure.IsUnderConstruction)
                 OnStructureCompleted(structure);
@@ -7503,7 +8561,9 @@ public sealed partial class GameWorld
     private void OnStructureCompleted(Structure structure)
     {
 #if NEX_BETA
+        if(Drawer!=null && structure.Owner==Commander) AddCount(Built,structure.Type);
         if (structure.Owner == Scenario.PlayerOwner) PushSound("EVA_ConstructionComplete");
+        if (GrantFreeUnit(structure)) return;
 #endif
         if (!BuildingCatalog.IsRefinery(structure.Type))
             return;
@@ -7545,6 +8605,10 @@ public sealed partial class GameWorld
     /// <summary>修满这栋建筑还需要的钱：按缺失耐久比例收取原造价的 25%，向上取整到 1。</summary>
     public int RepairCost(Structure structure)
     {
+#if NEX_BETA
+        if(BattleRules.Active is {Repairs:true} rules)
+            return CanRepairSite(structure)?RepairStepsLeft(structure,rules)*rules.RepairStepCost(structure):0;
+#endif
         var missing = 1f - Math.Clamp(structure.Hp / structure.MaxHp, 0f, 1f);
         return (int)MathF.Ceiling(BuildingCatalog.Get(structure.Type).Cost * RepairCostRatio * missing);
     }
@@ -7559,12 +8623,28 @@ public sealed partial class GameWorld
     public bool ToggleRepair(Structure structure)
     {
         if (_repairs.Remove(structure.Id))
+        {
+#if NEX_BETA
+            RepairFeedback(structure, RepairEvent.Stop);
+#endif
             return false;
+        }
 
+#if NEX_BETA
+        if (!CanRepairSite(structure)) return false;
+        if (structure.Hp >= structure.MaxHp)
+        {
+            RepairFeedback(structure, RepairEvent.Full);
+            return false;
+        }
+#else
         if (structure.IsDead || structure.IsUnderConstruction || structure.Hp >= structure.MaxHp)
             return false;
-
+#endif
         _repairs[structure.Id] = 0f;
+#if NEX_BETA
+        RepairFeedback(structure, RepairEvent.Start);
+#endif
         return true;
     }
 
@@ -7574,6 +8654,13 @@ public sealed partial class GameWorld
     /// </summary>
     private void UpdateRepairs(float dt)
     {
+#if NEX_BETA
+        if(BattleRules.Active is {Repairs:true} rules)
+        {
+            AdvanceSiteRepairs(dt,rules);
+            return;
+        }
+#endif
         if (_repairs.Count == 0)
             return;
 
@@ -7634,11 +8721,38 @@ public sealed partial class GameWorld
         if (!anyRepairIfv)
             return;
 
+#if NEX_BETA
+        var repairRadius=Abilities.Number("RepairRadius",IfvRepairRange);
+        var rangeSq=repairRadius*repairRadius;
+#else
         var rangeSq = IfvRepairRange * IfvRepairRange;
+#endif
         foreach (var ifv in _units)
         {
+#if NEX_BETA
+            if (ifv.IsDead || ifv.IsLoaded || ifv.Suspended || !ifv.IsIfv || ifv.IfvMode != 2)
+#else
             if (ifv.IsDead || !ifv.IsIfv || ifv.IfvMode != 2)
+#endif
                 continue;
+#if NEX_BETA
+            if (ifv.RepairsVehicles && ifv.Target is Unit requested)
+            {
+                if (!ifv.CanRepair(requested)) ifv.Stop();
+                else if (DistanceSquaredTo(ifv,requested.X,requested.Y)<=ifv.AttackRange*ifv.AttackRange &&
+                    WeaponRules.Get(ifv.WeaponName)?.Damage is <0 and {} repair)
+                {
+                    if (ifv.NextRepairAt <= MatchSeconds)
+                    {
+                        RepairInfestation(requested);
+                        requested.Heal(-repair);
+                        RepairCue(ifv);
+                        ifv.NextRepairAt = MatchSeconds + ifv.AttackCooldown;
+                    }
+                    requested.NoteNextRepair(ifv.NextRepairAt - MatchSeconds, -repair);
+                }
+            }
+#endif
 
             foreach (var other in _units)
             {
@@ -7655,7 +8769,13 @@ public sealed partial class GameWorld
                 if (dx * dx + dy * dy > rangeSq)
                     continue;
 
+#if NEX_BETA
+                RepairInfestation(other);
+                other.HealContinuously(other.MaxHp * Abilities.Number("RepairFraction",IfvRepairPerSecond), dt);
+                RepairCue(ifv);
+#else
                 other.Heal(other.MaxHp * IfvRepairPerSecond * dt);
+#endif
             }
         }
     }
@@ -7701,7 +8821,11 @@ public sealed partial class GameWorld
                 if (dx * dx + dy * dy > rangeSq)
                     continue;
 
+#if NEX_BETA
+                unit.HealContinuously(unit.MaxHp * DepotRepairPerSecond, dt);
+#else
                 unit.Heal(unit.MaxHp * DepotRepairPerSecond * dt);
+#endif
             }
         }
     }
@@ -7712,6 +8836,9 @@ public sealed partial class GameWorld
     /// </summary>
     public int OreValuePerUnit(int owner)
     {
+#if NEX_BETA
+        if(BattleRules.Active is {Minerals:true} rules)return (int)MineralIncome(owner,false,rules);
+#endif
         var value = CreditsPerOre;
         if (HasCompletedStructure(owner, BuildingCatalog.OrePurifier))
             value += value / 4;
@@ -7728,16 +8855,30 @@ public sealed partial class GameWorld
     /// </summary>
     public int ProductionCostFor(int owner, ProductDefinition product)
     {
+        int cost = product.Cost;
+#if NEX_BETA
+        if (ProductionProfile(owner,product.UnitType) is {} actor)
+        {
+            cost = actor.Cost ?? cost;
+            if (BattleRules.Active is {} rules) return DiscountedCost(owner,actor,cost,rules);
+        }
+#endif
         if (product.FactoryType == BuildingCatalog.WarFactory
             && HasCompletedStructure(owner, BuildingCatalog.SovietIndustrialPlant))
-            return (int)MathF.Ceiling(product.Cost * 0.75f);
+            return (int)MathF.Ceiling(cost * 0.75f);
 
-        return product.Cost;
+        return cost;
     }
 
     /// <summary>出售返还的金额：原造价的一半。</summary>
     public int SellRefund(Structure structure) =>
-        (int)(BuildingCatalog.Get(structure.Type).Cost * 0.5f);
+        (int)(BuildingCatalog.Get(structure.Type).Cost *
+#if NEX_BETA
+            (BattleRules.Active?.General.Value("RefundPercent",.5f,0,1) ?? .5f)
+#else
+            .5f
+#endif
+            );
 
     /// <summary>
     /// 某座已经消失的建筑是被有序拆除（出售 / 打包收起）而不是被击毁的。
@@ -7759,6 +8900,9 @@ public sealed partial class GameWorld
 
         // 出售是有序拆除，不是战损：记下编号，表现层就不会在原地补废墟焦痕
         _dismantled.Add(structure.Id);
+#if NEX_BETA
+        RemoveBomb(structure);
+#endif
         structure.TakeDamage(structure.Hp);
         RemoveDestroyedStructures();
         return true;
@@ -7824,6 +8968,11 @@ public sealed partial class GameWorld
 
     /// <summary>空军指挥部的停机坪数量：贴图上的四个蓝色方框。</summary>
     public const int AirfieldPadCount = 4;
+    private static int DocksFor(Structure s) =>
+#if NEX_BETA
+        BattleRules.For(s.Type)?.Data.Int("NumberOfDocks",AirfieldPadCount,0,AirfieldPadCount) ??
+#endif
+        AirfieldPadCount;
 
     /// <summary>
     /// 机场四个机位的世界坐标。原版 GAAIRC 的机坪画在基座贴图右侧的 2×2 区域里，
@@ -7853,7 +9002,8 @@ public sealed partial class GameWorld
     private (int Index, float X, float Y)? FindFreeAirfieldPad(Structure structure)
     {
         var pads = AirfieldPadPositions(structure);
-        for (var index = 0; index < pads.Length; index++)
+        var count = Math.Min(pads.Length,DocksFor(structure));
+        for (var index = 0; index < count; index++)
         {
             var taken = false;
             foreach (var unit in _units)
@@ -7903,7 +9053,7 @@ public sealed partial class GameWorld
                 continue;
 
             if (structure.Type == BuildingCatalog.Airfield)
-                capacity += AirfieldPadCount;
+                capacity += DocksFor(structure);
         }
 
         foreach (var unit in _units)
@@ -7922,7 +9072,7 @@ public sealed partial class GameWorld
         foreach (var unit in _units)
         {
             // 母舰自带的子机（鱼鹰）不占机场/航母的飞机名额
-            if (!unit.IsDead && !unit.IsSpawned && unit.Owner == owner && unit.IsAircraft)
+            if (!unit.IsDead && !unit.IsSpawned && unit.Owner == owner && unit.IsAircraft && ProductCatalog.NeedsBerth(unit.Type))
                 count++;
         }
 
@@ -7941,7 +9091,7 @@ public sealed partial class GameWorld
             if (JobOwner(job) != owner)
                 continue;
 
-            if (!ProductCatalog.IsAircraft(job.UnitType))
+            if (!ProductCatalog.NeedsBerth(job.UnitType))
                 continue;
 
             if (carrierDeck is { } want
@@ -8098,7 +9248,12 @@ public sealed partial class GameWorld
             // 矿车不参战：没有武器，也不接受攻击指令，只负责采矿；
             // 工程师要留给玩家手动点建筑占领；飞机与原版一样不主动索敌，
             // 只按玩家指令行动
+#if NEX_BETA
+            if (unit.Suspended || unit.IsInfiltrator || unit.IsMindController && _controlled.Exists(link=>link.Controller==unit)) continue;
+            if (unit.IsDead || unit.Type == "harv" || unit.AttackDamage <= 0f && !unit.HasStrikeGroup
+#else
             if (unit.IsDead || unit.Type == "harv" || unit.AttackDamage <= 0f
+#endif
                 || unit.Type == ProductCatalog.EngineerType || unit.NeedsRearm
                 || unit.IsAircraft)
                 continue;
@@ -8117,11 +9272,16 @@ public sealed partial class GameWorld
                 continue;
 
 #if NEX_BETA
-            if (!ScanDue(unit) || unit.ScanDelay > 0f || unit.IsLoaded) continue;
+            if(SeekAdjacentCoil(unit))continue;
+            if (unit.Ability is { CanAcquire: false } || !ScanDue(unit) || unit.ScanDelay > 0f || unit.IsLoaded) continue;
 #endif
             var target = FindBestTarget(unit);
             if (target is not null)
+#if NEX_BETA
+                unit.PassiveAttack(target);
+#else
                 unit.Attack(target);
+#endif
         }
     }
 
@@ -8142,7 +9302,7 @@ public sealed partial class GameWorld
         return unitTarget is not null ? unitTarget : FindBestStructureTarget(unit);
     }
 
-    private Unit? FindBestUnitTarget(Unit unit, bool inRangeOnly = false)
+    private Unit? FindBestUnitTarget(Unit unit, bool inRangeOnly = false, HashSet<int>? skip = null)
     {
 #if NEX_BETA
         if (!_multipleOwners) return null;
@@ -8152,8 +9312,9 @@ public sealed partial class GameWorld
 
 #if NEX_BETA
         // 扫全军是平方级开销（4000 打 4000 时一帧要上千万次判定），改成只扫索敌半径覆盖的粗格。
-        // 桶半径按 ceil(9/4)+1 取，保证 9 格内的敌人都能扫到，最终仍用精确距离过滤。
-        const int bucketRadius = 3;
+        // 粗筛桶半径覆盖实际 GuardRange 或最长武器，再按当前目标的武器细筛。
+        var fixedScan = unit.FixedScanRange(AutoAcquireRadius);
+        int bucketRadius = Math.Max(1,(int)MathF.Ceiling(unit.ScanBound(AutoAcquireRadius)/CollisionBucketSize));
         var originX = (int)MathF.Floor(unit.X / CollisionBucketSize);
         var originY = (int)MathF.Floor(unit.Y / CollisionBucketSize);
         var minX = Math.Max(0, originX - bucketRadius);
@@ -8175,11 +9336,11 @@ public sealed partial class GameWorld
                     var dx = other.X - unit.X;
                     var dy = other.Y - unit.Y;
                     var distanceSq = dx * dx + dy * dy;
-                    float detect = AutoAcquireRadius;
+                    float detect = fixedScan ?? unit.ScanRange(other,AutoAcquireRadius);
 #if NEX_BETA
                     if(other.IsSubmerged) detect*=SonarFactor(other);
 #endif
-                    if (distanceSq > detect * detect)
+                    if (distanceSq > detect * detect || skip?.Contains(other.Id)==true || Concealed(other,unit.Owner))
                         continue;
 
                     // 射高不够：飞得更高的敌机看不见，也打不到
@@ -8187,10 +9348,12 @@ public sealed partial class GameWorld
                         continue;
 
                     // 目标类型不合：潜航潜艇只有反潜武器能锁，反潜机也不会去咬水面/地面目标
-                    if (!unit.CanTargetUnit(other))
+                    if (!unit.CanTargetUnit(other) || !unit.EffectiveAgainst(other))
                         continue;
 
                     var range = unit.RangeAgainst(other);
+                    var minRange = unit.MinimumAgainst(other);
+                    if (distanceSq < minRange * minRange) continue;
                     if (inRangeOnly && distanceSq > range * range) continue;
 
                     if (IsHiddenByGap(other))
@@ -8268,7 +9431,15 @@ public sealed partial class GameWorld
             return false;
 #endif
 
-        var radiusSq = GapGeneratorRadius * GapGeneratorRadius;
+        var radius=GapGeneratorRadius;
+#if NEX_BETA
+        if(BattleRules.For(BuildingCatalog.GapGenerator) is {} generator)
+        {
+            if(generator.Powered&&!HasPower(target.Owner))return false;
+            radius=generator.Data.Value("GapRadiusInCells",radius,0);
+        }
+#endif
+        var radiusSq = radius*radius;
         foreach (var structure in _structures)
         {
             if (structure.IsDead || structure.IsUnderConstruction
@@ -8296,10 +9467,18 @@ public sealed partial class GameWorld
             if (structure.Owner == unit.Owner || structure.IsDead)
                 continue;
 
+#if NEX_BETA
+            if (!unit.Allows(structure) || unit.CanPlantBomb && HasTimedBomb(structure) || !unit.EffectiveAgainst(structure)) continue;
+#endif
             var dx = structure.CenterX - unit.X;
             var dy = structure.CenterY - unit.Y;
             var distance = MathF.Sqrt(dx * dx + dy * dy);
+#if NEX_BETA
+            if (unit.ContactDistance(structure)<unit.MinimumAgainst(structure))continue;
+            if (distance > unit.ScanRange(structure,AutoAcquireRadius))
+#else
             if (distance > AutoAcquireRadius)
+#endif
                 continue;
 
             var score = distance + structure.Hp / structure.MaxHp * 5f;
@@ -8341,12 +9520,37 @@ public sealed partial class GameWorld
         {
             if (unit.IsDead || unit.Type != ProductCatalog.EngineerType)
                 continue;
+#if NEX_BETA
+            if (unit.IsLoaded || unit.Suspended) continue;
+            if (TryDisarm(unit)) continue;
+            if (unit.CanRepairBuilding && unit.Target is Structure home && home.Owner==unit.Owner)
+            {
+                if (home.IsDead || home.IsUnderConstruction || (!CanRepairSite(home)||home.Hp>=home.MaxHp) && !HasCharge(home)) unit.Stop();
+                else if (DistanceToStructure(unit.X,unit.Y,home)<=Abilities.Number("CaptureRange",CaptureDistance))
+                {
+                    if (_charges.RemoveAll(c=>c.Target==home)>0) unit.Stop();
+                    else
+                    {
+                        if (IsRepairing(home)) ToggleRepair(home);
+                        home.Heal(home.MaxHp);
+                        RepairFeedback(home, RepairEvent.Engineer);
+                        (consumed ??= new()).Add(unit);
+                    }
+                }
+                continue;
+            }
+#endif
 
             if (unit.Target is not Structure structure || structure.IsDead
                 || structure.Owner == unit.Owner || structure.IsUnderConstruction)
                 continue;
 
+#if NEX_BETA
+            if (!CanCapture(structure)) { unit.Stop(); continue; }
+            if (DistanceToStructure(unit.X,unit.Y,structure)>Abilities.Number("CaptureRange",CaptureDistance))
+#else
             if (DistanceToStructure(unit.X, unit.Y, structure) > CaptureDistance)
+#endif
                 continue;
 
             CaptureStructure(structure, unit.Owner);
@@ -8363,6 +9567,9 @@ public sealed partial class GameWorld
     /// <summary>间谍渗透：贴到敌方建筑边后窃取资金，随后原地停下等待下一次指令。</summary>
     private void UpdateInfiltrations()
     {
+#if NEX_BETA
+        List<Unit>? spies=null;
+#endif
         foreach (var unit in _units)
         {
             if (unit.IsDead || !unit.IsInfiltrator)
@@ -8372,9 +9579,24 @@ public sealed partial class GameWorld
                 || structure.Owner == unit.Owner || structure.IsUnderConstruction)
                 continue;
 
+#if NEX_BETA
+            if (!CanInfiltrate(structure)) { unit.Stop(); continue; }
+            if (DistanceToStructure(unit.X,unit.Y,structure)>Abilities.Number("InfiltrationRange",InfiltrationDistance))
+#else
             if (DistanceToStructure(unit.X, unit.Y, structure) > InfiltrationDistance)
+#endif
                 continue;
 
+#if NEX_BETA
+            if (unit.Ability!=null)
+            {
+                if (unit.IsLoaded || unit.Suspended) continue;
+                if (unit.CashRaid) { CashRaid(unit,structure); continue; }
+                Infiltrate(unit,structure);
+                if (Abilities.Flag("ConsumeSpy")) (spies ??= new()).Add(unit);
+                continue;
+            }
+#endif
             const int stolen = 1000;
             if (unit.Owner == Scenario.PlayerOwner)
                 Credits += stolen;
@@ -8383,6 +9605,9 @@ public sealed partial class GameWorld
 
             unit.Stop();
         }
+#if NEX_BETA
+        if (spies!=null) foreach (var spy in spies) RemoveUnit(spy);
+#endif
     }
 
     /// <summary>贴到楼边后立刻引爆 C4，把敌方建筑直接炸毁；施放者本身不消耗。</summary>
@@ -8393,14 +9618,30 @@ public sealed partial class GameWorld
         {
             if (unit.IsDead || !unit.HasC4)
                 continue;
+#if NEX_BETA
+            if (unit.IsLoaded || unit.Suspended || unit.C4ReadyAt>MatchSeconds) continue;
+            if (unit.Target is Unit {IsDead:false} ship && unit.Demolishes(ship) && ship.Owner!=unit.Owner)
+            {
+                var range=unit.RangeAgainst(ship);
+                if (DistanceSquaredTo(unit,ship.X,ship.Y)<=range*range) PlantCharge(unit,ship);
+                continue;
+            }
+#endif
 
             if (unit.Target is not Structure structure || structure.IsDead
                 || structure.Owner == unit.Owner || structure.IsUnderConstruction)
                 continue;
 
+#if NEX_BETA
+            if (DistanceToStructure(unit.X,unit.Y,structure)>Abilities.Number("DemolitionRange",C4Distance))
+#else
             if (DistanceToStructure(unit.X, unit.Y, structure) > C4Distance)
+#endif
                 continue;
 
+#if NEX_BETA
+            if (unit.Ability!=null) { PlantCharge(unit,structure); continue; }
+#endif
             structure.TakeDamage(structure.MaxHp * 2f);
             (planted ??= new List<Unit>()).Add(unit);
         }
@@ -8435,6 +9676,7 @@ public sealed partial class GameWorld
                     _mindControlCooldowns.Remove(id);
         }
 
+        if (!_hasMindController) return;
         foreach (var unit in _units)
         {
             if (unit.IsDead || !unit.IsMindController || unit.IsDeployTransactional
@@ -8446,9 +9688,23 @@ public sealed partial class GameWorld
 
             var dx = target.X - unit.X;
             var dy = target.Y - unit.Y;
+#if NEX_BETA
+            if (unit.Suspended || unit.IsLoaded) continue;
+            float reach=unit.Ability==null ? MindControlRange : unit.RangeAgainst(target);
+            if (dx*dx+dy*dy>reach*reach)
+#else
             if (dx * dx + dy * dy > MindControlRange * MindControlRange)
+#endif
                 continue;
 
+#if NEX_BETA
+            if (unit.Ability!=null)
+            {
+                if (ClaimControl(unit,target)) _mindControlCooldowns[unit.Id]=Abilities.Number("ControlCooldown");
+                unit.Stop();
+                continue;
+            }
+#endif
             target.SetOwner(unit.Owner);
             target.Stop();
 
@@ -8461,6 +9717,9 @@ public sealed partial class GameWorld
             _jobs.Remove(target.Id);
             RebuildUnitCells();
 
+#if NEX_BETA
+            PresentContact(unit,target,unit.WeaponName);
+#endif
             _mindControlCooldowns[unit.Id] = MindControlInterval;
             unit.Stop();
         }
@@ -8469,6 +9728,13 @@ public sealed partial class GameWorld
     /// <summary>建筑易主：清掉原主人的生产队列与维修状态，已付的钱不退还。</summary>
     private void CaptureStructure(Structure structure, int newOwner)
     {
+#if NEX_BETA
+        structure.PreviousOwner = structure.Owner;
+        structure.Shed=structure.Isolated=false;structure.CircuitPriority=1;
+        structure.SiteHeld = structure.FactoryHeld = structure.Upgraded = false;
+        structure.UpgradeLeft = 0;
+        structure.CommissionCost = -1;
+#endif
         structure.Capture(newOwner);
         _production.RemoveAll(job => job.StructureId == structure.Id);
         _repairs.Remove(structure.Id);
@@ -8480,6 +9746,9 @@ public sealed partial class GameWorld
     /// </summary>
     private void RemoveUnit(Unit unit)
     {
+#if NEX_BETA
+        _airfieldRepair.Remove(unit.Id);
+#endif
         _units.Remove(unit);
         _selection.Remove(unit);
         foreach (var group in _controlGroups.Values)
@@ -8494,7 +9763,7 @@ public sealed partial class GameWorld
     }
 
     /// <summary>点到建筑矩形最近点的距离；点在楼内时为 0。</summary>
-    private static float DistanceToStructure(float x, float y, Structure structure)
+    internal static float DistanceToStructure(float x, float y, Structure structure)
     {
         var nearestX = Math.Clamp(x, structure.X, structure.X + structure.Width);
         var nearestY = Math.Clamp(y, structure.Y, structure.Y + structure.Height);
@@ -8515,6 +9784,9 @@ public sealed partial class GameWorld
     private static bool ShouldRam(Unit unit, IDamageable? target)
         => unit.RamsTargets
             && target is Unit { IsAircraft: false, IsNaval: false, IsLoaded: false } victim
+#if NEX_BETA
+            && unit.CanCrush(victim)
+#endif
             && victim.Owner != unit.Owner;
 
     private void UpdateChasing(float dt)
@@ -8524,7 +9796,11 @@ public sealed partial class GameWorld
         foreach (var unit in _units)
         {
             // 飞机直线追击，不需要地面寻路
+#if NEX_BETA
+            if (unit.IsDead || !unit.IsChasing || unit.Target is null || unit.IsAirTarget)
+#else
             if (unit.IsDead || !unit.IsChasing || unit.Target is null || unit.IsAircraft)
+#endif
                 continue;
 
             var remaining = _chaseTimers.TryGetValue(unit.Id, out var timer) ? timer - dt : 0f;
@@ -8673,6 +9949,9 @@ public sealed partial class GameWorld
             if (unit is null || unit.IsDead)
                 continue;
 
+#if NEX_BETA
+            if (unit.InMotion) continue;
+#endif
             UpdateHarvester(unit, job, dt);
         }
     }
@@ -8762,8 +10041,17 @@ public sealed partial class GameWorld
                     return;
 
                 job.Timer = 0f;
-                job.Cargo += ExtractOre(job.CellX, job.CellY, 1);
-                if (job.Cargo >= HarvesterCargo)
+#if NEX_BETA
+                // 必须先取矿种，最后一份采完会清除矿格标记。
+                var gem = IsGemCell(job.CellX, job.CellY);
+#endif
+                var taken = ExtractOre(job.CellX, job.CellY, 1);
+                job.Cargo += taken;
+#if NEX_BETA
+                if (taken > 0)
+                    job.OreMix.Load(gem);
+#endif
+                if (job.Cargo >= HarvesterCapacity(unit))
                     job.Phase = HarvestPhase.Hauling;
                 return;
 
@@ -8772,7 +10060,11 @@ public sealed partial class GameWorld
                 // 就退回场上最近一座已完工的矿场
                 var refinery = job.RefineryId >= 0 ? FindStructure(job.RefineryId) : null;
                 if (!CanDeliver(refinery, unit.Owner))
+#if NEX_BETA
+                    refinery = NearestRefinery(unit);
+#else
                     refinery = NearestStructure("refinery", unit.Owner, unit.X, unit.Y, completedOnly: true);
+#endif
 
                 // 场上还没有能交货的矿场：满载后把车停在原地不动，
                 // 等矿场建好，下一帧这里就会重新找到它并自动开过去卸货
@@ -8783,6 +10075,25 @@ public sealed partial class GameWorld
                 }
 
                 job.RefineryId = refinery!.Id;
+#if NEX_BETA
+                // Teleporter 只控制返矿。普通矿车寻路至任一可达边缘，不穿过建筑。
+                if (unit.Ability is { RoadHaul: true })
+                {
+                    if (DistanceToStructure(unit.X,unit.Y,refinery) > Abilities.Number("RefineryUnloadRange",1.5f))
+                    {
+                        if (unit.State == UnitState.Idle && (job.Timer -= dt) <= 0)
+                        {
+                            ApproachRefinery(unit,refinery);
+                            job.Timer = Abilities.Number("RefineryRetrySeconds",1f);
+                        }
+                        return;
+                    }
+                    unit.Stop();
+                    job.Phase = HarvestPhase.Unloading;
+                    job.Timer = 0f;
+                    return;
+                }
+#endif
 
                 // 超时空返矿：采满或玩家手动回矿时不再一路开回去，而是原地瞬移到矿场的
                 // 卸矿平台上交货。停靠格按原版 GAREFN 的 Refinery.DockOffset=3,1 微调：
@@ -8797,6 +10108,10 @@ public sealed partial class GameWorld
                 var dy = dockY - unit.Y;
                 if (dx * dx + dy * dy > 0.25f)
                 {
+#if NEX_BETA
+                    PushSound(Media.Cue(VoiceTypeOf(unit),"ChronoOutSound"),(unit.X,unit.Y));
+                    PushSound(Media.Cue(VoiceTypeOf(unit),"ChronoInSound"),(dockX,dockY));
+#endif
                     _effects.Add(new Effect(EffectKind.ChronoOut, unit.X, unit.Y, 1f, ChronoEffectSeconds));
                     unit.TeleportTo(dockX, dockY);
                     _effects.Add(new Effect(EffectKind.ChronoIn, unit.X, unit.Y, 1f, ChronoEffectSeconds));
@@ -8825,7 +10140,11 @@ public sealed partial class GameWorld
                     return;
 
                 job.Timer = 0f;
+#if NEX_BETA
+                PayBale(unit.Owner,job.OreMix.Unload());
+#else
                 AddCredits(unit.Owner, OreValuePerUnit(unit.Owner));
+#endif
                 job.Cargo--;
 
                 if (job.Cargo <= 0)
@@ -8870,6 +10189,47 @@ public sealed partial class GameWorld
         }
     }
 
+    public static int HarvesterCapacity(Unit unit)
+#if NEX_BETA
+        => unit.Ability is { Storage: > 0 } data ? data.Storage : HarvesterCargo;
+#else
+        => HarvesterCargo;
+#endif
+
+#if NEX_BETA
+    private Structure? NearestRefinery(Unit truck)
+    {
+        Structure? nearest = null;
+        float best = float.MaxValue;
+        foreach (var site in _structures)
+        {
+            if (!CanDeliver(site,truck.Owner)) continue;
+            float distance = DistanceToStructure(truck.X,truck.Y,site);
+            if (distance < best) (best,nearest) = (distance,site);
+        }
+        return nearest;
+    }
+
+    private void ApproachRefinery(Unit truck,Structure site)
+    {
+        // 先试最近的空格。无法到达时继续检查其余边，避免因正门堵塞而放弃交货。
+        var cells = new List<(float Distance, int X, int Y)>();
+        for (int y=site.Y-1; y<=site.Y+site.Height; y++)
+        for (int x=site.X-1; x<=site.X+site.Width; x++)
+        {
+            if (site.Contains(x,y) || !IsPassable(x,y) || HasUnitAt(x,y)) continue;
+            float dx=x+.5f-truck.X,dy=y+.5f-truck.Y;
+            cells.Add((dx*dx+dy*dy,x,y));
+        }
+        cells.Sort();
+        foreach (var (_,x,y) in cells)
+        {
+            OrderMove(truck,x+.5f,y+.5f);
+            if (truck.State != UnitState.Idle) return;
+        }
+    }
+#endif
+
     /// <summary>
     /// 矿车能否把矿交到这座建筑：必须是自己的、没被打掉的、已经建好的精炼厂。
     /// 还在施工的矿场不接货，矿车会原地等它建好。
@@ -8883,6 +10243,12 @@ public sealed partial class GameWorld
     /// <summary>矿车当前载矿量（单位矿石）；没有采矿任务的单位返回 0，采矿条据此填充。</summary>
     public int HarvesterCargoOf(Unit unit)
         => _jobs.TryGetValue(unit.Id, out var job) ? job.Cargo : 0;
+
+#if NEX_BETA
+    // 供界面只读查询。中断期间 Phase 仍保留恢复目标，不能将其当成正在采掘。
+    public (HarvestPhase? Phase, bool Interrupted, bool HasTarget) HarvestStatusOf(Unit unit)
+        => _jobs.TryGetValue(unit.Id,out var job) ? (job.Phase,job.Interrupted,job.CellX>=0) : (null,false,false);
+#endif
 
     /// <summary>矿车是否正在矿格上采掘；渲染层据此播放采矿动作。</summary>
     public bool IsMining(Unit unit)
@@ -8911,6 +10277,13 @@ public sealed partial class GameWorld
             if (unit is null || unit.IsDead)
                 continue;
 
+#if NEX_BETA
+            if (unit.Ability is { RoadHaul: true })
+            {
+                if (job.RefineryId == structure.Id && !job.Interrupted) return true;
+                continue;
+            }
+#endif
             if (MathF.Abs(unit.X - dockX) <= 1.5f && MathF.Abs(unit.Y - dockY) <= 1.5f)
                 return true;
         }
@@ -8969,10 +10342,10 @@ public sealed partial class GameWorld
 }
 
 /// <summary>
-/// 飞行中的一发炮弹：从开火点到目标中心直线飞行，Progress 到 1 时结算伤害。
+/// 飞行中的弹体。普通弹按飞行进度结算，Beta 自定义弹道在到达、碰撞或超时时结束。
 /// 目标可能在途中死亡或已被移除，此时只保留落点爆炸，不再造成伤害。
 /// </summary>
-public sealed class Shell
+public sealed partial class Shell
 {
     public Shell(float startX, float startY, float damage, float travelTime, IDamageable? target,
         bool smallArms = false, Unit? shooter = null, ProjectileRule? projectile = null,
@@ -9007,6 +10380,12 @@ public sealed class Shell
     public bool DeathShot { get; init; }
 #if NEX_BETA
     public string? FiredWeapon { get; init; }
+    public WeaponPath? Visual {get;internal set;}
+    public List<(float Progress,FirePoint End)>? FlightSamples {get;internal set;}
+    internal bool Fragment { get; init; }
+    internal string? MissileProfile {get;set;}
+    internal Unit? MissileBody {get;set;}
+    internal float MissilePeak {get;set;}
 #endif
 
     public float StartX { get; }
@@ -9042,7 +10421,7 @@ public sealed class Shell
 
     public float Y { get; set; }
 
-    public IDamageable? Target { get; }
+    public IDamageable? Target { get; internal set; }
 
     public float Progress => MathF.Min(1f, Elapsed / TravelTime);
 }
@@ -9087,6 +10466,7 @@ public sealed class Effect
     /// <summary>特效的全局递增编号：表现层靠它只认领新出现的特效，不必每帧比对整张表。</summary>
     private static int _nextEffectId;
     public WaterImpact Splash { get; init; }
+    public bool PowerLayer { get; init; }
 #endif
 
     public Effect(EffectKind kind, float x, float y, float size, float duration, string? anim = null,
@@ -9129,6 +10509,30 @@ public sealed class Effect
     /// 由世界层在各处生成特效时填好，渲染层只负责按名字交给音效库。
     /// </summary>
     public string? Sound { get; }
+#if NEX_BETA
+    public string? WeaponId {get;init;}
+    public FirePoint? Anchor {get;init;}
+    public bool NoSprite {get;init;}
+    public bool VisualOnly {get;init;}
+    public (Unit Source,IDamageable Target)? Contact {get;init;}
+    public bool ContactActive
+    {
+        get
+        {
+            if(Contact is not {} pair)return false;
+            var (attacker,victim)=pair;
+            if(attacker.IsDead || attacker.IsLoaded || victim.IsDead || victim is Unit {IsLoaded:true} ||
+                attacker.Target!=victim)return false;
+            // Stop and automatic reacquisition can occur between two effect updates.
+            // A new attack pose cannot own a contact older than the pose itself.
+            if(attacker.AttackAnimTime<Age)return false;
+            float dx=victim.CenterX-attacker.CenterX,dy=victim.CenterY-attacker.CenterY;
+            float reach=attacker.RangeAgainst(victim);
+            return dx*dx+dy*dy<=reach*reach;
+        }
+    }
+    internal bool FirstFrame = true;
+#endif
 
     public float Age { get; set; }
 

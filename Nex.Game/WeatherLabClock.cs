@@ -45,7 +45,8 @@ public sealed partial class Ra2Game
     private const float HourStep=(TimeWidth+8)/7;
     private bool OverTime => _weatherLab && !_labHidden &&
         IsInButton(LabPanelLeft,TimeTop,LabPanelLeft+LabPanelWidth,TimeTop+TimeHeight);
-    private float LightingPhase => _weatherLab ? _labClock.Phase :
+    private float LightingPhase => InPowerLab ? DayNightCycle.PhaseOfHour(_fixedHour??13f) :
+        _weatherLab ? _labClock.Phase :
         _fixedHour is float h ? DayNightCycle.PhaseOfHour(h) : DayNightCycle.Phase(_elapsed);
 
     private void ResetLabTime()
@@ -56,16 +57,16 @@ public sealed partial class Ra2Game
 
     private void UpdateLabTime()
     {
-        bool Pressed(int code,ref bool wasDown)
+        bool Pressed(string code,ref bool wasDown)
         {
-            bool down=Input.IsKeyDown(code);
+            bool down=Bindings.Pressed(Input,code);
             bool hit=down && !wasDown;
             wasDown=down;
             return hit;
         }
-        if(Pressed(0x74,ref _timeKey)) _labClock.Toggle();
-        if(Pressed(0xdb,ref _prevHourKey)) _labClock.Step(-60);
-        if(Pressed(0xdd,ref _nextHourKey)) _labClock.Step(60);
+        if(Pressed("NexClock",ref _timeKey)) _labClock.Toggle();
+        if(Pressed("NexEarlier",ref _prevHourKey)) _labClock.Step(-60);
+        if(Pressed("NexLater",ref _nextHourKey)) _labClock.Step(60);
         if(_labHidden) _timeDragging=false;
         if(_timeDragging && Input.LeftDown) SeekLabTime();
     }
@@ -115,9 +116,9 @@ public sealed partial class Ra2Game
             UiText.Draw(Renderer,label,x+(w-UiText.Measure(label,16).Width)/2,t+y+5,16,
                 active?((byte)255,(byte)243,(byte)214):((byte)219,(byte)228,(byte)220));
         }
-        Button(TimeX+224,7,91,"[  -1 小时");
-        Button(TimeX+323,7,91,"+1 小时  ]");
-        Button(TimeX+422,7,130,locked?"继续走时  F5":"锁定时间  F5",locked);
+        Button(TimeX+224,7,91,"-1 小时");
+        Button(TimeX+323,7,91,"+1 小时");
+        Button(TimeX+422,7,130,locked?"继续走时":"锁定时间",locked);
         float pos=TimeX+TimeWidth*(minute/1440f);
         Renderer.Fill(TimeX,t+51,TimeWidth,4,.34f,.42f,.46f,1);
         Renderer.Fill(TimeX,t+51,pos-TimeX,4,.44f,.79f,.68f,1);

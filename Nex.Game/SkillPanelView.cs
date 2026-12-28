@@ -33,7 +33,7 @@ public sealed partial class Ra2Game
     private float SkillX => PanelPosition.X;
     private float _skillLift;
     private float SkillY => PanelPosition.Y;
-    private bool OverSkillPanel => _skillCells.Count > 0 && !_observing && !_matchOver && !SkillModal &&
+    private bool OverSkillPanel => !FlightUI && _skillCells.Count > 0 && !_observing && !_matchOver && !SkillModal &&
         IsInButton(SkillX*SkillScale,SkillY*SkillScale,(SkillX+SkillWidth)*SkillScale,(SkillY+SkillHeight)*SkillScale);
     private (float X,float Y) SkillOrigin(int i)
     {
@@ -91,11 +91,14 @@ public sealed partial class Ra2Game
         var state = s is { IsPacking:true } ? "打包中" : s is { IsUnderConstruction:true } ? "建造中" :
             _skillTarget != null || _superWeaponTargeting != null ? "选择目标" :
             _repairMode ? "维修模式" : _sellMode ? "出售模式" : s!=null ? "建筑指令" : "单位指令";
-        if (_panel.Groups>1 && _skills.FocusKey==192) state="~ 切换  "+state;
+        if (_panel.Groups>1) state=Bindings.Label("NexFocus")+" 切换  "+state;
         g.Text(state,x+w-12,y+7,12,accent,1,1);
-        float hp = s!=null ? s.Hp/s.MaxHp : unit!=null ? unit.Hp/unit.MaxHp : 1;
         if (s!=null || unit!=null)
-            g.Box(x+4,y+29,(w-8)*Math.Clamp(hp,0,1),2,hp<.3f?Red:hp<.6f?Amber:(Ink)(95,219,166));
+        {
+            float hp = s!=null ? Math.Clamp(s.Hp/s.MaxHp,0,1) : UnitBarStyle.Ratio(unit!);
+            Ink color = s==null ? UnitBarStyle.Active.Color(hp) : hp<.3f ? Red : hp<.6f ? Amber : (Ink)(95,219,166);
+            g.Box(x+4,y+29,(w-8)*hp,2,color);
+        }
         int hover=SkillHover();
         for (int i=0; i<_skillCells.Count; i++)
         {
@@ -114,11 +117,17 @@ public sealed partial class Ra2Game
                 DrawSkillIcon(g,b.Icon,u+36,v+24,ink);
             g.Box(u+1,v+44,70,19,Night,.93f);
             g.Text(cell.Label,u+36,v+45,cell.Label.Length>=5 ? 10 : 12,dim ? Mist : Snow,1,.5f,68);
-            if (KeyIndex(b.Key)==i)
+            int chord=Bindings[SkillId(b)];
+            if (KeyIndex(chord)==i)
             {
-                float keyWidth=b.Key==32?27:15;
+                string label=KeyBindings.Format(chord);
+                float space=cell.Count>0?49:66;
+                if(UiText.Measure(label,11*g.S).Width>(space-3)*g.S)
+                    label=label.Replace("Ctrl+","C+").Replace("Shift+","S+").Replace("Alt+","A+")
+                        .Replace("Num ","N").Replace("Backspace","Bk").Replace("Page ","Pg").Replace("Delete","Del");
+                float keyWidth=Math.Min(space,4+UiText.Measure(label,11*g.S).Width/g.S);
                 g.Box(u+2,v+2,keyWidth,15,Night,.95f);
-                g.Text(b.KeyLabel,u+2+keyWidth*.5f,v+2,11,dim ? Mist : Amber,1,.5f);
+                g.Text(label,u+2+keyWidth*.5f,v+2,11,dim ? Mist : Amber,1,.5f,keyWidth);
             }
             if (cell.Count>0)
             {
@@ -138,6 +147,8 @@ public sealed partial class Ra2Game
                 head+="   "+Math.Ceiling((1-s.SuperWeaponCharge)*GameWorld.SuperWeaponChargeSecondsFor(s.Type))+" 秒";
             if (cell.Button.Command==Deploy && unit?.IsHelicopter==true) tip="切换直升机的着陆与起飞状态";
             else if (cell.Button.Command==Deploy && unit?.DeployInto!=null) tip="原地展开基地车，四周需要留出空地";
+            int hotkey=Bindings[SkillId(cell.Button)];
+            if(hotkey!=0 && KeyIndex(hotkey)==hover) tip=KeyBindings.Format(hotkey)+"   "+tip;
             float tw=Math.Min(382,SidebarLeft/g.S-24), left=Math.Max(4,x+w-tw);
             float ty=y>=66 ? y-65 : Math.Min(g.H-60,y+h+5);
             g.Box(left,ty,tw,59,Night,.98f);

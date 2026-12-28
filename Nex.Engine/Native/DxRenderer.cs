@@ -60,7 +60,11 @@ internal sealed unsafe partial class DxRenderer : IDisposable
             for (int i = 0; i < Buffers; i++) _frames[i] = Own(new Frame(_device));
             _cmd = Own(_device.CreateCommandList<ID3D12GraphicsCommandList>(CommandListType.Direct, _frames[0].Allocator));
             _cmd.Close();
+#if NEX_BETA
+            _rtv = new(this, DescriptorHeapType.RenderTargetView, Buffers + 1);
+#else
             _rtv = new(this, DescriptorHeapType.RenderTargetView, Buffers);
+#endif
             _dsv = new(this, DescriptorHeapType.DepthStencilView, 1);
             _srv = new(this, DescriptorHeapType.ConstantBufferViewShaderResourceViewUnorderedAccessView, MaxViews, true);
             _samplers = new(this, DescriptorHeapType.Sampler, 3, true);
@@ -95,6 +99,7 @@ internal sealed unsafe partial class DxRenderer : IDisposable
         Wait(_frame.Serial);
 #if NEX_BETA
         ReadGpu();
+        if (transition) _windReady = false;
 #endif
         _frame.Reset();
         _cmd.Reset(_frame.Allocator);
@@ -110,9 +115,16 @@ internal sealed unsafe partial class DxRenderer : IDisposable
 
     private void BindTarget()
     {
-        _cmd.OMSetRenderTargets(TargetView, _dsv.Cpu(0));
+#if NEX_BETA
+        if (_windWriting) BindWindTargets();
+        else
+#endif
+            _cmd.OMSetRenderTargets(TargetView, _dsv.Cpu(0));
         Viewport(_width, _height);
         _cmd.SetGraphicsRoot32BitConstants(0, new Vector4(2f / _width, -2f / _height, 0, 0), 0);
+#if NEX_BETA
+        _boundTone=default;
+#endif
     }
 
     private void Viewport(int w, int h)
@@ -125,6 +137,7 @@ internal sealed unsafe partial class DxRenderer : IDisposable
     {
 #if NEX_BETA
         ResolveGpu(present);
+        _seaSource = null; // Even a non-present submission can recycle the upload page.
 #endif
         if (present) _cmd.ResourceBarrierTransition(Back, ResourceStates.RenderTarget, ResourceStates.Present);
         _cmd.Close();
@@ -141,6 +154,7 @@ internal sealed unsafe partial class DxRenderer : IDisposable
         Flush();
         if ((++_frameNumber & 255) == 0) CollectMeshes();
 #if NEX_BETA
+        RetireWindSurface();
         RetireDrySnow();
         CollectTextures();
 #endif
@@ -153,6 +167,9 @@ internal sealed unsafe partial class DxRenderer : IDisposable
         Flush();
         _cmd.ClearRenderTargetView(TargetView, new Color4(r, g, b, 1));
         _cmd.ClearDepthStencilView(_dsv.Cpu(0), ClearFlags.Depth | ClearFlags.Stencil, 1, 0);
+#if NEX_BETA
+        _fixedVisible = _markingLight = _testingLight = _lightActors = false;
+#endif
     }
 
     internal void Resize(int width, int height)
@@ -179,6 +196,11 @@ internal sealed unsafe partial class DxRenderer : IDisposable
 
     private void ReleaseTargets()
     {
+#if NEX_BETA
+        _windSurface?.Dispose();
+        _windSurface = null;
+        _windUnavailable = _windReady = false;
+#endif
         _depth?.Dispose();
         foreach (var b in _backs) b?.Dispose();
     }

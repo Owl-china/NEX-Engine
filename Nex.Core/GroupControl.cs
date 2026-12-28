@@ -14,6 +14,7 @@ public sealed partial class GameWorld
     // 玩家停止只取消地面和舰船的任务。固定翼不能停在半空。
     public void OrderStop(Unit unit)
     {
+        _plans.Remove(unit);
         if (unit.IsDead || unit.IsLoaded || unit.IsAircraft || unit.IsDeployTransactional) return;
         unit.BoardingTransport = null;
         unit.StopUnload();
@@ -116,13 +117,13 @@ public sealed partial class GameWorld
     private void AcquireOnMove(Unit u)
     {
         if (!u.FireOnMove || u.State != UnitState.Moving || u.IsDead || u.AttackDamage <= 0f) return;
-        if (!_multipleOwners || _retreatTimers.ContainsKey(u.Id))
+        if (!_multipleOwners || u.Ability is {CanAcquire:false} || _retreatTimers.ContainsKey(u.Id))
         {
             if (u.MovingTarget != null) u.TrackWhileMoving(null);
             return;
         }
         if (u.MovingTarget is Unit t && !t.IsDead && !t.IsLoaded && !t.IsDockedOnCarrier && t.Owner != u.Owner &&
-            u.CanTargetUnit(t) && u.CanReachAircraft(t) && !IsHiddenByGap(t))
+            !Concealed(t,u.Owner) && u.CanTargetUnit(t) && u.CanReachAircraft(t) && !IsHiddenByGap(t))
         {
             var dx = t.X - u.X;
             var dy = t.Y - u.Y;

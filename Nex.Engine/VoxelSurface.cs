@@ -234,9 +234,10 @@ public sealed partial class VoxelSurface
 public sealed partial class SpriteRenderer
 {
     public void BeginWaterMask() => DrawList.WaterPass = 1;
-    public void BeginUnderwater(float originX, float originY, float tileHeight, float time)
+    public void BeginUnderwater(float originX, float originY, float tileHeight, float time, bool wreck=false)
     {
         DrawList.Ocean = new Vector4(originX, originY, tileHeight, time);
+        DrawList.SubmergedWreck = wreck;
         DrawList.WaterPass = 2;
     }
     public void EndWaterMask() => DrawList.WaterPass = 0;

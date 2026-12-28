@@ -5,7 +5,7 @@ using System.Diagnostics;
 
 namespace Nex.Engine;
 
-public enum BattleButton { LeftDown, LeftUp, RightDown, RightUp, Stop, Cancel, Hotkey }
+public enum BattleButton { LeftDown, LeftUp, RightDown, RightUp, Stop, Cancel, Hotkey, KeyRelease, MiddleDown, MiddleUp, Text }
 
 public sealed partial class InputState
 {
@@ -14,7 +14,33 @@ public sealed partial class InputState
     private readonly List<Edge> _edges = new(16);
     private Edge? _replaying;
 
+    public bool BattleTextEnabled { get; set; }
     public int EventKey => _replaying?.KeyCode ?? 0;
+    public int EventChord => _replaying is {} e ? Chord(e) : 0;
+    private static int Chord(Edge e) => e.KeyCode | (e.Shift ? 256 : 0) |
+        (e.Control ? 512 : 0) | (e.Alt ? 1024 : 0);
+
+    // Read-only preview for modal settings / shell shortcuts, including same-frame taps.
+    public int PressedChord
+    {
+        get
+        {
+            foreach (var e in _edges)
+                if (e.Button == BattleButton.Hotkey) return Chord(e);
+            return 0;
+        }
+    }
+
+    internal void RecordKey(int vk, long flags, bool press)
+    {
+        if (vk is < 8 or > 254 or Key.Shift or Key.Control or Key.Alt or 91 or 92 ||
+            press == _down.Contains(vk) || _down.Contains(91) || _down.Contains(92)) return;
+        // Distinguish keypad enter and dedicated arrows. PgUp/PgDn/Home/End are
+        // stored as plain VK codes in keyboardmd.ini even on extended keyboards.
+        if ((flags & (1L << 24)) != 0 && vk is 13 or 37 or 38 or 39 or 40) vk |= 2048;
+        RecordButton(press ? BattleButton.Hotkey : BattleButton.KeyRelease, MouseX, MouseY, vk);
+    }
+
     public long EventTime => _replaying?.Time ?? Stopwatch.GetTimestamp();
 
     private bool ReadKey(int key) => _replaying is { } edge ? key switch

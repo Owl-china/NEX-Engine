@@ -62,7 +62,22 @@ public sealed class Structure : IDamageable
     /// </summary>
     public float BuildSeconds { get; private set; } = 20f;
 
+#if NEX_BETA
+    public bool IsUnderConstruction => BuildProgress < 1f || CommissionLeft > 0;
+    public float CommissionLeft { get; internal set; }
+    public int CommissionCost { get; internal set; } = -1;
+    public bool SiteHeld { get; internal set; }
+    public bool FactoryHeld { get; internal set; }
+    public bool Isolated { get; internal set; }
+    public bool Shed { get; internal set; }
+    public bool Disconnected => Isolated || Shed;
+    public int CircuitPriority { get; internal set; } = 1;
+    public bool Upgraded { get; internal set; }
+    public float UpgradeLeft { get; internal set; }
+    public int PreviousOwner { get; internal set; } = -1;
+#else
     public bool IsUnderConstruction => BuildProgress < 1f;
+#endif
 
     /// <summary>正在打包回基地车：施工进度反向走到 0，走完由世界层换成基地车。</summary>
     public bool IsPacking { get; private set; }
@@ -82,14 +97,19 @@ public sealed class Structure : IDamageable
     /// 超级武器充能进度（0~1）。只对天气控制机一类带 SuperWeapon 的建筑有意义，
     /// 建成后由世界层按电力状态推进，释放一次后清零重新充能。
     /// </summary>
-    public float SuperWeaponCharge { get; private set; }
+    // Avoid loss of whole frames when summing 600 seconds of small deltas.
+    private double _charge;
+    public float SuperWeaponCharge { get => (float)_charge; private set=>_charge=value; }
+#if NEX_BETA
+    internal void CopyCharge(Structure reference) => _charge=reference._charge;
+#endif
 
     /// <summary>超级武器是否已经充能完毕、可以释放。</summary>
     public bool IsSuperWeaponReady => SuperWeaponCharge >= 1f;
 
     /// <summary>推进超级武器充能，超出 1 后停在 1。</summary>
     public void AdvanceSuperWeapon(float amount)
-        => SuperWeaponCharge = MathF.Min(1f, SuperWeaponCharge + amount);
+        => _charge = Math.Min(1d, _charge + amount);
 
     /// <summary>释放后清空充能，重新开始计时。</summary>
     public void ResetSuperWeapon() => SuperWeaponCharge = 0f;

@@ -51,16 +51,14 @@ internal sealed partial class TemperateHd
                 int count=GroundV4Layout.Counts[i];
                 fine[i]=new DetailPlane[count];coarse[i]=new DetailPlane[count];
                 for(int j=0;j<count;j++)
-                    files.Add((i,j,Path.Combine(path,climate,Names[i]+j.ToString("D2")+".png")));
+                    files.Add((i,j,Path.Combine(path,climate,Names[i]+j.ToString("D2")+".dds")));
             }
-            int compressed=0;
             Parallel.ForEach(files,new ParallelOptions {MaxDegreeOfParallelism=5},job=>{
                 var material=new Material(job.File,1024);
-                if(material.Compressed)System.Threading.Interlocked.Increment(ref compressed);
                 fine[job.Group][job.Index]=material.Plane(0);
                 coarse[job.Group][job.Index]=material.Plane(1);
             });
-            Console.WriteLine($"GroundV4 {climate} BC7 {compressed}/{files.Count}");
+            Console.WriteLine($"GroundV4 {climate} BC7 {files.Count}/{files.Count}");
         }
         public Vector3 Read(int family,int offset,float coord,bool high)
         {
@@ -232,7 +230,7 @@ internal sealed partial class TemperateHd
 // 水帘从瀑布模板的水色列提取。只存连续水段，整幅悬崖和树木不会随时间漂移。
 internal sealed partial class TemperateView
 {
-    readonly System.Collections.Generic.List<(float X,float Y,float Length,float Phase)> falls=new();
+    readonly System.Collections.Generic.List<(float X,float Y,float Length,float Phase,float Travel)> falls=new();
     void RegisterFalls(Tile tile, Nex.Engine.Formats.TmpImage image)
     {
         var rgba=_palette.RgbaTable;
@@ -247,7 +245,7 @@ internal sealed partial class TemperateView
             x+=tile.X;
             start+=tile.Y-15*tile.Level;
             float seed=(unchecked(x*73856093 ^ start*19349663)&1023)/1024f;
-            falls.Add((x+.5f,start,count,seed));
+            falls.Add((x+.5f,start,count,seed,0));
         }
         void Columns(int width,int height,byte[] pixels,int dx,int dy,bool diamond)
         {
@@ -286,12 +284,14 @@ internal sealed partial class TemperateView
             if(x<0||x>width||y>height||y+h<0)continue;
             float a=time*(1.1f+f.Phase*.6f)+f.Phase;
             float t=a-MathF.Floor(a);
+            x+=f.Travel*zoom*t*(.71f+.29f*t);
             float v=y+h*t*t;
-            r.AddLine(x,v,x,Math.Min(y+h,v+zoom*5),Math.Max(.7f,zoom*1.3f),
+            r.AddLine(x,v,x+f.Travel*zoom*.045f,Math.Min(y+h,v+zoom*5),Math.Max(.7f,zoom*1.3f),
                 .65f,.83f,.94f,.52f*(1-t*t));
             if(f.Length<9)continue;
             float spread=(f.Phase-.5f)*13*zoom*t;
             float lift=12*t*(1-t)*zoom;
+            x+=f.Travel*zoom*(1-t*(.71f+.29f*t));
             r.AddLine(x+spread,y+h-lift,x+spread+zoom,y+h-lift+.6f*zoom,
                 zoom,.77f,.87f,.93f,.54f*(1-t));
         }
@@ -299,7 +299,7 @@ internal sealed partial class TemperateView
         foreach(var f in falls)
         {
             if(f.Length<11||f.Phase>.16f)continue;
-            float x=ox+f.X*zoom,y=oy+(f.Y+f.Length)*zoom;
+            float x=ox+(f.X+f.Travel)*zoom,y=oy+(f.Y+f.Length)*zoom;
             if(x<0||x>width||y<0||y>height)continue;
             float t=MathF.Sin(time*2+f.Phase*36);
             r.FillGlow(x,y-zoom*(2+t),zoom*(10+t),zoom*5,.74f,.85f,.91f,.13f);

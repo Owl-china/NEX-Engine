@@ -35,11 +35,11 @@ internal sealed class CliffProjection
 
     internal static CliffProjection? Load(string folder,string name,GraphicsQuality quality)
     {
-        string albedo=Path.Combine(folder,name+"_Color.png"),relief=Path.Combine(folder,name+"_Profile.png");
+        string albedo=Path.Combine(folder,name+"_Color.dds"),relief=Path.Combine(folder,name+"_Profile.png");
         if(!File.Exists(albedo) || !File.Exists(relief))return null;
         try
         {
-            var a=Decode(albedo,2);
+            var a=Nex.Engine.Formats.Bc7Dds.Panel(albedo,Width,Height);
             var b=Decode(relief,6);
             if(a.Width!=Width || a.Height!=Height || b.Width!=Width || b.Height!=Height ||
                 a.Rgba.Length!=Width*Height*4 || b.Rgba.Length!=a.Rgba.Length)return null;
@@ -107,8 +107,8 @@ internal sealed partial class CliffSurface
 {
     // One chart per climate for this scene, sampled at a fixed world scale.
     // Neither the view origin nor the cache level participates in the warp.
-    readonly CliffProjection? sandstone,alpine,serac;
-    CliffProjection? Survey(int kind)=>kind==0?sandstone:kind==1?alpine:serac;
+    readonly CliffProjection? sandstone,alpine,serac,temperate;
+    CliffProjection? Survey(int kind)=>kind==0?sandstone:kind==1?alpine:kind==2?serac:temperate;
 
     // At composition time only field.X is a signed distance. W has already
     // been reused for the arch pool. A thin ledge has nearby positive depth
@@ -166,9 +166,12 @@ internal sealed partial class CliffSurface
             rock=Mix(rock,drift,cover*(1-.36f*powder));
             rock+=new Vector3(3,7,12)*shade;
         }
-        else
+        else if(kind==0)
         {
-            float dust=Sat(.31f*rim+.27f*lee+.08f*wash)*(1-wet);
+            // The overhang shades the band below it. Use the projected
+            // bevel instead of a new set of stripes in screen space.
+            rock*=1+art.Shade*(.096f*profile+.085f*(light-.46f)-.042f*shade);
+            float dust=Sat(.25f*rim+.24f*lee+.08f*wash)*(1-wet);
             rock=Mix(rock,new Vector3(197,154,101)*(.87f+.25f*light+grains),dust);
             rock+=new Vector3(8,6,5)*shade;
         }

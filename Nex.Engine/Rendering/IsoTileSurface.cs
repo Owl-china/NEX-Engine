@@ -102,8 +102,13 @@ public sealed class IsoTileSurface
         int gridDepth, int height, Palette palette, float scale = 1f)
         => DrawRows(tmp, imageIndex, screenX, screenY, gridDepth, height, palette, scale, 0, Height);
 
+    /// <summary>Only the material classification pass may paint palette-remapped control channels.</summary>
+    public void DrawMaterialMask(TmpFile tmp, int imageIndex, int screenX, int screenY,
+        int gridDepth, int height, Palette mask)
+        => DrawRows(tmp, imageIndex, screenX, screenY, gridDepth, height, mask, 1, 0, Height, true);
+
     private void DrawRows(TmpFile tmp, int imageIndex, int screenX, int screenY,
-        int gridDepth, int height, Palette palette, float scale, int top, int heightLimit)
+        int gridDepth, int height, Palette palette, float scale, int top, int heightLimit, bool mask = false)
     {
         if (imageIndex < 0 || imageIndex >= tmp.Images.Count)
             return;
@@ -128,6 +133,8 @@ public sealed class IsoTileSurface
         var zData = image.ZData;
         var organicZ = zData is { Length: > 0 };
         var rgba = palette.RgbaTable;
+        var tileColors = mask ? null : image.TileRgba;
+        var extraColors = mask ? null : image.ExtraRgba;
 
         var zBase = (short)(gridDepth * blockHeight / 2);
         var heightValue = (short)(height * blockHeight / 2);
@@ -162,7 +169,7 @@ public sealed class IsoTileSurface
                     var zValue = (short)(zBase - (organicZ ? zData![rIdx] : 0));
                     if (!organicZ || zValue >= zBuffer[index])
                     {
-                        WritePixel(pixels, index, rgba, value);
+                        WriteGround(pixels, index, tileColors ?? rgba, tileColors == null ? value : rIdx, mask ? null : image.Light, px+OffsetX, screenY2+OffsetY);
                         if (organicZ)
                             zBuffer[index] = zValue;
                         heightBuffer[index] = heightValue;
@@ -193,7 +200,7 @@ public sealed class IsoTileSurface
                     var zValue = (short)(zBase - (organicZ ? zData![rIdx] : 0));
                     if (!organicZ || zValue >= zBuffer[index])
                     {
-                        WritePixel(pixels, index, rgba, value);
+                        WriteGround(pixels, index, tileColors ?? rgba, tileColors == null ? value : rIdx, mask ? null : image.Light, px+OffsetX, screenY2+OffsetY);
                         if (organicZ)
                             zBuffer[index] = zValue;
                         heightBuffer[index] = heightValue;
@@ -239,7 +246,7 @@ public sealed class IsoTileSurface
                     var zValue = (short)(zBase - (extraZ ? extraZData![rIdx] : 0));
                     if (!extraZ || zValue >= zBuffer[index])
                     {
-                        WritePixel(pixels, index, rgba, value);
+                        WriteGround(pixels, index, extraColors ?? rgba, extraColors == null ? value : rIdx, mask ? null : image.Light, px+OffsetX, screenY2+OffsetY);
                         if (extraZ)
                             zBuffer[index] = zValue;
                         heightBuffer[index] = image.ExtraHeight - y + heightValue;
@@ -331,7 +338,7 @@ public sealed class IsoTileSurface
                 var zValue = (short)(zBase - (organicZ ? zData![sourceIndex] : 0));
                 if (!organicZ || zValue >= zBuffer[index])
                 {
-                    WritePixel(pixels, index, rgba, value);
+                    WriteGround(pixels, index, image.TileRgba ?? rgba, image.TileRgba == null ? value : sourceIndex, image.Light, screenX+(int)rowLeft+x, screenY-height*halfHeight+y);
                     if (organicZ)
                         zBuffer[index] = zValue;
                     heightBuffer[index] = heightValue;
@@ -378,7 +385,7 @@ public sealed class IsoTileSurface
                 var zValue = (short)(zBase - (extraZ ? extraZData![sourceIndex] : 0));
                 if (!extraZ || zValue >= zBuffer[index])
                 {
-                    WritePixel(pixels, index, rgba, value);
+                    WriteGround(pixels, index, image.ExtraRgba ?? rgba, image.ExtraRgba == null ? value : sourceIndex, image.Light, screenX+image.ExtraX-image.X+x, screenY-height*halfHeight+image.ExtraY-image.Y+y);
                     if (extraZ)
                         zBuffer[index] = zValue;
                     heightBuffer[index] = image.ExtraHeight - y + heightValue;
@@ -496,9 +503,19 @@ public sealed class IsoTileSurface
         }
     }
 
-    private static void WritePixel(byte[] pixels, int index, byte[] rgba, byte paletteIndex)
+    private static void WriteGround(byte[] pixels, int index, byte[] rgba, int colorIndex, TileLight? light, int x, int y)
     {
-        var source = paletteIndex * 4;
+        if (light == null) { WritePixel(pixels, index, rgba, colorIndex); return; }
+        int change=light.At(x,y), source=colorIndex*4, target=index*4;
+        pixels[target]=(byte)Math.Clamp(rgba[source]+change,0,255);
+        pixels[target+1]=(byte)Math.Clamp(rgba[source+1]+change,0,255);
+        pixels[target+2]=(byte)Math.Clamp(rgba[source+2]+change,0,255);
+        pixels[target+3]=255;
+    }
+
+    private static void WritePixel(byte[] pixels, int index, byte[] rgba, int colorIndex)
+    {
+        var source = colorIndex * 4;
         var target = index * 4;
         pixels[target] = rgba[source];
         pixels[target + 1] = rgba[source + 1];

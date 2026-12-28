@@ -9,6 +9,9 @@ public sealed class InfantryRule
 {
     /// <summary>耐久，对应 [E1]/[E2]/[ENGINEER] 的 Strength。</summary>
     public float MaxHp;
+#if NEX_BETA
+    public bool Wildlife { get; internal set; }
+#endif
 
     /// <summary>移动速度（格/秒），由原版 Speed 换算而来。</summary>
     public float Speed;
@@ -39,6 +42,10 @@ public sealed class InfantryRule
 
     /// <summary>主武器段名（原版 Primary=）：用来查这一枪的抛射体与弹头。</summary>
     public string? PrimaryWeapon;
+#if NEX_BETA
+    public string? SecondaryWeapon;
+    public bool AntiAirSecondary;
+#endif
 
     /// <summary>死亡自爆的伤害（DeathExplosionDamage=）；恐怖分子这类单位用。</summary>
     public float DeathExplosionDamage;
@@ -88,6 +95,9 @@ public static class InfantryRules
     private const float LogicFramesPerSecond = 15f;
 
     /// <summary>引擎类型名 → rules.ini 段名。</summary>
+#if NEX_BETA
+    internal static string? ActorSection(string type) => SectionNames.GetValueOrDefault(type);
+#endif
     private static readonly Dictionary<string, string> SectionNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["gi"] = "E1",
@@ -141,8 +151,27 @@ public static class InfantryRules
 
     /// <summary>用 rules.ini 文本覆盖默认值。找不到的键保持默认。</summary>
     public static void LoadFromIni(string iniText)
+#if NEX_BETA
+        => LoadFromSections(UnitRules.ParseSections(iniText));
+
+    internal static void DropImported(string type)
+    {
+        SectionNames.Remove(type);
+        Rules.Remove(type);
+    }
+
+    internal static void RegisterImported(string type, string section)
+    {
+        SectionNames[type] = section;
+        Rules[type] = new InfantryRule();
+    }
+
+    public static void LoadFromSections(Dictionary<string, Dictionary<string, string>> sections)
+    {
+#else
     {
         var sections = Parse(iniText);
+#endif
 
         foreach (var pair in SectionNames)
             Apply(sections, pair.Key, pair.Value);
@@ -156,6 +185,10 @@ public static class InfantryRules
 
         var rule = Rules[type];
 
+#if NEX_BETA
+        if (UnitRules.TryParseFlag(section, "Wildlife", out var wildlife))
+            rule.Wildlife = wildlife;
+#endif
         if (TryFloat(section, "Strength", out var strength))
             rule.MaxHp = strength;
 
@@ -203,6 +236,10 @@ public static class InfantryRules
         }
 
 #if NEX_BETA
+        if (UnitRules.TryParseFlag(section, "Hover", out var hover)) rule.Hover = hover;
+        if (UnitRules.TryParseFlag(section, "AntiAirSecondary", out var antiAir)) rule.AntiAirSecondary = antiAir;
+        if (section.TryGetValue("Secondary", out var second)) rule.SecondaryWeapon = second;
+
         // 移动参数覆盖层不含部署相关键时，保留前一层的开关与副武器数值。
         if (UnitRules.TryParseFlag(section, "Deployer", out var enabled))
             rule.CanDeploy = enabled;

@@ -85,7 +85,7 @@ public sealed partial class Ra2Game
     private Dictionary<string,CivicMesh.Sprite[]?> PrepareCivic(IEnumerable<string> ids)
     {
         var cache=new Dictionary<string,CivicMesh.Sprite[]?>(StringComparer.OrdinalIgnoreCase);
-        if(Environment.GetEnvironmentVariable("NEX_CIVIC_HD")=="0" && _launchMode!="citygallery")return cache;
+        if(Environment.GetEnvironmentVariable("NEX_CIVIC_HD")=="0" && _launchMode!="citygallery" && !InFrontier)return cache;
         var q=GraphicsQuality.Active;
         var climate=_theater==TheaterProfile.Snow ? CivicMesh.Climate.Snow :
             _theater==TheaterProfile.Desert ? CivicMesh.Climate.Arid : CivicMesh.Climate.Temperate;
@@ -107,6 +107,11 @@ public sealed partial class Ra2Game
         }
         Parallel.ForEach(selected,new ParallelOptions{MaxDegreeOfParallelism=6},entry=>{
             var img=CivicMesh.Build(entry.Plan,q,climate,entry.Finish);
+            if(q.SceneryShadows)
+            {
+                if(entry.Plan.Style=="Street") _landscape.ScaleShadow(img.Shadow);
+                FootingSediment(img,entry.Plan,_theater.Extension);
+            }
             if(ObjectShadow<1)
                 for(int i=3;i<img.Shadow.Length;i+=4)img.Shadow[i]=(byte)MathF.Round(img.Shadow[i]*ObjectShadow);
             entry.Family[entry.Finish]=img;

@@ -122,9 +122,15 @@ internal sealed partial class OceanMesh
             // projects to 30 px, one v unit to 15 px. Heights below use 15 px per unit.
             // Project from back to front so a high foreground ledge hides the wall behind it.
             const int w=4096,h=1024,scale=4;
-            var bytes=new byte[w*(h+512)*4];
+            var bytes=new byte[w*(h+513)*4];
             var random=new Random(57094);
-            for(int j=0;j<512;j++)random.NextBytes(bytes.AsSpan(j*w*4,512*4));
+            // One wrapped texel at right/bottom for linear filtering, separate from the wall.
+            for(int j=0;j<512;j++)
+            {
+                random.NextBytes(bytes.AsSpan(j*w*4,512*4));
+                Buffer.BlockCopy(bytes,j*w*4,bytes,(j*w+512)*4,4);
+            }
+            Buffer.BlockCopy(bytes,0,bytes,512*w*4,513*4);
             var elevation=new float[w*h];
             var strength=new byte[w*h];
             float Noise(float u,float v)
@@ -173,7 +179,7 @@ internal sealed partial class OceanMesh
                     }
                     for(int row=first;row<end;row++){
                         float f=(row-y0)/(y1-y0);
-                        int dst=((row+512)*w+i)*4;
+                        int dst=((row+513)*w+i)*4;
                         bytes[dst]=(byte)Channel((float.Lerp(z,z1,f)+20)*9);
                         bytes[dst+1]=(byte)Channel(255*illumination);
                         bytes[dst+2]=(byte)Channel(255*(1-inv));
@@ -181,7 +187,8 @@ internal sealed partial class OceanMesh
                     }
                 }
             });
-            return _noiseMap=Texture.FromGround(w,h+512,bytes);
+            if (Style.Caustics > 0) WaterLens.Copy(bytes,w,1024,0,false);
+            return _noiseMap=Texture.FromLinearGround(w,h+513,bytes);
         }
         static float SampleCorner(float[] field,int p,float u,float v)=>
             float.Lerp(float.Lerp(field[p],field[p+1],u),float.Lerp(field[p+Stride],field[p+Stride+1],u),v);
@@ -260,15 +267,9 @@ internal sealed partial class OceanMesh
         internal void EdgeSample(int vertex,float x,float y,float a,float b,int tx,int ty,float depth,float cap,float d){
             float cover=Smooth((depth-4.5f)*.105f)*Smooth((d+18)*.16f)*(1-Smooth((d-24)*.12f));
             float safe=SampleCorner(_coastOpacity,tx+ty*Stride,a,b);
-            int k=tx+ty*Stride;
-            float nx=.7071f,ny=.7071f;
-            if(tx>2&&ty>2&&tx<Size-3&&ty<Size-3){
-                float gx=SampleCorner(_rim,k+2,a,b)-SampleCorner(_rim,k-2,a,b);
-                float gy=SampleCorner(_rim,k+2*Stride,a,b)-SampleCorner(_rim,k-2*Stride,a,b);
-                float norm=1/Sqrt(.00001f+2*(gx*gx+gy*gy));
-                nx=(gx-gy)*norm;ny=(gx+gy)*norm;
-            }
-            uint data=Channel(127.5f+127*nx)|(Channel(127.5f+127*ny)<<8)|(Channel(Saturate(.5f+d/64)*255f)<<16);
+            // The projected wall atlas already stores the face illumination. Only alpha
+            // and world UVs reach boundaryWater, no finite differences per vertex.
+            const uint data=0;
             Layer[vertex]=new(x-y,x+y-2*WeatherLabMap.Center,cover*(1-Saturate(cap))*safe*(1-Panorama(x-y,x+y-2*WeatherLabMap.Center)),data);
         }
         internal float LocalOpacity(int x,int y,float u,float v)=>

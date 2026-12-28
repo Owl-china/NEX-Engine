@@ -93,7 +93,10 @@ internal sealed class SoundBank : IDisposable
         bank.LoadEvents(yrText);
         if (bank.IsAudible)
             for (int i = 0; i < 4; i++)
+            {
                 _ = WeatherSoundscape.Prepare("pulse" + i);
+                _ = WeatherSoundscape.Prepare("thunder" + (i%2+4*(i/2)));
+            }
 
         return bank;
     }
@@ -195,8 +198,9 @@ internal sealed class SoundBank : IDisposable
     public void Update(float delta) => _clock += delta;
 
     /// <summary>按事件名播一条声音；事件不存在时把名字当成采样文件名直接试。</summary>
+    public bool QuietPanel {get;set;}
     public bool Play(string? eventName, float volume = 1f)
-        => PlayOnce(eventName, volume, false, out _) != 0;
+        => !(QuietPanel && eventName is "MenuClick" or "MenuTab" or "EVA_Training" or "EVA_Building" or "EVA_NewConstructionOptions") && PlayOnce(eventName, volume, false, out _) != 0;
 
     public int PlayLocal(string? name, float gain, bool starting, out float scale)
         => PlayOnce(name, gain, starting, out scale);
@@ -255,7 +259,15 @@ internal sealed class SoundBank : IDisposable
         return _output.PlayLoop(job.Result, volume);
     }
 
-    public void PlayAuroraPulse(float volume)
+    public void PlayMagneticThunder(float volume, bool distant)
+    {
+        if (_output is null || volume <= 0) return;
+        var roll=WeatherSoundscape.Prepare("thunder"+((distant?4:0)+_random.Next(2)));
+        if (roll.IsCompletedSuccessfully) _output.Play(roll.Result,volume);
+        else Play("WeatherStrike",volume);
+    }
+
+    public void PlayDischargePulse(float volume)
     {
         if (_output is null || volume <= 0) return;
         _lastPulse = (_lastPulse + 1 + _random.Next(3)) % 4;

@@ -2,13 +2,13 @@
 
 Beta 主菜单 → 游戏设置 → 画质等级。可选自动、极低、低、中、高、超高，下次进入战场生效。见[各档效果与新素材接入说明](docs/GraphicsQuality.md)。
 
-- 双击 run-alpha.cmd 启动定型版。Alpha 目录保存清理前的成品、规则和地形，启动时不编译。只有明确决定定型时才更新这份副本。
+- 双击 run-alpha.cmd 启动 AlphaBC7 兼容版。保留 Alpha 定型版主程序、核心逻辑和规则，使用支持 NEX 地形的引擎和依赖，启动时不编译。
 - 双击 run-beta.cmd 编译并启动开发版，需 .NET 10 SDK。开发时打开 NexEngine.slnx，选择 Beta。源码在 Nex.Core、Nex.Engine、Nex.Game，测试在 Nex.Tests。
 - 数值和美术配置在 rules，β 专用数值在 rulesmd.beta.ini。构建输出在 Nex.Game\bin\Beta\net10.0。
-- 两版共用项目内的 assets\YR。移动项目时请保留整个 assets 文件夹。启动脚本只为本次运行设置 RA2_DIR，无需另装原版或保留桌面备份。Alpha 定型版请通过 run-alpha.cmd 启动，直接双击旧版 Nex.exe 仍会使用原来的查找逻辑。
+- 两版共用 assets\YR 中的地图、物件等资源和 assets\terrain\NexTiles 中的六套 NEX 原生地形。移动项目时保留整个 assets 目录。RA2_DIR 指向 YR 时，其同级 terrain\NexTiles 下必须有配套的 .nxt 和 .dds。制作工具见 [NativeGround](tools/NativeGround/README.md)。
 - 开发版从程序位置优先查找 assets\YR，不再扫描桌面。独立运行且缺少内置资源时，仍可通过 RA2_DIR 指定资源目录，或把资源放在程序旁。
 - assets\YR 包含基础与扩展资源（ra2.mix、ra2md.mix、expandmd01.mix）、语言和音效（language.mix、langmd.mix）、遭遇战和战役地图（multimd.mix、mapsmd03.mix）。散装 VXL/HVA 模型和动画放在同一目录，菜单按钮放在 extracted 子目录。
-- Alpha 目录保存可运行版本。直接在解决方案中编译 Alpha 会输出到 Nex.Game\bin\Alpha，不会覆盖定型副本。
+- Alpha 目录保留历史冻结副本，旧引擎无法直接读取新地形。直接在解决方案中编译 Alpha 会输出到 Nex.Game\bin\Alpha，不会覆盖定型副本。
 
 ## Beta 飞行器坠毁系统
 
@@ -16,7 +16,9 @@ Beta 主菜单 → 游戏设置 → 画质等级。可选自动、极低、低�
 
 ## Beta 地图名称与入口
 
-**综合试验场**是 500×500 的多生态测试地图，旧称「天气实验室」或「五境海岸」。可在「实验室」中选择，也可在主菜单按 4。这里可测试地形、海洋、天气、动物、单位和性能。单独的「性能测试」仍用于坦克对冲压测。
+**[五境前哨](docs/Frontier.md)（100×100）是所有新内容的统一测试地图。** 新功能、新素材的实机验证、截图、录制和性能对比均在这里进行。进入「实验室 → 五境前哨」或按 6，也可用 `--mode frontier --map 0`。修改源码或配置后可用 `run-frontier.cmd --build` 重新构建并进入。
+
+**综合试验场**是保留的 500×500 多生态地图，旧称「天气实验室」或「五境海岸」。可在「实验室」中选择，也可在主菜单按 4。不要用它测试新内容或添加测试布景。单独的「性能测试」仍用于坦克对冲压测。
 
 启动参数使用 `--mode provingground`，旧参数 `--mode weatherlab` 继续兼容。观测点编号不变，地图名称由 `WeatherLabMap.DisplayName` 统一提供。
 

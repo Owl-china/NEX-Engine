@@ -16,15 +16,17 @@ public sealed partial class Ra2Game
     {
         if(_soundsAt.TryGetValue(name,out float last) && _age-last<interval)return;
         _soundsAt[name]=_age;
-        if(name!="siren"){
-            var (x,y)=RangeOrigin(_eventSite);
-            float distance=Max(Abs(x+lateral*Zoom-SidebarLeft*.5f)-SidebarLeft*.5f,Abs(y-Height*.5f)-Height*.5f);
-            gain*=1-SmoothPlume(distance/Max(1,900*Zoom));
-        }
+        if(name!="siren")gain*=VentAudibility(_eventSite,lateral);
         if(gain<.008f)return;
         PlayFx(name,gain);
     }
-    private void PlayFx(string name,float gain)
+    private float VentAudibility(int site,float lateral)
+    {
+        var (x,y)=RangeOrigin(site);
+        float distance=Max(Abs(x+lateral*Zoom-SidebarLeft*.5f)-SidebarLeft*.5f,Abs(y-Height*.5f)-Height*.5f);
+        return 1-SmoothPlume(distance/Max(1,900*Zoom));
+    }
+    private SoundClip VolcanicClip(string name)
     {
         if(!_fxBank.TryGetValue(name,out var clip))
         {
@@ -32,7 +34,11 @@ public sealed partial class Ra2Game
             var samples=new short[raw.Length/2];Buffer.BlockCopy(raw,0,samples,0,raw.Length);
             _fxBank[name]=clip=new SoundClip(samples,22050);
         }
-        int handle=_sound?.PlayVolcanic(clip,gain)??0;
+        return clip;
+    }
+    private void PlayFx(string name,float gain)
+    {
+        int handle=_sound?.PlayVolcanic(VolcanicClip(name),gain)??0;
         if(handle!=0 && _active!=null)_burstSounds.Add(handle);
     }
     private void DrawVolcanoWarning()
@@ -87,7 +93,7 @@ public sealed partial class Ra2Game
             var p=front.Position;
             float px=x+p.X*z,py=y+(.5f*p.Y-.866f*p.Z)*z,r=front.Radius*z;
             Renderer.FillGlow(px,py,r*1.8f,r,1,.22f,.025f,.14f);
-            DustPuff(px,py,33*z,_age*.83f,.32f,front.Id,8);
+            DustPuff(px,py,26*z,_age*.73f,.20f,front.Id,7);
             for(int k=0;k<13;k++)
             {
                 float t=(_age*1.79f+HashE(k))%1;
@@ -107,7 +113,7 @@ public sealed partial class Ra2Game
     {
         if(_eventSite<0)return;
         var (x,y)=RangeOrigin(_eventSite);float z=Zoom;
-        if(_age<0){Precursor(_eventSite,x,y,z);return;}
+        if(_age<0){Precursor(_eventSite,x,y,z);DrawShards(x,y,z);return;}
         Fountain(_eventSite,x,y,z);
         DrawBreaks(x,y,z);
         foreach(var b in _ejecta)
@@ -140,10 +146,14 @@ public sealed partial class Ra2Game
             Renderer.FillGlow(bx,by,2.1f*r,2.1f*r,1,.26f,.015f,.46f);
             Clast(bx,by,r,b.Spin*b.Time,b.Id,1);
         }
+        DrawShards(x,y,z);
+    }
+    private void DrawShards(float x,float y,float z)
+    {
         foreach(var b in _active!.Shards)
         {
             float born=b.Born;
-            if(_age-born>3)continue;
+            if(!b.Started || _age-born>3)continue;
             var p=b.Position;
             float px=x+p.X*z,py=y+(.5f*p.Y-.866f*p.Z)*z;
             if(b.Stopped)GroundFragment(px,py,b.Radius*z,b.Id,SmoothPlume(3-_age+born));

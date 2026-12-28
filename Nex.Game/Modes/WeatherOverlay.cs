@@ -44,12 +44,6 @@ internal sealed partial class WeatherOverlay
     /// <summary>满强度时从镜头前掠过的近景沙团数量：一大团一大团地挡住画面。</summary>
     private const int MaxGrit = 40;
 
-    /// <summary>满强度时近景沙粒的基准数量。</summary>
-    private const int MaxScreenSand = 70;
-
-    /// <summary>镜头水珠的最大数量（暴雨），雨势越大挂得越多。</summary>
-    private const int MaxBeads = 64;
-
     /// <summary>雨点砸在地面上的小水花数量上限（暴雨）。</summary>
     private const int MaxSplashes = 72;
 
@@ -71,38 +65,6 @@ internal sealed partial class WeatherOverlay
 
     /// <summary>等距地面上正圆在屏幕上的纵向压扁比例：格高 30 / 格宽 60。</summary>
     private const float GroundSquash = 0.5f;
-
-    /// <summary>模糊遮罩的网格边长（像素）：网格越小渐变越细腻，四边形多一点。</summary>
-    private const int BlurFieldSize = 160;
-
-    /// <summary>
-    /// 模糊采样核：单位半径内的偏移与权重（权重之和为 1）。七个点按黄金角螺旋铺在圆盘里，
-    /// 权重按距中心的高斯衰减；采样是整屏平移的，不分块，所以不会在画面上切出一块块碎片。
-    /// </summary>
-    private static readonly (float X, float Y, float Weight)[] BlurKernel = BuildBlurKernel();
-
-    private static (float X, float Y, float Weight)[] BuildBlurKernel()
-    {
-        const int tapCount = 7;
-        const float goldenAngle = 2.39996323f;
-
-        var taps = new (float X, float Y, float Weight)[tapCount];
-        var sum = 0f;
-        for (var i = 0; i < tapCount; i++)
-        {
-            var radius = MathF.Sqrt((i + 0.5f) / tapCount);
-            var angle = i * goldenAngle;
-            var weight = MathF.Exp(-1.6f * radius * radius);
-
-            taps[i] = (MathF.Cos(angle) * radius, MathF.Sin(angle) * radius, weight);
-            sum += weight;
-        }
-
-        for (var i = 0; i < taps.Length; i++)
-            taps[i].Weight /= sum;
-
-        return taps;
-    }
 
     /// <summary>闪电主干折线的顶点数。</summary>
     private const int BoltPoints = 33;
@@ -126,16 +88,6 @@ internal sealed partial class WeatherOverlay
         public float Phase;
     }
 
-    /// <summary>满强度时在地图上空盘旋的极光丝带条数。</summary>
-    private const int MaxAuroraArcs = 3;
-
-    /// <summary>一条丝带横向采样成多少段：段越密，盘旋的曲线越顺。</summary>
-    private const int ArcSegments = 520;
-    private Texture? _curtain;
-
-    /// <summary>满强度时缓缓飘动的带电粒子数量：极光天里粒子是主要细节，数量给足。</summary>
-    private const int MaxSparks = 168;
-
     private struct HeatPatch
     {
         public float X;
@@ -145,35 +97,6 @@ internal sealed partial class WeatherOverlay
         public float Life;
         public float MaxLife;
         public float Phase;
-    }
-
-    /// <summary>一颗被地磁抛起的带电粒子：细小的青白光点，做布朗运动慢慢飘来飘去。</summary>
-    private struct Spark
-    {
-        public float X;
-        public float Y;
-        public float VelocityX;
-        public float VelocityY;
-        public float Size;
-        public float Phase;
-        public float Alpha;
-    }
-
-    /// <summary>
-    /// 一条沿视口上沿流动的极光丝带，宽度随扭转相位一收一放，
-    /// 边走边卷，外层柔边、中层绿光、内芯亮丝，局部下缘泛一线紫红。
-    /// </summary>
-    private struct AuroraArc
-    {
-        public float Y;
-        public float Width;
-        public float Amp;
-        public float Freq;
-        public float Speed;
-        public float Phase;
-        public float Alpha;
-        public float Tilt;
-        public float Twist;
     }
 
     private struct Drop
@@ -271,24 +194,6 @@ internal sealed partial class WeatherOverlay
     }
 
     /// <summary>
-    /// 近景沙粒沿地面移动，
-    /// 位置基本钉住只被风慢慢推着挪，过一阵被风吹掉、别处再吹来新的。
-    /// </summary>
-    private struct ScreenSand
-    {
-        public float X;
-        public float Y;
-        public float RadiusX;
-        public float RadiusY;
-        public float Alpha;
-        public float Life;
-        public float Phase;
-
-        /// <summary>深色沙砾：混在土黄沙粒里的黑色细粒，更小更实。</summary>
-        public bool Dark;
-    }
-
-    /// <summary>
     /// 一片被风卷着走的落叶：边翻转边漂，速度带一紧一松的起伏，看着是被阵风推着走。
     /// 颜色在常绿 / 枯黄 / 枯褐之间随机，个头比碎叶大得多，一眼能认出是叶片。
     /// </summary>
@@ -323,16 +228,6 @@ internal sealed partial class WeatherOverlay
         public float Hop;
         public float Alpha;
         public float Tint;
-    }
-
-    /// <summary>近景雨珠：缓慢下滑的小水珠，带左上高光，雨越大挂得越多。</summary>
-    private struct Bead
-    {
-        public float X;
-        public float Y;
-        public float Radius;
-        public float Speed;
-        public float Alpha;
     }
 
     /// <summary>雨点砸在陆地上的小水花：中心一闪的亮斑、四颗斜溅的水珠和一圈很快摊开的碎环。</summary>
@@ -387,9 +282,6 @@ internal sealed partial class WeatherOverlay
     private Sand[] _sand = new Sand[MaxSand];
     private Grit[] _grit = new Grit[MaxGrit];
     private int _activeGrit;
-    private ScreenSand[] _screenSand = new ScreenSand[MaxScreenSand];
-    private int _activeScreenSand;
-    private Bead[] _beads = new Bead[MaxBeads];
     private Splash[] _splashes = new Splash[MaxSplashes];
     private Ripple[] _ripples = new Ripple[MaxRipples];
 
@@ -401,10 +293,6 @@ internal sealed partial class WeatherOverlay
 
     private HeatDust[] _heatDust = new HeatDust[MaxHeatDust];
     private int _activeHeatDust;
-    private readonly AuroraArc[] _auroraArcs = new AuroraArc[MaxAuroraArcs];
-    private int _activeAuroraArcs;
-    private Spark[] _sparks = new Spark[MaxSparks];
-    private int _activeSparks;
     private sealed class Bolt
     {
         public float Age, Travel, Tail, Brightness;
@@ -428,7 +316,6 @@ internal sealed partial class WeatherOverlay
     private int _activeStones;
     private int _activePuffs;
     private int _activeSand;
-    private int _activeBeads;
     private int _activeSplashes;
     private int _activeRipples;
 
@@ -460,14 +347,14 @@ internal sealed partial class WeatherOverlay
     public int WindDirection
     {
         get => _windDirection;
-        set => _windDirection = (value % 8 + 8) % 8;
+        set => _windDirection = WindForces.Normalize(value);
     }
 
     private int _windDirection = 6;
 
-    /// <summary>当前风向的单位向量（屏幕坐标，Y 向下）。</summary>
-    private float _dirX = -1f;
-    private float _dirY;
+    // 当前风速的两个分量。反向期间允许风速经过零，不让风纹绕着地表原点转动。
+    private float _dirX => _airDirection.X;
+    private float _dirY => _airDirection.Y;
 
     /// <summary>推进粒子与暴风雨计时；type 与 intensity 来自世界的天气状态。</summary>
     public void Update(float dt, WeatherType type, float intensity, int width, int height)
@@ -479,12 +366,12 @@ internal sealed partial class WeatherOverlay
         _time += dt;
         _intensity = Math.Clamp(intensity, 0f, 1f);
 
-        // 8 向风：0 朝屏幕上方，顺时针每档 45 度
-        var windAngle = _windDirection * MathF.PI / 4f;
-        _dirX = MathF.Sin(windAngle);
-        _dirY = -MathF.Cos(windAngle);
-
+        UpdateAirDirection(dt);
+        AdvanceElectric(type, dt);
         AdvanceSurface(dt, type);
+        AdvanceResponse(type, dt);
+        AdvanceFall(type, dt);
+        AdvanceVortex(type, dt);
         var rainLevel = WeatherRules.RainLevel(type);
         if (rainLevel >= 0 || type == WeatherType.Hail)
             UpdateImpacts(intensity, rainLevel, dt);
@@ -498,16 +385,9 @@ internal sealed partial class WeatherOverlay
         var snowLevel = WeatherRules.SnowLevel(type);
         var snow = snowLevel < 0 ? 0f : MathF.Min(1f, intensity * SnowDensity(snowLevel));
 
-        var wind = type is WeatherType.Wind or WeatherType.Storm or WeatherType.Sandstorm
-                or WeatherType.Blizzard
-            ? intensity
-            : 0f;
-        if (type == WeatherType.Storm)
-            wind = MathF.Min(1f, wind * 1.2f);
-        else if (type == WeatherType.Sandstorm)
-            wind = MathF.Min(1f, wind * 1.35f);
-        else if (type == WeatherType.Blizzard)
-            wind = MathF.Min(1f, wind * 1.25f);
+        // 电磁风只作用于表现。其余风力与现有八向风受力配置一致。
+        float wind=type==WeatherType.ElectromagneticStorm
+            ? MathF.Min(1,_gale*_intensity) : WindForces.Strength(type,_intensity);
 
         UpdateDrops(Math.Clamp(rain, 0f, 1f), type, dt, width, height);
         AgeIceChips(dt, type);
@@ -517,127 +397,20 @@ internal sealed partial class WeatherOverlay
         UpdateDebris(Math.Clamp(wind, 0f, 1f), type, dt, width, height);
         UpdateLeaves(_intensity, type, dt, width, height);
         UpdateStones(_intensity, type, dt, width, height);
-        UpdatePuffs(_intensity, type, dt, width, height);
+        UpdatePuffs(type==WeatherType.ElectromagneticStorm ? wind : _intensity, type, dt, width, height);
         UpdateSand(_intensity, type, dt, width, height);
         UpdateGrit(_intensity, type, dt, width, height);
-        UpdateScreenSand(_intensity, type, dt, width, height);
+        UpdateGlass(dt,type);
 
         // 极热的局部热浪团：随机位置出现、几秒后散掉，屏上只留两三团
         UpdateHeat(type, _intensity, dt);
         UpdateHeatDust(type, _intensity, dt, width, height);
 
-        // 磁暴极光：维持一批高空光幕，并让带电粒子做布朗运动慢慢漂移
-        UpdateAurora(type, _intensity, dt, width, height);
 
-        // 近景雨珠随雨势分级增减；不是降雨天气时立即回收
-        if (rainLevel >= 0)
-            UpdateBeads(intensity, rainLevel, dt, width, height);
-        else
-            _activeBeads = 0;
-
-        var lightning = type == WeatherType.Storm ? intensity : 0f;
-        UpdateLightning(lightning, dt);
+        UpdateLightning(type, intensity, dt);
     }
 
-    /// <summary>近景风沙在地图范围内随风移动，寿命结束后换位置。</summary>
-    private void UpdateScreenSand(float intensity, WeatherType type, float dt, int width, int height)
-    {
-        if (type != WeatherType.Sandstorm)
-        {
-            _activeScreenSand = 0;
-            return;
-        }
-
-        var target = (int)MathF.Round(Capacity(MaxScreenSand) * Math.Clamp(intensity, 0f, 1f));
-        for (var i = 0; i < target; i++)
-        {
-            ref var grain = ref _screenSand[i];
-
-            if (i >= _activeScreenSand)
-                SpawnScreenSand(ref grain, width, height);
-
-            grain.Life -= dt;
-
-            // 不是钉死的：被风慢慢推着挪，速度远小于飞沙，读起来还是「糊在镜头上」
-            grain.X += _dirX * 7f * dt;
-            grain.Y += _dirY * 7f * dt;
-
-            if (grain.Life <= 0f || grain.X < -40f || grain.X > width + 40f
-                || grain.Y < -40f || grain.Y > height + 40f)
-            {
-                SpawnScreenSand(ref grain, width, height);
-            }
-        }
-
-        _activeScreenSand = target;
-    }
-
-    private void SpawnScreenSand(ref ScreenSand grain, int width, int height)
-    {
-        grain.X = (float)_random.NextDouble() * width;
-
-        // 偏下：风把沙吹到镜头的下半边更多
-        grain.Y = height * (0.12f + 0.88f * MathF.Sqrt((float)_random.NextDouble()));
-
-        // 六成是混在沙里的深色细砾：个头小、数量多，像砂土里掺的深褐粗砂
-        grain.Dark = _random.NextDouble() < 0.60;
-
-        if (grain.Dark)
-        {
-            grain.RadiusX = 3f + (float)_random.NextDouble() * 4.5f;
-            grain.RadiusY = grain.RadiusX * (0.6f + (float)_random.NextDouble() * 0.6f);
-            grain.Alpha = 0.50f + (float)_random.NextDouble() * 0.35f;
-        }
-        else
-        {
-            grain.RadiusX = 5f + (float)_random.NextDouble() * 22f;
-            grain.RadiusY = grain.RadiusX * (0.55f + (float)_random.NextDouble() * 0.6f);
-            grain.Alpha = 0.30f + (float)_random.NextDouble() * 0.45f;
-        }
-
-        grain.Life = 2.5f + (float)_random.NextDouble() * 6f;
-        grain.Phase = (float)_random.NextDouble() * MathF.PI * 2f;
-    }
-
-    /// <summary>镜头上的沙粒：最后画，像雨珠一样压在所有天气粒子之上、界面之下。</summary>
-    private void DrawScreenSand(SpriteRenderer renderer, WeatherType type)
-    {
-        if (type != WeatherType.Sandstorm || _activeScreenSand <= 0)
-            return;
-
-        for (var i = 0; i < _activeScreenSand; i++)
-        {
-            var grain = _screenSand[i];
-            if (!Project(ref grain.X, ref grain.Y, 35)) continue;
-            grain.Alpha *= .44f * (1f - Proximity(grain.X, grain.Y));
-
-            if (grain.Dark)
-            {
-                // 深色沙砾：先铺一圈稍大的灰褐暗晕把黄沙压下去，再落一颗暗褐的实心沙点；
-                // 不要压成纯黑，砂砾本来就是脏兮兮的深褐，太黑会像屏幕上落了虫屎
-                renderer.FillGlow(grain.X, grain.Y, grain.RadiusX * 1.25f, grain.RadiusY * 1.25f,
-                    0.36f, 0.30f, 0.22f, grain.Alpha * 0.5f);
-                renderer.FillGlow(grain.X, grain.Y, grain.RadiusX, grain.RadiusY,
-                    0.20f, 0.16f, 0.12f, grain.Alpha);
-                continue;
-            }
-
-            // 一粒沙用三块错开的柔光糊成，边缘不是规整的圆
-            for (var k = 0; k < 3; k++)
-            {
-                var angle = grain.Phase + k * 2.1f;
-                var offsetX = MathF.Cos(angle) * grain.RadiusX * 0.5f;
-                var offsetY = MathF.Sin(angle) * grain.RadiusY * 0.5f;
-                var scale = 0.55f + 0.12f * k;
-
-                renderer.FillGlow(grain.X + offsetX, grain.Y + offsetY,
-                    grain.RadiusX * scale, grain.RadiusY * scale,
-                    0.74f, 0.60f, 0.36f, grain.Alpha * 0.6f);
-            }
-        }
-    }
-
-    /// <summary>绘制风沙、降水与闪电；闪电最后压在粒子之上。</summary>
+    /// <summary>绘制空气、粒子和闪电，最后由镜头层折射场景。界面另行绘制。</summary>
     public void Draw(SpriteRenderer renderer, int width, int height, WeatherType type)
     {
         var rainLevel = WeatherRules.RainLevel(type);
@@ -646,7 +419,7 @@ internal sealed partial class WeatherOverlay
         if (type == WeatherType.Smog && _intensity > 0.01f)
             DrawHazeBlur(renderer, width, height, _intensity);
 
-        // 磁暴极光：先压一层极夜底色与天顶辉光，再垂下流动的光幕，最后叠上电磁脉冲
+        // 极光在天际，电磁风暴有独立的近地放电。
         if (type == WeatherType.Aurora)
             DrawAurora(renderer, width, height);
 
@@ -674,15 +447,17 @@ internal sealed partial class WeatherOverlay
 
         // 落点贴着地面，压在雨丝之下
         DrawAir(renderer, width, height, type);
-        _feetCount = 0;
+        DrawEventContacts(renderer,type);
         DrawImpacts(renderer);
 
+        DrawFall(renderer, width, height, type);
         DrawDrops(renderer, type);
         DrawGusts(renderer, type);
         DrawPuffs(renderer, type);
         DrawSand(renderer, type);
         DrawGrit(renderer, type);
         DrawDebris(renderer, type);
+        DrawWindLeaves(renderer, width, height);
         DrawLeaves(renderer);
         DrawStones(renderer);
         DrawFlakes(renderer);
@@ -695,14 +470,11 @@ internal sealed partial class WeatherOverlay
         if (type == WeatherType.AcidRain && _intensity > 0.01f)
             DrawAcidBubbles(renderer, width, height, _intensity);
 
+        if (type == WeatherType.ElectromagneticStorm)
+            DrawElectric(renderer);
         DrawLightning(renderer, height);
 
-        // 近景雨珠压在最前面（界面之下）
-        if (rainLevel >= 0)
-            DrawBeads(renderer);
-
-        // 沙尘暴近景沙粒最后绘制，挡在界面之下
-        DrawScreenSand(renderer, type);
+        DrawGlass(renderer, width, height, type);
     }
 
     /// <summary>各类天气下雨丝的倾角：小雨几乎竖直，暴雨被风压得最斜。</summary>
@@ -749,22 +521,24 @@ internal sealed partial class WeatherOverlay
     private void SpawnUpwind(out float x, out float y, int width, int height)
     {
         var reach = 0.5f * MathF.Sqrt(width * (float)width + (float)height * height) + 70f;
-        var spread = (MathF.Abs(_dirY) * width + MathF.Abs(_dirX) * height) * 0.55f + 80f;
+        var heading = _spawnHeading;
+        var spread = (MathF.Abs(heading.Y) * width + MathF.Abs(heading.X) * height) * 0.55f + 80f;
         var along = ((float)_random.NextDouble() * 2f - 1f) * spread;
-        x = width * 0.5f - _dirX * reach - _dirY * along;
-        y = height * 0.5f - _dirY * reach + _dirX * along;
+        x = width * 0.5f - heading.X * reach - heading.Y * along;
+        y = height * 0.5f - heading.Y * reach + heading.X * along;
     }
 
     /// <summary>粒子是否已经飘出下风侧：按沿风向的投影判断，8 个方向通用。</summary>
     private bool GoneDownwind(float x, float y, int width, int height, float pad)
     {
         var reach = 0.5f * MathF.Sqrt(width * (float)width + (float)height * height) + pad;
-        return (x - width * 0.5f) * _dirX + (y - height * 0.5f) * _dirY > reach;
+        var heading = _spawnHeading;
+        return (x - width * 0.5f) * heading.X + (y - height * 0.5f) * heading.Y > reach;
     }
 
     private void UpdateDrops(float intensity, WeatherType type, float dt, int width, int height)
     {
-        var target = (int)MathF.Round(GraphicsQuality.Active.WeatherCount(Capacity(MaxDrops)) * intensity);
+        var target = (int)MathF.Round(GraphicsQuality.Active.WeatherCount(_drops.Length) * intensity);
         var level = WeatherRules.RainLevel(type);
         var slant = SlantFor(type);
         var speedScale = RainSpeed(type);
@@ -825,7 +599,7 @@ internal sealed partial class WeatherOverlay
 
     private void UpdateFlakes(float intensity, int level, float wind, float dt, int width, int height)
     {
-        var target = (int)MathF.Round(GraphicsQuality.Active.WeatherCount(Capacity(MaxFlakes)) * intensity);
+        var target = (int)MathF.Round(GraphicsQuality.Active.WeatherCount(_flakes.Length) * intensity);
         // 越大的雪被风带得越斜：暴风雪几乎横着飞；风越紧，雪片落得越快、横漂也越远
         var drift = (level switch { 0 => 3f, 1 => 6f, 2 => 18f, _ => 70f }) * (1f + wind * 1.1f);
         var fallScale = 1f + wind * 1.1f;
@@ -879,8 +653,8 @@ internal sealed partial class WeatherOverlay
 
     private void UpdateGusts(float intensity, WeatherType type, float dt, int width, int height)
     {
-        var target = (int)MathF.Round(GraphicsQuality.Active.WeatherCount(Capacity(MaxGusts)) * intensity);
-        var speedScale = type == WeatherType.Sandstorm ? 1.7f : type == WeatherType.Storm ? 1.45f : 1f;
+        var target = (int)MathF.Round(GraphicsQuality.Active.WeatherCount(_gusts.Length) * intensity);
+        var speedScale = type==WeatherType.ElectromagneticStorm ? 2.15f*GaleGust : type == WeatherType.Sandstorm ? 1.7f : type == WeatherType.Storm ? 1.45f : 1f;
 
         for (var i = 0; i < target; i++)
         {
@@ -932,12 +706,13 @@ internal sealed partial class WeatherOverlay
         {
             WeatherType.Wind => 0.55f,
             WeatherType.Storm => 0.75f,
+            WeatherType.ElectromagneticStorm => .51f,
             WeatherType.Sandstorm => 1f,
             _ => 0f,
         };
 
         var target = (int)MathF.Round(GraphicsQuality.Active.ParticleCount(Capacity(MaxDebris)) * Math.Clamp(intensity, 0f, 1f) * density);
-        var speedScale = type == WeatherType.Sandstorm ? 1.3f : type == WeatherType.Storm ? 1.25f : 1f;
+        var speedScale = type==WeatherType.ElectromagneticStorm ? 1.66f*GaleGust : type == WeatherType.Sandstorm ? 1.3f : type == WeatherType.Storm ? 1.25f : 1f;
 
         for (var i = 0; i < target; i++)
         {
@@ -1100,7 +875,7 @@ internal sealed partial class WeatherOverlay
     private void UpdatePuffs(float intensity, WeatherType type, float dt, int width, int height)
     {
         if (type is not (WeatherType.Wind or WeatherType.Storm or WeatherType.Sandstorm
-            or WeatherType.Blizzard))
+            or WeatherType.Blizzard or WeatherType.ElectromagneticStorm))
         {
             _activePuffs = 0;
             return;
@@ -1111,14 +886,16 @@ internal sealed partial class WeatherOverlay
             WeatherType.Wind => 0.7f,
             WeatherType.Storm => 0.85f,
             WeatherType.Blizzard => 0.65f,
+            WeatherType.ElectromagneticStorm => .79f,
             _ => 1f,
         };
-        var target = (int)MathF.Round(Capacity(MaxPuffs) * Math.Clamp(intensity, 0f, 1f) * density);
+        var target = (int)MathF.Round(_puffs.Length * Math.Clamp(intensity, 0f, 1f) * density);
         var speedScale = type switch
         {
             WeatherType.Storm => 1.35f,
             WeatherType.Sandstorm => 1.15f,
             WeatherType.Blizzard => 1.2f,
+            WeatherType.ElectromagneticStorm => 1.61f*GaleGust,
             _ => 1f,
         };
 
@@ -1181,7 +958,7 @@ internal sealed partial class WeatherOverlay
             WeatherType.Blizzard => 0.34f,
             _ => 1f,
         };
-        var target = (int)MathF.Round(Capacity(MaxSand) * Math.Clamp(intensity, 0f, 1f) * density);
+        var target = (int)MathF.Round(_sand.Length * Math.Clamp(intensity, 0f, 1f) * density);
         var speedScale = type switch
         {
             WeatherType.Storm => 1.25f,
@@ -1324,46 +1101,6 @@ internal sealed partial class WeatherOverlay
         // 有浓有淡：淡的只是一层沙影，浓的能挡住半屏
         grit.Alpha = 0.22f + (float)_random.NextDouble() * 0.30f;
         grit.Phase = (float)_random.NextDouble() * MathF.PI * 2f;
-    }
-
-    /// <summary>雨势分级对应的镜头水珠数量上限：小雨几乎不挂，暴雨挂满。</summary>
-    private static int BeadTarget(int level) => level switch
-    {
-        0 => 2,
-        1 => 14,
-        2 => 36,
-        _ => 64,
-    };
-
-    private void UpdateBeads(float intensity, int level, float dt, int width, int height)
-    {
-        var target = (int)MathF.Round(Capacity(BeadTarget(level)) * Math.Clamp(intensity, 0f, 1f));
-
-        for (var i = 0; i < target; i++)
-        {
-            ref var bead = ref _beads[i];
-
-            if (i >= _activeBeads)
-                SpawnBead(ref bead, width, height, anywhere: true, level);
-
-            bead.Y += bead.Speed * dt * (.76f + .59f * MathF.Sin(_time*1.9f+bead.X*.04f));
-            bead.X += MathF.Sin(_time * 0.7f + bead.Y * 0.02f) * 1.5f * dt;
-
-            if (bead.Y > height + bead.Radius * 2f)
-                SpawnBead(ref bead, width, height, anywhere: false, level);
-        }
-
-        _activeBeads = target;
-    }
-
-    private void SpawnBead(ref Bead bead, int width, int height, bool anywhere, int level)
-    {
-        bead.Radius = 2f + level * 0.6f + (float)_random.NextDouble() * (3f + level * 1.4f);
-        bead.X = (float)_random.NextDouble() * width;
-        bead.Y = anywhere ? (float)_random.NextDouble() * height : -bead.Radius * 2f;
-        // 一部分几乎不动，像挂在镜头上的水珠；一部分缓慢下滑
-        bead.Speed = MathF.Max(0, bead.Radius - 4f) * (2f + 3f * (float)_random.NextDouble());
-        bead.Alpha = .064f + level * .012f + (float)_random.NextDouble() * .075f;
     }
 
     // Limit visible contacts, but take them only from actual paths.
@@ -1564,29 +1301,38 @@ internal sealed partial class WeatherOverlay
         return _stormRandom.Next(Math.Max(1, limit / 2), limit + 1);
     }
 
-    private void UpdateLightning(float intensity, float dt)
+    private void UpdateLightning(WeatherType type, float intensity, float dt)
     {
-        if (intensity <= .05f)
+        var em=type==WeatherType.ElectromagneticStorm ? WeatherEvents.Find(type) : null;
+        var p=em is { Enabled:true, Thunder.Lightning:true } ? em.Thunder : null;
+        if (intensity <= .05f || type!=WeatherType.Storm && p==null)
         {
-            _boltCount = 0;
-            _nextStrike = 2.2f;
+            ResetLightning();
             return;
         }
+        if (_lightningType!=type)
+        {
+            ResetLightning();
+            _lightningType=type;
+            _nextStrike=p?.FirstLightning ?? 2.2f;
+        }
+        if(p!=null) AdvanceThunder();
 
         _nextStrike -= dt;
         if (_nextStrike <= 0)
         {
             // 短促的放电簇之间留出长短不同的雨声空隙。
             float gap = _stormRandom.NextSingle();
-            _nextStrike = 5.1f + 6.4f * gap * gap;
-            int requested = PickBoltCount();
+            _nextStrike = p==null ? 5.1f + 6.4f * gap * gap :
+                float.Lerp(p.LightningMin,p.LightningMax,gap*gap);
+            int requested = Math.Min(PickBoltCount(),p?.LightningBolts ?? _bolts.Length);
             // 仍然随机错峰，但把最后一道的起劈时间限制在 4 秒内，留足回击和淡出时间。
             float maxSpacing = MathF.Min(.665f, 4f / Math.Max(1, requested - 1));
             _boltCount = 0;
             float start = 0;
             for (int i = 0; i < requested; ++i)
             {
-                if (!PickStrike(i, out float x, out float y)) break;
+                if (!PickStrike(i, out float x, out float y, p?.LightningViewChance ?? ViewStrikeChance)) break;
                 var bolt = _bolts[_boltCount++] ??= new Bolt();
                 BuildBolt(bolt, x, y);
                 float variation = _stormRandom.NextSingle();
@@ -1597,7 +1343,11 @@ internal sealed partial class WeatherOverlay
                 float spacing = _stormRandom.NextSingle();
                 start += .085f + (maxSpacing - .085f) * spacing * spacing;
             }
-            if (_boltCount > 0) StrikeVersion++;
+            if (_boltCount > 0)
+            {
+                StrikeVersion++;
+                if(p!=null) ScheduleThunder(p,intensity*em!.Sound);
+            }
             return;
         }
         for (int i = 0; i < _boltCount; i++) _bolts[i].Age += dt;
@@ -1738,7 +1488,7 @@ internal sealed partial class WeatherOverlay
 
 
 
-        renderer.BeginLineBatch();
+        renderer.BeginWeatherLines();
         for (var i = 0; i < _activeDrops; i++)
         {
             var drop = _drops[i];
@@ -1746,14 +1496,14 @@ internal sealed partial class WeatherOverlay
             drop.Length *= DetailScale;
             float depth = .52f + (i % 5) * .14f;
             float thickness = MathF.Max(.72f, (.93f + level*.20f)*depth);
-            float len = drop.Length * depth * .72f;
-            float a = drop.Alpha * (.6f + .53f*depth) * (.7f + .3f*Daylight);
-            renderer.AddLine(drop.X-len*slant,drop.Y-len,drop.X,drop.Y,thickness,r,g,b,a);
+            float len = MathF.Min(51,drop.Length * depth * .54f);
+            float a = drop.Alpha * (.52f + .41f*depth) * (.7f + .3f*Daylight);
+            renderer.AddWeatherLine(drop.X-len*slant,drop.Y-len,drop.X,drop.Y,thickness,r,g,b,a);
             if (i % 5 == 4)
-                renderer.AddLine(drop.X-len*slant*.28f,drop.Y-len*.28f,drop.X,drop.Y,
+                renderer.AddWeatherLine(drop.X-len*slant*.28f,drop.Y-len*.28f,drop.X,drop.Y,
                     thickness*.84f,.91f,1f,b,a*.76f);
         }
-        renderer.EndLineBatch();
+        renderer.EndWeatherLines();
     }
 
     private void DrawGusts(SpriteRenderer renderer, WeatherType type)
@@ -1767,10 +1517,11 @@ internal sealed partial class WeatherOverlay
             WeatherType.Sandstorm => (0.74f, 0.60f, 0.38f),
             WeatherType.Storm => (0.74f, 0.78f, 0.82f),
             WeatherType.Blizzard => (0.90f, 0.94f, 1f),
+            WeatherType.ElectromagneticStorm => (.62f,.79f,1f),
             _ => (0.72f, 0.66f, 0.52f),
         };
 
-        renderer.BeginLineBatch();
+        renderer.BeginWeatherLines();
         for (var i = 0; i < _activeGusts; i++)
         {
             var gust = _gusts[i];
@@ -1800,11 +1551,11 @@ internal sealed partial class WeatherOverlay
                 var thickness = gust.Thickness * (0.4f + 0.6f * strength);
 
                 // 先压一道很淡的暗痕，亮草地和水面上也能看出风纹的走向
-                renderer.AddLine(x0, y0, x1, y1, thickness + 0.9f, 0.16f, 0.14f, 0.09f, alpha * 0.45f);
-                renderer.AddLine(x0, y0, x1, y1, thickness, r, g, b, alpha);
+                renderer.AddWeatherLine(x0, y0, x1, y1, thickness + 0.9f, 0.16f, 0.14f, 0.09f, alpha * 0.45f);
+                renderer.AddWeatherLine(x0, y0, x1, y1, thickness, r, g, b, alpha);
             }
         }
-        renderer.EndLineBatch();
+        renderer.EndWeatherLines();
     }
 
     /// <summary>
@@ -1961,6 +1712,7 @@ internal sealed partial class WeatherOverlay
             WeatherType.Sandstorm => (0.64f, 0.50f, 0.29f),
             WeatherType.Storm => (0.62f, 0.68f, 0.74f),
             WeatherType.Blizzard => (0.86f, 0.91f, 0.98f),
+            WeatherType.ElectromagneticStorm => (.44f,.54f,.76f),
             _ => (0.58f, 0.54f, 0.42f),
         };
 
@@ -1970,11 +1722,11 @@ internal sealed partial class WeatherOverlay
             if (!Project(ref puff.X, ref puff.Y, 580)) continue;
             puff.RadiusX *= _zoom;
             puff.RadiusY *= _zoom;
-            // 浮尘团顺风向拉长：横向风压成横条，竖向风就竖着拉
-            var horizontal = MathF.Abs(_dirX) >= MathF.Abs(_dirY);
+            // 风速降到零时趋向圆形，斜风不再引起长短轴的瞬间对调。
+            float horizontal = .5f+.5f*(_dirX*_dirX-_dirY*_dirY);
             renderer.FillGlow(puff.X, puff.Y,
-                horizontal ? puff.RadiusX : puff.RadiusY,
-                horizontal ? puff.RadiusY : puff.RadiusX,
+                float.Lerp(puff.RadiusY,puff.RadiusX,horizontal),
+                float.Lerp(puff.RadiusX,puff.RadiusY,horizontal),
                 r, g, b, puff.Alpha);
         }
     }
@@ -1983,7 +1735,7 @@ internal sealed partial class WeatherOverlay
     private void UpdateHeatDust(WeatherType type, float intensity, float dt, int width, int height)
     {
         var target = type == WeatherType.Heat
-            ? (int)MathF.Round(Capacity(MaxHeatDust) * Math.Clamp(intensity, 0f, 1f))
+            ? (int)MathF.Round(_heatDust.Length * Math.Clamp(intensity, 0f, 1f))
             : 0;
 
         for (var i = 0; i < target; i++)
@@ -2068,7 +1820,7 @@ internal sealed partial class WeatherOverlay
         _activeHeatPatches = desired;
     }
 
-    // 在每个热源周围做局部折射。采样格和波形都随地图移动，镜头外的热源继续老化。
+    // 在每个热源周围做局部折射。波形随地图移动，镜头外的热源继续老化。
     private void DrawHeat(SpriteRenderer renderer, int width, int height, float strength)
     {
         if (width <= 0 || height <= 0 || strength <= .01f) return;
@@ -2087,42 +1839,13 @@ internal sealed partial class WeatherOverlay
             if (fade <= .01f) continue;
             if (!captured)
             {
-                if (_screenCopy is null || _screenCopy.Width != width || _screenCopy.Height != height)
-                {
-                    _screenCopy?.Dispose();
-                    _screenCopy = Texture.CaptureScreen(width,height);
-                }
-                else _screenCopy.RecaptureScreen();
+                CaptureWeatherFrame(width,height);
                 captured = true;
             }
 
-            renderer.BeginSpriteBatch();
-            float phase = patch.Phase + _time * 2.4f;
-            for (int row = -28; row < 28; row++)
-            {
-                float dy = (row+.5f)/28, y = patch.Y+ry*row/28;
-                float bottom = Math.Min(height, y + ry/28);
-                y = Math.Max(0,y);
-                if (bottom <= y) continue;
-                float drift = .1f * MathF.Sin(5*dy+phase);
-                for (int col = -9; col < 9; col++)
-                {
-                    float dx = (col+.5f)/9 + drift;
-                    float f = 1 - dx*dx - dy*dy;
-                    if (f <= 0) continue;
-                    float x = patch.X + col*rx/9;
-                    float right = Math.Min(width, x + rx/9);
-                    x = Math.Max(0,x);
-                    if (right <= x) continue;
-                    float power = strength * fade * f*f * DetailScale;
-                    float shift = power*(4.4f*MathF.Sin(dy*10+dx*1.7f-phase*2) + 2*MathF.Sin(dx*4+phase));
-                    float lift = power*(1.2f + MathF.Sin(dy*17+phase*2.3f+dx*5));
-                    renderer.DrawRegionShaded(_screenCopy!, Math.Clamp(x+shift,0,width-(right-x)),
-                        Math.Min(y+lift,height-(bottom-y)),right-x,bottom-y,x,y,right-x,bottom-y,
-                        1,1,1,1,flipV:true);
-                }
-            }
-            renderer.EndSpriteBatch();
+            renderer.WeatherQuad(_screenCopy!, WeatherEffect.Lens,
+                new(patch.X-rx,patch.Y-ry,rx*2,ry*2),Settings(strength*fade),
+                new(1f/width,1f/height,DetailScale,1),new(patch.Phase,0,0,0),default,default);
             if (patch.Phase < 2.6f) DrawThermalDust(renderer, patch, fade * strength);
             renderer.FillGlow(patch.X, patch.Y, patch.RadiusX, patch.RadiusY * 0.75f,
                 1f, 0.85f, 0.58f, 0.06f * fade * strength);
@@ -2142,208 +1865,6 @@ internal sealed partial class WeatherOverlay
         }
         renderer.Fill(0,0,width,height,1,.9f,.67f,.056f*strength);
         DrawHeatDust(renderer, strength * (1 - .75f * _wet));
-        DrawSunGlints(renderer,width,height,strength);
-    }
-
-    /// <summary>
-    /// 光幕位于视口顶部，独立的磁暴粒子仍在地图上运动。
-    /// </summary>
-    private void UpdateAurora(WeatherType type, float intensity, float dt, int width, int height)
-    {
-        var active = type == WeatherType.Aurora && intensity > 0.01f;
-
-        var arcTarget = active
-            ? Math.Max(1, (int)MathF.Round(MaxAuroraArcs * Math.Clamp(intensity, 0f, 1f)))
-            : 0;
-        while (_activeAuroraArcs < arcTarget)
-        {
-            RespawnAuroraArc(ref _auroraArcs[_activeAuroraArcs], _activeAuroraArcs);
-            _activeAuroraArcs++;
-        }
-        _activeAuroraArcs = arcTarget;
-
-        var sparkTarget = active
-            ? (int)MathF.Round(Capacity(MaxSparks) * Math.Clamp(intensity, 0f, 1f))
-            : 0;
-        for (var i = 0; i < sparkTarget; i++)
-        {
-            ref var spark = ref _sparks[i];
-            if (i >= _activeSparks)
-                RespawnSpark(ref spark, width, height);
-
-            // 布朗运动：每帧给速度叠一点随机冲量，再用阻尼把速度拉回缓慢漂移。
-            // 只保留很小的向上偏置，看起来像悬浮在极光里的带电尘埃，而不是被风吹着走。
-            var kick = 55f * dt;
-            spark.VelocityX += ((float)_random.NextDouble() * 2f - 1f) * kick;
-            spark.VelocityY += ((float)_random.NextDouble() * 2f - 1f) * kick - 2.2f * dt;
-
-            var damping = MathF.Max(0f, 1f - 1.1f * dt);
-            spark.VelocityX *= damping;
-            spark.VelocityY *= damping;
-
-            spark.X += spark.VelocityX * dt;
-            spark.Y += spark.VelocityY * dt;
-
-            // 从粒子场的一端飘到另一端，避免粒子突兀地消失再出现
-            const float margin = 14f;
-            if (spark.X < -margin)
-                spark.X = width + margin;
-            else if (spark.X > width + margin)
-                spark.X = -margin;
-            if (spark.Y < -margin)
-                spark.Y = height + margin;
-            else if (spark.Y > height + margin)
-                spark.Y = -margin;
-        }
-        _activeSparks = sparkTarget;
-        UpdateMagneticArcs(dt);
-        UpdateCurtainPulse(dt);
-    }
-
-    private void RespawnSpark(ref Spark spark, int width, int height)
-    {
-        spark.X = (float)_random.NextDouble() * width;
-        spark.Y = (float)_random.NextDouble() * height;
-        spark.VelocityX = ((float)_random.NextDouble() * 2f - 1f) * 9f;
-        spark.VelocityY = ((float)_random.NextDouble() * 2f - 1f) * 9f;
-        spark.Size = 0.9f + (float)_random.NextDouble() * 1.7f;
-        spark.Phase = (float)_random.NextDouble() * MathF.PI * 2f;
-        spark.Alpha = 0.30f + (float)_random.NextDouble() * 0.42f;
-    }
-
-    private void RespawnAuroraArc(ref AuroraArc arc, int band)
-    {
-        // 纵向尺寸相对于顶部光幕的高度。三层错开，亮边始终留在上沿范围内。
-        arc.Y = .74f - .13f * band + .04f * _random.NextSingle();
-        arc.Width = .12f + .13f * _random.NextSingle();
-        arc.Amp = .08f + .055f * _random.NextSingle();
-        arc.Freq = 6.6f + _random.NextSingle() * 5.0f;
-        arc.Speed = 0.35f + (float)_random.NextDouble() * 0.60f;
-        arc.Phase = (float)_random.NextDouble() * MathF.PI * 2f;
-        arc.Alpha = 0.21f + (float)_random.NextDouble() * 0.16f;
-        arc.Tilt = (_random.NextSingle() * 2 - 1) * .08f;
-        arc.Twist = (float)_random.NextDouble() * MathF.PI * 2f;
-    }
-
-    /// <summary>
-    /// 磁暴极光：参考真实极光——先压极夜底色与天顶辉光，
-    /// 再画贴着战术视口上沿的丝带（绿色主光 + 局部紫红下缘，宽度随扭转一收一放），
-    /// 大量带电粒子在光幕里慢慢做布朗运动、像呼吸灯一样微弱明灭，最后叠一层呼吸式电磁脉冲。
-    /// 光幕顶边完全不透明，至视口高度的三分之一处线性淡出。
-    /// </summary>
-    private void DrawAurora(SpriteRenderer renderer, int width, int height)
-    {
-        var intensity = _intensity * (1f - .52f * Daylight);
-        if (intensity <= 0.01f || width <= 0 || height <= 0)
-            return;
-
-        // 极夜底色：先把画面压暗压青，极光才亮得出来
-        renderer.Fill(0f, 0f, width, height, 0.02f, 0.07f, 0.09f, 0.18f * intensity);
-
-        // 顶部天光不随镜头平移、缩放，也不延伸到右侧操作栏。
-        if (_activeAuroraArcs > 0)
-        {
-            float span = Math.Min(width, _viewWidth);
-            DrawAuroraArcs(renderer, span, height / 3f, intensity);
-        }
-        DrawMagneticArcs(renderer, _intensity * (1f - .32f * Daylight));
-
-        // 带电粒子：细小的青白光点悬浮在光幕里，缓慢明灭、慢慢漂移
-        if (_activeSparks > 0)
-        {
-            renderer.BeginCircleBatch();
-            for (var i = 0; i < _activeSparks; i++)
-            {
-                var spark = _sparks[i];
-                if (!Project(ref spark.X, ref spark.Y, 35)) continue;
-                spark.Size *= DetailScale;
-                // 呼吸灯：慢速起伏决定整体明暗，再叠一层幅度很小的快速闪烁
-                var sparkBreath = 0.5f + 0.5f * MathF.Sin(_time * 0.75f + spark.Phase);
-                var flicker = 0.94f + 0.06f * MathF.Sin(_time * 6.7f + spark.Phase * 2.1f);
-                renderer.AddCircle(spark.X, spark.Y, spark.Size, spark.Size,
-                    0.62f, 1f, 0.88f, spark.Alpha * (0.55f + 0.45f * sparkBreath) * flicker * intensity);
-            }
-            renderer.EndCircleBatch();
-        }
-
-        // 电磁脉冲：整屏青绿微亮缓慢呼吸，像磁场一直在扰动
-        var pulse = MathF.Max(0f, MathF.Sin(_time * 0.9f));
-        pulse *= pulse;
-        renderer.Fill(0f, 0f, width, height, 0.30f, 0.92f, 0.72f, 0.035f * pulse * intensity);
-    }
-
-    // 纹理前三列只记录各光带的颜色与亮度，最后一列是夜空底色。
-    // 透明度由视口高度决定，独立于曲线的起伏和各层的叠加。
-    private static Texture AuroraProfile()
-    {
-        const int n = 256;
-        const int columns = MaxAuroraArcs + 1;
-        var pixels = new byte[n * columns * 4];
-        for (int i = 0; i < n; i++)
-        for (int band = 0; band < columns; band++)
-        {
-            float t = i / (n - 1f);
-            float mix = Smooth((t - .31f) / .18f);
-            float light = band == MaxAuroraArcs ? 1 :
-                .18f + .82f * (1 - Smooth(MathF.Abs(t - .5f) / .26f));
-            var (r, g, b) = band switch
-            {
-                0 => (129 - 78*mix, 85 + 169*mix, 242 - 70*mix),
-                1 => (240 - 151*mix, 75 + 119*mix, 174 + 80*mix),
-                MaxAuroraArcs => (10f, 14 + 18*t, 37 + 6*t),
-                _ => (123 + 111*mix, 105 + 7*mix, 250 - 32*mix)
-            };
-            int j = (i * columns + band) * 4;
-            pixels[j] = (byte)(r * light);
-            pixels[j+1] = (byte)(g * light);
-            pixels[j+2] = (byte)(b * light);
-            pixels[j+3] = 255;
-        }
-        return Texture.FromPixels(columns, n, pixels);
-    }
-
-    private void DrawAuroraArcs(SpriteRenderer renderer, float width, float sky, float intensity)
-    {
-        _curtain ??= AuroraProfile();
-        // 一次普通混合决定整片光幕的遮挡，后续只叠加光色。天气切换时整体淡入淡出。
-        renderer.DrawRegionShaded(_curtain, MaxAuroraArcs, 0, 1, _curtain.Height,
-            0, 0, width, sky, _intensity, _intensity, 0, 0);
-        renderer.BeginAdditive();
-        renderer.BeginSpriteBatch();
-        for (int i=0; i<_activeAuroraArcs; ++i)
-        {
-            var arc = _auroraArcs[i];
-            float time = _time*arc.Speed;
-            float head = PulseFront(i);
-            for (int k=0;k<ArcSegments;k++)
-            {
-                float u = k/(float)ArcSegments;
-                float phase = u*arc.Freq + arc.Phase;
-                float fold = MathF.Sin(phase*2.8f-time+arc.Twist);
-                float bend = phase+time*.58f+.68f*fold;
-                float center = .78f * (arc.Y + arc.Tilt*(u-.5f) + arc.Amp*
-                    (MathF.Sin(bend)+.30f*MathF.Sin(phase*3.4f-time*.7f)));
-                float beam = .5f+.5f*MathF.Sin(75*u+fold*3+time);
-                float profileSpan = .58f - arc.Width*(.45f+.2f*fold+.1f*beam);
-                _ribbons[i, k] = sky * (center - .04f * MathF.Sin(phase * 2.1f + time));
-                float fibres = .78f+.14f*MathF.Sin(375*u+time*2)+.08f*MathF.Sin(803*u-time);
-                float a = intensity*arc.Alpha*1.85f*fibres*(.55f+.45f*beam)*MathF.Sin(u*MathF.PI);
-                float x = MathF.Round(width*u);
-                float next = MathF.Round(width*(k+1)/(float)ArcSegments);
-                if (next > x)
-                {
-                    float weight = i == 0 ? 1.36f : i == 1 ? .93f : .77f;
-                    float flare = MathF.Max(0, 1 - MathF.Abs(u - head) * 13);
-                    a *= 1 + flare * .88f;
-                    float sourceY = (.5f - center * profileSpan) * _curtain.Height;
-                    renderer.DrawRegionShaded(_curtain, i, sourceY, 1, profileSpan * _curtain.Height,
-                        x, 0, next-x, sky, a*weight, a*weight, 0, 0);
-                }
-            }
-        }
-        renderer.EndSpriteBatch();
-        DrawCurtainCurrent(renderer, width, sky, intensity);
-        renderer.EndAdditive();
     }
 
     /// <summary>
@@ -2363,7 +1884,7 @@ internal sealed partial class WeatherOverlay
         => DrawLensBlur(renderer,width,height,2.4f,.22f*intensity);
 
     private void DrawSandBlur(SpriteRenderer renderer,int width,int height,float intensity)
-        => DrawLensBlur(renderer,width,height,1.5f+intensity*3,.86f*intensity);
+        => DrawLensBlur(renderer,width,height,1.5f+intensity*3,.86f*intensity*WeatherEvents.LensStrength);
 
     private void DrawLensBlur(SpriteRenderer renderer, int width, int height,
         float radius, float strength)
@@ -2371,59 +1892,10 @@ internal sealed partial class WeatherOverlay
         if (width <= 0 || height <= 0 || strength <= 0.001f)
             return;
 
-        if (_screenCopy is null || _screenCopy.Width != width || _screenCopy.Height != height)
-        {
-            _screenCopy?.Dispose();
-            _screenCopy = Texture.CaptureScreen(width, height);
-        }
-        else
-        {
-            _screenCopy.RecaptureScreen();
-        }
-
-
-        renderer.BeginSpriteBatch();
-        for (var tap = 0; tap < BlurKernel.Length; tap++)
-        {
-            var sample = BlurKernel[tap];
-            var offsetX = sample.X * radius;
-            var offsetY = sample.Y * radius;
-            var share = sample.Weight * strength;
-
-            for (var y = 0; y < height; y += BlurFieldSize)
-            {
-                var bottom = Math.Min(y + BlurFieldSize, height);
-                for (var x = 0; x < width; x += BlurFieldSize)
-                {
-                    var right = Math.Min(x + BlurFieldSize, width);
-
-                    // 四个顶点各算一次遮罩：相邻两块共用边上的值一致，插值出来就是连续渐变
-                    var w00 = ViewBlurWeight(x, y);
-                    var w10 = ViewBlurWeight(right, y);
-                    var w11 = ViewBlurWeight(right, bottom);
-                    var w01 = ViewBlurWeight(x, bottom);
-
-                    if (MathF.Max(MathF.Max(w00, w10), MathF.Max(w11, w01)) <= 0.004f)
-                        continue;
-
-                    // 落点固定在网格上、只把取样窗口平移出去：相邻块既不重叠也不留缝，
-                    // 平移越界的那点由纹理边缘夹取补上
-                    renderer.DrawRegionShaded(_screenCopy,
-                        x - offsetX, y - offsetY, right - x, bottom - y,
-                        x, y, right - x, bottom - y,
-                        w00 * share, w10 * share, w11 * share, w01 * share, flipV: true);
-                }
-            }
-        }
-        renderer.EndSpriteBatch();
-    }
-
-    /// <summary>根据地图位置和风的位移连续采样遮罩。</summary>
-    private float ViewBlurWeight(float x,float y)
-    {
-        float u = (x-_originX)/_zoom - _airX;
-        float v = (y-_originY)/_zoom - _airY;
-        return .44f + .23f*MathF.Sin(.007f*u+.008f*v) + .21f*MathF.Cos(.004f*u-.013f*v);
+        CaptureWeatherFrame(width,height);
+        renderer.WeatherQuad(_screenCopy!, WeatherEffect.Lens, new(0,0,Math.Min(_viewWidth,width),height),
+            Settings(strength),new(1f/width,1f/height,1/_zoom,0),new(_originX,_originY,_airX,_airY),
+            new(radius,0,0,0),default);
     }
 
     private void DrawSnowFog(SpriteRenderer renderer, int width, int height, float intensity, int snowLevel)
@@ -2432,7 +1904,7 @@ internal sealed partial class WeatherOverlay
         renderer.Fill(0,0,width,height,.83f,.90f,.97f,strength);
         if (snowLevel >= 2)
             DrawLensBlur(renderer,width,height,snowLevel == 3 ? 2.3f : 1.4f,
-                intensity*(snowLevel == 3 ? .54f : .23f));
+                intensity*(snowLevel == 3 ? .54f : .23f)*WeatherEvents.LensStrength);
     }
 
     private void DrawSand(SpriteRenderer renderer, WeatherType type)
@@ -2448,7 +1920,7 @@ internal sealed partial class WeatherOverlay
             _ => (0.74f, 0.59f, 0.34f),
         };
 
-        renderer.BeginLineBatch();
+        renderer.BeginWeatherLines();
         for (var i = 0; i < _activeSand; i++)
         {
             var grain = _sand[i];
@@ -2466,12 +1938,12 @@ internal sealed partial class WeatherOverlay
             var tailY = grain.Y - _dirY * grain.Length + _dirX * grain.Length * 0.12f;
 
             // 先压一道暗影：亮沙地和水面上都能看清沙粒轮廓，不然浅色地面上会糊成一片
-            renderer.AddLine(grain.X, grain.Y, tailX, tailY,
+            renderer.AddWeatherLine(grain.X, grain.Y, tailX, tailY,
                 grain.Size + 0.9f, 0.20f, 0.15f, 0.07f, grain.Alpha * 0.55f);
-            renderer.AddLine(grain.X, grain.Y, tailX, tailY,
+            renderer.AddWeatherLine(grain.X, grain.Y, tailX, tailY,
                 grain.Size, r, g, b, grain.Alpha);
         }
-        renderer.EndLineBatch();
+        renderer.EndWeatherLines();
     }
 
     /// <summary>碎叶 / 沙粒：用一条会翻转的细长条画出叶片，不再加十字肋，免得看着像小虫。</summary>
@@ -2486,7 +1958,7 @@ internal sealed partial class WeatherOverlay
         var g = sandstorm ? 0.47f : storm ? 0.70f : 0.54f;
         var b = sandstorm ? 0.28f : storm ? 0.74f : 0.30f;
 
-        renderer.BeginLineBatch();
+        renderer.BeginWeatherLines();
         for (var i = 0; i < _activeDebris; i++)
         {
             var item = _debris[i];
@@ -2495,10 +1967,10 @@ internal sealed partial class WeatherOverlay
             var dx = MathF.Cos(item.Spin) * item.Size;
             var dy = MathF.Sin(item.Spin) * item.Size * 0.4f;
 
-            renderer.AddLine(item.X - dx, item.Y - dy, item.X + dx, item.Y + dy,
+            renderer.AddWeatherLine(item.X - dx, item.Y - dy, item.X + dx, item.Y + dy,
                 2f, r, g, b, item.Alpha);
         }
-        renderer.EndLineBatch();
+        renderer.EndWeatherLines();
     }
 
     /// <summary>雨幕的雾感：雨越大，屏幕上蒙的冷灰水汽越重。</summary>
@@ -2507,25 +1979,6 @@ internal sealed partial class WeatherOverlay
         var alpha = level switch { 0 => 0.008f, 1 => 0.05f, 2 => 0.115f, _ => 0.135f };
         renderer.Fill(0f, 0f, width, height, 0.70f, 0.76f, 0.84f,
             alpha * intensity * (.42f + .58f * Daylight));
-    }
-
-    /// <summary>近景雨珠：暗边勾轮廓、软边水珠加左上高光，雨越大越密，压在整个战场与降水之上。</summary>
-    private void DrawBeads(SpriteRenderer renderer)
-    {
-        for (var i = 0; i < _activeBeads; i++)
-        {
-            var bead = _beads[i];
-            if (!Project(ref bead.X, ref bead.Y, 35)) continue;
-            bead.Radius *= DetailScale;
-            bead.Alpha *= 1f - Proximity(bead.X, bead.Y);
-            // 外圈微弱暗边：亮地面上的水珠也能看清轮廓
-            renderer.FillGlow(bead.X, bead.Y, bead.Radius * 1.25f, bead.Radius * 1.35f,
-                0.30f, 0.35f, 0.42f, bead.Alpha * 0.55f);
-            renderer.FillGlow(bead.X, bead.Y, bead.Radius, bead.Radius * 1.12f,
-                0.76f, 0.84f, 0.94f, bead.Alpha * 1.15f);
-            renderer.FillGlow(bead.X - bead.Radius * 0.28f, bead.Y - bead.Radius * 0.38f,
-                bead.Radius * 0.4f, bead.Radius * 0.34f, 0.95f, 0.98f, 1f, bead.Alpha * 1.9f);
-        }
     }
 
     private static Texture FlakeSprite()

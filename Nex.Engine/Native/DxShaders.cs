@@ -4,7 +4,7 @@ using System.Text;
 
 namespace Nex.Engine.Native;
 
-internal static unsafe class DxShaders
+internal static unsafe partial class DxShaders
 {
     [DllImport("d3dcompiler_47.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
     private static extern int D3DCompile(byte[] source, nuint length, string name, nint macros,
@@ -37,7 +37,12 @@ internal static unsafe class DxShaders
         }
     }
 
-    private const string Source = """
+#if NEX_BETA
+    private static readonly string Source = SceneResponse.Shader +
+#else
+    private const string Source =
+#endif
+    """
     cbuffer Frame : register(b0) { float4 viewport; };
     cbuffer Pose : register(b1) {
         row_major float4x4 modelView;
@@ -56,10 +61,24 @@ internal static unsafe class DxShaders
     VSOut Sprite(float3 p:POSITION, float2 uv:TEXCOORD, float4 c:COLOR) {
         VSOut o; o.pos=toClip(p); o.col=c; o.uv=uv; return o;
     }
-    ByteAddressBuffer glowData : register(t1);
+    ByteAddressBuffer instanceData : register(t1);
+    VSOut LinkedSea(uint index:POSITION, float2 uv:TEXCOORD, float4 c:COLOR) {
+        return Sprite(asfloat(instanceData.Load3(index*36)),uv,c);
+    }
+    VSOut WeatherLines(uint id:SV_InstanceID, uint corner:SV_VertexID) {
+        uint k=id*24;
+        float4 ends=asfloat(instanceData.Load4(k));
+        float2 d=ends.zw-ends.xy;
+        float len=length(d);
+        float2 off=float2(-d.y,d.x)/max(.001,len)*asfloat(instanceData.Load(k+16))*.5;
+        float2 xy=(corner<2?ends.xy:ends.zw)+((corner==0||corner==3)?off:-off);
+        uint q=instanceData.Load(k+20);
+        float4 c=float4(q&255,(q>>8)&255,(q>>16)&255,q>>24)/255.0;
+        return Sprite(float3(len<.001?ends.xy:xy,0),0,c);
+    }
     VSOut GlowVS(float3 p:POSITION, float2 uv:TEXCOORD, float4 marker:COLOR, uint id:SV_InstanceID) {
-        float4 xywh=asfloat(glowData.Load4(id*24));
-        uint packed=glowData.Load(id*24+(marker.x>0 ? 16 : 20));
+        float4 xywh=asfloat(instanceData.Load4(id*24));
+        uint packed=instanceData.Load(id*24+(marker.x>0 ? 16 : 20));
         precise float2 position=xywh.xy+p.xy*xywh.zw;
         VSOut o;
         o.pos=toClip(float3(position,0));
@@ -68,8 +87,8 @@ internal static unsafe class DxShaders
         return o;
     }
     VSOut FogVS(float3 p:POSITION, float2 uv:TEXCOORD, float4 marker:COLOR, uint id:SV_InstanceID, uint corner:SV_VertexID) {
-        float4 xywh=asfloat(glowData.Load4(id*24));
-        uint opacity=(glowData.Load(id*24+16) >> (corner*8)) & 255;
+        float4 xywh=asfloat(instanceData.Load4(id*24));
+        uint opacity=(instanceData.Load(id*24+16) >> (corner*8)) & 255;
         precise float2 position=xywh.xy+p.xy*xywh.zw;
         VSOut o;
         o.pos=toClip(float3(position,0));
@@ -77,7 +96,26 @@ internal static unsafe class DxShaders
         o.uv=uv;
         return o;
     }
+    """ +
+#if NEX_BETA
+    """
+    float4 Surface(VSOut i):SV_Target {
+        return i.col * sceneColor(image.Sample(sampling,i.uv),viewport.z,viewport.w);
+    }
+    """ +
+#else
+    """
     float4 Surface(VSOut i):SV_Target { return i.col * image.Sample(sampling,i.uv); }
+    """ +
+#endif
+    """
+    // Soft cast shadows and the feathered skirt still receive light from
+    // the terrain. Stencil tracks just the opaque sprite or atlas coverage.
+    float4 Coverage(VSOut i):SV_Target {
+        float4 c=image.Sample(sampling,i.uv);
+        clip(c.a * i.col.a - .85);
+        return 0;
+    }
     // Same coverage as VoxelSprite.ShadowPixels. The source always uses point sampling.
     float4 Silhouette(VSOut i):SV_Target {
         float a = image.Sample(sampling,i.uv).a;
@@ -98,6 +136,24 @@ internal static unsafe class DxShaders
     float4 Sunlight(VSOut i):SV_Target {
         float2 pixel=i.pos.xy;
         float3 c=image.Load(int3(pixel,0)).rgb;
+        // Night exposure for the visible molten surface. The input already
+        // includes terrain, floating rock, vehicles and the visibility mask.
+        // Never reproject an unoccluded terrain texture over the scene.
+        [branch] if(sunPower.w<-.5) {
+            float2 at=(pixel-params0.xy)*params0.z;
+            float zone=1;
+            if(params0.z>0) {
+                float2 edge=abs(at-float2(-28,64))/float2(723,440);
+                zone=1-smoothstep(.92,1,max(edge.x,edge.y));
+            }
+            float chroma=c.r-c.b;
+            float molten=smoothstep(.21,.68,chroma)*smoothstep(.34,.78,c.r);
+            float spill=.41*smoothstep(.057,.38,chroma)*smoothstep(.16,.46,c.r)
+                       *(1-smoothstep(.55,.94,c.g/max(.001,c.r)));
+            float visible=saturate(zone*params0.w*max(molten,spill));
+            float3 lit=lerp(sunPower.rgb,1,visible);
+            return float4(c*lit+float3(.057,.009,.001)*visible*(1-sunPower.r),1);
+        }
         float2 world=(pixel-sunPower.xy)*sunPower.z;
         float2 p=(world-params0.xy)*float2(.0032,.0046);
         float2 q=float2(p.x-.31*p.y,p.y+.38*p.x);
@@ -223,6 +279,17 @@ internal static unsafe class DxShaders
             lit=lerp(lit,lit*float3(.80,.84,.87),smoothstep(.66,1,z));
             float angle=dot(q,float2(16,18))+sin(q.x*12+.94*t)*1.55-2*t;
             float radianceBand=sin(angle)*sin(2*angle+q.y*7);
+            // The water depth test splits the same mesh at the moving surface.
+            // Use the actual depth of each fragment, not the ship's centre.
+            if(params1.x>1.5) {
+                float depth=max(i.water.z,0);
+                float3 transmission=exp(-depth*float3(1.12,.41,.31));
+                float3 wet=lerp(albedo,k.xxx,.21)*float3(.62,.91,.99)*transmission;
+                wet+=float3(.008,.055,.078)*(1-transmission)*(.58+.42*open);
+                wet+=float3(.27,.64,.69)*net*sun*(.18+.70*open)*exp(-1.53*depth);
+                float visibility=exp(-.26*depth)*(.84+.14*open+.10*radianceBand);
+                return float4(wet,saturate(i.col.a*visibility));
+            }
             float a=i.col.a*(.86+.17*radianceBand+.21*open);
             return float4(lit,saturate(a));
         }
@@ -230,6 +297,21 @@ internal static unsafe class DxShaders
         float footprint=max(length(ddx(p)),length(ddy(p)));
         float dx=max(.05,fwidth(p.x));
         float steel=i.normalMetal.w;
+        // The moving highlight is evaluated per armour facet. Hull, barrel
+        // and turret see the same wave through their own transformed normals.
+        [branch] if(params1.x==0 && ocean.x>0) {
+            float3 face=i.normalMetal.xyz;
+            face*=rsqrt(max(1e-6,dot(face,face)));
+            float3 aim=normalize(float3(1,1,.81649));
+            float3 dir=incident.xyz;
+            float band=.5+.5*sin(dot(p,float3(.142,.123,.077))+ocean.y);
+            float lobe=pow(saturate(dot(reflect(-aim,face),dir)),5.6);
+            float diffuse=saturate(dot(face,dir));
+            float sheen=(.39+.36*band)*lobe+(.21+.23*band)*diffuse;
+            float exposure=saturate(ocean.x*sheen*i.pointAO.w)*(1-.36*params1.y);
+            float3 heat=float3(1,.294+.078*band,.034);
+            i.col.rgb+=heat*exposure*(1-.46*i.col.rgb);
+        }
         if(steel < .001) return i.col;
         float3 n=i.normalMetal.xyz;
         n*=rsqrt(max(1e-6,dot(n,n)));
@@ -270,9 +352,9 @@ internal static unsafe class DxShaders
         return float4(lerp(base,metal,steel),i.col.a);
     }
 
-    ArmorVertex Voxel(float3 p:POSITION, float3 local:NORMAL, float4 paint:COLOR, float2 meta:TEXCOORD) {
+    ArmorVertex ShadeVoxel(float3 p, float3 local, float4 paint, float2 meta, float4x4 view, float3x3 normals) {
         ArmorVertex o;
-        float3 px=mul(float4(p,1),modelView).xyz;
+        float3 px=mul(float4(p,1),view).xyz;
         o.water=0;
         if(params1.x>0 && ocean.z>0) {
             float2 uv=(px.xy-ocean.xy)/ocean.z;
@@ -293,15 +375,43 @@ internal static unsafe class DxShaders
         meta.y=abs(meta.y);
         o.pointAO=float4(p,meta.y);
         float steel=0;
-        float3 n=normalize(mul(local,(float3x3)inverseTranspose));
+        float3 n=normalize(mul(local,normals));
         float3 color=illuminated(n,paint,(int)meta.x,steel);
         if(params1.x>0 && ocean.z<=0) {
             float lum=floor(dot(color,float3(.25,.5,.25)));
             color=floor(float3(lum/11,17+lum*.4,29+lum*.5));
         }
+    """
+#if NEX_BETA
+    + "\n" + """
+        // The fourth radiance component is independent of wind depth and the normal.
+        if (radiance.w>0) {
+            float w=saturate(radiance.w);
+            float l=dot(color,float3(.285,.57,.145));
+            float f=pow(1-saturate(dot(n,normalize(float3(1,1,.81649)))),2.7);
+            float stripe=smoothstep(102,215,l);
+            float3 armor=float3(52+1.45*l+57*f,3+l*.069+42*stripe,7+.079*l+15*stripe);
+            armor+=f*float3(24,9,4);
+            color=lerp(color,armor,w);
+            steel*=1-w*.94;
+        }
+    """
+#endif
+    + "\n" + """
         o.normalMetal=float4(n,params1.x>0 ? 0 : steel);
         o.col=float4(floor(color*meta.y)/255,params0.w);
         return o;
+    }
+    ArmorVertex Voxel(float3 p:POSITION, float3 local:NORMAL, float4 paint:COLOR, float2 meta:TEXCOORD) {
+        return ShadeVoxel(p,local,paint,meta,modelView,(float3x3)inverseTranspose);
+    }
+    ArmorVertex VoxelGroup(float3 p:POSITION, float3 local:NORMAL, float4 paint:COLOR, float2 meta:TEXCOORD, uint id:SV_InstanceID) {
+        uint baseOffset=id*112;
+        float4x4 view=float4x4(asfloat(instanceData.Load4(baseOffset)),asfloat(instanceData.Load4(baseOffset+16)),
+                              asfloat(instanceData.Load4(baseOffset+32)),asfloat(instanceData.Load4(baseOffset+48)));
+        float3x3 normals=float3x3(asfloat(instanceData.Load3(baseOffset+64)),asfloat(instanceData.Load3(baseOffset+80)),
+                                  asfloat(instanceData.Load3(baseOffset+96)));
+        return ShadeVoxel(p,local,paint,meta,view,normals);
     }
     """;
 }

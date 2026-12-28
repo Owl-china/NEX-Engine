@@ -9,7 +9,7 @@ namespace Nex.Engine;
 internal static class JournalFrame
 {
     private static readonly string? Inbox = Locate();
-    private static bool held;
+
 
     private static string? Locate()
     {
@@ -32,12 +32,9 @@ internal static class JournalFrame
         catch (Exception ex) { Debug.WriteLine(ex); return null; }
     }
 
-    public static void Tick(InputState input, int width, int height)
+    public static void Tick(bool pressed, int width, int height)
     {
         if (Inbox == null) return;
-        bool down = input.IsKeyDown(0x7B); // F12
-        bool pressed = down && !held;
-        held = down;
         if (!pressed || width < 1 || height < 1) return;
         try
         {

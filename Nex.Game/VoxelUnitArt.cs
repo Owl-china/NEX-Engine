@@ -280,6 +280,19 @@ public sealed partial class VoxelUnitArt
             renderer.DrawVoxels(part.Surface, part.Local * model, projection, alpha, flash, lighting);
     }
 
+    // 在 HVA 部件变换之后取支撑高度，翻转时不会绕模型原点钻进地面。
+    internal float LowestZ(int frame, Matrix4x4 orientation)
+    {
+        float z = float.PositiveInfinity;
+        foreach (var part in SolidParts(frame))
+        {
+            var m = part.Local * orientation;
+            foreach (var point in part.Surface.Extents)
+                z = MathF.Min(z, point.X*m.M13 + point.Y*m.M23 + point.Z*m.M33 + m.M43);
+        }
+        return z;
+    }
+
     internal (float Left, float Top, float Right, float Bottom) SolidBounds(int frame, Matrix4x4 transform)
     {
         var min = new Vector2(float.MaxValue);

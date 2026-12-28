@@ -21,6 +21,9 @@ public sealed partial class Ra2Game
         _radar=new RadarProjection(_map.Width,_map.Height,minSum,true);
         int w=_radar.Width,h=_radar.Height;
         var pixels=new byte[w*h*4];
+        // Reuse the 4x terrain samples before reduction to the sidebar thumbnail.
+        byte[]? detail=_earth==null&&FlightUI&&DrawerRules.Active is {Enabled:true,TacticalZoom:true}
+            ?new byte[w*h*16*4]:null;
         byte[]? atlas=_earth?.Atlas();
         if (atlas!=null)
             _earthAtlas=Texture.FromPixels(EarthMap.Width+1,EarthMap.Size,atlas);
@@ -49,6 +52,16 @@ public sealed partial class Ra2Game
                     int x=(int)MathF.Floor(tx),y=(int)MathF.Floor(ty);
                     if (!_world.IsInside(x,y) || !_mapCells![y*_mapSize+x]) continue;
                     var c=RadarCellColor(x,y);
+                    if(detail!=null)
+                    {
+                        int dst=((j*4+sy)*(w*4)+i*4+sx)*4;
+                        int level=_world.LevelAt(x,y);
+                        int shade=Math.Clamp(level*2+(_world.LevelAt(x+1,y+1)-_world.LevelAt(x-1,y-1))*8,-33,48);
+                        detail[dst]=(byte)Math.Clamp(c.R+shade,0,255);
+                        detail[dst+1]=(byte)Math.Clamp(c.G+shade,0,255);
+                        detail[dst+2]=(byte)Math.Clamp(c.B+shade,0,255);
+                        detail[dst+3]=255;
+                    }
                     r+=c.R; g+=c.G; b+=c.B; n++;
                 }
             }
@@ -58,6 +71,7 @@ public sealed partial class Ra2Game
             pixels[k+2]=n==0 ? (byte)20 : (byte)(b/n);
             pixels[k+3]=255;
         }
+        if(detail!=null)_detailTerrain=Texture.FromPixels(w*4,h*4,detail);
         return Texture.FromPixels(w,h,pixels);
     }
 

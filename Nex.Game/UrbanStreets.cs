@@ -16,6 +16,9 @@ internal sealed partial class UrbanSurface
     const int ZebraU=27,ZebraV=28,Median=30,LocalJunction=42,LocalCorner=48,
         Diagonal=72,DiagonalOther=76,SkewCross=77,SlipRoad=82,DiagonalEdge=83;
 
+    // Phase is also needed for the numbered public-space pieces. All fit
+    // inside the same eight-cell period as the larger parking lots.
+    const int PublicSpace=108;
     internal static ushort RoadPhase(string family,int index,MapTileEntry tile)
     {
         int n=index+1,sub=tile.SubTileIndex;
@@ -53,6 +56,9 @@ internal sealed partial class UrbanSurface
             ("rough",1 or 2)=>(CarParkGate,7),
             ("rough",3)=>(CarParkU,7),
             ("rough",6)=>(CarParkV,4),
+            ("baseb",1)=>(PublicSpace+11,6),
+            ("rough",4 or 5)=>(PublicSpace+n,7),
+            ("rough",7 or 8 or 9 or 10)=>(PublicSpace+n,4),
             _=>(0,1)
         };
         if(shape==0)return 0;
@@ -111,8 +117,9 @@ internal sealed partial class UrbanSurface
     }
 
     Vector3 Kerb(CivicMaterials mat,Vector3 c,float delta,float along,float u,float v,
-        float wear,float grain,float aa,int mip,bool uniform,bool drain)
+        float wear,float grain,float aa,int mip,bool uniform,bool drain,float facing=0)
     {
+        if(Port is { } atlas)return HarborKerb(atlas,c,delta,along,u,v,wear,grain,aa,mip,drain,facing);
         if(delta< -4)return c;
         c-=new Vector3(Smooth(-3,0,delta)*21);
         if(drain && delta<.05f)c=Drain(c,-delta,along,grain,aa);
@@ -147,10 +154,22 @@ internal sealed partial class UrbanSurface
         if(gate && (b<38 || Abs(a-105)>87))baseLine*=gateZone;
         if(gate && b<38)bay*=gateZone;
         float scuff=Noise(u*.37f,v*.29f);
-        float paint=Sat(.65f+grain*.019f+wear*.31f+scuff*.46f);
+        float paint=Port!=null?OldPaint(u,v,wear,grain,aa,.93f):Sat(.65f+grain*.019f+wear*.31f+scuff*.46f);
         float wheel=Smooth(3.4f,.63f,Abs(Abs(place)-3.95f))*Smooth(21,9,row);
-        c-=new Vector3(wheel*7+Smooth(10,3,row)*Smooth(3.6f,0,Abs(place))*9);
-        c=Vector3.Lerp(c,new Vector3(205,202,190)+new Vector3(grain),paint*Max(bay,baseLine));
+        if(Port is { } atlas)
+        {
+            float offset=gate?b-60-(across>22?Sign(b-60)*44:0):Wrap(b,60);
+            float axis=shape==CarParkV?v:u,other=shape==CarParkV?u:v;
+            float mid=Wrap(place+divisor*.5f,divisor);
+            int col=(int)Round((axis-mid)*2),line=(int)Round(other-offset)+Sign(offset)*7;
+            float usage=Hash(col,line);
+            float placeAge=Smooth(-.48f,.17f,usage)*(gate && b<38?gateZone:1);
+            c=BayWear(atlas,c,u,v,mid,row,gate?entrance:90,grain,wear,mip,
+                placeAge,Hash(line+5,col-17),Hash(col+43,line));
+        }
+        else c-=new Vector3(wheel*7+Smooth(10,3,row)*Smooth(3.6f,0,Abs(place))*9);
+        c=Port!=null ? RecoveredPaint(c,0,Max(bay,baseLine),paint,grain) :
+            Vector3.Lerp(c,new Vector3(205,202,190)+new Vector3(grain),paint*Max(bay,baseLine));
         if(gate)
         {
             float boundary=Max(Abs(a-105)-90,Max(b-105,Min(15-b,entrance-15)));
@@ -179,7 +198,8 @@ internal sealed partial class UrbanSurface
             return Vector3.Lerp(c,walk,Stripe(x-15,8,aa));
         }
         var soil=new Vector3(69,68,48)+new Vector3(wear*33+grain);
-        var crown=Vector3.Lerp(Leaves(u,v,grain,wear),soil,Smooth(2.1f,.19f,Sqrt(y*y+(x-15)*(x-15))));
+        var canopy=Port is { } atlas ? atlas.Leaves.At(u*.6f,v*.6f,mip)*.94f : Leaves(u,v,grain,wear);
+        var crown=Vector3.Lerp(canopy,soil,Smooth(2.1f,.19f,Sqrt(y*y+(x-15)*(x-15))));
         crown+=new Vector3(9,6,1);
         var stone=new Vector3(148,143,125)+new Vector3(grain+wear*19-Stripe(Wrap(x,6),.12f,aa)*29);
         c=Vector3.Lerp(c,stone,Sat(.5f-d/aa));
@@ -192,6 +212,7 @@ internal sealed partial class UrbanSurface
     {
         const float edge=15.12f;
         float d,along,stripe;
+        float facing=0;
         float white=0;
         if(shape>=DiagonalEdge)
         {
@@ -224,6 +245,7 @@ internal sealed partial class UrbanSurface
             float centre=other?a-b:a+b-(shape-Diagonal+2)*30;
             d=Abs(centre)*.7071068f;
             along=other?(u+v)*.7071068f:(u-v)*.7071068f;
+            facing=Sign(centre)*(other?.655f:.327f);
             stripe=Stripe(d,.53f,aa);
         }
         else if(shape>=LocalCorner)
@@ -285,7 +307,18 @@ internal sealed partial class UrbanSurface
                 white=Stripe(Abs(x)-19,.49f,aa)*Smooth(13,12,Abs(y))*.88f;
             }
         }
+        if(Port!=null && d>edge+1)
+            return Kerb(mat,default,d-edge,along,u,v,wear,grain,aa,mip,false,false,facing);
         var c=Asphalt(mat,u,v,wear,Smooth(edge-4,edge,d),grain,aa,mip,false);
+        if(Port is { } surface)
+        {
+            float pale=Max(white,Stripe(d-edge+2.22f,.26f,aa)*.61f);
+            bool arc=shape is >=LocalCorner and <Diagonal;
+            if(arc || shape is >=Diagonal and <SkewCross)
+                c=WheelPath(surface,c,u,v,along,d,true,arc,.82f,wear,grain,mip);
+            if(pale+stripe>0)c=RecoveredPaint(c,stripe,pale,OldPaint(u,v,wear,grain,aa,1),grain);
+            return Kerb(mat,c,d-edge,along,u,v,wear,grain,aa,mip,false,false,facing);
+        }
         float fade=Sat(.71f+grain*.018f+wear*.27f);
         c=Vector3.Lerp(c,new Vector3(216,171,80)+new Vector3(grain),stripe*fade);
         c=Vector3.Lerp(c,new Vector3(220,217,207)+new Vector3(grain),
@@ -297,6 +330,8 @@ internal sealed partial class UrbanSurface
         float grain,float aa,int mip)
     {
         float a=SectionPosition(u,phase&15),b=SectionPosition(v,phase>>4);
+        if(shape>PublicSpace && Port is { } atlas)
+            return PublicGround(atlas,shape-PublicSpace,a,b,u,v,wear,grain,aa,mip);
         if(shape>=LocalJunction)return LocalStreet(mat,shape,a,b,u,v,wear,grain,aa,mip);
         if(shape>=Median)return BoulevardIsland(mat,shape-Median,a,b,u,v,wear,grain,aa,mip);
         if(shape is >=CarParkU and <=CarParkGate)return CarPark(mat,shape,a,b,u,v,wear,grain,aa,mip);
@@ -314,6 +349,7 @@ internal sealed partial class UrbanSurface
         float side=slip?(a+b-(vertical?120:150))*.7071068f:(vertical?b:a)-(mixed?60:45);
         float d=Abs(main),t=Abs(side);
         bool hasSide=true;
+        float facing=Sign(main)*(vertical?.694f:-.232f);
         if(bend)
         {
             // Four orientations of a 45-unit quarter circle with one 30-unit lead-in.
@@ -321,6 +357,15 @@ internal sealed partial class UrbanSurface
             float y=shape switch{10=>b,11=>90-b,13=>a,_=>90-a};
             float r=Sqrt(Max(x,0)*Max(x,0)+y*y);
             d=Abs(r-45);
+            if(x>0)
+            {
+                float radial=Sign(r-45)/Max(r,.01f);
+                facing=radial*(shape switch
+                {
+                    10=>-.694f*x-.232f*y,11=>.694f*x+.232f*y,
+                    13=>-.232f*x+.694f*y,_=>.232f*x-.694f*y
+                });
+            }
             along=x<0?x:Atan2(x,y)*45;
         }
         else if(junction)
@@ -335,8 +380,12 @@ internal sealed partial class UrbanSurface
                 const float radius=6.6f;
                 float ax=Max(0,arm+radius-t),ay=Max(0,boulevard+radius-d);
                 d=boulevard+radius-Sqrt(ax*ax+ay*ay);
+                if(ax>0)facing=(ay*facing+ax*Sign(side)*(vertical?-.232f:.694f))/Max(.001f,boulevard+radius-d);
             }
         }
+        var port=Port;
+        if(port!=null && d>edge+1)
+            return Kerb(mat,default,d-edge,along,u,v,wear,grain,aa,mip,!junction,false,facing);
         float gutter=Smooth(edge-5,edge,d);
         var c=Asphalt(mat,u,v,wear,gutter,grain,aa,mip,false);
         float fade=Sat((Design==UrbanDesign.Quay?.72f:.94f)+wear*.25f+grain*.015f);
@@ -345,7 +394,9 @@ internal sealed partial class UrbanSurface
         {
             float track=Abs(Wrap(d-(narrow?7.4f:9.12f),narrow?14.9f:18.25f));
             float rut=Smooth(2.65f,.1f,Abs(track-4.2f));
-            c-=new Vector3(rut*(5+wear*5)+4*Smooth(8,0,track));
+            if(port!=null)c=WheelPath(port,c,u,v,along,d,narrow,bend,
+                mixed && hasSide?Smooth(10,26,t):1,wear,grain,mip);
+            else c-=new Vector3(rut*(5+wear*5)+4*Smooth(8,0,track));
             float cross=mixed && hasSide?Smooth(17,22,t):1;
             float rim=Stripe(d-edge+2.11f,.32f,aa)*.68f*cross;
             float paintD=mixed?Abs(main):d;
@@ -385,6 +436,18 @@ internal sealed partial class UrbanSurface
                 ochre=Stripe(transverse-.84f,.421f,aa)*.85f;
             if(!hasSide)
                 white=Max(white,Stripe(transverse-34.64f,.32f,aa)*.68f);
+        }
+        if(port!=null)
+        {
+            if(junction && !mixed)
+            {
+                float lane=Max(Abs(main),t),dist=Min(Abs(main),t);
+                if(!hasSide)dist=Abs(main);
+                c=WheelPath(port,c,u,v,along,dist,false,false,hasSide?Smooth(17,39,lane):.91f,wear,grain,mip);
+            }
+            if(ochre>0 || white>0)
+                c=RecoveredPaint(c,ochre,white,OldPaint(u,v,wear,grain,aa,1),grain);
+            return Kerb(mat,c,d-edge,along,u,v,wear,grain,aa,mip,!junction,!junction && !bend,facing);
         }
         if(ochre>0)c=Vector3.Lerp(c,new Vector3(227,177,75)+new Vector3(grain*1.7f),ochre*fade);
         if(white>0)c=Vector3.Lerp(c,new Vector3(221,219,207)+new Vector3(grain*1.4f),white*fade);

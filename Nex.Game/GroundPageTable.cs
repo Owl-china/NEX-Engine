@@ -39,10 +39,11 @@ internal sealed class GroundPageTable
         Entries[p+3]=alpha;
     }
 
-    internal void Pin((int X,int Y) key,int root,int soil)
+    internal void Pin((int X,int Y) key,int root,int soil,bool cliff=false)
     {
         int p=Offset(key);
-        Write(p,root,255);
+        // Alpha is a page layout tag, independent of coverage and streaming.
+        Write(p,root,cliff?(byte)0:(byte)255);
         Write(p+4,soil,0);
     }
 
@@ -54,9 +55,36 @@ internal sealed class GroundPageTable
         // Bound total pinning across climates. Never resize a resident page mid-match.
         int side=quality.Level switch { QualityLevel.VeryLow => 64,
             QualityLevel.Low or QualityLevel.Medium => 128, _ => 256 };
-        long budget=quality.CacheMiB*(quality.Level==QualityLevel.Ultra ? 4L : 2L)*1024*1024;
+        long budget=RootBudget(quality);
         while(side>32 && count*4L*side*side>budget)side/=2;
         return side;
+    }
+
+    static long RootBudget(GraphicsQuality q)=>q.CacheMiB*(q.Level==QualityLevel.Ultra?4L:2L)*1024*1024;
+    // Use only the available space in the existing base budget. All cliff
+    // pages in this match must fit together. No camera-driven substitutions.
+    internal static bool CliffPagesFit(GraphicsQuality q,int count,int side,int cliffs)
+    {
+        if(side>=256 || cliffs<=0 || cliffs>count)return false;
+        long roots=count*4L*side*side;
+        long extra=4L*256*(side+256)-4L*side*side;
+        return roots+cliffs*extra<=RootBudget(q);
+    }
+    // In one SRV: the unmodified root in the upper left and the protected
+    // native pixels below it. No separate slots, draw calls or bake passes.
+    internal static byte[] PackCliff(byte[] root,int side,byte[] source,byte[] cover)
+    {
+        if(side==256 || !cover.AsSpan().ContainsAnyExcept((byte)0))return root;
+        var page=new byte[256*(side+256)*4];
+        for(int y=0;y<side;y++)Buffer.BlockCopy(root,y*side*4,page,y*256*4,side*4);
+        int start=side*256*4;
+        Buffer.BlockCopy(source,0,page,start,256*256*4);
+        for(int i=0;i<256*256;i++)
+        {
+            int k=start+i*4+3;
+            page[k]=(byte)((page[k]*cover[i]+127)/255);
+        }
+        return page;
     }
 
     // Alpha-weighted box filter keeps unpainted space from darkening the shoreline.

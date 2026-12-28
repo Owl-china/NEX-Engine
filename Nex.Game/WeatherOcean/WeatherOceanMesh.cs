@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Numerics;
 using Nex.Engine;
+using Nex.Engine.Formats;
 using Nex.Core;
 namespace Nex.App;
 
@@ -20,10 +21,12 @@ internal sealed partial class OceanMesh
         internal readonly SeafloorVertex[] Vertices = new SeafloorVertex[MaxPoints];
         internal readonly List<WeatherOceanSite> Active=new();
         private readonly Dictionary<int,(Texture Art,int Frame)> _maps=new();
-        private sealed class PendingMap(int stage, bool far)
+        private readonly ShelfHabitats _gardens=ShelfHabitats.Capture(OceanOptics.Config);
+        internal readonly float ReefWeight, RidgeWeight;
+        private sealed class PendingMap(int stage, bool far, bool caustics, ShelfHabitats gardens)
         {
             internal readonly int Width = far ? 1536 : 4096;
-            internal readonly Task<byte[]> Pixels = Task.Run(() => ReadMap(stage, far));
+            internal readonly Task<byte[]> Pixels = Task.Run(() => ReadMap(stage, far, caustics, gardens));
             internal Texture.GroundUpload? Upload;
             internal int LastSeen;
         }
@@ -53,11 +56,13 @@ internal sealed partial class OceanMesh
         internal bool Far;
 
         private static string PathFor(int stage,bool far)=>Path.Combine(AppContext.BaseDirectory,"Assets","WeatherOcean",
-            $"basin{stage}"+(far?".far.rgba":".rgba"));
+            $"basin{stage}"+(far?".far.dds":".dds"));
         internal LabFloor(WaterDepthMap sea)
         {
             BuildOceanDepth();
             InitCoast(sea);
+            ReefWeight=_gardens.Living(3)?Math.Min(1,_gardens.Reefs):0;
+            RidgeWeight=_gardens.Rocky(3)?Math.Min(1,_gardens.Ridges):0;
             foreach(var region in OceanRegion.Installed)
             {
                 var site=WeatherOceanSite.Sites[region.Anchor-8] with {Name=region.Name};
@@ -168,21 +173,28 @@ internal sealed partial class OceanMesh
             AdvanceMaps();
         }
 
-        private static byte[] ReadMap(int stage, bool far)
+        // The shader reads one surface with 512 extra rows for relief and the caustic strip.
+        // Decode into that final upload buffer once, without another full-size RGBA copy.
+        private static byte[] ReadBed(int stage,bool far,out int w)
         {
-            int w = far ? 1536 : 4096;
-            int start = w*w*2;
-            var data = new byte[start+w*512*4];
-            using (var file = File.OpenRead(PathFor(stage,far)))
-            {
-                if (file.Length != start) throw new InvalidDataException($"综合试验场海床 {stage} 贴图长度异常");
-                file.ReadExactly(data.AsSpan(0,start));
-            }
+            w=far ? 1536 : 4096;
+            var dds=Bc7Dds.Ground(PathFor(stage,far),w,w/2);
+            var data=new byte[w*(w/2+512)*4];
+            dds.DecodeInto(data.AsSpan(0,w*w*2));
+            return data;
+        }
+
+        private static byte[] ReadMap(int stage, bool far, bool caustics, ShelfHabitats gardens, string? climate=null)
+        {
+            var data=ReadBed(stage,far,out int w);
+            int start=w*w*2;
             var relief = File.ReadAllBytes(Path.ChangeExtension(PathFor(stage,false),".depth"));
             if (relief.Length != 1024*512) throw new InvalidDataException("Invalid relief map");
+            gardens.Basin(data,w,stage,relief,climate);
             for (int row=0;row<512;row++)
                 for (int col=0;col<1024;col++)
                     data[start+4*(row*w+col)] = relief[row*1024+col];
+            if (caustics) WaterLens.Copy(data,w,1024,w/2,false);
             return data;
         }
 
@@ -200,7 +212,7 @@ internal sealed partial class OceanMesh
                 else if (job.LastSeen == _frame-1 && (key >= 64) == Far)
                 {
                     int w = job.Width;
-                    job.Upload ??= new Texture.GroundUpload(w,w/2+512);
+                    job.Upload ??= new Texture.GroundUpload(w,w/2+512,Style.Caustics>0);
                     var art = job.Upload.Advance(job.Pixels.Result, 8*MiB);
                     if (art == null) return;
                     _maps[key] = (art,_frame);
@@ -233,7 +245,7 @@ internal sealed partial class OceanMesh
             if (!_maps.TryGetValue(key,out var item))
             {
                 if (!_pending.TryGetValue(key,out var job) && _pending.Count < 2 && !_failed.Contains(key))
-                    _pending.Add(key,job=new PendingMap(stage,Far));
+                    _pending.Add(key,job=new PendingMap(stage,Far,Style.Caustics>0,_gardens));
                 if (job != null) job.LastSeen = _frame;
                 // 缩放期间沿用另一档的完整纹理，否则先显示连续海床。
                 key ^= 64;
@@ -298,10 +310,17 @@ internal sealed partial class OceanMesh
             int n = _grid.VerticesPerTile;
             for (int slot=0;slot<count;slot++)
             {
-                int offset = slot*n;
+                if (_gpuFrame)
+                {
+                    // PackSpecial checked coverage on the worker even if this particular
+                    // batch ended up consisting solely of CPU-projected cells.
+                    if (_groundVisible[first+slot]) mask |= 1u << (LabFloor.Plain-8);
+                    continue;
+                }
+                int offset = (first+slot)*n;
                 bool visible = false;
                 for (int j=offset;j<offset+n;j++)
-                    if (lab.Ground[first*n+j].Z * (_vertices[j].Color >> 24) >= 1f)
+                    if (lab.Ground[j].Z * (_vertices[j].Color >> 24) >= 1f)
                     { visible = true; break; }
                 _groundVisible[first+slot] = visible;
                 if (visible) mask |= 1u << (LabFloor.Plain-8);
@@ -320,31 +339,22 @@ internal sealed partial class OceanMesh
             for(int slot=0;!_computed && slot<count;slot++)
             {
                 if (ground ? !_groundVisible[first+slot] : lab.Id[first+slot]!=stage) continue;
-                int start=slot*_grid.VerticesPerTile;
+                int start=(first+slot)*_grid.VerticesPerTile;
                 for(int j=start;j<start+_grid.VerticesPerTile;j++,points++)
                 {
                     ref readonly var p=ref _vertices[j];
-                    var layer=(ground?lab.Ground:lab.Layer)[first*_grid.VerticesPerTile+j];
+                    var layer=(ground?lab.Ground:lab.Layer)[j];
                     uint packed=ground?(layer.W<0?255u:Channel(layer.W*255)<<16):stage==LabFloor.Lip?(uint)layer.W:((uint)(time*64f)&65535u)|(Channel(layer.W)<<16);
                     uint color=packed|(Channel(layer.Z*(p.Color>>24))<<24);
                     lab.Vertices[points]=new SeafloorVertex(p.X,p.Y,p.Z,layer.X,layer.Y,color);
                 }
             }
-            var site=stage>=LabFloor.Plain?default:WeatherOceanSite.Sites[stage-8];
             var optics=new SeafloorLight();
-            int hulls=0;
-            if(lab.Optics&&stage<LabFloor.Plain)
-                foreach(var ship in lab.Ships)
-                {
-                    var pose=ship.Hull;
-                    pose.X-=site.U;pose.Y-=site.V;
-                    if(MathF.Abs(pose.X)>39||MathF.Abs(pose.Y)>39)continue;
-                    optics.Set(hulls++,pose,ship.Size);
-                    if(hulls==5)break;
-                }
-            optics.Mode=new(lab.Optics?1:0,stage>=LabFloor.Plain?time:image.Width,stage,hulls);
+            // 航迹透光已写入海床顶点，不能用当前舰艏方向反推曾经走过的路径。
+            optics.Mode=new(lab.Optics?1:0,stage>=LabFloor.Plain?time:image.Width,stage,0);
             optics.Sun=lab.Lighting;
-            if(ground)optics.Set(0,new(WeatherLabMap.West,WeatherLabMap.East,0,0),default);
+            optics.Optics=lab.WaterLight;
+            if(ground)optics.Set(0,new(WeatherLabMap.West,WeatherLabMap.East,lab.ReefWeight,lab.RidgeWeight),default);
             if (_computed) renderer.DrawOceanLayer(_grid,_layerStart[stage],_layerCount[stage],image,optics);
             else renderer.DrawLabSeabed(_grid, points/_grid.VerticesPerTile, lab.Vertices, image, optics);
         }

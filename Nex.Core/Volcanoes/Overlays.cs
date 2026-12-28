@@ -14,6 +14,8 @@ public sealed class LavaSupply(int sourceId,int tileLimit)
     public readonly HashSet<int> Laid=new();
     public Vector3 GoalDirection;
     public float Time;
+    // Seconds of cooling at the thinnest edge. The center retains its full heat.
+    public float RimCooling;
     public bool Empty=>Laid.Count>=TileLimit;
 }
 public sealed class OverlayTile
@@ -23,7 +25,7 @@ public sealed class OverlayTile
     public readonly byte[] Depth=new byte[64];
     public readonly float[] Until=new float[64];
     public readonly float[] Time=new float[64],Cross=new float[64];
-    public readonly bool[] Pool=new bool[64];
+    public readonly bool[] Pool=new bool[64],Impact=new bool[64];
     public readonly int[] Source=new int[64];
     public OverlayTile(int x,int y,string name){X=x;Y=y;Name=name;}
 }
@@ -54,7 +56,7 @@ public sealed partial class GameWorld
         OverlayChanged?.Invoke(tile);
     }
     // Radius in tiles. One budget entry per distinct touched tile for this emitter.
-    public void GenerateOverlay(OverlayRule rule,float x,float y,LavaSupply? emitter=null,float density=1,int origin=-1)
+    public void GenerateOverlay(OverlayRule rule,float x,float y,LavaSupply? emitter=null,float density=1,int origin=-1,bool impact=false)
     {
         float r=rule.Radius;
         if(!(r>0 && r<=32) || !IsInside(x,y))return;
@@ -65,7 +67,7 @@ public sealed partial class GameWorld
             int key=j*Width+i;
             if(emitter!=null && emitter.Laid.Count>=emitter.TileLimit && !emitter.Laid.Contains(key))continue;
             SurfaceOverlays.TryGetValue(key,out var tile);
-            bool changed=false;
+            bool changed=false,touched=false;
             int xmin=Math.Max(0,(int)Floor((x-r-i)*8)),xmax=Math.Min(7,(int)((x+r-i)*8));
             for(int v=Math.Max(0,(int)Floor((y-r-j)*8));v<8 && v<=(y+r-j)*8;v++)
             for(int u=xmin;u<=xmax;u++)
@@ -78,7 +80,12 @@ public sealed partial class GameWorld
                     tile=new(i,j,rule.Name);SurfaceOverlays.Add(key,tile);changed=true;
                 }
                 if(tile.Name!=rule.Name){tile.Name=rule.Name;changed=true;}
-                emitter?.Laid.Add(key);
+                if(!touched)
+                {
+                    touched=true;
+                    emitter?.Laid.Add(key);
+                    if(rule.Name=="LAVA")_hot.Add(tile);
+                }
                 int q=v*8+u;
                 byte depth=(byte)Math.Clamp((int)(density*(54+201*w)),1,255);
                 if(depth>=tile.Depth[q] || tile.Until[q]<=_surfaceClock)
@@ -90,13 +97,19 @@ public sealed partial class GameWorld
                 tile.Depth[q]=Math.Max(depth,tile.Depth[q]);
                 if(rule.Name=="LAVA")
                 {
-                    if(tile.Until[q]<=_surfaceClock+rule.Lifetime)
+                    float until=_surfaceClock+rule.Lifetime;
+                    if(emitter is { RimCooling:>0 })
                     {
-                        tile.Until[q]=_surfaceClock+rule.Lifetime;
+                        float edge=1-w;
+                        until-=emitter.RimCooling*edge*edge;
+                    }
+                    if(tile.Until[q]<=until)
+                    {
+                        tile.Until[q]=until;
                         tile.Source[q]=emitter?.SourceId??origin;
+                        tile.Impact[q]=impact;
                         tile.Pool[q]=emitter==null && rule.Lifetime<7.5f;
                     }
-                    _hot.Add(tile);
                 }
             }
             if(changed)OverlayChanged?.Invoke(tile!);
@@ -106,10 +119,18 @@ public sealed partial class GameWorld
     {
         if(_hot.Count==0||!IsInside(x,y))return false;
         int l=(int)Floor((x-pad)*8),t=(int)Floor((y-pad)*8);
-        for(int j=t;j<=(y+pad)*8;j++)for(int i=l;i<=(x+pad)*8;i++)
+        int r=(int)Floor((x+pad)*8),b=(int)Floor((y+pad)*8);
+        // Resolve a tile once per intersected block. A vehicle footprint
+        // normally tests sixteen samples but only one or two distinct tiles.
+        for(int by=t>>3;by<=b>>3;by++)
+        for(int bx=l>>3;bx<=r>>3;bx++)
         {
-            if(!SurfaceOverlays.TryGetValue((j>>3)*Width+(i>>3),out var tile))continue;
-            if(tile.Until[(j&7)*8+(i&7)]>_surfaceClock)return true;
+            if(!SurfaceOverlays.TryGetValue(by*Width+bx,out var tile))continue;
+            int x0=Math.Max(l,bx*8),x1=Math.Min(r,bx*8+7);
+            int y0=Math.Max(t,by*8),y1=Math.Min(b,by*8+7);
+            for(int j=y0;j<=y1;j++)
+            for(int i=x0;i<=x1;i++)
+                if(tile.Until[(j&7)*8+(i&7)]>_surfaceClock)return true;
         }
         return false;
     }

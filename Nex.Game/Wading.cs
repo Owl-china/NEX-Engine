@@ -11,11 +11,22 @@ public sealed partial class Ra2Game
     // 不在单位原图上画水线，按插值后的落脚点裁掉水下部分。
     private float Immersion(Unit unit)
     {
-        if(unit.IsNaval || unit.IsHovering || unit.IsAircraft || unit.IsDead || _world.Sea==null) return 0;
+        if(unit.IsNaval || (unit.IsHovering && !BattleMedia.Has("SwimTypes",unit.Type)) || unit.IsAircraft || unit.IsDead || _world.Sea==null) return 0;
         var (x,y)=unit.RenderPosition(_battleClock.Fraction);
+        return ImmersionAt(x,y);
+    }
+
+    private float ImmersionAt(float x,float y)
+    {
         int i=(int)MathF.Floor(x),j=(int)MathF.Floor(y);
         if(!_world.IsBeach(i,j))return 0;
         float u=x-i,v=y-j;
+        var tile=_waterDepth[i,j];
+        if(tile.Pond)
+        {
+            var bank=_shoreline?.Patch(i,j) is {} coast ? Shoreline.Sample(coast,u,v) : default;
+            return WaterDepthMap.PondImmersion(OceanMesh.BankDistance(tile,bank,tile.Depth(u,v)));
+        }
         float height=_waterDepth.WadingDepth(x,y);
         if(_shoreline?.Patch(i,j) is {} patch)
         {
@@ -33,9 +44,24 @@ public sealed partial class Ra2Game
 
     // 同一条水线切分水上、折射和没入水下的部分。水下只留几行随深度衰减的轮廓。
     private void DrawFootSoldier(Unit unit,Texture tex,float sx,float sy,float sw,ref float sh,
-        float left,ref float top,float width,ref float height,float feetY,float bodyPixels)
+        float left,ref float top,float width,ref float height,float feetX,float feetY,float bodyPixels)
     {
+        if(unit.ExternallyLifted)
+        {
+            Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit),
+                unit.VortexTumble,feetX,feetY-Zoom*Math.Clamp(bodyPixels*.42f,3f,13f));
+            return;
+        }
+        if(unit.Swimming)
+        {
+            float wave=MathF.Sin(_sea.Time*3.15f+unit.Id)*.65f;
+            top+=wave*Zoom;
+            Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit));
+            if(!unit.IsDead)StepInWater(unit,feetX,feetY+(wave-BattleMedia.Number("SwimLift",4))*Zoom,1);
+            return;
+        }
         float wet=Immersion(unit);
+        float waterline=FootWaterline(unit,feetY,wet);
         if(wet>.01f)
         {
             float anchor=(feetY-top)/Zoom;
@@ -43,7 +69,6 @@ public sealed partial class Ra2Game
             float sink=Math.Clamp(bodyPixels*.54f,6f,17f)*wet*(1.84f-.84f*wet);
             float above=Math.Clamp(anchor-sink,1f,sh);
             float below=Math.Min(sh-above,Math.Min(sink,3.5f));
-            float waterline=FootWaterline(unit,feetY,wet);
             if(below>.01f)
             {
                 float offset=Zoom*.52f*MathF.Sin(_sea.Time*5+unit.Id);
@@ -55,24 +80,24 @@ public sealed partial class Ra2Game
             top=waterline-height;
         }
         Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit));
+        if(!unit.IsVehicle && wet>.01f) StepInWater(unit,feetX,waterline,wet);
     }
 
-    private readonly record struct Trace(float X,float Y,float Time,bool Tracks,bool Mud);
+    private readonly record struct Trace(float X,float Y,float Time,bool Mud);
     private readonly List<Trace> _washMarks=new();
     private readonly Dictionary<int,(float X,float Y,float Time)> _lastContact=new();
-    private void DrawWadingContact(Unit unit,float x,float y)
+    private void DrawVehicleWash(Unit unit,float x,float y)
     {
-        if(x<0 || x>Width || y<0 || y>Height)return;
+        if(unit.ExternallyLifted || x<0 || x>Width || y<0 || y>Height)return;
         float wet=Immersion(unit);
-        bool vehicle=unit.IsVehicle;
         var (px,py)=unit.RenderPosition(_battleClock.Fraction);
         if(wet<.02f)
         {
-            if(vehicle && _lastContact.TryGetValue(unit.Id,out var past) && _elapsed-past.Time<.65f &&
+            if(_lastContact.TryGetValue(unit.Id,out var past) && _elapsed-past.Time<.65f &&
                 _world.TerrainAt((int)px,(int)py)==TerrainType.Clear &&
                 MathF.Abs(px-past.X)+MathF.Abs(py-past.Y)>.29f)
             {
-                if(_washMarks.Count<480)_washMarks.Add(new(px,py,_elapsed,true,true));
+                if(_washMarks.Count<480)_washMarks.Add(new(px,py,_elapsed,true));
                 _lastContact[unit.Id]=(px,py,past.Time);
             }
             return;
@@ -81,12 +106,7 @@ public sealed partial class Ra2Game
             || _elapsed-mark.Time>.115f && MathF.Abs(px-mark.X)+MathF.Abs(py-mark.Y)>.11f))
         {
             _lastContact[unit.Id]=(px,py,_elapsed);
-            if(_washMarks.Count<480)_washMarks.Add(new(px,py,_elapsed,vehicle,false));
-        }
-        if(!vehicle)
-        {
-            DrawLegWash(unit,x,FootWaterline(unit,y,wet),wet);
-            return;
+            if(_washMarks.Count<480)_washMarks.Add(new(px,py,_elapsed,false));
         }
         float radius=Zoom*16;
         // VXL 的锚点在格子前角，SHP 的锚点在脚底。贴水边缘分别对齐履带前缘与裁切线。
@@ -104,36 +124,6 @@ public sealed partial class Ra2Game
             Renderer.DrawLine(x0,a,x0+radius*.17f,b-Zoom,Zoom*.85f,.82f,.9f,.86f,wet*.76f);
             if(i==1 || i==8)
                 Renderer.DrawLine(x0,a,x0+u*Zoom*2,a-Zoom*(2+MathF.Sin(phase)),Zoom,.8f,.91f,.9f,wet*.72f);
-        }
-    }
-    private void DrawLegWash(Unit unit,float x,float y,float wet)
-    {
-        bool moving=unit.State==UnitState.Moving;
-        float phase=_sea.Time*(moving?12:3)+unit.Id*2.4f;
-        float radius=(moving?8.2f:6.3f)*Zoom;
-        float strength=Math.Min(1,wet*2.3f);
-        for(int j=0;j<18;j++)
-        {
-            float t=j*MathF.Tau/18;
-            var (sa,ca)=MathF.SinCos(t);
-            var (sb,cb)=MathF.SinCos(t+.34f);
-            float pulse=MathF.Sin(phase+3*t);
-            if(sa<-.15f && MathF.Abs(ca)<.76f)continue;
-            float r=radius*(1+.1f*pulse+.065f*MathF.Sin(7*t-phase*.82f));
-            float ax=x+ca*r,ay=y+sa*r*.33f, bx=x+cb*r,by=y+sb*r*.33f;
-            Renderer.DrawLine(ax,ay,bx,by,Zoom*1.3f,.12f,.26f,.28f,.41f*strength);
-            if(pulse>(moving?-.45f:.08f))
-                Renderer.DrawLine(ax,ay-Zoom*.6f,bx,by-Zoom*.6f,Math.Max(.8f,Zoom*.72f),
-                    .76f,.88f,.86f,(moving?.76f:.45f)*strength);
-            if(moving && MathF.Abs(ca)>.7f && pulse>.48f)
-                Renderer.DrawLine(ax,ay,ax+ca*Zoom*1.8f,ay-pulse*Zoom*2.7f,
-                    Zoom*.82f,.87f,.94f,.92f,.66f*strength);
-        }
-        for(int i=-3;i<3;i++)
-        {
-            float a=y+Zoom*(.34f*MathF.Sin(phase+i)-.18f);
-            Renderer.DrawLine(x+i*1.45f*Zoom,a,x+(i+1)*1.45f*Zoom,y,Zoom*1.12f,
-                .39f,.60f,.6f,(.58f+.16f*MathF.Cos(phase+2*i))*strength);
         }
     }
     // 仅命令行演练模式。使用已生成的真实岸格与普通移动指令，不改变对局地图。
@@ -192,6 +182,33 @@ public sealed partial class Ra2Game
         _cameraY-=GroundLift(bx,by);
     }
 
+    // Only the explicit --mode pond test loads a formation. Normal games
+    // and the camera-only city preview keep all their original occupants.
+    private void StartPondDrill()
+    {
+        var rules=InlandWater.Config;
+        if(_mapOrdinal!=rules.PondDrillMap || !MapPonds || _world.Sea==null)return;
+        int count=0,sumX=0,sumY=0;
+        foreach(string order in rules.PondDrillUnits.Split('|',StringSplitOptions.RemoveEmptyEntries))
+        {
+            var p=order.Split(',',StringSplitOptions.TrimEntries);
+            if(p.Length!=5 || !int.TryParse(p[1],out int x) || !int.TryParse(p[2],out int y) ||
+                !int.TryParse(p[3],out int u) || !int.TryParse(p[4],out int v))continue;
+            string type=p[0].ToLowerInvariant();
+            var speed=InfantryRules.Get(type)?.Speed ?? UnitRules.Get(type)?.Speed;
+            if(!CanRenderMapUnit(type) || speed is not >0 || !_world.IsPassable(x,y) ||
+                !_world.IsPassable(u,v) || !_waterDepth[u,v].Pond ||
+                _world.HasUnitAt(x,y) || _world.HasUnitAt(u,v))continue;
+            var unit=_world.Spawn(type,PlayerOwner,x+.5f,y+.5f,speed.Value);
+            _world.OrderMove(unit,u+.5f,v+.5f);
+            sumX+=u;sumY+=v;count++;
+        }
+        Console.WriteLine($"Pond drill: {count} move orders on map {_mapOrdinal}");
+        if(count==0)return;
+        _zoom=rules.PondDrillZoom;
+        FocusPosition((int)MathF.Round((float)sumX/count),(int)MathF.Round((float)sumY/count),SidebarLeft*.5f);
+    }
+
     private void DrawDepthHint()
     {
         var p=SurfacePointAt(Input.MouseX,Input.MouseY);
@@ -209,7 +226,20 @@ public sealed partial class Ra2Game
             Seabed.Trench=>"海沟", Seabed.SeaCave=>"海洞",
             _=>tile.Kind==WaterKind.Beach?"沙质":"沙底"
         };
-        if(_oceanMesh.Laboratory is {} floor && tile.Kind!=WaterKind.Beach){
+        var freshwater=_oceanMesh.Fresh?.Get(x,y).Sample(p.X-x,p.Y-y) ?? default;
+        if(tile.Pond)
+        {
+            band="池塘";
+            bed="可涉水";
+        }
+        else if(freshwater.W>.05f){
+            bool city=_oceanMesh.Fresh!.Urban;
+            band=freshwater.W<.96f ? "河口" : freshwater.Z>.7f ? "小溪" :
+                freshwater.Z>.18f ? city ? "城市河道" : "河流" : city ? "城市池塘" : "湖泊";
+            bed=tile.Kind==WaterKind.Beach ? "浅滩" : city ? "沉积河底" :
+                freshwater.Z>.7f ? "卵石" : tile.Depth(p.X-x,p.Y-y)>4 ? "深水" : "砂砾";
+        }
+        else if(_oceanMesh.Laboratory is {} floor && tile.Kind!=WaterKind.Beach){
             float d=floor.Sounding(x,y,p.X-x,p.Y-y,tile.Depth(p.X-x,p.Y-y));
             band=d switch {<.104f=>"近海",<.29f=>"中海",<.78f=>"海悬崖",_=>"深海"};
             if(floor.Inland(x,y)){band="内陆湖";if(tile.Bed==Seabed.Sand)bed="湖底沙砾";}
@@ -217,8 +247,14 @@ public sealed partial class Ra2Game
             else if(d>=.29f)bed="陆架陡坡";
             else if(d>=.104f && tile.Bed==Seabed.Sand)bed="隐约海床";
         }
+        if(InFrontier && !tile.Pond && freshwater.W<=.05f)
+        {
+            if(tile.Kind==WaterKind.Coastal)band="中海";
+            if(tile.Kind==WaterKind.Ocean)band="深海";
+            if(tile.Kind!=WaterKind.Beach)band+=$"  {tile.Depth(p.X-x,p.Y-y):F1} 格";
+        }
         string text=band+"  ·  "+bed;
-        if(tile.Kind is WaterKind.Beach or WaterKind.Shallow)
+        if(!tile.Pond && freshwater.W<=.05f && tile.Kind is (WaterKind.Beach or WaterKind.Shallow))
         {
             string stage=MathF.Abs(_sea.TideRate)<.006f
                 ? (_sea.Tide>0 ? "高潮" : "低潮") : (_sea.TideRate>0 ? "涨潮" : "退潮");
@@ -238,16 +274,16 @@ public sealed partial class Ra2Game
 
     private void DrawWashMarks()
     {
+        DrawFootWaves();
         for(int i=_washMarks.Count-1;i>=0;i--)
         {
             var mark=_washMarks[i];
-            float t=(_elapsed-mark.Time)/(mark.Mud?2.8f:mark.Tracks?1.35f:.86f);
+            float t=(_elapsed-mark.Time)/(mark.Mud?2.8f:1.35f);
             if(t>=1){_washMarks.RemoveAt(i);continue;}
             var p=TileToScreen(mark.X,mark.Y);
-            float cx=p.X+30*Zoom,cy=p.Y-GroundLift(mark.X,mark.Y)+(mark.Tracks?19f:-.7f)*Zoom;
+            float cx=p.X+30*Zoom,cy=p.Y-GroundLift(mark.X,mark.Y)+19f*Zoom;
             if(cx<-30 || cy<-30 || cx>Width+30 || cy>Height+30)continue;
-            float r=Zoom*((mark.Tracks?14:2)+t*11);
-            if(mark.Tracks)
+            float r=Zoom*(14+t*11);
             for(int s=-1;s<=1;s+=2)
                 Renderer.DrawLine(cx+s*r*.62f,cy,cx+s*r*.27f,cy+Zoom,Zoom*3.7f,.33f,.26f,.16f,(1-t)*.35f);
             if(mark.Mud)continue;

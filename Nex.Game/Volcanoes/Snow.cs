@@ -19,6 +19,7 @@ public sealed partial class Ra2Game
             WeatherType.Blizzard=>(3f,.19f),
             _=>(0f,0f)
         };
+        _snowfall=rate*w.Intensity;
         for(int k=0;k<3;k++)
         {
             float baseline=k==2?2f:0;

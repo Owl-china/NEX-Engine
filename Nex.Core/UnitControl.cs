@@ -36,6 +36,8 @@ public sealed partial class Unit
 
     public (float X, float Y) RenderPosition(float fraction)
     {
+        if (_transferLeft>0 && (ShowingEntry || !IsLoaded && !IsDead && _enteringHost==null))
+            return DoorPosition(fraction);
         if (!_sampled || IsDead || IsLoaded || IsDockedOnCarrier || IsTeleporter ||
             MathF.Abs(X - _previousX) + MathF.Abs(Y - _previousY) > 0.75f)
             return (X, Y);

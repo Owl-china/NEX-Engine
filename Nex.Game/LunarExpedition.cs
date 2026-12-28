@@ -11,25 +11,35 @@ namespace Nex.App;
 
 public sealed partial class Ra2Game
 {
-    private sealed class Relic(Spot form,Pt pos,float scale,string title)
+    private sealed class LunarSite(Spot form,Pt pos,float scale,string title)
     {
         public readonly Spot Type=form;
         public Pt At=pos;
         public readonly float Scale=scale;
         public readonly string Name=title;
         public bool Done;
-        public float Radius=>Type switch{Spot.Gate=>3.4f,Spot.Ark=>4.2f,Spot.Archive=>2.3f,_=>1.2f};
+        public float Radius=>1.2f;
     }
+    private sealed record MoonOperations(int StartU=840,int StartV=-420,int Jump=36,int Shell=74,bool Lifts=true)
+    {
+        public MoonOperations Apply(Nex.Engine.Formats.IniSection? s)=>s==null?this:new(
+            Math.Clamp(s.ReadInt("StartU",StartU),-1740,1740),
+            Math.Clamp(s.ReadInt("StartV",StartV),-1740,1740),
+            Math.Clamp(s.ReadInt("JumpHeight",Jump),0,120),
+            Math.Clamp(s.ReadInt("ArcRadius",Shell),20,120),
+            s.ReadBool("SurfaceLifts",Lifts));
+    }
+    private MoonOperations _moonOps=new();
     private LunarSoil? _expSoil;
-    private readonly List<Relic> _ruins=new();
+    private readonly List<LunarSite> _lunarSites=new();
     private readonly Dictionary<(Spot,int),LunarArt.Image> _pieces=new();
     private readonly Dictionary<(int,int),(Pt,Pt)> _imprints=new();
     private readonly Random _lunarRng=new(2106);
     private float _lunarBounce,_expTime,_night,_notificationTime,_cycleTime,_dustDelay,_nextFall,_nextQuake,_machineTime;
     private Pt _machinePos;
     private bool _expDemo,_cycle,_dark,_manualPage,_scanner,_bridge,_radio;
-    private int _instrument,_signals,_water,_ore,_location,_demoStep;
-    private Relic? _goingTo;
+    private int _instrument,_water,_ore,_location,_demoStep;
+    private LunarSite? _goingTo;
     private string _lunarNotice="";
     private static Pt Cell(float a,float b)=>new(63.5f+(a+b)/60,63.5f+(b-a)/60);
     private static Pt Plain(Pt p)=>new(30*(p.X-p.Y),30*(p.X+p.Y-127));
@@ -43,25 +53,20 @@ public sealed partial class Ra2Game
     private void ReleaseExpedition()
     {
         foreach(var p in _pieces.Values)p.Dispose();
-        _pieces.Clear();_ruins.Clear();_imprints.Clear();_tracks.Clear();_fragments.Clear();_shells.Clear();
+        JoinSun(false);_sunShade.Dispose();_twilightMap?.Dispose();_twilightMap=null;_casters.Clear();
+        _pieces.Clear();_lunarSites.Clear();_imprints.Clear();_tracks.Clear();_fragments.Clear();_shells.Clear();
         _goingTo=null;_expSoil=null;
     }
     private void InitExpedition()
     {
         _expTime=_night=_cycleTime=_dustDelay=_machineTime=_jumpTime=_lunarBounce=0;
         _cycle=_dark=_manualPage=_scanner=_bridge=_radio=_pauseDrive=false;
-        _instrument=_signals=_water=_demoStep=0;_ore=2;
+        _instrument=_water=_demoStep=0;_ore=2;
         _location=_mapOrdinal is >=9 and <=15?_mapOrdinal:9;
         _expDemo=_shotPath!=null && Environment.GetEnvironmentVariable("NEX_LUNAR_DEMO")=="1";
+        BeginMoonDay();
         _nextFall=45;_nextQuake=122;
-        void Add(Spot f,int x,int y,float s=1,string name="")=>_ruins.Add(new(f,Cell(x,y),s,name));
-        Add(Spot.Gate,465,-381,1.12f,"苍穹环门");
-        Add(Spot.Archive,-1010,-120,1.18f,"星图碑阵");
-        Add(Spot.Ark,-1125,-1100,1.16f,"方舟遗骸");
-        Add(Spot.Pillar,209,-450,.84f);Add(Spot.Broken,659,-215,1.16f);
-        Add(Spot.Broken,320,-180,.7f); Add(Spot.Pillar,727,-534,.59f);
-        Add(Spot.Broken,-1260,-290); Add(Spot.Pillar,-755,16,.7f);
-        Add(Spot.Broken,-865,-294); Add(Spot.Broken,-915,-971,.84f);
+        void Add(Spot f,int x,int y,float s=1,string name="")=>_lunarSites.Add(new(f,Cell(x,y),s,name));
         Add(Spot.Mouth,139,-104,1,"熔岩管北口");Add(Spot.Mouth,78,646,1,"熔岩管南口");
         Add(Spot.Hatch,-100,784,1.2f,"地下设施"); Add(Spot.Hatch,1380,-455,1,"基地升降井");
         Add(Spot.Base,1190,-324,1.2f,"废弃科研站");Add(Spot.Dish,1016,-439,1.15f,"深空雷达");
@@ -83,15 +88,15 @@ public sealed partial class Ra2Game
         }
         RestorePassage();
         _manualDrive=_mapOrdinal>=9;
-        if(_manualDrive)Arrive(_testTank!,Cell(416,-147));
-        Inform("点击遗迹自动驶近调查    /    Tab 切换区域    F1 查看按键");
+        if(_manualDrive)Arrive(_testTank!,Cell(_moonOps.StartU,_moonOps.StartV));
+        Inform("点击设施自动驶近调查    /    Tab 切换区域    F1 查看按键");
     }
     private void RestorePassage()
     {
-        foreach(var s in _ruins)
+        foreach(var s in _lunarSites)
         {
-            if(s.Type==Spot.Boulder && s.Scale<.6f || s.Type is Spot.Ice or Spot.Iron or Spot.Broken)continue;
-            int r=s.Type is Spot.Gate or Spot.Ark?2:s.Type is Spot.Archive or Spot.Base?1:0;
+            if(s.Type==Spot.Boulder && s.Scale<.6f || s.Type is Spot.Ice or Spot.Iron)continue;
+            int r=s.Type==Spot.Base?1:0;
             for(int y=-r;y<=r;y++)for(int x=-r;x<=r;x++)
                 _world.FillTerrain((int)s.At.X+x,(int)s.At.Y+y,1,1,TerrainType.Rock);
         }
@@ -101,13 +106,14 @@ public sealed partial class Ra2Game
             _world.FillTerrain(x,y,1,1,TerrainType.Clear);
             _world.TileLevels![y*127+x]=(byte)Math.Clamp(12+(int)Round(Alt(new Pt(i+.5f,i+.5f))),0,255);
         }
-        if(_testTank is {} u)_world.FillTerrain((int)u.X,(int)u.Y,1,1,TerrainType.Clear);
+        if(_testTank is {} u)_lunarGround!.ClearForDriver(_world,(int)u.X,(int)u.Y);
     }
     private void Dig(Pt p,int r,bool fill=false,bool bridge=false)
     {
         var v=Plain(p);
-        _expSoil!.Cut(v.X,v.Y,r,fill,bridge);
-        _lunarGround!.Bind(_world,_mapCells!);
+        _lastTrace=-1;
+        var region=_expSoil!.Cut(v.X,v.Y,r,fill,bridge);
+        _lunarGround!.Bind(_world,_mapCells!,region);
         RestorePassage();
         if(_testTank is {} unit && unit.HasRemainingPath)
         {
@@ -126,7 +132,7 @@ public sealed partial class Ra2Game
         }
         Inform("出口受阻，请先平整地面");
     }
-    private void Approach(Unit u,Relic s)
+    private void Approach(Unit u,LunarSite s)
     {
         _manualDrive=true;_pauseDrive=false;_goingTo=null;
         if(Pt.Distance(Driver(u),s.At)<s.Radius+2.45f){UseSite(u,s);return;}
@@ -147,31 +153,22 @@ public sealed partial class Ra2Game
         }
         Inform("道路不通，可尝试从另一侧接近");
     }
-    private void UseSite(Unit u,Relic s)
+    private void UseSite(Unit u,LunarSite s)
     {
         _world.OrderStop(u);_manualDrive=true;_goingTo=null;
         if(s.Type is Spot.Mouth or Spot.Hatch)
         {
-            if(s.Type==Spot.Hatch && (_signals&2)==0){Inform("需要星图碑阵的地下坐标");return;}
-            var exit=_ruins.Find(e=>e!=s && e.Type==s.Type)!;
+            if(s.Type==Spot.Hatch && !_moonOps.Lifts){Inform("升降井已停用");return;}
+            var exit=_lunarSites.Find(e=>e!=s && e.Type==s.Type)!;
             Arrive(u,exit.At+new Pt(1.6f,1.6f));FocusLunar(8);
             Inform("地下通道  /  已抵达"+exit.Name);return;
         }
         if(s.Done){
-            if(_signals==7 && s.Type is Spot.Gate or Spot.Ark or Spot.Archive)
-            {
-                var dest=FindLandmark(s.Type==Spot.Gate?Spot.Archive:s.Type==Spot.Archive?Spot.Ark:Spot.Gate);
-                Arrive(u,dest.At+new Pt(3.6f,3.6f));FocusLunar(dest.Type==Spot.Archive?10:dest.Type==Spot.Ark?11:9);
-                Inform("折跃完成  /  "+dest.Name);return;
-            }
             Inform(s.Name+"  /  已调查");return;
         }
         s.Done=true;
         switch(s.Type)
         {
-            case Spot.Gate:_signals|=1;Inform("环门已充能  /  J 跃起高度提升");break;
-            case Spot.Archive:_signals|=2;Inform("解读星图  /  基地升降井与南部地下设施已连通");break;
-            case Spot.Ark:_signals|=4;_ore+=3;Inform("取得方舟核心  /  曲射威力提升，陨铁 +3");break;
             case Spot.Dish:_radio=true;_scanner=true;Inform("深空雷达上线  /  I 查看全域标记");break;
             case Spot.Ice:_water+=3;Inform("采集水冰 +3  /  可用于前哨供水");break;
             case Spot.Solar:_ore+=2;Inform("回收太阳能电池与金属 +2");break;
@@ -179,7 +176,6 @@ public sealed partial class Ra2Game
             case Spot.Beacon:Inform("前哨站供电正常");break;
             default:_ore++;Inform(s.Name+"  /  回收金属 +1");break;
         }
-        if(_signals==7 && s.Type is Spot.Gate or Spot.Archive or Spot.Ark)Inform("三处遗迹已联通  /  再次调查即可在遗迹间折跃");
     }
 }
 #endif

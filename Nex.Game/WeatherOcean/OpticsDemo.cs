@@ -33,10 +33,21 @@ public sealed partial class Ra2Game
         foreach(var (ship,track) in _fleet)
         {
             if(ship.IsDead || ship.IsLoaded || !track.Present || track.Surface<.1f || IsHiddenFromPlayer(ship))continue;
-            var v=track.Position;
-            var (sn,cs)=SinCos(track.Heading);
-            lab.Ships.Add((new(v.X-v.Y,v.X+v.Y+1-2*WeatherLabMap.Center,cs,sn),
-                new(track.Shape.Length,track.Shape.Beam,track.Speed,track.Surface)));
+            AddHull(track.Position+new Vector2(.5f),track.Heading,track.Shape,track.Speed,track.Surface);
+        }
+        // 气垫运输艇的轨迹已按格心记录。水中与舰船共用海床投影，陆地不参与。
+        foreach(var (craft,track) in _hoverTracks)
+        {
+            if(!craft.IsNaval || craft.DisguiseBlend>=.999f ||
+                _waterDepth.DepthAt(track.Position.X,track.Position.Y)<=0)continue;
+            AddHull(track.Position,craft.BodyAngle,track.Shape,track.Speed,1-craft.DisguiseBlend);
+        }
+
+        void AddHull(Vector2 center,float heading,HullProfile shape,float speed,float surface)
+        {
+            var (sn,cs)=SinCos(heading);
+            lab.Ships.Add((new(center.X-center.Y,center.X+center.Y-2*WeatherLabMap.Center,cs,sn),
+                new(shape.Length,shape.Beam,speed,surface)));
         }
     }
     private const int ShadeX=26,ShadeY=14,ShadePoints=(ShadeX+1)*(ShadeY+1);
@@ -67,7 +78,9 @@ public sealed partial class Ra2Game
     {
         Vector4 hull=new(pos.X-pos.Y,pos.X+pos.Y-2*WeatherLabMap.Center,facing.X,facing.Y);
         Vector4 light=new(UseSun?_sunDirect:1,_sunLow,_sunDawn*2-1,_sea.WindActivity);
-        DrawBedProjection(pos,anchor,hull,new(.126f,.072f,0,opacity),MallardShadow,light,
+        // Clamp the cast before applying the animal fade and shoreline coverage.
+        var shade=MallardShadow with { Opacity=Limit(MallardShadow.Opacity*_wildlifeShadowStrength) };
+        DrawBedProjection(pos,anchor,hull,new(.126f,.072f,0,opacity),shade,light,
             _waterDepth.DepthAt(pos.X,pos.Y),true);
     }
 
@@ -125,10 +138,10 @@ public sealed partial class Ra2Game
     }
     private void OpticalKeys()
     {
-        bool toggle=Input.IsKeyDown(0x4f),move=Input.IsKeyDown(0x4a);
+        bool toggle=Bindings.Pressed(Input,"NexOptics"),move=Bindings.Pressed(Input,"NexVoyage");
         if(toggle&&!_optHeld){_optical=!_optical;_optFlag=_elapsed+1.5f;}
         if(move&&!_moveHeld && _oceanIndex>=0)MoveDemo(_oceanMesh.Laboratory!.Active[_oceanIndex]);
-        bool shelf=Input.IsKeyDown(0x4b);
+        bool shelf=Bindings.Pressed(Input,"NexShelf");
         if(shelf&&!_shelfHeld && _oceanIndex>=0)CycleShelf();
         _shelfHeld=shelf;
         _optHeld=toggle;_moveHeld=move;
@@ -150,10 +163,29 @@ public sealed partial class Ra2Game
     }
     private void DrawOpticsFlag()
     {
-        if(!HasOceanSites||_shotPath!=null)return;
-        if(_tourUntil>_elapsed){
+        if(_oceanMesh.Laboratory==null||_shotPath!=null)return;
+        if(_compareUntil>_elapsed && _oceanMesh.Laboratory is { } lab)
+        {
+            string mode=lab.ViewStage switch {
+                0=>"原水面",
+                _ when _inlandView>=0 && _oceanMesh.Fresh!=null => lab.ViewStage==1?"河湖    基础水流":"河湖    水流与水底细节",
+                1=>lab.Style.Reflection>0 ? "一阶段    波浪与反光" : "一阶段    波浪",
+                _ when lab.Style.Caustics+lab.Style.Refraction+lab.Style.Shafts+lab.Style.Motes==0 => "一、二阶段    当前设置关闭水下增强",
+                _=>"一、二阶段    波浪、反光与水下光影"
+            };
+            string msg=$"{mode}    {Bindings.Label("NexOceanCompare")} 切换对照";
+            float w=UiText.Measure(msg,16).Width+32;
+            Renderer.Fill((SidebarLeft-w)*.5f,Height-76,w,38,.03f,.1f,.15f,.88f);
+            UiText.Draw(Renderer,msg,(SidebarLeft-w)*.5f+16,Height-69,16,(201,238,236));
+            return;
+        }
+        if(_pendingWaterView>=0 || _tourUntil>_elapsed){
             int i=(_tourIndex+SeaTour.Length-1)%SeaTour.Length;
-            string msg=$"{i+1}/{SeaTour.Length}   {TourNames[i]}    F4 下一景    F7 面板"+(i<3?"    J 舰船折返":"");
+            string msg=_pendingWaterView>=0 ? $"正在准备   {InlandTour[_pendingWaterView].Name}" : _inlandView>=0
+                ? $"{_inlandView+1}/{InlandTour.Length}   {InlandTour[_inlandView].Name}    {Bindings.Label("NexInland")} 下一景    {Bindings.Label("NexOceanCompare")} 对照"
+                : $"{i+1}/{SeaTour.Length}   {TourNames[i]}    {Bindings.Label("NexTour")} 下一景    {Bindings.Label("NexLab")} 面板"+
+                (_oceanMesh.Laboratory!.Style.Stage>0 && Bindings["NexOceanCompare"]!=0 ? $"    {Bindings.Label("NexOceanCompare")} 对照" : "")+
+                (i<3?$"    {Bindings.Label("NexVoyage")} 舰船折返":"");
             float w=UiText.Measure(msg,16).Width+32;
             Renderer.Fill((SidebarLeft-w)*.5f,Height-76,w,38,.03f,.1f,.15f,.88f);
             UiText.Draw(Renderer,msg,(SidebarLeft-w)*.5f+16,Height-69,16,(201,238,236));
@@ -164,14 +196,14 @@ public sealed partial class Ra2Game
         {
             float left=SidebarLeft*.5f-246;
             Renderer.Fill(left,Height-76,492,38,.03f,.1f,.15f,.88f);
-            UiText.Draw(Renderer,$"外缘陆架  ·  深海朝{OuterShelf.Names[_rimView]}     L 下一处    PgDn 地形展示",left+16,Height-69,16,(201,238,236));
+            UiText.Draw(Renderer,$"外缘陆架  ·  深海朝{OuterShelf.Names[_rimView]}     {Bindings.Label("NexRim")} 下一处    {Bindings.Label("NexNext")} 地形展示",left+16,Height-69,16,(201,238,236));
             return;
         }
         if(_oceanIndex<0)return;
         string label=_oceanMesh.Laboratory!.Active[_oceanIndex].Name;
         float x=SidebarLeft*.5f-332;
         Renderer.Fill(x,Height-76,664,38,.03f,.1f,.15f,.88f);
-        UiText.Draw(Renderer,$"{_oceanIndex+1:00}   "+label+"  ·  "+(!_optical?"海床观察":_shelfCamera switch{1=>_oceanMesh.Laboratory!.Exhibit.Thermal?"中海火山区":"浅海",2=>"中海",3=>"陆架边缘",4=>"深海",_=>"全景"})+"    K 镜头    O 水层    J 航行    PgUp / PgDn 换景    L 外缘",x+14,Height-69,16,(201,238,236));
+        UiText.Draw(Renderer,$"{_oceanIndex+1:00}   "+label+"  ·  "+(!_optical?"海床观察":_shelfCamera switch{1=>_oceanMesh.Laboratory!.Exhibit.Thermal?"中海火山区":"浅海",2=>"中海",3=>"陆架边缘",4=>"深海",_=>"全景"})+$"    {Bindings.Label("NexShelf")} 镜头    {Bindings.Label("NexOptics")} 水层    {Bindings.Label("NexVoyage")} 航行    {Bindings.Label("NexPrev")} / {Bindings.Label("NexNext")} 换景    {Bindings.Label("NexRim")} 外缘",x+14,Height-69,16,(201,238,236));
     }
 }
 #endif

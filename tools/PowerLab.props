@@ -1,0 +1,12 @@
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)..\Directory.Build.props" />
+  <!-- Keep the playable preview independent of running Alpha / Beta executables. -->
+  <PropertyGroup Condition="'$(PowerLabRoot)' != ''">
+    <OutputPath>$(PowerLabRoot)\bin\$(MSBuildProjectName)\</OutputPath>
+    <IntermediateOutputPath>$(PowerLabRoot)\obj\$(MSBuildProjectName)\$(Configuration)\</IntermediateOutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <BuildInParallel>false</BuildInParallel>
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <UseCommonOutputDirectory Condition="'$(MSBuildProjectName)' == 'Nex.Tests'">false</UseCommonOutputDirectory>
+  </PropertyGroup>
+</Project>

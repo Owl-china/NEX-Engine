@@ -46,19 +46,38 @@ public sealed class Texture : IDisposable
     private static Texture Upload(int width, int height, byte[] rgba, int sampler)
         => new(DxRenderer.Current.Upload(width, height, rgba, sampler), width, height, ComputeOpaqueBounds(width, height, rgba));
 #if NEX_BETA
+    public void SetMaterial(SceneMaterial kind,float weight) => _owner.SetMaterial(Id,kind,weight);
+
+    // 单位肖像等缩放素材采用双线性钳位，保留与点采样完全相同的透明边界。
+    public static Texture FromLinearPixels(int width, int height, byte[] rgba)
+        => Upload(width, height, rgba, DxRenderer.LinearSprite);
     // Baked ground has no picking bounds. Avoid scanning its full alpha plane on the render thread.
+    public static Texture FromLinearGround(int width, int height, byte[] rgba)
+        // A layer may also be drawn as an ordinary transparent sprite when its
+        // effect is unavailable. Only CaptureScreen uses flipped opaque sampling.
+        => new(DxRenderer.Current.Upload(width, height, rgba, DxRenderer.LinearSprite), width, height, (0,0,width,height));
     public static Texture FromGround(int width, int height, byte[] rgba)
         => new(DxRenderer.Current.Upload(width, height, rgba, 0), width, height, (0,0,width,height));
 
     // 只有最后一行上传完成才移交所有权，中途换图也可以安全释放。
     public void RefreshSurface(byte[] rgba){if(rgba.Length!=Width*Height*4)throw new ArgumentException();_owner.UploadGroundRows(Id,Width,0,Height,rgba);}
+
+    // RGBA 地表的局部更新。源行紧排，允许传入比有效区域大的池化缓冲区。
+    public void RefreshGroundRegion(int x,int y,int width,int height,byte[] rgba)
+    {
+        if(x<0||y<0||width<=0||height<=0||width>Width-x||height>Height-y||
+            rgba.Length<checked(width*height*4))
+            throw new ArgumentException("地表更新范围或像素长度无效");
+        _owner.UploadGroundRegion(Id,x,y,width,height,rgba);
+    }
+
     public sealed class GroundUpload : IDisposable
     {
         private Texture? _target;
         private int _row;
-        public GroundUpload(int width, int height)
+        public GroundUpload(int width, int height, bool linear=false)
         {
-            _target = new Texture(DxRenderer.Current.Upload(width, height, null, 0),
+            _target = new Texture(DxRenderer.Current.Upload(width, height, null, linear ? 2 : 0),
                 width, height, (0, 0, width, height));
         }
 
@@ -98,6 +117,10 @@ public sealed class Texture : IDisposable
     // Whole-sheet bounds for terrain effects. Selectable sprites retain their alpha bounds.
     public static Texture FromBc7(Formats.Bc7Dds dds, bool tiled = false)
         => new(DxRenderer.Current.UploadBc7(dds,tiled ? 1 : 0),dds.Width,dds.Height,(0,0,dds.Width,dds.Height));
+
+    // Padded sprite atlases and single deposits can filter without crossing frame boundaries.
+    public static Texture FromLinearBc7(Formats.Bc7Dds dds)
+        => new(DxRenderer.Current.UploadBc7(dds,DxRenderer.LinearSprite),dds.Width,dds.Height,(0,0,dds.Width,dds.Height));
 
     // 旧剪影把所有非零 alpha 映射到 132，故命中包围盒按原图 alpha >= 1 计算。
     internal Texture Silhouette(byte[] sourcePixels)

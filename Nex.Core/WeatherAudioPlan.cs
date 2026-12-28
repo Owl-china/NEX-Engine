@@ -24,7 +24,7 @@ public readonly record struct WeatherAudioInput(
 /// <summary>
 /// 这一帧的天气该垫哪几层持续声、各多大声。
 ///
-/// 雨幕 / 雪幕 / 风声 / 虫鸣 / 磁暴全部是循环播放的持续声，所以这里只算「该有哪几层、音量多少」，
+/// 雨幕、雪幕、风声、虫鸣、极光和电磁风暴都有持续的环境声，所以这里只算「该有哪几层、音量多少」，
 /// 起播、调音量与交叉淡化交给渲染层。纯计算、不碰音频设备，可以脱离运行环境单独测试。
 /// </summary>
 public static class WeatherAudioPlan
@@ -72,7 +72,23 @@ public static class WeatherAudioPlan
         if (type == WeatherType.Smog)
             beds.Add(new WeatherBed(SmogKey, .23f * intensity));
         if (type == WeatherType.Aurora)
-            beds.Add(new WeatherBed(AuroraKey, (.29f - .08f * sun) * intensity));
+        {
+            beds.Add(new WeatherBed(AuroraKey, .082f * intensity));
+            beds.Add(new WeatherBed(SnowKey, .15f * intensity));
+        }
+        if (WeatherEvents.Find(type) is { } p)
+        {
+            var (baseKey, texture, gain) = type switch
+            {
+                WeatherType.Tornado => (WindStormKey, WindBreezeKey, .65f),
+                WeatherType.DustDevil => (WindSandKey, SandKey, .36f),
+                WeatherType.FireWhirl => (WindStormKey, AcidKey, .46f),
+                WeatherType.Waterspout => (WindStormKey, RainKeys[1], .52f),
+                _ => (AuroraKey, WindBlizzardKey, .51f)
+            };
+            beds.Add(new WeatherBed(baseKey, gain * intensity * p.Sound));
+            beds.Add(new WeatherBed(texture, .24f * intensity * p.Sound));
+        }
         if (type == WeatherType.AcidRain)
             beds.Add(new WeatherBed(AcidKey, .19f * intensity));
         if (type == WeatherType.Sandstorm)

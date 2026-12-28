@@ -52,6 +52,21 @@ public sealed class UnitArt
     /// <summary>裁剪后的画布高度，绘制时按它回推底部留白。</summary>
     public int CanvasHeight => _canvasHeight;
 
+#if NEX_BETA
+    // Only remove the two baked water highlight indices from the water action ranges.
+    private bool[]? _waterFrames;
+    internal UnitArt WaterFrames(string type)
+    {
+        if(!Nex.Core.AlliedPresentation.Active.Has("SwimTypes",type))return this;
+        _waterFrames=new bool[FrameCount];
+        foreach(string key in new[]{"Swim","Tread","WetIdle1","WetIdle2","WetAttack","WetDie1","WetDie2"})
+            if(Nex.Core.InfantryArtRules.TryAction(type,key,out var seq))
+                for(int facing=0;facing<8;facing++)
+                    for(int i=0;i<seq.FramesPerDirection;i++)
+                        if(seq.Index(facing,i) is int index && (uint)index<(uint)FrameCount)_waterFrames[index]=true;
+        return this;
+    }
+#endif
     public Texture? GetFrame(int index)
     {
         if (index < 0 || index >= _cache.Length)
@@ -61,8 +76,17 @@ public sealed class UnitArt
             return _cache[index];
 
         var frame = _shp.Frames[index];
+        var pixels=frame.Pixels;
+#if NEX_BETA
+        if(_waterFrames?[index]==true)
+        {
+            pixels=(byte[])pixels.Clone();
+            for(int i=0;i<pixels.Length;i++)
+                if(Nex.Core.AlliedPresentation.Active.Ripple[pixels[i]])pixels[i]=0;
+        }
+#endif
         var rgba = _palette.Blit(
-            frame.Pixels,
+            pixels,
             frame.Width,
             frame.Height,
             _canvasWidth,

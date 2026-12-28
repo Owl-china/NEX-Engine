@@ -46,7 +46,7 @@ public sealed partial class Ra2Game
             _lightField.Add(x,y,.37f,power,1f,.77f,.52f);
         }
     }
-    private void DrawSun()
+    private Texture CaptureLighting()
     {
         if(_sunScreen==null || _sunScreen.Width!=Width || _sunScreen.Height!=Height)
         {
@@ -54,8 +54,12 @@ public sealed partial class Ra2Game
             _sunScreen=Texture.CaptureScreen(Width,Height);
         }
         else _sunScreen.RecaptureScreen();
+        return _sunScreen;
+    }
+    private void DrawSun()
+    {
         // 云层在日照之后统一合成，避免两次遮光。
-        Renderer.Sunlight(_sunScreen,default,default,new(_sunDirect,_sunLow,_sunDawn,0));
+        Renderer.Sunlight(CaptureLighting(),default,default,new(_sunDirect,_sunLow,_sunDawn,0));
     }
 }
 #endif

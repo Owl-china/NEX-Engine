@@ -10,6 +10,9 @@ public sealed class IceDrift
 {
     public readonly record struct Hull(Vector2 Center,float Heading,HullProfile Profile,float Speed,int Id=0);
     public readonly record struct Impact(int Id,Vector2 Point,Vector2 Forward,float Strength,float Side);
+    // 同一步内所有浮冰读取相同的船体快照。保留输入顺序和原始浮点运算顺序。
+    private readonly record struct HullSample(Hull Hull,Vector2 Ahead,float Reach);
+    private HullSample[] _samples=Array.Empty<HullSample>();
     private readonly List<Impact> _hits=new();
     public IReadOnlyList<Impact> Hits=>_hits;
     public sealed class Body
@@ -73,15 +76,24 @@ public sealed class IceDrift
         if(dt<=0)return;
         dt=MathF.Min(dt,.1f);
         int steps=Math.Max(1,(int)MathF.Ceiling(dt*60f));
-        for(int i=0;i<steps;i++)Step(dt/steps,hulls,wakes);
+        int count=hulls.Count;
+        if(_samples.Length<count)_samples=new HullSample[Math.Max(count,_samples.Length*2)];
+        for(int i=0;i<count;i++)
+        {
+            var hull=hulls[i];
+            var ahead=new Vector2(MathF.Cos(hull.Heading),MathF.Sin(hull.Heading));
+            _samples[i]=new(hull,ahead,hull.Profile.Length+hull.Profile.Beam);
+        }
+        for(int i=0;i<steps;i++)Step(dt/steps,_samples.AsSpan(0,count),wakes);
     }
-    private void Step(float dt,IReadOnlyList<Hull> hulls,WakeField wakes)
+    private void Step(float dt,ReadOnlySpan<HullSample> hulls,WakeField wakes)
     {
+        float chipDecay=MathF.Exp(-1.85f*dt), rockDecay=MathF.Exp(-4.3f*dt), spinDecay=MathF.Exp(-dt*1.55f);
         for(int i=_chips.Count-1;i>=0;i--)
         {
             var c=_chips[i];
             c.Age+=dt;
-            c.Velocity*=MathF.Exp(-1.85f*dt);
+            c.Velocity*=chipDecay;
             c.Position+=c.Velocity*dt;
             if(c.Age>c.Life||!Open(c.Position,.03f))_chips.RemoveAt(i);
             else _chips[i]=c;
@@ -90,7 +102,7 @@ public sealed class IceDrift
         {
             var b=_bodies[index];
             b.Flash=MathF.Max(0,b.Flash-dt);
-            b.Rock*=MathF.Exp(-4.3f*dt);
+            b.Rock*=rockDecay;
             // 用同一波面的局部坡度推动碎冰。尾浪即使在舰船停车后也会经过冰片。
             var p=b.Position;
             float h=Math.Clamp(b.Radius*.36f,.11f,.45f);
@@ -102,9 +114,12 @@ public sealed class IceDrift
             b.Velocity+=slope*(dt*8f/(.54f+b.Radius));
             b.Spin+=dt*2f*(slope.X-slope.Y)/(.45f+b.Radius);
             bool split=false;
-            foreach(var hull in hulls)
+            foreach(ref readonly var sample in hulls)
             {
-                if(Contact(index,b,hull,dt)){split=true;break;}
+                var rel=b.Position-sample.Hull.Center;
+                float reach=sample.Reach+b.Radius+.5f;
+                if(rel.LengthSquared()>reach*reach)continue;
+                if(Contact(index,b,sample.Hull,dt,rel,sample.Ahead)){split=true;break;}
             }
             if(split)continue;
             if(b.Velocity.LengthSquared()<.000002f && MathF.Abs(b.Spin)<.001f)continue;
@@ -115,7 +130,7 @@ public sealed class IceDrift
             else b.Velocity*=-.22f;
             b.Angle+=Math.Clamp(b.Spin,-2.5f,2.5f)*dt;
             b.Velocity*=MathF.Exp(-dt*(1.26f+.32f*b.Radius));
-            b.Spin*=MathF.Exp(-dt*1.55f);
+            b.Spin*=spinDecay;
         }
         // 只由运动中的冰片传递碰撞冲量，静止时无需全场成对检测。
         for(int i=0;i<_bodies.Count;i++)
@@ -125,10 +140,10 @@ public sealed class IceDrift
             for(int j=0;j<_bodies.Count;j++)
             {
                 Body b=_bodies[j];
-                if(i==j || (j<i && b.Velocity.LengthSquared()>=.004f))continue;
                 var delta=b.Position-a.Position;
                 float sum=(a.Radius+b.Radius)*.93f;
                 if(delta.LengthSquared()>=sum*sum)continue;
+                if(i==j || (j<i && b.Velocity.LengthSquared()>=.004f))continue;
                 float dist=delta.Length();
                 if(dist<.001f)continue;
                 var n=delta/dist;
@@ -142,13 +157,9 @@ public sealed class IceDrift
             }
         }
     }
-    private bool Contact(int index,Body b,Hull hull,float dt)
+    private bool Contact(int index,Body b,Hull hull,float dt,Vector2 rel,Vector2 ahead)
     {
-        var rel=b.Position-hull.Center;
         var profile=hull.Profile;
-        float reach=profile.Length+profile.Beam+b.Radius+.5f;
-        if(rel.LengthSquared()>reach*reach)return false;
-        var ahead=new Vector2(MathF.Cos(hull.Heading),MathF.Sin(hull.Heading));
         var right=new Vector2(-ahead.Y,ahead.X);
         float x=Vector2.Dot(rel,ahead),y=Vector2.Dot(rel,right);
         float side=y<0?-1:1;

@@ -10,11 +10,11 @@ namespace Nex.App;
 
 public sealed partial class Ra2Game
 {
-    private readonly record struct Slot(BuildItem Item, Structure? Weapon = null);
+    private readonly record struct Slot(BuildItem Item, Structure? Weapon = null, bool Locked = false);
     private readonly List<Slot>[] _choices = { new(), new(), new(), new() };
     private readonly int[] _firstRow = new int[4];
     private readonly float[] _flashUntil = new float[4];
-    private readonly string[] _tabTitles = { "建筑物 (Q)", "防御设施 (W)", "步兵 (E)", "车辆 (R)" };
+    private readonly string[] _tabTitles = { "建筑物", "防御设施", "步兵", "车辆" };
     private float _refreshAt, _tipAt, _nextScroll, _fundsAlert;
     private int _heldArrow, _lastHover = -1;
     private bool _initialized;
@@ -30,6 +30,7 @@ public sealed partial class Ra2Game
     private void ResetSidebar()
     {
         _initialized = _repairMode = _sellMode = false;
+        ResetFlightDeck();
         _superWeaponTargeting = null;
         _heldArrow = 0;
         _lastHover = -1;
@@ -47,7 +48,7 @@ public sealed partial class Ra2Game
         Span<int> old = stackalloc int[4];
         for (int i = 0; i < 4; i++)
         {
-            old[i] = _choices[i].Count;
+            old[i] = AvailableSlots(i);
             _choices[i].Clear();
         }
         bool yard = _world.HasCompletedStructure(PlayerOwner, BuildingCatalog.ConstructionYard);
@@ -64,12 +65,19 @@ public sealed partial class Ra2Game
                         _choices[1].Add(new(item, source));
                         continue;
                     }
-                    if (!yard || !_world.IsUnlocked(PlayerOwner, type)) continue;
-                    _choices[group].Add(new(item));
+                    if(!special && GameWorld.SupportFor(type)!=null && WeaponFor(type) is {} attached && _world.GrantsSupport(attached))
+                        _choices[1].Add(new(item,attached));
+                    bool locked=!yard || !_world.IsUnlocked(PlayerOwner,type);
+                    if (!locked || DeckOn && DeckRules.LockedChoices)
+                        _choices[group].Add(new(item,null,locked));
                 }
-                else if (item.ProductType is { } unit && HasFactoryFor(unit) &&
-                    (_world.IsProductUnlocked(PlayerOwner, unit) || _world.QueuedCountFor(PlayerOwner, unit) > 0))
-                    _choices[t].Add(new(item));
+                else if (item.ProductType is { } unit)
+                {
+                    if (t==3 && SplitBranches && BranchFor(item)!=_branch) continue;
+                    bool locked=!HasFactoryFor(unit) ||
+                        (!_world.IsProductUnlocked(PlayerOwner,unit) && _world.QueuedCountFor(PlayerOwner,unit)==0);
+                    if (!locked || DeckOn && DeckRules.LockedChoices) _choices[t].Add(new(item,null,locked));
+                }
             }
         }
 
@@ -81,10 +89,11 @@ public sealed partial class Ra2Game
             _choices[0].RemoveAt(0);
             _choices[0].Insert(Math.Min(2, _choices[0].Count), ore);
         }
+        if (FlightUI) UpdateUnlocks();
         bool added = false;
         for (int i = 0; i < 4; i++)
         {
-            if (_initialized && _choices[i].Count > old[i])
+            if (_initialized && !_branchChanged && AvailableSlots(i) > old[i])
             {
                 _flashUntil[i] = _elapsed + 3;
                 added = true;
@@ -93,6 +102,7 @@ public sealed partial class Ra2Game
         }
         if (added) _sound?.Play("EVA_NewConstructionOptions", .8f);
         _initialized = true;
+        _branchChanged=false;
 
     }
 
@@ -109,8 +119,7 @@ public sealed partial class Ra2Game
         if (!_initialized || _elapsed >= _refreshAt) RefreshChoices();
         _firstRow[Tab] = Math.Min(_firstRow[Tab], MaxScroll);
         if (BuildType is { } pending && !BuildPlacement.CanSelect(_world, pending)) BuildType = null;
-        if (Input.MouseX >= SidebarLeft && Input.MouseY >= SidebarCameoTop && Input.WheelDelta != 0)
-            Scroll(-Math.Sign(Input.WheelDelta) * Math.Max(1, (int)Math.Abs(Input.WheelDelta / 120f)));
+        SidebarWheel();
         if (!Input.LeftDown || ArrowAt() != _heldArrow) _heldArrow = 0;
         if (_heldArrow != 0 && _elapsed >= _nextScroll)
         {
@@ -141,6 +150,7 @@ public sealed partial class Ra2Game
 
     private int ArrowAt()
     {
+        if (FlightUI) return 0;
         if (MaxScroll == 0 || Input.MouseY < SidebarFooterTop) return 0;
         if (Input.MouseX >= ArrowX(-1) && Input.MouseX < ArrowX(1)) return -1;
         return Input.MouseX >= ArrowX(1) && Input.MouseX < ArrowX(1) + 46*SidebarScale ? 1 : 0;
@@ -171,6 +181,7 @@ public sealed partial class Ra2Game
 
     private void SelectTab(int tab)
     {
+        if (tab==3 && Tab==3 && SplitBranches) SwitchBranch((_branch+1)%3);
         _skillTarget = null;
         _tabs.Select((BuildTab)tab);
         _firstRow[Tab] = Math.Min(_firstRow[Tab], MaxScroll);
@@ -218,6 +229,7 @@ public sealed partial class Ra2Game
         }
         int index = SlotAt();
         if (index < 0) return false;
+        if (Choices[index].Locked){ Notice(Needs(Choices[index].Item));return true; }
         _repairMode = _sellMode = false;
         _skillTarget = null;
         var previous = BuildType;
@@ -226,7 +238,7 @@ public sealed partial class Ra2Game
         var slot = Choices[index];
         if (slot.Weapon is { } source)
         {
-            if (!source.IsDead && source.Owner == PlayerOwner && source.IsSuperWeaponReady)
+            if (!source.IsDead && source.Owner == PlayerOwner && source.IsSuperWeaponReady && _world.SupportPowered(source))
                 _superWeaponTargeting = source;
         }
         else if (slot.Item.StructureType is { } type)
@@ -248,7 +260,7 @@ public sealed partial class Ra2Game
             }
             else
             {
-                int count = Input.IsKeyDown(Key.Shift) ? 5 : 1;
+                int count = Input.IsKeyDown(Key.Shift) ? (DeckOn?DeckRules.Batch:5) : 1;
                 int added = 0;
                 while (added < count && OrderUnit(unit)) ++added;
                 if (added > 0) _sound?.Play(Tab == 2 ? "EVA_Training" : "EVA_Building", .8f);
@@ -259,6 +271,7 @@ public sealed partial class Ra2Game
 
     private bool OrderUnit(string unit)
     {
+        if(HasDrawer&&Dx.Orders)return _world.DispatchProduct(unit)!=null;
         if (ProductCatalog.IsCarrierDeckVariant(unit))
         {
             foreach (var carrier in _world.Units)
@@ -286,7 +299,7 @@ public sealed partial class Ra2Game
         var bill = _world.ActiveBill(PlayerOwner, unit);
         if (Input.IsKeyDown(Key.Shift))
         {
-            for (int n = 0; n < Math.Min(5, queued); ++n) _world.CancelProduction(PlayerOwner, unit);
+            for (int n = 0; n < Math.Min(DeckOn?DeckRules.Batch:5, queued); ++n) _world.CancelProduction(PlayerOwner, unit);
         }
         else if (bill == null || queued > 1) _world.CancelProduction(PlayerOwner, unit);
         else if (bill.Held) _world.CancelActiveBill(PlayerOwner, unit);
@@ -352,6 +365,7 @@ public sealed partial class Ra2Game
 
     private void DrawSidebar()
     {
+        if(FlightUI){ DrawAvRail();return; }
         if(AlliedEnhanced){ DrawAlliedConsole();return; }
         float x = SidebarLeft;
         Renderer.Fill(x, 0, SidebarWidth, Height, .025f, .025f, .035f, 1);
@@ -430,7 +444,7 @@ public sealed partial class Ra2Game
         }
     }
 
-    private bool NoBerth(string type) => ProductCatalog.IsAircraft(type) &&
+    private bool NoBerth(string type) => ProductCatalog.NeedsBerth(type) &&
         !(ProductCatalog.IsCarrierDeckVariant(type) ? _world.HasFreeCarrierBerth(PlayerOwner) :
             _world.HasFreeAirfieldBerth(PlayerOwner));
 
@@ -468,11 +482,18 @@ public sealed partial class Ra2Game
             bool dim = slot.Weapon == null && (unit != null ? count == 0 && NoBerth(unit) :
                 full || item.Cost > _world.Credits || (GameWorld.IsSuperWeaponStructure(item.StructureType!)
                     && !BuildPlacement.CanSelect(_world, item.StructureType!)));
+            dim |= slot.Locked;
+            float travel=DeckOn && i==hover && Input.LeftDown ? KeyTravel*SidebarScale : 0;
+            y+=travel;
             if (slot.Weapon != null && _cameos.TryGetValue("action_" + slot.Weapon.Type, out var action))
                 Renderer.Draw(action, x, y, w, h);
-            else
+            else if(DeckOn && _cameos.TryGetValue(item.StructureType ?? BaseAircraftArtType(unit!),out var original))
+                Renderer.Draw(original,x,y,w,h,dim?.35f:1);
+            else if(!DeckOn || item.StructureType==BuildingCatalog.GunTurret)
                 DrawBuildIcon(item, local, x, y, w, h, true, true, dim, dim);
-            if (AlliedEnhanced && CommandSettings.Labels && slot.Weapon==null)
+            else
+                Renderer.Draw(_alliedSocket??=ConsoleMaterial(true),x,y,w,h);
+            if (AlliedEnhanced && CommandSettings.Labels && !(DeckOn && DeckRules.OriginalLabels && _cameos.ContainsKey(item.StructureType ?? BaseAircraftArtType(unit!))) && slot.Weapon==null)
             {
                 float s=SidebarScale;
                 var g=new OpsCanvas(Input,Width,Height,Renderer,s);
@@ -503,6 +524,9 @@ public sealed partial class Ra2Game
                     DrawNumber(count, x + 3, y + 3, 2, 1, 1, 1);
                 }
             }
+            if(DeckOn)DrawSlotSignals(slot,x,y,w,h);
+            if(FlightUI) HighlightUnlock(slot,x,y,w,h);
+            if(HasDrawer)DrawDxSlot(slot,x,y,w,h);
             if (unit != null && ProductCatalog.IsCarrierDeckVariant(unit)) DrawCarrierBadge(x + 50*SidebarScale, y + 3);
             if (i == hover || BuildType != null && BuildType == item.StructureType)
             {
@@ -541,7 +565,17 @@ public sealed partial class Ra2Game
         int tab = TabAt(), tool = ToolAt(), slot = SlotAt();
         if (tool >= 0) return tool;
         if (tab >= 0) return 2 + tab;
-        if (Input.MouseY < SidebarHudHeight) return 6;
+        if(FlightUI && AvRules.RailShortcuts && Input.MouseY<46*SidebarScale)
+            return AvPick() switch
+            {
+                {Id:"fold"}=>9,
+                {Id:"page",N:MarkPage}=>10,
+                {Id:"page",N:SkyPage}=>11,
+                {Id:"dxTab",N:5} or {Id:"page",N:CashPage}=>6,
+                _=>-1
+            };
+        if (DeckOn && DeckHit()==6)return 8;
+        if (Input.MouseY < SidebarHudHeight || DeckOn && DeckHit()==4) return 6;
         if (Input.MouseY >= SidebarCameoTop && Input.MouseY < SidebarFooterTop && Input.MouseX < SidebarLeft + 21*SidebarScale)
             return 7;
         return slot < 0 ? -1 : 100 * (Tab + 1) + slot;
@@ -550,13 +584,22 @@ public sealed partial class Ra2Game
     private void DrawSidebarTip()
     {
         if (_lastHover < 0 || _elapsed < _tipAt || _lastHover != HoverId()) return;
+        if(FlightUI && _lastHover==7)return;
+        if(HasDrawer&&(_deckPage==DrawerPage||_dxPress!=PressKind.None))return;
         string text;
-        if (_lastHover < 8)
+        if (_lastHover < 12)
             text = _lastHover switch
             {
-                0 => "维修 (K)", 1 => "出售 (L)", 6 => "可用资金",
-                7 => $"电力消耗 {_world.PowerUsageFor(PlayerOwner)} / 产量 {_world.PowerOutputFor(PlayerOwner)}",
-                _ => _tabTitles[_lastHover - 2]
+                0 => $"维修 ({Bindings.Label("ToggleRepair")})"+(DeckOn&&DeckRules.RepairSweep?"   拖过多处建筑，松开维修":""),
+                1 => $"出售 ({Bindings.Label("ToggleSell")})",
+                6 => FlightUI?"点击查看本局收支与余额走势":DeckOn?"双击查看本局收支与余额走势":"可用资金",
+                7 => $"电力消耗 {_world.PowerUsageFor(PlayerOwner)} / 产量 {_world.PowerOutputFor(PlayerOwner)}"+
+                    (DeckOn?"   按住查看电网，双击定位最大负载":""),
+                8 => "点击军徽进行设备自检",
+                9 => _avWeatherFold?"展开天气与风力":"收起天气与风力",
+                10 => "选择进攻、防守或集结标记",
+                11 => $"{DeckWeather(_world.Weather.Type)}  {WindNames[_world.WindDirection]}风 {WindForces.Strength(_world.Weather.Type,_world.Weather.Intensity):0%}    点击查看气象观测",
+                _ => _tabTitles[_lastHover - 2]+" ("+Bindings.Label(TabCommands[_lastHover-2])+")"
             };
         else
         {
@@ -566,22 +609,34 @@ public sealed partial class Ra2Game
             {
                 string ability = weapon.Type switch
                 {
+                    BuildingCatalog.BattleLab or BuildingCatalog.SovietBattleLab => "力场护盾",
+                    BuildingCatalog.Airfield => "美国伞兵",
+                    BuildingCatalog.SovietRadar => "侦察机支援",
                     BuildingCatalog.WeatherControl => "闪电风暴",
                     BuildingCatalog.Chronosphere => "超时空传送",
                     BuildingCatalog.SovietIronCurtain => "铁幕",
                     _ => "核弹攻击"
                 };
                 int sec = (int)Math.Ceiling((1 - weapon.SuperWeaponCharge) * GameWorld.SuperWeaponChargeSecondsFor(weapon.Type));
-                text = ability + (weapon.IsSuperWeaponReady ? "  就绪" : !_world.HasPower(PlayerOwner) ? "  电力不足" : $"  {sec / 60:D2}:{sec % 60:D2}");
+                text = ability + (!_world.SupportPowered(weapon) ? "  电力不足" : weapon.IsSuperWeaponReady ? "  就绪" : $"  {sec / 60:D2}:{sec % 60:D2}");
             }
             else
             {
                 int price = item.ProductType is { } unit && ProductCatalog.Get(unit) is { } product
                     ? _world.ProductionCostFor(PlayerOwner, product) : item.Cost;
                 text = $"{Title(item)}  ${price}";
+                if (DeckOn && slot.Locked) text+="  ·  "+Needs(item);
+                else if (DeckOn && DeckRules.ForecastPower)
+                    text+=$"   预计余额 ${_world.Credits-price:N0}";
                 if (item.ProductType is { } plane && NoBerth(plane)) text += "  暂无停机位";
-                if (item.StructureType is { } type)
+                if (!slot.Locked && item.StructureType is { } type)
                 {
+                    if(DeckOn && DeckRules.ForecastPower)
+                    {
+                        int delta=BuildingCatalog.Get(type).Power;
+                        int reserve=_world.PowerOutputFor(PlayerOwner)-_world.PowerUsageFor(PlayerOwner)+delta;
+                        if(delta!=0)text+=$"   上线后余电 {reserve:+0;-0;0} MW";
+                    }
                     if (!BuildPlacement.CanSelect(_world, type)) text += "  建造中";
                     else if (!_world.CanStartConstruction(PlayerOwner)) text += "  已达同时施工上限";
                     else if (price > _world.Credits) text += "  资金不足";
@@ -591,10 +646,11 @@ public sealed partial class Ra2Game
         if(AlliedEnhanced)
         {
             var g=new OpsCanvas(Input,Width,Height,Renderer,1);
-            float w=UiText.Measure(text,16).Width+26,top=Math.Clamp(Input.MouseY-18,4,Height-44);
+            if(DeckOn && (_gridHeld || _holdProduct!=null && _elapsed-_holdAt>=DeckRules.HoldMs*.001f))return;
+            float w=Math.Min(SidebarLeft-14,UiText.Measure(text,16).Width+26),top=Math.Clamp(Input.MouseY-18,4,Height-44);
             g.Box(SidebarLeft-w-9,top,w,38,OpsCanvas.Night,.96f);
             g.Box(SidebarLeft-12,top,3,38,OpsCanvas.Ice);
-            g.Text(text,SidebarLeft-w+1,top+7,16,OpsCanvas.Snow);
+            g.Text(text,SidebarLeft-w+1,top+7,16,OpsCanvas.Snow,max:w-21);
             return;
         }
         var size = UiText.Measure(text, 14);
@@ -619,6 +675,7 @@ public sealed partial class Ra2Game
         "namisl" => "核弹发射井", "nalasr" => "哨戒炮", "naflak" => "防空炮", "tesla" => "磁暴线圈",
         "nabnkr" => "战斗碉堡", "gi" => "美国大兵", "engineer" => "工程师", "adog" => "警犬",
         "ggi" => "重装大兵", "jumpjet" => "火箭飞行兵", "spy" => "间谍", "ghost" => "海豹部队",
+        "tnkd" => "坦克杀手", "dlph" => "海豚", "civan" => "超时空伊文", "dog" => "警犬",
         "tany" => "谭雅", "cleg" => "超时空军团兵", "ccomand" => "超时空突击队", "ptroop" => "心灵突击队",
         "snipe" => "狙击手", "gtnk" => "灰熊坦克", "harv" => _playerFaction == Faction.Soviet ? "武装采矿车" : "超时空采矿车",
         "fv" => "多功能步兵车", "mirage" => "幻影坦克", "prism" => "光棱坦克", "robo" => "遥控坦克",

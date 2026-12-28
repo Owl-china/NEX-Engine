@@ -1,4 +1,5 @@
 #if NEX_BETA
+using System;
 using System.Linq;
 using Nex.App;
 
@@ -6,8 +7,60 @@ namespace Nex.Tests;
 
 internal static class VirtualGroundTests
 {
+    private static void CheckRootCache(TestRunner t)
+    {
+        var folder=System.IO.Directory.CreateTempSubdirectory("NexGround-");
+        try
+        {
+            var disk=new GroundRootCache(folder.FullName,new byte[32]);
+            byte[] key=System.Security.Cryptography.SHA256.HashData("two pages"u8);
+            byte[][] src=[new byte[16384],new byte[16384]];
+            byte[][] mask=[new byte[16384],new byte[16384]];
+            byte[][] dst=[new byte[16384],new byte[16384]];
+            byte[][] flags=[new byte[16384],new byte[16384]];
+            new System.Random(42).NextBytes(src[0]);
+            src[1][^1]=191;
+            mask[0][17]=103;
+            mask[1][31]=24;
+            t.Check(!disk.Read(key,dst,flags,true),"未缓存的地形进入正常烘焙");
+            disk.Write(key,src,mask,true);
+            t.Check(disk.Read(key,dst,flags,true) &&
+                src[0].SequenceEqual(dst[0]) && src[1].SequenceEqual(dst[1]) &&
+                mask[0].SequenceEqual(flags[0]) && mask[1].SequenceEqual(flags[1]),
+                "常驻页跨批次读写无损，包含材质遮罩和透明像素");
+            t.Check(!disk.Read(new byte[32],dst,flags,true) && !disk.Read(key,dst,flags,false),
+                "不同键和错误控制图布局不能命中");
+            var file=folder.GetFiles("*.vtr").Single();
+            byte[] bytes=System.IO.File.ReadAllBytes(file.FullName);
+            bytes[32]^=1;
+            System.IO.File.WriteAllBytes(file.FullName,bytes);
+            t.Check(!disk.Read(key,dst,flags,true),"损坏的常驻页摘要回退");
+            System.IO.File.WriteAllBytes(file.FullName,bytes[..16]);
+            t.Check(!disk.Read(key,dst,flags,true),"截断的常驻页回退");
+            disk.Write(key,src,[],false);
+            t.Check(disk.Read(key,dst,[],false) && dst[1][^1]==191,"无控制图也可修复坏缓存");
+            var detail=new byte[4*256*(64+256)];
+            detail[2]=145;detail[^4]=221;
+            disk.Write(key,[src[0],detail],mask,true,64);
+            t.Check(!disk.Read(key,dst,flags,true,64,1) &&
+                disk.Read(key,dst,flags,true,64,2) && dst[0].SequenceEqual(src[0]) &&
+                dst[1].SequenceEqual(detail) && flags[1].SequenceEqual(mask[1]),
+                "仅分配批准的崖面页，混合页宽度、掩码及颜色可无损回读");
+            disk.Trim(0);
+            t.Check(!disk.Read(key,dst,[],false),"常驻页磁盘预算独立淘汰");
+        }
+        finally { folder.Delete(true); }
+    }
+
     internal static void Run(TestRunner t)
     {
+        CheckRootCache(t);
+        t.Check(TemperateView.RetainDetail((-3,1),true,0,0,4,4,2) &&
+            TemperateView.RetainDetail((6,1),true,0,0,4,4,2) &&
+            !TemperateView.RetainDetail((7,1),true,0,0,4,4,2) &&
+            !TemperateView.RetainDetail((-4,1),true,0,0,4,4,2) &&
+            !TemperateView.RetainDetail((1,1),false,0,0,4,4,2),
+            "拖动仅保留预测范围内的在途页，跳转或缩小后取消远页");
         foreach(bool vt in new[]{false,true})
         {
             int previous=-1;
@@ -57,6 +110,38 @@ internal static class VirtualGroundTests
         byte[] half=GroundPageTable.Reduce(image,128);
         t.Check(half[0]==150 && half[3]==64 && half[4]==0 &&
             ReferenceEquals(image,GroundPageTable.Reduce(image,256)),"边缘降采样保留源色，原精度不复制");
+        var low=GraphicsQuality.Resolve(QualityLevel.VeryLow,0,1904,1041);
+        t.Check(GroundPageTable.CliffPagesFit(low,7345,32,24) &&
+            !GroundPageTable.CliffPagesFit(low,7345,32,1000) &&
+            !GroundPageTable.CliffPagesFit(low,15,256,3) &&
+            !GroundPageTable.CliffPagesFit(low,15,32,0),
+            "悬崖原精度保留不超常驻预算，整图同进同退");
+        byte[] cover=new byte[256*256];
+        t.Check(ReferenceEquals(half,GroundPageTable.PackCliff(half,128,image,cover)),
+            "空掩码不生成额外纹理");
+        image[7]=127;
+        cover[0]=198;
+        cover[1]=128;
+        byte[] packed=GroundPageTable.PackCliff(half,128,image,cover);
+        bool rootValid=true;
+        for(int j=0;j<128;j++)
+            rootValid&=packed.AsSpan(j*1024,512).SequenceEqual(
+                half.AsSpan(j*512,512));
+        t.Check(packed.Length==256*384*4 && rootValid && packed[128*1024]==150 &&
+            packed[128*1024+3]==198 && packed[128*1024+7]==64 &&
+            image[3]==255 && ReferenceEquals(image,GroundPageTable.PackCliff(image,256,image,cover)),
+            "原页和透明度不变，仅崖面掩码控制原精度颜色");
+        table.Pin((-2,3),0,-1,true);
+        table.MapDetail((-2,3),121,130);table.MapDetail((-2,3),-1,0);
+        t.Check(table.Entries[3]==0 && table.Entries[0]==1 && table.Entries[15]==255 &&
+            table.Entries.Skip(4).SequenceEqual(initial.Skip(4)),"常驻崖面标记与叶页、土壤控制通道独立");
+        var art=new CliffArt();
+        var disabled=art.Apply(Nex.Core.UnitRules.ParseSections("[CliffArt]\nPinCliffDetail=0"));
+        var enabled=disabled.Apply(Nex.Core.UnitRules.ParseSections("[CliffArt]\nPinCliffDetail=1"));
+        t.Check(art.PinCliffDetail && !disabled.PinCliffDetail && enabled.PinCliffDetail &&
+            !new CliffKit(enabled with {ModelStrength=0},low,"des").PinCliffDetail &&
+            !new CliffKit(enabled with {FieldModels=false},low,"sno").PinCliffDetail,
+            "原精度崖面可独立关闭并服从模型开关");
         (int,int) Move(float x,int rings)=>GroundPageTable.Predict(x,0,1904,1041,.016f,256,rings,.08f);
         t.Check(Move(3700,2)==default && Move(-3700,2)==default &&
             Move(30,0)==default && Move(30,2)==(1,0) && Move(-30,2)==(-1,0),

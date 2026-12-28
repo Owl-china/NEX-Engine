@@ -22,7 +22,7 @@ public sealed partial class Ra2Game
         private readonly Pixel[] _pixels;
         private readonly int _w,_h,_x,_y;
         private readonly float _scale;
-        internal static readonly byte[] Skin=File.ReadAllBytes(VPath("basalt.dat"));
+        internal static readonly byte[] Skin=ReadBasalt(VPath("basalt.dat"));
         private readonly int _zone;
         private readonly int[] _index;
         internal int Foot {get;}
@@ -137,6 +137,30 @@ public sealed partial class Ra2Game
                     float exposed=1-SmoothPlume((edge-.54f-.098f*floor)/.22f);
                     float melt=.38f+.21f*skin+.14f*crust+.07f*shear+.12f*ridge+.18f*crack;
                     heat=float.Lerp(heat,Max(heat,melt),exposed);
+                    // Overturned lobes at the actual leading tip compress, break open
+                    // and expose the interior. Leave the middle of the channel incandescent.
+                    float bank=SmoothPlume((edge-.37f)*2.63f);
+                    float gritShift=(q.Relief-.5f)*.13f+(skin-.5f)*.11f;
+                    float crest=SmoothPlume(1-Abs(edge-.747f+gritShift)*6.9f);
+                    float rough=2.7f*ridge+shear-.5f;
+                    float atTip=SmoothPlume(1-(drifting-q.Arrival)*3.75f)*floor;
+                    float flap=0;
+                    if(atTip>0)
+                    {
+                        float rolls=Cos(23*(drifting-q.Arrival)+3.9f*drifting+rough*1.26f+q.Edge*3.6f);
+                        flap=SmoothPlume((rolls-.01f)*1.85f)*atTip;
+                    }
+                    float plate=Plate(u,q.V,drifting,shear,rough,crack,out float lip);
+                    heat+=.073f*lip+.09f*atTip*(1-flap);
+                    heat=float.Lerp(heat,Min(heat,.052f+.098f*crust+.044f*shear),
+                        Min(1,plate*(.36f+.99f*bank+.53f*floor)+.74f*flap)*(.94f-.43f*crack));
+                    // A broken, sunlit upper lip over a dark sidewall and a thin, hot inner seam.
+                    float wall=SmoothPlume((edge-.727f+gritShift)*12);
+                    heat*=1-.65f*wall;
+                    heat+=.21f*SmoothPlume(1-Abs(edge-.625f+gritShift)*18)*(.37f+.63f*skin);
+                    heat=Max(heat,.34f*fracture*wall);
+                    float light=Min(1,.31f+q.Relief*.75f+rough*.12f);
+                    heat+=.09f*crest*light;
                 }
                 float cooling=SmoothPlume(chill*1.18f+rim*.17f);
                 heat=heat*(1-cooling)+crack*cooling*(1-chill)*.65f;
@@ -144,13 +168,51 @@ public sealed partial class Ra2Game
                 float opacity=SmoothPlume(age*24)*q.Opacity;
                 float fringe=SmoothPlume((q.Edge-.87f)/.36f);
                 opacity*=1-.74f*fringe;
-                float grit=(q.Relief-.44f)*(.4f+rim*.54f+cooling*.18f)+((relief-.58f)*.43f+ridge*.45f)*(1-cooling);
-                float cooledRelief=(q.Relief-.5f)*34+8*Sin(q.V*.61f+q.Relief*5);
-                float rock=(grit*110+11+fringe*(snow*84+18)+cooling*(12+cooledRelief))*Math.Clamp(1-heat*2,0,1);
+                float rock=0;
+                if(heat<.5f)
+                {
+                    float grit=(q.Relief-.44f)*(.4f+rim*.54f+cooling*.18f)+((relief-.58f)*.43f+ridge*.45f)*(1-cooling);
+                    float cooledRelief=cooling==0?0:(q.Relief-.5f)*34+8*Sin(q.V*.61f+q.Relief*5);
+                    rock=(grit*110+11+fringe*(snow*84+18)+cooling*(12+cooledRelief))*Math.Clamp(1-heat*2,0,1);
+                }
+                if(depth>=0)
+                {
+                    float bankLip=SmoothPlume(1-Abs(q.Edge-.86f+.14f*(q.Relief-.5f))*5.7f);
+                    rock+=bankLip*(22+47*(q.Relief-.43f)+23*ridge)*(1-cooling);
+                }
                 var col=Palette[Byte(heat*255)];
                 int R=Byte((col&255)+rock+fringe*(zone==0?28:4)),G=Byte(((col>>8)&255)+rock+snow*fringe*9);
                 int B=Byte(((col>>16)&255)+rock+snow*fringe*15-heat*4);
                 return (uint)(R|G<<8|B<<16|Byte(opacity*255)<<24);
+        }
+        // Move fragments in the same longitudinal coordinate as the front.
+        // Each cell owns a cracked irregular plate with an independent angular velocity.
+        private static float Plate(float u,float v,float travel,float shear,float rough,float crack,out float bright)
+        {
+            float x=u*.086f+.074f*rough+.052f*Sin(v*.32f);
+            float y=(v-travel*64)*.057f+.067f*rough+.093f*Sin(.51f*u+travel*2);
+            int ix=(int)Floor(x),iy=(int)Floor(y);
+            int key=(ix&127)+(iy&511)*128;
+            float f=PlateNoise[key],b=PlateNoise[(key+2221)&65535],a=PlateNoise[(key+5345)&65535];
+            float dx=x-ix-.5f+.16f*(b-.5f),dy=y-iy-.5f+.17f*(a-.5f);
+            float turn=6.28f*f+(a-.5f)*3.17f*travel;
+            var (sn,cs)=SinCos(turn);
+            float h=dx*cs+dy*sn,k=dy*cs-dx*sn;
+            float size=.21f+.235f*b+.032f*rough;
+            float cut=Max(Abs(h*.87f+k*.18f),Max(Abs(k)*1.39f,(Abs(h)+Abs(k))*.88f))-size;
+            float fissure=Abs(k+h*.26f+.07f*rough+.11f*(a-.5f));
+            float breakUp=SmoothPlume((.56f+.39f*Sin(2.57f*travel+key)-.54f)*3);
+            cut+=breakUp*.053f;
+            float split=breakUp*SmoothPlume((.07f-fissure)*31);
+            float alpha=SmoothPlume(-cut*13.5f)*(1-split)*(1-SmoothPlume((crack-.56f)*3));
+            bright=SmoothPlume(1-Abs(cut+.01f)*14)+split*.54f;
+            return alpha*(.78f+.21f*shear);
+        }
+        private static float[] PlateNoise=CreatePlateNoise();
+        private static float[] CreatePlateNoise(){
+            var data=new float[65536];var rng=new Random(1507);
+            for(int i=0;i<data.Length;i++)data[i]=rng.NextSingle();
+            return data;
         }
         private static int Texel(float x,float y)=>(((int)y&2047)*256+((int)x&255))*4;
         private static float shift(float shear)=>91+13*shear;

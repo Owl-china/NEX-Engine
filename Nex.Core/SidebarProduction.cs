@@ -11,18 +11,22 @@ public sealed class ProductionBill(int price, float seconds)
     public bool Held { get; set; }
     public bool Waiting { get; private set; }
     public bool Ready => Progress >= 1f;
+    public int Outstanding => Math.Max(0,price-Paid);
+    public (float X,float Y)? Destination { get; internal set; }
+    public int Team { get; internal set; }
+    public bool Watched { get; set; }
 
     internal void Advance(GameWorld world, int owner, float delta)
     {
         if (Held || Ready || delta <= 0) return;
-        if (Paid < price && world.CreditsFor(owner) <= 0)
+        if (Paid < price && world.ProductionFunds(owner) <= 0)
         {
             Waiting = true;
             return;
         }
         float next = Math.Min(1f, Progress + delta / Math.Max(.01f, seconds));
         int target = next >= 1 ? price : (int)(price * next);
-        int debit = Math.Clamp(target - Paid, 0, Math.Max(0, world.CreditsFor(owner)));
+        int debit = Math.Clamp(target - Paid, 0, Math.Max(0, world.ProductionFunds(owner)));
         world.AddCredits(owner, -debit);
         Paid += debit;
         Waiting = Paid < target;

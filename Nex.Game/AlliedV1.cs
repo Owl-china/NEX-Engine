@@ -92,6 +92,8 @@ public sealed partial class Ra2Game
     }
 
     private static Texture V1Upload(DecodedImage img) => Texture.FromPixels(img.Width,img.Height,img.Rgba);
+    private static Texture V1Body(DecodedImage img) =>
+        SceneTextures.Body(img.Width,img.Height,img.Rgba,SceneMaterial.Metal);
 
     private sealed class V1Sprite : IDisposable
     {
@@ -126,7 +128,7 @@ public sealed partial class Ra2Game
                 _alpha[y*layout.W+x] = Math.Max(Math.Max(image.Rgba[p],image.Rgba[p+4]),
                                                  Math.Max(image.Rgba[q],image.Rgba[q+4]));
             }
-            Body = V1Upload(image);
+            Body = V1Body(image);
             Shadow = V1Upload(shadow);
             if (layout.Count > 0)
             {
@@ -148,7 +150,7 @@ public sealed partial class Ra2Game
             {
                 var image=ReadV1Image(_path+".aim.png",(Layout.W+2*pad)*16,(Layout.H+2*pad)*8,_red);
                 _pick.Remember(".aim.png",image,2);
-                Aim=V1Upload(image);
+                Aim=V1Body(image);
                 return true;
             }
             catch(Exception ex) when(V1AssetError(ex))
@@ -173,7 +175,7 @@ public sealed partial class Ra2Game
                     m.Columns*m.Bw*MotionScale,rows*m.Bh*MotionScale,_red);
                 var shadows = ReadV1Image(_path+".shadow.atlas.png",m.Columns*m.Sw,rows*m.Sh,false);
                 _pick.Remember(MotionScale==2 ? ".body2x.atlas.png" : ".body.atlas.png",frames,MotionScale);
-                Motion = V1Upload(frames);
+                Motion = V1Body(frames);
                 Cast = V1Upload(shadows);
                 return true;
             }
@@ -234,7 +236,10 @@ public sealed partial class Ra2Game
             var edge = FootTexture(sprite,tx,ty,x,y);
             DrawFoot(edge,m,x,y,alpha,false);
             var shadow = sprite.Shadow;
-            Renderer.Draw(shadow,x-12*Zoom,y-12*Zoom,shadow.Width*Zoom,shadow.Height*Zoom,alpha*ObjectShadow);
+            if (ground == true)
+                DrawStructureCast(shadow,x-12*Zoom,y-12*Zoom,shadow.Width*Zoom,shadow.Height*Zoom,alpha);
+            else
+                Renderer.Draw(shadow,x-12*Zoom,y-12*Zoom,shadow.Width*Zoom,shadow.Height*Zoom,alpha*ObjectShadow);
             DrawFoot(edge,m,x,y,alpha,true);
             if (ground == true) return;
         }
@@ -307,8 +312,8 @@ public sealed partial class Ra2Game
                 var edge=FootTexture(sprite,s.X,s.Y,x,y);
                 float reveal=(float)k/Math.Max(1,m.Count-1);
                 DrawFoot(edge,m,x,y,Math.Clamp((reveal-.07f)*2.4f,0f,1f),false);
-                Renderer.DrawRegion(sprite.Cast!,col*m.Sw,row*m.Sh,m.Sw,m.Sh,
-                    u-12*Zoom,v-12*Zoom,m.Sw*Zoom,m.Sh*Zoom,ObjectShadow);
+                DrawStructureCast(sprite.Cast!,u-12*Zoom,v-12*Zoom,m.Sw*Zoom,m.Sh*Zoom,1,
+                    col*m.Sw,row*m.Sh,m.Sw,m.Sh);
                 DrawFoot(edge,m,x,y,Math.Clamp((reveal-.48f)*2f,0f,1f),true);
                 return true;
             }

@@ -25,11 +25,11 @@ internal sealed class CivicMaterials
     {
         Parallel.For(0,4,plate=>
         {
-            string file=Path.Combine(directory,"City"+"ABCJ"[plate]+".png");
+            string file=Path.Combine(directory,"City"+"ABCJ"[plate]+".dds");
             if(!File.Exists(file))return;
             try
             {
-                var image=PngDecoder.Decode(file);
+                var image=Nex.Engine.Formats.Bc7Dds.Panel(file,1254,1254);
                 if(image.Width!=image.Height || image.Width is <512 or >4096)return;
                 for(int i=0;i<4;i++)planes[plate*4+i]=new Plane(image,i);
             }

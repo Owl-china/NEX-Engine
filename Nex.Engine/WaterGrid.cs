@@ -9,6 +9,14 @@ namespace Nex.Engine;
 public readonly record struct WaterVertex(float X, float Y, float Z, float U, float V,
     uint Color, float FoamU, float FoamV, uint FoamColor);
 
+// 海床和冰层沿用普通精灵顶点布局，直接使用水面网格的静态索引。
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct WaterOverlayVertex(float X, float Y, float Z, float U, float V, uint Color);
+
+// Index is local to the most recent water batch, including invisible tiles.
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct WaterLink(uint Index, float U, float V, uint Color);
+
 public sealed class WaterGrid
 {
     public const int BatchSize = 256;
@@ -52,26 +60,43 @@ public sealed class WaterGrid
 
 public sealed partial class SpriteRenderer
 {
-    public bool PrepareGpuFoam() => DrawList.PrepareFoam();
-
-    public void DrawGpuWater(WaterGrid grid, int tiles, WaterVertex[] vertices, Texture surface, Texture foam)
+    public void DrawWaterOverlay(WaterGrid grid, int tiles, WaterOverlayVertex[] vertices, Texture? texture)
     {
         if ((uint)tiles > WaterGrid.BatchSize || vertices.Length < tiles * grid.VerticesPerTile)
             throw new ArgumentOutOfRangeException(nameof(tiles));
+        if (tiles > 0) DrawList.WaterOverlay(grid, tiles, vertices, texture?.Id ?? 0);
+    }
+
+    public bool CanLinkSea(WaterGrid grid, WaterVertex[] source, int first, int tiles, Texture? texture)
+        => texture != null && DrawList.CanLinkSea(grid, source, first, tiles, texture.Id);
+
+    public void DrawLinkedSea(WaterGrid grid, int tiles, WaterLink[] links, Texture texture)
+    {
+        if ((uint)tiles > WaterGrid.BatchSize || links.Length < tiles * grid.VerticesPerTile)
+            throw new ArgumentOutOfRangeException(nameof(tiles));
+        if (tiles > 0) DrawList.LinkedSea(grid, tiles, links, texture.Id);
+    }
+
+    public bool PrepareGpuFoam() => DrawList.PrepareFoam();
+
+    public void DrawGpuWater(WaterGrid grid, int tiles, WaterVertex[] vertices, Texture surface, Texture foam, int first = 0)
+    {
+        if ((uint)tiles > WaterGrid.BatchSize || (uint)first > vertices.Length || vertices.Length-first < tiles * grid.VerticesPerTile)
+            throw new ArgumentOutOfRangeException(nameof(tiles));
         if (tiles == 0) return;
-        if (!DrawList.PrepareFoam()) throw new InvalidOperationException("GPU foam unavailable");
-        DrawList.Water(grid, tiles, vertices, surface.Id, foam.Id, null, 0);
+        if (!DrawList.LabSurfaceActive && !DrawList.PrepareFoam()) throw new InvalidOperationException("GPU foam unavailable");
+        DrawList.Water(grid, tiles, vertices, surface.Id, foam.Id, null, 0, first);
     }
 
     public void DrawWaterGrid(WaterGrid grid, int tiles, WaterVertex[] vertices,
-        Texture surface, Texture foam, int[] foamFaces, int foamCount)
+        Texture surface, Texture foam, int[] foamFaces, int foamCount, int first = 0)
     {
-        if ((uint)tiles > WaterGrid.BatchSize || vertices.Length < tiles * grid.VerticesPerTile)
+        if ((uint)tiles > WaterGrid.BatchSize || (uint)first > vertices.Length || vertices.Length-first < tiles * grid.VerticesPerTile)
             throw new ArgumentOutOfRangeException(nameof(tiles));
         if ((uint)foamCount > foamFaces.Length || foamCount > tiles * grid.IndicesPerTile || foamCount % 3 != 0)
             throw new ArgumentOutOfRangeException(nameof(foamCount));
         if (tiles > 0)
-            DrawList.Water(grid, tiles, vertices, surface.Id, foam.Id, foamFaces, foamCount);
+            DrawList.Water(grid, tiles, vertices, surface.Id, foam.Id, foamFaces, foamCount, first);
     }
 }
 #endif

@@ -15,7 +15,8 @@ internal static class MapScenario
     /// <summary>基地车展开需要 4×4 的空地，找不到时逐圈往外找。</summary>
     private const int BaseFootprint = 4;
 #if NEX_BETA
-    internal static string EngineName(string code) => UnitTypes.GetValueOrDefault(code) ?? code.ToLowerInvariant();
+    internal static string EngineName(string code) =>
+        OriginalUnits.Active?.FindCode(code)?.Type ?? UnitTypes.GetValueOrDefault(code) ?? code.ToLowerInvariant();
     internal static string BuildingName(string code) => BuildingTypes.GetValueOrDefault(code) ?? code.ToLowerInvariant();
 #endif
 
@@ -291,6 +292,7 @@ internal static class MapScenario
             return;
 
 #if NEX_BETA
+        if (OriginalUnits.Active?.Excluded(placement.Type) == true) return;
         var engineType=EngineName(placement.Type);
         if (!canRender(engineType))
 #else
@@ -298,7 +300,11 @@ internal static class MapScenario
 #endif
             return;
 
+#if NEX_BETA
+        var unit = world.SpawnProfile(engineType, side, placement.X + 0.5f, placement.Y + 0.5f, 1.6f);
+#else
         var unit = world.Spawn(engineType, side, placement.X + 0.5f, placement.Y + 0.5f, 1.6f);
+#endif
         unit.CanRetreat = false;
         ApplyMapHealth(unit, placement.Health);
     }
@@ -329,7 +335,11 @@ internal static class MapScenario
             var name = overlay.Name.ToUpperInvariant();
             if (name.StartsWith("GEM", StringComparison.Ordinal))
             {
+#if NEX_BETA
+                world.AddGemField(overlay.X, overlay.Y, 0, GameWorld.OrePerCell * 2);
+#else
                 world.AddOreField(overlay.X, overlay.Y, 0, GameWorld.OrePerCell * 2);
+#endif
                 hasOre = true;
             }
             else if (name.StartsWith("TIB", StringComparison.Ordinal)

@@ -78,7 +78,10 @@ function glb(mesh,images){
     return Buffer.concat([Buffer.from('glTF'),word(2,true),word(28+json.length+total,true),
         word(json.length,true),Buffer.from('JSON'),json,word(total,true),Buffer.from('BIN\0'),...binary]);
 }
-function generate(modelOut,atlasOut,kinds){
+// Optional BC7 staging uses the engine's NativeGround/panels.py recipe.
+function generate(modelOut,atlasOut,kinds,work){
+    const panels=[];
+    if(work)fs.mkdirSync(work,{recursive:true});
     fs.mkdirSync(modelOut,{recursive:true});
     fs.mkdirSync(atlasOut,{recursive:true});
     for(const kind of kinds){
@@ -89,12 +92,20 @@ function generate(modelOut,atlasOut,kinds){
         for(let i=0;i<3;i++)fs.writeFileSync(path.join(modelOut,m.name+'_'+['BaseColor','Normal','ORM'][i]+'.png'),maps[i]);
         fs.writeFileSync(path.join(atlasOut,m.name+'_Color.png'),png(game.color,3));
         fs.writeFileSync(path.join(atlasOut,m.name+'_Profile.png'),png(game.relief,4));
+        if(work){
+            const rgba=Buffer.alloc(W*H*4,255);
+            for(let i=0;i<W*H;i++)for(let c=0;c<3;c++)rgba[i*4+c]=game.color[3*i+c];
+            fs.writeFileSync(path.join(work,String(panels.length).padStart(3,'0')+'.rgba'),rgba);
+            panels.push({File:m.name+'_Color.png',Width:W,Height:H,PaddedWidth:W,PaddedHeight:H,Levels:1});
+        }
         console.log(m.name+'   '+file.length+' bytes, '+W*H/2+' triangles');
     }
+    if(work)fs.writeFileSync(path.join(work,"panels.json"),JSON.stringify(panels));
 }
 if(require.main===module){
-    const [models,atlases,selected]=process.argv.slice(2);
+    const [models,atlases,pick,work]=process.argv.slice(2);
+    const selected=pick==='all'?null:pick;
     if(!models||!atlases)throw Error('Specify model and atlas output folders');
     if(selected && !names.includes(selected))throw Error('Unknown material '+selected);
-    generate(models,atlases,selected?[names.indexOf(selected)]:[0,1,2]);
+    generate(models,atlases,selected?[names.indexOf(selected)]:names.map((_,i)=>i),work);
 }

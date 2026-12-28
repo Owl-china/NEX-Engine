@@ -13,6 +13,7 @@ public sealed partial class Ra2Game
         int Width, int Height, (int X,int Y,int Zone)[] Cells, byte[]? Levels, byte[,]? Corners, byte[]? Terrain);
     private (int X,int Y,int Zone)[]? _indexedWater;
     private WaterView _lastWaterView;
+    private bool _allInlandInView, _anyInlandInView;
     private const int BlockSize = 32;
     private (int Min, int Max)[] _waterBounds = [];
 
@@ -42,6 +43,9 @@ public sealed partial class Ra2Game
         if (view == _lastWaterView) return;
         if (!ReferenceEquals(_indexedWater,_waterCells)) IndexLabWater();
         _labWaterView.Clear();
+        var field=_oceanMesh.Fresh;
+        _allInlandInView=field!=null;
+        _anyInlandInView=false;
 
         // 与原水格顺序一致，不能按 X 重排透明面。纵向二分后整段剔除左右不可见区。
         int rowOrigin = _map!.Width-1;
@@ -77,6 +81,12 @@ public sealed partial class Ra2Game
                         (levels != null ? levels[y*_mapSize+x]*TileHeight*Zoom*.5f : GroundLift(x,y));
                     if (top < -1.5f*size || top > Height+size*.5f) continue;
                     _labWaterView.Add((x,y,left,top));
+                    if (field!=null && (_allInlandInView || !_anyInlandInView))
+                    {
+                        var reach=field.Get(x,y);
+                        _anyInlandInView|=reach.Active;
+                        _allInlandInView&=reach.Full;
+                    }
                 }
             }
             first = next;

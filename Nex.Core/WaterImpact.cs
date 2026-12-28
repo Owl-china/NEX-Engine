@@ -65,14 +65,9 @@ public sealed partial class GameWorld
 {
     private readonly int[] _splashSequence = new int[5];
 
-    private bool TryWaterImpact(Shell shell)
-    {
-        if (TerrainAt((int)MathF.Floor(shell.TargetX),(int)MathF.Floor(shell.TargetY)) != TerrainType.Water ||
-            WaterImpact.Classify(shell) is not { } tier) return false;
-
-        EmitWaterImpact(shell.TargetX,shell.TargetY,tier);
-        return true;
-    }
+    private SplashTier? WaterTier(Shell shell) =>
+        TerrainAt((int)MathF.Floor(shell.TargetX),(int)MathF.Floor(shell.TargetY))==TerrainType.Water
+            ? WaterImpact.Classify(shell) : null;
 
     private void EmitWaterImpact(float x,float y,SplashTier tier)
     {

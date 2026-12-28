@@ -10,7 +10,7 @@ namespace Nex.App;
 public enum SkillCommand
 {
     Move, Stop, Attack, Deploy, Unload, Dive, Disguise, Loadout, Deck, Cycle,
-    Harvest, Capture, Infiltrate, Repair, Sell, Rally, Pack, Build, Defense, Launch, Produce, OpenSet, Back, Cancel, Nothing
+    Harvest, Capture, Infiltrate, Repair, Sell, Rally, Pack, Build, Defense, Launch, MotionSkill, Produce, OpenSet, Back, Cancel, Nothing
 }
 
 public sealed record SkillButton(SkillCommand Command, string Name, string Tip, int Key,
@@ -31,12 +31,21 @@ public sealed class SkillCatalog
     private readonly Dictionary<(string Type,bool Building,string Page),SkillButton[]> _cache = new();
     private readonly Dictionary<string,CommandSet> _sets = new(StringComparer.OrdinalIgnoreCase);
     public int FocusKey { get; }
+    public bool ClickUnload { get; }
+    public bool SpyAppearance { get; }
+    public bool CopyFriendly { get; }
+    public int ActionLineFrames { get; }
 
     public SkillCatalog(string text)
     {
         // Kratos INIs allow trailing semicolon comments.
         _ini = IniFile.ParseText(string.Join("\n",Array.ConvertAll(text.Split('\n'),
             line => line.IndexOf(';') is int p && p >= 0 ? line[..p] : line)));
+        var pointer = _ini.GetSection("BattlePointer");
+        ClickUnload = pointer?.ReadBool("ClickUnload") ?? false;
+        SpyAppearance = pointer?.ReadBool("SpyAppearance") ?? false;
+        CopyFriendly = pointer?.ReadBool("CopyFriendly") ?? false;
+        ActionLineFrames = Math.Clamp(pointer?.ReadInt("ActionLineFrames",25) ?? 25,0,900);
         FocusKey = Math.Clamp(_ini.GetSection("SkillUI")?.ReadInt("UI.FocusKey",192) ?? 192,1,255);
     }
     public static SkillCatalog Load() => new(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"rules","Skills.ini")));
@@ -106,15 +115,17 @@ public sealed class SkillCatalog
 
     public static bool Supports(Unit u, SkillCommand cmd) => cmd switch
     {
+        SkillCommand.MotionSkill => u.HasMotionSkill,
         SkillCommand.Move => true,
         SkillCommand.Stop => !u.IsAircraft,
-        SkillCommand.Attack => u.Type != ProductCatalog.HarvesterType &&
-            (u.AttackDamage > 0 || u.HasC4 || u.IsMindController || u.HasAntiAirWeapon),
+        SkillCommand.Attack => (u.Type != ProductCatalog.HarvesterType || u.AttackDamage > 0) &&
+            (u.HasStrikeGroup || u.AttackDamage > 0 || u.HasC4 || u.IsMindController || u.HasAntiAirWeapon),
         SkillCommand.Deploy => u.IsHelicopter || u.CanDeploy,
         SkillCommand.Unload => u.CargoCapacity > 0,
         SkillCommand.Dive => u.IsSubmarine,
         SkillCommand.Disguise => u.CanDisguiseAsTree,
-        SkillCommand.Loadout or SkillCommand.Cycle => u.IsAircraft && u.MaxAmmo > 0,
+        SkillCommand.Loadout or SkillCommand.Cycle => u.IsAircraft &&
+            (u.HasAmmoReadout || u.GroundAmmoMax > 0 && u.AirAmmoMax > 0),
         SkillCommand.Deck => GameWorld.IsCarrier(u),
         SkillCommand.Harvest => u.Type == ProductCatalog.HarvesterType,
         SkillCommand.Capture => u.Type == ProductCatalog.EngineerType,
@@ -136,9 +147,11 @@ public sealed class SkillCatalog
 
     public static string? Blocked(Unit u, SkillCommand cmd)
     {
+        if (u.InMotion) return "位移中";
         if (u.IsDeployTransactional) return "正在展开或收起";
         return cmd switch
         {
+            SkillCommand.MotionSkill when u.IsDeployed || u.IsFlipped => "当前姿态无法位移",
             SkillCommand.Move when u.IsDeployed => "请先收起部署",
             SkillCommand.Deploy when u.IsHelicopter && u.IsLanding => "正在降落",
             SkillCommand.Unload when u.Cargo.Count == 0 => "没有乘员",

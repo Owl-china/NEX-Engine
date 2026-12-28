@@ -83,6 +83,25 @@ public sealed class Ra2AssetLibrary : IDisposable
     // 这些对象在载入阶段创建后即只读，多处共享是安全的。
     private readonly Dictionary<string, ShpFile?> _shpCache = new();
     private readonly Dictionary<string, Palette?> _paletteCache = new();
+    private readonly Dictionary<string, NexTiles> _ground = new(StringComparer.OrdinalIgnoreCase);
+    internal NexTiles Ground(string extension)
+    {
+        extension = extension.ToLowerInvariant();
+        if (!_ground.TryGetValue(extension,out var pack))
+        {
+            var dir = Path.GetFullPath(Path.Combine(GameDirectory,"..","terrain","NexTiles"));
+            _ground.Add(extension,pack=new NexTiles(dir,extension));
+        }
+        return pack;
+    }
+
+    public IEnumerable<string> GroundNames()
+    {
+        foreach(var ext in NexTiles.Extensions)
+            foreach(var name in Ground(ext).Names)
+                yield return name;
+    }
+
     private readonly Dictionary<string, TmpFile?> _tmpCache = new();
     private readonly Dictionary<string, VxlFile?> _vxlCache = new();
     private readonly Dictionary<string, HvaFile?> _hvaCache = new();
@@ -277,8 +296,9 @@ public sealed class Ra2AssetLibrary : IDisposable
         if (_tmpCache.TryGetValue(name, out var cached))
             return cached;
 
-        var data = ReadFile(name);
-        var tmp = data is null ? null : TmpFile.Parse(data);
+        string extension=Path.GetExtension(name).ToLowerInvariant();
+        if (!NexTiles.Supported(extension)) return null;
+        var tmp = Ground(extension).Load(name);
         _tmpCache[name] = tmp;
         return tmp;
     }

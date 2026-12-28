@@ -16,8 +16,9 @@ public sealed partial class Ra2Game
         var (x,y)=LunarPoint(pos.X,pos.Y);
         float k=scale*Zoom;
         if(x< -560*k||x>Width+560*k||y< -220*k||y>Height+240*k)return;
-        if(!_pieces.TryGetValue((form,_lunarLight),out var pic))
-            _pieces.Add((form,_lunarLight),pic=new LunarArt().Make(form,_lunarLight));
+        int sun=_dynamicSun?3:_lunarLight;
+        if(!_pieces.TryGetValue((form,sun),out var pic))
+            _pieces.Add((form,sun),pic=new LunarArt().Make(form,sun));
         Renderer.Draw(pic.Tex,x+pic.Left*k,y+pic.Top*k,pic.Width*k,pic.Height*k);
     }
     private void DrawExpeditionWorld(Unit u,bool front)
@@ -25,18 +26,17 @@ public sealed partial class Ra2Game
         float z=Zoom;
         if(!front && _bridge)for(int i=0;i<28;i++)Landmark(Spot.Bridge,Cell(0,65+17*i),1.04f);
         float plane=u.X+u.Y;
-        if(!front)_ruins.Sort((a,b)=>(a.At.X+a.At.Y).CompareTo(b.At.X+b.At.Y));
-        foreach(var s in _ruins)
+        if(!front)_lunarSites.Sort((a,b)=>(a.At.X+a.At.Y).CompareTo(b.At.X+b.At.Y));
+        foreach(var s in _lunarSites)
         {
             if((s.At.X+s.At.Y>plane)!=front)continue;
             Landmark(s.Type,s.At,s.Scale);
         }
         if(!front)return;
         if(_machineTime>0)Landmark(Spot.Machine,_machinePos,1.1f);
-        if(_night>.001f)Renderer.ScreenMultiply(1-.76f*_night,1-.665f*_night,1-.45f*_night,Width,Height);
+        ShadeMoonView();
         Renderer.BeginAdditive();
-        float pulse=.5f+.5f*Sin(3*_expTime);
-        foreach(var s in _ruins)
+        foreach(var s in _lunarSites)
         {
             var (x,y)=LunarPoint(s.At.X,s.At.Y);
             float k=s.Scale*z;
@@ -44,47 +44,22 @@ public sealed partial class Ra2Game
             void Light(float dx,float dy,float w,float h,float alpha)=>Renderer.FillGlow(x+dx*k,y+dy*k,w*k,h*k,.09f,.94f,1,alpha);
             switch(s.Type)
             {
-                case Spot.Gate:
-                    Light(0,-92,82,76,s.Done?.64f+.18f*pulse:.18f+.09f*pulse);
-                    for(int i=0;i<36;i++){
-                        float t=i*Tau/36+_expTime*.23f;
-                        Light(72*Cos(t),-92-11*Cos(t)-65*Sin(t),10,10,.17f);
-                    }
-                    if(s.Done)
-                    {
-                        for(int j=1;j<=4;j++){
-                            float r=12*j+(_expTime*16)%12;
-                            for(int i=0;i<72;i++){
-                                float t=i*Tau/72+_expTime*.82f;
-                                Light(r*Cos(t),-92-r*(.15f*Cos(t)+.866f*Sin(t)),2,2,.45f);
-                            }
-                        }
-                        Light(0,-92,4,88,.84f);Light(0,-92,40,3,.89f);
-                    }
-                    break;
-                case Spot.Archive:
-                    Light(0,-110,43,108,.31f+.19f*pulse);
-                    for(int i=0;i<16;i++){
-                        float t=i*Tau/16+_expTime*.28f;
-                        Light(72*Cos(t),-111+24*Sin(t)+14*Cos(t),4,4,.9f);
-                    }
-                    break;
-                case Spot.Ark:Light(-24,-58,162,48,.14f+.13f*pulse);break;
                 case Spot.Ice:Light(0,-8,94,49,s.Done?.1f:.39f);break;
                 case Spot.Beacon:case Spot.Base:case Spot.Dish:case Spot.Hatch:case Spot.Mouth:
-                    Renderer.FillGlow(x,y-6*k,106*k,50*k,1,.65f,.26f,.12f+.48f*_night);break;
+                    Renderer.FillGlow(x,y-6*k,106*k,50*k,1,.65f,.26f,.12f+.48f*(_dynamicSun?MoonNight(Plain(s.At).X,Alt(s.At)):_night));break;
             }
         }
         var (tx,ty)=LunarPoint(u.X,u.Y);
-        if(_night>.01f)
+        float headlight=_dynamicSun?MoonNight(Plain(Driver(u)).X,Alt(Driver(u))):_night;
+        if(headlight>.01f)
         {
             var (si,co)=SinCos(u.BodyAngle);
             for(int i=0;i<12;i++){
                 float d=.4f+i*.21f;
                 var (x,y)=LunarPoint(u.X+d*co,u.Y+d*si);
-                Renderer.FillGlow(x,y,(13+3*i)*z,(9+i*2)*z,1,.91f,.62f,.19f*_night);
+                Renderer.FillGlow(x,y,(13+3*i)*z,(9+i*2)*z,1,.91f,.62f,.19f*headlight);
             }
-            Renderer.FillGlow(tx,ty,42*z,31*z,.59f,.84f,1,.4f*_night);
+            Renderer.FillGlow(tx,ty,42*z,31*z,.59f,.84f,1,.4f*headlight);
         }
         foreach(var s in _shells){
             (float X,float Y) At(float t){
@@ -116,7 +91,8 @@ public sealed partial class Ra2Game
     private static readonly string[] LunarTools=["驾驶","直射","曲射","工程回填","陨石","月震","建造前哨"];
     private void ExpeditionHud(Unit u,LunarGround g)
     {
-        var over=SelectRelic();
+        SunStatus();
+        var over=SelectLunarSite();
         if(_instrument!=0)
         {
             Pt p=Pointed(g);
@@ -132,7 +108,7 @@ public sealed partial class Ra2Game
                 }
             }
         }
-        foreach(var s in _ruins)
+        foreach(var s in _lunarSites)
         {
             if(s.Name.Length==0 || (s!=over && s!=_goingTo && (!_scanner || (!_radio && !Visible(u,s.At)))))continue;
             var (x,y)=LunarPoint(s.At.X,s.At.Y);y+=26*Zoom;
@@ -142,12 +118,11 @@ public sealed partial class Ra2Game
             Renderer.Fill(x-w/2,y,w,28,.018f,.044f,.079f,.9f);
             UiText.Draw(Renderer,name,x-w/2+9,y+4,15,(151,241,221));
         }
-        int count=BitOperations.PopCount((uint)_signals);
-        Renderer.Fill(22,21,464,78,.023f,.043f,.073f,.91f);
+        Renderer.Fill(22,21,380,78,.023f,.043f,.073f,.91f);
         Renderer.Fill(22,21,3,78,.31f,.91f,.84f,1);
-        UiText.Draw(Renderer,$"月面远征    /    遗迹  {count} / 3      金属  {_ore}      水冰  {_water}",39,31,17,(160,241,227));
+        UiText.Draw(Renderer,$"月面远征    /    金属  {_ore}      水冰  {_water}",39,31,17,(160,241,227));
         string action=_instrument>0?LunarTools[_instrument]+"  ·  左键选点    右键取消":_goingTo!=null?"前往 "+_goingTo.Name:
-            _signals==7?"遗迹网络在线  ·  调查可折跃":_scanner?(_radio?"全域雷达":"地形视野扫描"):"调查  /  "+(!FindLandmark(Spot.Gate).Done?"苍穹环门":!FindLandmark(Spot.Archive).Done?"星图碑阵":"方舟遗骸");
+            _scanner?(_radio?"全域雷达":"地形视野扫描"):"左键前往设施或采集资源";
         UiText.Draw(Renderer,action,39,65,16,(231,235,244));
         if(_notificationTime>0 && Width>1000){
             float w=_lunarNotice.Length*17+44;
@@ -157,19 +132,18 @@ public sealed partial class Ra2Game
         if(_manualPage)
         {
             string[] lines=["月面远征     /     操作说明","左键   驾驶，点击设施自动调查      E   使用附近设施",
-              "8   跟随车辆      9   环门      Tab   切换区域      7   全图",
+              "8   跟随车辆      9   登月区      Tab   切换区域      7   全图",
               "右键拖动   平移       滚轮   缩放       空格   原版对照",
               "F   直射      G   曲射      V   回填      C   建造前哨",
               "M   陨石      Q   月震      以上操作按键后左键选点",
               "B   主裂谷架桥      J   跃起      I   视野扫描",
-              "N   夜景      T   自动日照      L   切换太阳方位",
+              "N 夜景   T 昼夜   L 定光   Y 日食   U 飞船过境",
               "R   穿越环形山      X   停车      P   暂停      H   隐藏界面",
-              "调查环门、碑阵、方舟后，再次调查任一遗迹即可折跃。"];
+              "点击熔岩管口或升降井可穿过地下通道。"];
             float x=Width/2-285,y=Height/2-211;
             Renderer.Fill(x,y,570,422,.017f,.029f,.051f,.97f);
             for(int i=0;i<lines.Length;i++)UiText.Draw(Renderer,lines[i],x+24,y+19+i*39,i==0?21:16,i==0?(byte.MaxValue,(byte)207,(byte)135):((byte)205,(byte)233,(byte)242));
         }
     }
-    private Relic FindLandmark(Spot f)=>_ruins.Find(s=>s.Type==f)!;
 }
 #endif

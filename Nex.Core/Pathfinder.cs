@@ -21,6 +21,9 @@ public sealed class Pathfinder
     private static readonly int[] DirY = { 0, 0, 1, -1, 1, -1, 1, -1 };
 
     private readonly GameWorld _world;
+#if NEX_BETA
+    internal bool IsWaterTargetCell(float x,float y) => _world.IsWaterTargetCell(x,y);
+#endif
 
     /// <summary>网格分辨率：1=大格（载具/建筑），2=2×2 小格（步兵专用）。</summary>
     private readonly int _resolution;
@@ -43,6 +46,57 @@ public sealed class Pathfinder
     private readonly int[] _next;
 
     private readonly PriorityQueue<int, float> _open = new();
+
+#if NEX_BETA
+    private long _barrierRequest = -1, _barrierBuilt = -1;
+    private int[]? _regions;
+
+    // 只在同一份占格上遇到昂贵的失败搜索后才建表。忽略水深、坡度、建筑等限制，
+    // 得到的是实际可达区域的超集。斜走必须两侧可通行，所以四邻接不会误拒合法斜步。
+    private bool Disconnected(int start, int goal)
+    {
+        if (_barrierRequest != _world.VehicleBarrierRevision) return false;
+        if (_barrierBuilt != _barrierRequest)
+        {
+            _regions ??= new int[_width * _height];
+            var queue = System.Buffers.ArrayPool<int>.Shared.Rent(_regions.Length);
+            try
+            {
+                for (int y = 0, k = 0; y < _height; y++)
+                for (int x = 0; x < _width; x++, k++)
+                    _regions[k] = _world.TerrainAt(x, y) == TerrainType.Rock ||
+                        _world.HasInfantryInBigCell(x, y) ? -1 : 0;
+
+                int region = 0, tail = 0;
+                for (int i = 0; i < _regions.Length; i++)
+                {
+                    if (_regions[i] != 0) continue;
+                    region++;
+                    tail = 0;
+                    Visit(i);
+                    for (int head = 0; head < tail; head++)
+                    {
+                        int p = queue[head], x = p % _width;
+                        if (x > 0) Visit(p - 1);
+                        if (x + 1 < _width) Visit(p + 1);
+                        if (p >= _width) Visit(p - _width);
+                        if (p + _width < _regions.Length) Visit(p + _width);
+                    }
+                }
+                void Visit(int i)
+                {
+                    if (_regions[i] != 0) return;
+                    _regions[i] = region;
+                    queue[tail++] = i;
+                }
+                _barrierBuilt = _barrierRequest;
+            }
+            finally { System.Buffers.ArrayPool<int>.Shared.Return(queue); }
+        }
+        // Search 允许从障碍里走出去，不允许把受阻起点判成孤岛。
+        return _regions![start] > 0 && _regions[goal] > 0 && _regions[start] != _regions[goal];
+    }
+#endif
 
     /// <summary>
     /// 本次寻路是否允许穿过树木/碎石。由重型单位的调用方置位：
@@ -427,6 +481,15 @@ public sealed class Pathfinder
         if (start == goal)
             return new List<(int X, int Y)>();
 
+#if NEX_BETA
+        int expanded = 0;
+        if (_resolution == 1 && !_terrainOnly && Disconnected(start, goal)) return null;
+        // When ranks close around a destination the caller will fall back to
+        // soft avoidance. Reject only a provably isolated destination component.
+        // 步兵即使不要求绕路也硬避让其他小格，与下方邻居筛选条件一致。
+        if ((avoidUnits || _resolution > 1) && IsSealedGoal(start, goal, exempt))
+            return null;
+#endif
         NextStamp(ref _search, _seen);
         _open.Clear();
 
@@ -448,16 +511,16 @@ public sealed class Pathfinder
             _seen[current] = -_search;
             if (current == goal)
                 return BuildPath(goal, start);
+#if NEX_BETA
+            expanded++;
+#endif
 
             var cx = current % _width;
             var cy = current / _width;
 
             for (var direction = 0; direction < 8; direction++)
             {
-                if (!TryStep(cx, cy, direction, out var nx, out var ny, out var neighbour))
-                    continue;
-
-                if (_seen[neighbour] == -_search)
+                if (!TryStep(cx, cy, direction, out var nx, out var ny, out var neighbour, -_search))
                     continue;
 
                 // 硬避让：别人站着的格直接不能走；自身占地格不算障碍，不能把自己封死。
@@ -486,6 +549,10 @@ public sealed class Pathfinder
             }
         }
 
+#if NEX_BETA
+        if (_resolution == 1 && expanded >= 4096)
+            _barrierRequest = _world.VehicleBarrierRevision;
+#endif
         return null;
     }
 
@@ -539,14 +606,48 @@ public sealed class Pathfinder
     }
 #endif
 
+#if NEX_BETA
+    // Traverse incoming edges using the same corner and slope rules as Search.
+    // Use a dedicated stamp so none of the visited nodes close a later A* path.
+    // Reaching the bound is inconclusive and leaves normal A* untouched.
+    private bool IsSealedGoal(int start, int goal, IReadOnlyList<(int X, int Y)>? exempt)
+    {
+        Span<int> fringe = stackalloc int[128];
+        NextStamp(ref _search, _seen);
+        _seen[goal] = _search;
+        fringe[0] = goal;
+        int count = 1;
+        for (int head = 0; head < count; head++)
+        {
+            int cx = fringe[head] % _width, cy = fringe[head] / _width;
+            for (int d = 0; d < 8; d++)
+            {
+                int x = cx + DirX[d], y = cy + DirY[d];
+                if (!IsInsideGrid(x, y)) continue;
+                int cell = y * _width + x;
+                if (cell == start) return false;
+                if (_seen[cell] == _search || !IsWalkable(x, y)) continue;
+                if (IsCellOccupied(x, y) && !IsExemptCell(exempt, x, y)) continue;
+                int reverse = d < 4 ? d ^ 1 : 11 - d;
+                if (!TryStep(x, y, reverse, out _, out _, out _)) continue;
+                _seen[cell] = _search;
+                fringe[count++] = cell;
+                if (count == fringe.Length) return false;
+            }
+        }
+        return true;
+    }
+#endif
+
     /// <summary>判断一步是否可以走：在界内、可通行，斜走时两个正交格也必须能走。</summary>
-    private bool TryStep(int cx, int cy, int direction, out int nx, out int ny, out int neighbour)
+    private bool TryStep(int cx, int cy, int direction, out int nx, out int ny, out int neighbour, int closed = 0)
     {
         nx = cx + DirX[direction];
         ny = cy + DirY[direction];
-        neighbour = -1;
+        neighbour = ny * _width + nx;
 
-        if (!IsInsideGrid(nx, ny) || !IsWalkable(nx, ny))
+        // 正向搜索已关闭的节点不会再次入队，不必重复校验拐角和坡度。
+        if (!IsInsideGrid(nx, ny) || (closed != 0 && _seen[neighbour] == closed) || !IsWalkable(nx, ny))
             return false;
 
         // 对角线必须在两个正交方向都能走，避免贴着建筑角穿模
@@ -560,7 +661,6 @@ public sealed class Pathfinder
         if (!_world.CanStep(cx / _resolution, cy / _resolution, nx / _resolution, ny / _resolution))
             return false;
 
-        neighbour = ny * _width + nx;
         return true;
     }
 

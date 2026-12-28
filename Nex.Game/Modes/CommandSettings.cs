@@ -15,19 +15,21 @@ internal static class CommandSettings
         Environment.SpecialFolder.LocalApplicationData),"NexEngine","Beta","interface.json");
     private static readonly string[] Names={"盟军侧栏","盟军侧栏尺寸","界面动效","菜单强调色","菜单音量","雷达扫描线","图标名称","画质等级"};
     private static readonly string[][] Options={
-        ["增强","经典"],["自动","100%","150%","200%"],["标准","精简"],
+        ["航电","经典","增强"],["自动","100%","150%","200%"],["标准","精简"],
         ["冰蓝","琥珀","银白"],["静音","25%","50%","75%","100%"],["开启","关闭"],["高清","原始"],
         ["自动","极低","低","中","高","超高"]};
     private static readonly int[] Values=Read();
     public static QualityLevel Quality => (QualityLevel)Values[7];
     private static int row;
     private static bool unsaved;
-    public static bool Enhanced=>Values[0]==0;
+    public static bool Enhanced=>Values[0]!=1;
+    public static bool Avionics=>Values[0]==0;
     public static bool Motion=>Values[2]==0;
     public static (byte R,byte G,byte B) Accent=>Values[3] switch{0=>Ice,1=>Amber,_=>Snow};
     public static float Volume=>.25f*Values[4];
     public static bool Scan=>Values[5]==0;
     public static bool Labels=>Values[6]==0;
+    public static float AvionicsSize(float auto)=>Values[1] switch{1=>1,2=>1.5f,3=>2,_=>auto};
     public static float Scale(int w,int h)
     {
         if(!Enhanced)return 1;
@@ -63,9 +65,20 @@ internal static class CommandSettings
         catch(Exception e) when(e is IOException or UnauthorizedAccessException){unsaved=true;}
         Signal();
     }
+    internal static KeyboardEditor? Editor;
     public static bool Update(OpsCanvas g,InputState input,OpsKeys keys)
     {
         float x=g.W/2-382,y=g.H/2-315;
+        if(Editor!=null)
+        {
+            if(Editor.Update(g,input))Editor=null;
+            return false;
+        }
+        if(input.LeftPressed && g.Hit(x+324,y+547,192,54))
+        {
+            Editor=new KeyboardEditor(KeyBindings.Current);
+            return false;
+        }
         if(keys[Key.Escape] || input.LeftPressed&&g.Hit(x+531,y+547,202,54))return true;
         if(keys[Key.Up])row=(row+Names.Length-1)%Names.Length;
         if(keys[Key.Down])row=(row+1)%Names.Length;
@@ -83,6 +96,7 @@ internal static class CommandSettings
     public static void Draw(OpsCanvas g)
     {
         float x=g.W/2-382,y=g.H/2-315;
+        if(Editor!=null){Editor.Draw(g);return;}
         g.Box(0,0,g.W,g.H,Night,.67f);
         g.Box(x,y,764,630,Night,.97f);g.Corners(x,y,764,630,Ice,18);
         g.Text("游戏设置",x+30,y+21,31,Snow);
@@ -99,8 +113,9 @@ internal static class CommandSettings
         var profile=GraphicsQuality.Selected((int)MathF.Round(g.W*g.S),(int)MathF.Round(g.H*g.S));
         var source=GraphicsQuality.Override.HasValue?"开发覆盖":Quality==QualityLevel.Auto?"自动推荐":"已选画质";
         g.Text($"{source}  {Options[7][(int)profile.Level]}     地表最高 {profile.TerrainFactor}×     下次进入战场生效",x+31,y+505,16,Ice);
-        g.Text("增强侧栏仅用于盟军，尺寸随窗口调整。",x+31,y+531,14,Mist);
+        g.Text("航电与增强侧栏仅用于盟军，经典版保留原布局。",x+31,y+531,14,Mist);
         g.Text(unsaved?"设置仅本次生效，无法写入配置":"自动保存      ↑ ↓ 选择      ← → 调整",x+30,y+564,15,unsaved?Red:Mist);
+        g.Option("自定义快捷键",x+324,y+547,192,54,true,Ice,18);
         g.Primary("返回    ESC",x+531,y+547,202,Ice);
     }
 

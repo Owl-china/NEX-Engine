@@ -17,6 +17,7 @@ internal static class TerrainTests
 #if NEX_BETA
         CliffTerrainTests.Run(t);
         DdsTests.Run(t);
+        NativeTileTests.Run(t);
         CheckGroundV4(t);
         CheckSnowMaterial(t);
         WaterProjectionTests(t);

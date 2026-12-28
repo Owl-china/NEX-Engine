@@ -101,13 +101,25 @@ internal static class BuildTabsTests
 #endif
 
         var vehicles = BuildTabCatalog.Items(BuildTab.Vehicles);
+#if NEX_BETA
+        t.Equal(19, vehicles.Length, "盟军载具页签有 19 个产品");
+#else
         t.Equal(18, vehicles.Length, "盟军载具页签有 18 个产品");
+#endif
         t.Check(vehicles.Take(8).All(item => item.FactoryType == BuildingCatalog.WarFactory),
             "前 8 个载具产品由兵工厂生产");
         t.Check(vehicles.Skip(8).Take(5).All(item => item.FactoryType == BuildingCatalog.NavalYard),
-            "登陆艇、三艘军舰与潜艇由海军船坞生产");
+            "五种舰船由海军船坞生产");
+#if NEX_BETA
+        t.Check(vehicles[13].FactoryType==BuildingCatalog.WarFactory &&
+            vehicles[16].FactoryType==BuildingCatalog.WarFactory,"坦克杀手和夜鹰由车厂生产");
+        t.Check(vehicles.Skip(14).Where(v=>v.ProductType!=ProductCatalog.NightHawkType)
+            .All(v=>v.FactoryType==BuildingCatalog.Airfield),"固定翼飞机保留空军页签");
+        t.Check(!vehicles.Any(v=>v.ProductType==ProductCatalog.SubmarineType),"盟军船坞不再列出苏军潜艇");
+#else
         t.Check(vehicles.Skip(13).All(item => item.FactoryType == BuildingCatalog.Airfield),
             "三种机型与两种舰载型由空军指挥部生产");
+#endif
 
         var expectedVehicles = new (string Type, int Cost)[]
         {
@@ -123,7 +135,12 @@ internal static class BuildTabsTests
             ("dest", 1000),
             ("aegis", 1200),
             ("carrier", 200),
+#if NEX_BETA
+            ("dlph", 500),
+            ("tnkd", 900),
+#else
             ("sub", 1000),
+#endif
             ("orca", 1200),
             ("beag", 1200),
             ("shad", 1000),
@@ -181,13 +198,10 @@ internal static class BuildTabsTests
         t.Equal(100, defenses[4].Cost, "苏军围墙造价 100");
 
         var infantry = BuildTabCatalog.Items(BuildTab.Infantry, Faction.Soviet);
-        t.Equal(9, infantry.Length, "苏军步兵页签有 9 个产品");
-        t.Equal(ProductCatalog.ConscriptType, infantry[0].ProductType, "第 1 个是动员兵");
-        t.Equal(ProductCatalog.EngineerType, infantry[1].ProductType, "第 2 个是工程师");
-        t.Equal(ProductCatalog.FlakTrooperType, infantry[2].ProductType, "第 3 个是防空步兵");
-        t.Equal(ProductCatalog.TeslaTrooperType, infantry[3].ProductType, "第 4 个是磁能步兵");
-        t.Equal(ProductCatalog.BorisType, infantry[7].ProductType, "第 8 个是鲍里斯");
-        t.Equal(ProductCatalog.LunarType, infantry[8].ProductType, "第 9 个是登月火箭兵");
+        string[] expectedSoviet={"cons","engineer","adog","flakt","shk","ivan","deso","terror","boris","ccomand","civan","lunr"};
+        t.Equal(expectedSoviet.Length, infantry.Length,"苏军步兵页签含苏军军犬和两种渗透科技");
+        for(int i=0;i<expectedSoviet.Length;i++)
+            t.Equal(expectedSoviet[i],infantry[i].ProductType,$"苏军兵营第 {i+1} 项");
         t.Check(infantry.All(item => item.FactoryType == BuildingCatalog.SovietBarracks),
             "苏军步兵全部由苏军兵营生产");
 
@@ -203,8 +217,9 @@ internal static class BuildTabsTests
         t.Equal(ProductCatalog.SquidType, vehicles[17].ProductType, "最后一个是巨型乌贼");
         t.Check(vehicles.Take(9).All(item => item.FactoryType == BuildingCatalog.SovietWarFactory),
             "前 9 个苏军载具由战车工厂生产");
-        t.Check(vehicles.Skip(9).Take(4).All(item => item.FactoryType == BuildingCatalog.Airfield),
-            "四种苏军战机由机场生产");
+        t.Check(vehicles.Skip(9).Take(3).All(item=>item.FactoryType==BuildingCatalog.SovietWarFactory),
+            "飞艇和两型直升机由车厂生产");
+        t.Check(vehicles[12].FactoryType==BuildingCatalog.Airfield,"固定翼侦察机保留机场生产");
         t.Check(vehicles.Skip(13).All(item => item.FactoryType == BuildingCatalog.SovietNavalYard),
             "五种苏军舰船由苏军船坞生产");
 

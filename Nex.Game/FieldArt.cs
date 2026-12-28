@@ -14,7 +14,7 @@ public sealed partial class Ra2Game
     private static readonly string FieldPath = Path.Combine(AppContext.BaseDirectory, "Assets", "GroundV3", "FieldArt");
     private static readonly bool FieldEnabled = Environment.GetEnvironmentVariable("NEX_FIELD_ART") != "0"
         && Directory.Exists(FieldPath);
-    // 精细本体与原投影分开采样。缺少单个文件时，保留原贴图和原始落点。
+    // 全部自然对象共用一套主体。关闭细节时在加载期缩小。
     private static readonly bool DetailAvailable = Environment.GetEnvironmentVariable("NEX_FIELD_DETAIL") != "0";
     private static bool DetailEnabled => GraphicsQuality.Active.FieldDetail && DetailAvailable;
     private static DecodedImage? DetailImage(string folder, string name, int width, int height)
@@ -26,18 +26,17 @@ public sealed partial class Ra2Game
     private readonly HashSet<(int X, int Y)> _gemCells = new();
     private readonly Texture?[] _minerals = new Texture?[48];
 
-    private static DecodedImage? FieldImage(string folder, string name, int width, int height, bool allowTree = false)
-        => FieldImage(folder,name,width,height,out _,allowTree);
+    private static DecodedImage? FieldImage(string folder, string name, int width, int height)
+        => FieldImage(folder,name,width,height,out _);
 
     private static DecodedImage? FieldImage(string folder,string name,int width,int height,
-        out Bc7Dds? compressed,bool allowTree = false)
+        out Bc7Dds? compressed)
     {
         compressed=null;
         if (!FieldEnabled) return null;
         var path = Path.Combine(FieldPath, folder, name + ".png");
         var dds = Bc7Dds.ForPng(path);
-        if (dds!=null && ((dds.Width==width && dds.Height==height) ||
-            (allowTree && dds.Width==832 && dds.Height==256)))
+        if (dds!=null && dds.Width==width && dds.Height==height)
         {
             // The CPU also needs the silhouette for cropping, baked shadows and shoreline masks.
             Bc7.Decompress<ColorRGBA<byte>,byte>(dds.Blocks(0),dds.Width,dds.Height,out byte[] rgba);
@@ -49,18 +48,69 @@ public sealed partial class Ra2Game
         {
             var image = PngDecoder.Decode(path);
             if (image.Width == width && image.Height == height) return image;
-            if (allowTree && image.Width == 832 && image.Height == 256) return image;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException)
         {
-            Console.WriteLine($"地形对象 {path} 读取失败，沿用原素材。{ex.Message}");
+            Console.WriteLine($"地形对象 {path} 读取失败。{ex.Message}");
         }
         return null;
     }
 
-    // 双倍采样，左右分别存本体和投影。新版树影沿建筑方向伸出，画布加宽，
-    // 树根在 (104,98)，旧素材仍为 (56,86)。对称裁空列以保留水平锚点。
-    private static DecorationSprite? FieldDecoration(string name, string extension)
+    // 城市双栏图的左栏仍用于城市场景，右栏和自然剧场共用。
+    // 其余对象只需读取独立投影。全部自然画质共用同一个新版主体。
+    private (DecodedImage Body, DecodedImage Shadow)? FieldLayers(string folder,string name,int w,int h)
+        => FieldLayers(folder,name,w,h,_naturalArt,DetailEnabled);
+
+    internal static (DecodedImage Body, DecodedImage Shadow)? FieldLayers(
+        string folder,string name,int w,int h,bool natural,bool detail)
+    {
+        bool shared = folder switch
+        {
+            "tem" => !name.StartsWith("rock",StringComparison.Ordinal) ||
+                (int.TryParse(name.AsSpan(4),out int id) && id<=5),
+            "nature" => name.Length>=2 && int.TryParse(name.AsSpan(0,2),out int kind) && kind<=10,
+            "plants" => name.StartsWith("tem_",StringComparison.Ordinal) &&
+                !name.Contains("_talus_",StringComparison.Ordinal),
+            _ => false
+        };
+        DecodedImage? sheet = shared ? FieldImage(folder,name,w*2,h) : null;
+        DecodedImage Column(int offset)
+        {
+            var pixels = new byte[w*h*4];
+            if (sheet is { } pair)
+                for (int row=0;row<h;row++)
+                    Buffer.BlockCopy(pair.Rgba,(row*2+offset)*w*4,pixels,row*w*4,w*4);
+            return new DecodedImage(w,h,pixels);
+        }
+
+        DecodedImage? body;
+        if (natural)
+        {
+            // 28 号仙人掌在温带和沙漠共用同一张本体。
+            string material = folder=="tem" && name=="tree28" ? "des" : folder;
+            body = FieldImage("Ultra/"+material,name,w*2,h*2);
+            if (body==null) return null;
+        }
+        else
+        {
+            if (sheet==null) return null;
+            // 城市用的高档花草与自然花草完全相同，共用一份。
+            string tier = folder=="plants" ? "Ultra/" : "Detail/";
+            body = detail ? FieldImage(tier+folder,name,w*2,h*2) : null;
+            body ??= Column(0);
+        }
+        // 覆雪不会改变石头投影，三境坡脚碎石也共用轮廓。
+        string maskFolder = folder=="sno" && name.StartsWith("rock",StringComparison.Ordinal) &&
+            int.TryParse(name.AsSpan(4),out int rock) && rock<=5 ? "des" : folder;
+        string maskName = folder=="plants" && name.Contains("_talus_",StringComparison.Ordinal)
+            ? "tem"+name[3..] : name;
+        var shadow = shared ? Column(1) : FieldImage("Shadows/"+maskFolder,maskName,w,h)
+            ?? new DecodedImage(w,h,new byte[w*h*4]);
+        return (body.Value,shadow);
+    }
+
+    // 投影和裁剪始终位于 2× 坐标系，树根在 (104,98)，岩石在 (56,86)。
+    private DecorationSprite? FieldDecoration(string name, string extension)
     {
         if (!FieldEnabled) return null;
         bool rock = name.StartsWith("trock", StringComparison.OrdinalIgnoreCase);
@@ -69,63 +119,80 @@ public sealed partial class Ra2Game
         if (!rock && !name.StartsWith("tree", StringComparison.OrdinalIgnoreCase)) return null;
         string climate = extension switch { ".sno" => "sno", ".des" => "des", _ => "tem" };
         string stem = (rock ? "rock" : "tree") + id.ToString("D2");
-        if (FieldImage(climate, stem, 448, 240, !rock) is not { } image) return null;
-        return DecodeFieldSprite(image, false, DetailImage(climate, stem, image.Width, image.Height * 2));
+        if (FieldLayers(climate,stem,rock?224:416,rock?240:256) is not { } layers) return null;
+        var decoded=DecodeFieldSprite(layers.Body,layers.Shadow,false,rock ? SceneMaterial.Stone : SceneMaterial.Foliage);
+        if(decoded!=null && GraphicsQuality.Active.SceneryShadows && extension is (".tem" or ".sno" or ".des"))
+            RootContact(decoded,climate,id,!rock);
+        return decoded;
     }
 
-    private static DecorationSprite? DecodeFieldSprite(DecodedImage image, bool groundCover, DecodedImage? detail = null)
+    private DecorationSprite? DecodeFieldSprite(DecodedImage source,DecodedImage mask,bool groundCover,SceneMaterial material)
     {
-        bool treeShadow = image.Width == 832;
-        int half = image.Width / 2, root = treeShadow ? 98 : 86;
-        var data = image.Rgba;
-        int left = half / 2, top = root * 2, bottom = (root + 6) * 2;
-        for (int y = 0; y < image.Height; y++)
-        for (int x = 0; x < half; x++)
+        bool treeShadow = mask.Width==416;
+        int half=mask.Width, root=treeShadow?98:86, ratio=source.Width/half;
+        int left=half/2, top=root*2, bottom=(root+6)*2;
+        // 先根据统一的完整轮廓裁剪，再决定上传分辨率。切换画质不会挪动锚点。
+        void Include(DecodedImage layer,int divisor)
         {
-            int p = (y * image.Width + x) * 4 + 3;
-            if (data[p] < 3 && data[p + half * 4] < 3) continue;
-            left = Math.Min(left, Math.Min(x, half - 1 - x));
-            top = Math.Min(top, y);
-            bottom = Math.Max(bottom, y);
-        }
-        // 以原来的双倍像素为坐标系，必要时把新枝梢也纳入裁剪区。
-        if (detail is { } fine)
-        {
-            for (int y = 0; y < fine.Height; y++)
-            for (int x = 0; x < fine.Width; x++)
+            for (int y=0;y<layer.Height;y++)
+            for (int x=0;x<layer.Width;x++)
             {
-                if (fine.Rgba[(y * fine.Width + x) * 4 + 3] < 3) continue;
-                left = Math.Min(left, Math.Min(x / 2, half - 1 - x / 2));
-                top = Math.Min(top, y / 2);
-                bottom = Math.Max(bottom, y / 2);
+                if (layer.Rgba[(y*layer.Width+x)*4+3]<3) continue;
+                int col=x/divisor;
+                left=Math.Min(left,Math.Min(col,half-1-col));
+                top=Math.Min(top,y/divisor);
+                bottom=Math.Max(bottom,y/divisor);
             }
         }
-        if (left == half / 2) return null;
-        left = Math.Max(0, left / 2 - 1) * 2;
-        top = Math.Max(0, top / 2 - 1) * 2;
-        int w = half - 2 * left, h = Math.Min(image.Height, (bottom / 2 + 2) * 2) - top;
-        int ratio = detail.HasValue ? 2 : 1;
-        int stride = w * ratio * 4;
-        var body = new byte[stride * h * ratio];
-        var shadow = new byte[w * h * 4];
-        var source = detail ?? image;
-        for (int y = 0; y < h * ratio; y++)
+        Include(mask,1);
+        Include(source,ratio);
+        if (left==half/2) return null;
+        left=Math.Max(0,left/2-1)*2;
+        top=Math.Max(0,top/2-1)*2;
+        int w=half-2*left,h=Math.Min(mask.Height,(bottom/2+2)*2)-top;
+        byte[] Crop(DecodedImage layer,int factor)
         {
-            int offset = ((y + top * ratio) * source.Width + left * ratio) * 4;
-            Buffer.BlockCopy(source.Rgba, offset, body, y * stride, stride);
+            int stride=w*factor*4;
+            var pixels=new byte[stride*h*factor];
+            for(int y=0;y<h*factor;y++)
+                Buffer.BlockCopy(layer.Rgba,((y+top*factor)*layer.Width+left*factor)*4,pixels,y*stride,stride);
+            return pixels;
         }
-        for (int y = 0; y < h; y++)
+        var body=Crop(source,ratio);
+        var shadow=Crop(mask,1);
+        _landscape.ScaleShadow(shadow, treeShadow ? BuildingShadowAlpha : 1f);
+        if (_naturalArt && !DetailEnabled)
         {
-            int p = ((y + top) * image.Width + left) * 4;
-            Buffer.BlockCopy(data, p + half * 4, shadow, y * w * 4, w * 4);
+            body=HalfFieldBody(body,w,h);
+            ratio=1;
         }
-        // 树影与建筑用同一黑色遮罩强度。上传前只计算一次，保留枝叶间的透光孔。
-        // 旧格式岩石贴图已经带有投影透明度。
-        if (treeShadow)
-            for (int p = 3; p < shadow.Length; p += 4)
-                shadow[p] = (byte)MathF.Round(shadow[p] * BuildingShadowAlpha);
-        return new DecorationSprite(body, shadow, w / 2, h / 2, root + 6 - top / 2, 2, 2 * ratio) { IsGroundCover = groundCover };
+        return new DecorationSprite(body,shadow,w/2,h/2,root+6-top/2,2,2*ratio)
+        {
+            IsGroundCover=groundCover,
+            Material=_naturalArt ? material : SceneMaterial.None
+        };
     }
+
+    // 入图时只缩一次。以透明度加权，避免透明背景污染细叶边缘。
+    internal static byte[] HalfFieldBody(byte[] source,int width,int height)
+    {
+        var result=new byte[width*height*4];
+        int stride=width*8;
+        for(int y=0;y<height;y++)
+        for(int x=0;x<width;x++)
+        {
+            int i=y*2*stride+x*8, dst=(y*width+x)*4;
+            int a=source[i+3],b=source[i+7],c=source[i+stride+3],d=source[i+stride+7];
+            int sum=a+b+c+d;
+            if (sum==0) continue;
+            result[dst+3]=(byte)((sum+2)/4);
+            for(int k=0;k<3;k++)
+                result[dst+k]=(byte)((source[i+k]*a+source[i+4+k]*b+
+                    source[i+stride+k]*c+source[i+stride+4+k]*d+sum/2)/sum);
+        }
+        return result;
+    }
+
 
     // 原地图 [Terrain] 中的非树石对象。仅匹配已知编号，其他类型继续走原版 SHP。
     private DecorationSprite? SceneryDetail(string type, bool winter)
@@ -169,6 +236,7 @@ public sealed partial class Ra2Game
         {
             sprite = FieldDecoration(type, _theater.Extension)
                 ?? SceneryDetail(type, _theater == TheaterProfile.Snow);
+            if (sprite != null && type.StartsWith("TREE", StringComparison.OrdinalIgnoreCase)) sprite.Sways = true;
             _mapArt.Add(type, sprite);
         }
         if (sprite == null) return false;
@@ -185,7 +253,7 @@ public sealed partial class Ra2Game
         if (_zoneTheaters[zone] == TheaterProfile.Snow)
             return index < 15 && (index % 3 != 0) ? 19 + index % 9 : index;
         if (_zoneTheaters[zone] != TheaterProfile.Temperate) return index;
-        bool island = _earth!=null ? _earth.Cell(x,y)==EarthMap.Biome.Forest : _weatherLab && _map != null && x + y < WeatherLabMap.Center * 2 - 64;
+        bool island = IsPalmZone(x,y);
         if (island) return index < 9 || index == 27 ? 19 + index % 5 : index;
         // 内陆的 20~24 号棕榈和 28 号仙人掌换为针叶、灌木和阔叶。
         return index switch { 19 or 20 or 21 => index + 5, 22 => 4, 23 => 15, 27 => 6, _ => index };
@@ -194,21 +262,40 @@ public sealed partial class Ra2Game
     private void LoadMinerals()
     {
         if (!FieldEnabled) return;
+        string? localOre = _naturalArt && _theater.Extension is (".tem" or ".sno" or ".des")
+            ? "ore/" + _theater.Extension[1..] : null;
+        int climateCount = 0, compressedCount = 0;
+        var material = localOre!=null ? SceneMaterial.Ore : SceneMaterial.None;
+        // Ore has neither a CPU shadow mask nor a picking silhouette. Upload BC7
+        // directly. Both sizes come from the same climate-specific deposit.
+        Texture? Deposit(string folder,string stem,int size)
+        {
+            var dds=Bc7Dds.ForPng(Path.Combine(FieldPath,folder,stem+".png"),size,size);
+            if(dds!=null)
+            {
+                compressedCount++;
+                return SceneTextures.Body(dds,material);
+            }
+            return FieldImage(folder,stem,size,size) is { } image
+                ? SceneTextures.Body(image.Width,image.Height,image.Rgba,material) : null;
+        }
         for (int i = 0; i < _minerals.Length; i++)
         {
             bool gem = i >= 24;
             if (gem && _gemCells.Count == 0) break;
             var name = (gem ? "gem" : "gold") + (i % 24).ToString("D2");
-            if (DetailImage("ore", name, 240, 240) is { } ore)
+            if (localOre != null)
             {
-                _minerals[i] = Texture.FromPixels(ore.Width, ore.Height, ore.Rgba);
+                var deposit=DetailEnabled ? Deposit("Ultra/"+localOre,name,240) : null;
+                deposit??=Deposit(localOre,name,120);
+                _minerals[i]=deposit;
+                if (deposit!=null) climateCount++;
                 continue;
             }
-            var dds=Bc7Dds.ForPng(Path.Combine(FieldPath,"ore",name+".png"),120,120);
-            if (dds!=null) _minerals[i]=Texture.FromBc7(dds);
-            else if (FieldImage("ore", name, 120, 120) is { } art)
-                _minerals[i] = Texture.FromPixels(art.Width, art.Height, art.Rgba);
+            // 城市和月面继续使用各自原有的通用矿床。
+            _minerals[i]=(DetailEnabled ? Deposit("Detail/ore",name,240) : null) ?? Deposit("ore",name,120);
         }
+        if (localOre != null) Console.WriteLine($"Field {localOre} {climateCount} local sprites, {compressedCount} BC7");
     }
 
     private Texture MineralAt(int x, int y, int amount, int stage)

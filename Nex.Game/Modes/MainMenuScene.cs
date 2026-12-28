@@ -26,7 +26,10 @@ internal enum MenuAction
 
     /// <summary>进入综合试验场，测试地形、海洋、天气、单位和性能。</summary>
     OpenProvingGround,
+    OpenFrontier,
+    OpenFrontierVolcano,
     OpenConquest,
+    OpenSuperPowers,
 #endif
     Quit,
 }

@@ -30,7 +30,15 @@ internal sealed partial class OceanMesh
             };
             // 外排多透出水色，保留内排的沙石色和共角插值。
             float outer=Math.Clamp((tile.BeachRow-1f)/(WaterDepthMap.BeachWidth-1),0,1);
-            return Vector4.Lerp(tint,new Vector4(5,20,19,tint.W),outer*.82f);
+            tint=Vector4.Lerp(tint,new Vector4(5,20,19,tint.W),outer*.82f);
+            if(optics.Cold>0)
+            {
+                // Preserve the exact original depth component. Snowy shallows
+                // show dark slate and pale silt instead of sunlit dune sand.
+                float slate=.27f*tint.X+.56f*tint.Y+.17f*tint.Z;
+                return new Vector4(.48f*slate-2,.58f*slate+1,.67f*slate+5,tint.W);
+            }
+            return tint;
         }
         return tile.Bed switch {
             Seabed.Grass => new(-10,2,-18,0),

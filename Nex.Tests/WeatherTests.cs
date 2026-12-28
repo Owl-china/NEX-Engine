@@ -205,17 +205,17 @@ internal static class WeatherTests
         t.Equal(-1, WeatherRules.SnowLevel(WeatherType.Heat), "极热不是降雪");
         t.Check(!Allows(".tem", WeatherType.Heat), "温带没有极热");
 
-        // 磁暴极光：雪地专属的极夜天象，既不是降雨也不是降雪，同样走类型切换 + 强度过渡
+        // 极光：雪地专属的极夜天象，既不是降雨也不是降雪，同样走类型切换 + 强度过渡
         weather.Set(WeatherType.Aurora, 0.9f);
-        t.Equal(WeatherType.Aurora, weather.Type, "磁暴极光类型生效");
+        t.Equal(WeatherType.Aurora, weather.Type, "极光类型生效");
         weather.SnapToTarget();
-        t.EqualFloat(0.9f, weather.Intensity, "磁暴极光强度到位");
-        t.Equal(-1, WeatherRules.RainLevel(WeatherType.Aurora), "磁暴极光不是降雨");
-        t.Equal(-1, WeatherRules.SnowLevel(WeatherType.Aurora), "磁暴极光不是降雪");
-        t.Check(Allows(".sno", WeatherType.Aurora), "雪地会出现磁暴极光");
-        t.Check(!Allows(".tem", WeatherType.Aurora), "温带没有磁暴极光");
-        t.Check(!Allows(".des", WeatherType.Aurora), "沙漠没有磁暴极光");
-        t.Check(!Allows(".lun", WeatherType.Aurora), "月球没有磁暴极光");
+        t.EqualFloat(0.9f, weather.Intensity, "极光强度到位");
+        t.Equal(-1, WeatherRules.RainLevel(WeatherType.Aurora), "极光不是降雨");
+        t.Equal(-1, WeatherRules.SnowLevel(WeatherType.Aurora), "极光不是降雪");
+        t.Check(Allows(".sno", WeatherType.Aurora), "雪地会出现极光");
+        t.Check(!Allows(".tem", WeatherType.Aurora), "温带没有极光");
+        t.Check(!Allows(".des", WeatherType.Aurora), "沙漠没有极光");
+        t.Check(!Allows(".lun", WeatherType.Aurora), "月球没有极光");
 
         // 冰雹：温带与雪地的固态降水，既不算降雨也不算降雪
         weather.Set(WeatherType.Hail, 0.9f);
@@ -240,9 +240,10 @@ internal static class WeatherTests
 
         t.Check(Allows(".sno", WeatherType.Wind), "雪地会刮风");
         t.Check(!Allows(".sno", WeatherType.Rain), "雪地不下雨");
-        t.Check(WeatherRules.ForTheater(".des").Count == 4
+        t.Check(!Allows(".des", WeatherType.Snow)
             && Allows(".des", WeatherType.Sandstorm)
-            && Allows(".des", WeatherType.Heat), "沙漠只出沙尘暴与极热");
+            && Allows(".des", WeatherType.Heat) && Allows(".des", WeatherType.DustDevil)
+            && Allows(".des", WeatherType.FireWhirl), "沙漠允许沙尘、热浪与干热旋风");
         t.Equal(0, WeatherRules.ForTheater(".lun").Count, "月球没有天气");
 
         // 自动排程：随机等待后开始一场限定天气，持续时间到了再发一次收晴请求
@@ -253,8 +254,9 @@ internal static class WeatherTests
 
         t.Check(snowStart is not null, "雪地两分钟内会排到天气");
         t.Check(snowStart!.Value.Type is WeatherType.Wind or WeatherType.Aurora or WeatherType.Hail
+                or WeatherType.Waterspout or WeatherType.ElectromagneticStorm
                 || WeatherRules.SnowLevel(snowStart.Value.Type) >= 0,
-            "雪地天气限定为雪、风、冰雹或极光");
+            "雪地仅出现雪地剧场的天气");
         t.Check(snowStart.Value.Intensity > 0f && snowStart.Value.Intensity <= 1f, "排程强度在 0~1");
 
         var desertSchedule = new WeatherScheduler(seed: 3);
@@ -269,7 +271,8 @@ internal static class WeatherTests
             if (desertStart is null)
             {
                 desertStart = value;
-                t.Check(value.Type is WeatherType.Sandstorm or WeatherType.Heat, "沙漠只排沙尘暴与极热");
+                t.Check(value.Type is WeatherType.Sandstorm or WeatherType.Heat or WeatherType.DustDevil
+                    or WeatherType.FireWhirl or WeatherType.ElectromagneticStorm, "沙漠不会排到海龙卷或降水");
             }
             else if (value.Type == WeatherType.Clear)
             {
@@ -289,6 +292,7 @@ internal static class WeatherTests
         t.Check(world.Weather.Intensity > 0.9f, "世界层推进天气强度");
 
         WeatherDamagesUnits(t);
+        WeatherEventTests.Run(t);
         ExtremeWarnings(t);
         SightAndWaves(t);
     }
@@ -327,7 +331,7 @@ internal static class WeatherTests
             }
             t.Check(valid, $"{theater} 只有极端天气提前 900 帧预警，倒数到 1 后按预告切换");
         }
-        t.Equal(5, seen.Count, "五种极端天气均可在自动对局中预警并出现");
+        t.Equal(9, seen.Count, "九种极端天气均可在自动对局中预警并出现");
         var first = new WeatherScheduler(3);
         for (var i = 0; i < 1000 && first.Warning == null; i++) first.Update(.25f, ".des");
         t.Check(first.Warning != null, "切图前有预警");
@@ -350,7 +354,8 @@ internal static class WeatherTests
         {
             bool storm = type is WeatherType.Storm or WeatherType.Blizzard or WeatherType.Sandstorm;
             bool reduced = storm || type == WeatherType.Smog;
-            t.Equal(storm || type is WeatherType.AcidRain or WeatherType.Hail,
+            t.Equal(storm || type is WeatherType.AcidRain or WeatherType.Hail or WeatherType.Tornado
+                    or WeatherType.FireWhirl or WeatherType.Waterspout or WeatherType.ElectromagneticStorm,
                 WeatherRules.IsExtreme(type), $"{type} 极端天气分类");
             world.SetWeather(type, .8f);
             world.Weather.SnapToTarget();
@@ -365,6 +370,9 @@ internal static class WeatherTests
                 WeatherType.Wind or WeatherType.Rain => .4f,
                 WeatherType.HeavyRain => .6f,
                 WeatherType.Rainstorm => .8f,
+                WeatherType.Tornado => .75f, WeatherType.Waterspout => .9f,
+                WeatherType.DustDevil or WeatherType.FireWhirl => .1f,
+                WeatherType.ElectromagneticStorm => .24f,
                 _ => storm ? 1f : calm,
             };
             var sea = new SeaWaves();

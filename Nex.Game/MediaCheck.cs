@@ -30,7 +30,7 @@ internal static class MediaCheck
                 if(e.Hash.Length>0)hashes++;
                 var kind=e.Format;
                 if(kind is "sno" or "ubn" or "des" or "tem" or "urb" or "lun")
-                    kind=MediaDecoder.IsSprite(b)?"shp":"tmp";
+                    kind=MediaDecoder.IsSprite(b)?"shp":throw new InvalidDataException("Unexpected legacy theater asset");
                 switch(kind)
                 {
                     case "bik":
@@ -44,7 +44,6 @@ internal static class MediaCheck
                         var shp=ShpFile.Parse(b);
                         foreach(var frame in shp.Frames) { _=frame.Pixels; frames++; }
                         break;
-                    case "tmp": TmpFile.Parse(b); break;
                     case "pal": Palette.Load(b); break;
                     case "pcx": MediaDecoder.Pcx(b); break;
                     case "vpl": VplFile.Parse(b);break;
@@ -66,6 +65,20 @@ internal static class MediaCheck
         }
         log.WriteLine($"total={media.Entries.Count} hash={hashes} failed={failures} frames={frames}");
         foreach(var (key,count) in counts.OrderBy(p=>p.Key)) log.WriteLine($"{key}={count}");
+        int nativeCount=0,subtiles=0;
+        foreach(var name in lib.GroundNames())
+        {
+            var file=lib.LoadTmp(name) ?? throw new InvalidDataException(name);
+            nativeCount++;
+            foreach(var tile in file.Images)
+            {
+                if(tile.IsEmpty)continue;
+                if(tile.TileRgba?.Length!=3600 || (tile.HasExtraData && tile.ExtraRgba?.Length!=tile.ExtraData?.Length*4))
+                    throw new InvalidDataException(name);
+                subtiles++;
+            }
+        }
+        log.WriteLine($"NexTiles BC7 templates={nativeCount} subtiles={subtiles}");
         var zones=new Dictionary<string,TileSetCatalog>();
         int maps=0,tiles=0,missing=0;
         var gaps=new Dictionary<string,int>();

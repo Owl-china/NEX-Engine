@@ -112,11 +112,17 @@ internal sealed unsafe partial class DxRenderer
         Begin(false);
     }
 
+    // 线性采样的精灵与屏幕拷贝共用 LinearClamp 描述符，前者保持正向 UV 和原始透明度。
+    internal const int LinearSprite = 3;
     internal sealed class Picture : IDisposable
     {
         private readonly DxRenderer _owner;
         internal readonly ID3D12Resource Resource;
         internal readonly int Sampler;
+        internal readonly bool IsScreen;
+#if NEX_BETA
+        internal System.Numerics.Vector2 Tone;
+#endif
         // 同一张点采样贴图最多有一个剪影视图。两个纹理句柄分别在所属帧的围栏完成后释放。
         internal int SilhouetteId { get; private set; }
         private int _references = 1;
@@ -134,7 +140,9 @@ internal sealed unsafe partial class DxRenderer
         internal Picture(DxRenderer owner, ID3D12Resource resource, int sampler,
             Stack<(ID3D12Heap, ulong)>? pool = null, (ID3D12Heap, ulong) block = default, bool shadow = false)
         {
-            _owner = owner; Resource = resource; Sampler = sampler;
+            _owner = owner; Resource = resource;
+            IsScreen = sampler == 2;
+            Sampler = sampler == LinearSprite ? 2 : sampler;
             _pool = pool; _block = block;
             if (!owner._recycled.TryPop(out _slot)) _slot = owner._viewCount++;
             if (_slot >= MaxViews) { resource.Dispose(); throw new InvalidOperationException("纹理描述符不足"); }
@@ -235,8 +243,16 @@ internal sealed unsafe partial class DxRenderer
     }
 
 #if NEX_BETA
-    // 仅供尚未发布的 RGBA 地表纹理分帧填充。目标资源在各帧之间保持可采样状态。
-    internal void UploadGroundRows(int id, int width, int row, int count, byte[] rgba)
+    // 已发布的纹理可能被未刷出的批次引用，先记录旧内容的绘制，再写入局部像素。
+    internal void UploadGroundRegion(int id, int x, int y, int width, int height, byte[] rgba)
+    {
+        Flush();
+        LimitUploads();
+        UploadGroundRows(id, width, 0, height, rgba, x, y);
+    }
+
+    // 源从 row 行开始，目标默认同一行。局部更新时指定附加的目标偏移。
+    internal void UploadGroundRows(int id, int width, int row, int count, byte[] rgba, int offsetX=0, int offsetY=0)
     {
         int stride = checked(width * 4);
         int pitch = (stride + 255) & -256;
@@ -248,7 +264,7 @@ internal sealed unsafe partial class DxRenderer
         }
         var target = _images[id].Resource;
         _cmd.ResourceBarrierTransition(target, ResourceStates.PixelShaderResource, ResourceStates.CopyDest);
-        _cmd.CopyTextureRegion(new TextureCopyLocation(target, 0), 0, (uint)row, 0,
+        _cmd.CopyTextureRegion(new TextureCopyLocation(target, 0), (uint)offsetX, (uint)(row+offsetY), 0,
             Location(page.Buffer, width, count, pitch, offset), null);
         _cmd.ResourceBarrierTransition(target, ResourceStates.CopyDest, ResourceStates.PixelShaderResource);
     }

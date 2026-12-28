@@ -45,12 +45,13 @@ internal sealed partial class MapCatalog
                     var file=assets.Catalog.GetTileVariant(set,index,0);
                     if(file!=null&&file.Images.Count>0)
                     {
-                        var data=file.Images[Math.Min(file.Images.Count-1,(int)tile.SubTileIndex)].TileData;
+                        var image=file.Images[Math.Min(file.Images.Count-1,(int)tile.SubTileIndex)];
+                        var data=image.TileData;
                         int n=0,r=0,g=0,b=0;
                         for(int i=0;i<data.Length;i+=7)
                         {
                             if(data[i]==0)continue;
-                            var rgb=assets.Palette.GetColor(data[i]);
+                            var rgb=image.GroundColor(i,assets.Palette);
                             n++;r+=rgb.Item1;g+=rgb.Item2;b+=rgb.Item3;
                         }
                         if(n>0)c=((byte)(r/n),(byte)(g/n),(byte)(b/n));

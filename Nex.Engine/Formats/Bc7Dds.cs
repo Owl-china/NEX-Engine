@@ -1,4 +1,3 @@
-#if NEX_BETA
 using System;
 using System.IO;
 using System.Numerics;
@@ -36,6 +35,75 @@ public sealed class Bc7Dds
         }
     }
 
+    /// <summary>Decode one CPU material panel. Remove only the right/bottom block-alignment gutter.</summary>
+    public DecodedImage DecodeColor(int width=0,int height=0)
+    {
+        width=width==0?Width:width;
+        height=height==0?Height:height;
+        if(width<=0 || height<=0 || (uint)(Width-width)>3 || (uint)(Height-height)>3)
+            throw new InvalidDataException("BC7 panel crop");
+        AssetRipper.TextureDecoder.Bc.Bc7.Decompress<AssetRipper.TextureDecoder.Rgb.Formats.ColorRGBA<byte>,byte>(
+            Blocks(0),Width,Height,out byte[] rgba);
+        if(width==Width && height==Height)return new(Width,Height,rgba);
+        var cropped=new byte[checked(width*height*4)];
+        for(int y=0;y<height;y++)
+            rgba.AsSpan(4*y*Width,4*width).CopyTo(cropped.AsSpan(4*y*width));
+        return new(width,height,cropped);
+    }
+
+    // A color panel has one runtime source. Authoring PNGs are not an alternate game version.
+    public static Bc7Dds Ground(string path,int width=0,int height=0,int minLevels=1)
+    {
+        string file=Path.ChangeExtension(path,".dds");
+        var data=new Bc7Dds(File.ReadAllBytes(file));
+        if ((width>0 && data.Width!=width) || (height>0 && data.Height!=height) || data.Levels<minLevels)
+            throw new InvalidDataException("Invalid NEX BC7 surface "+file);
+        return data;
+    }
+    public static DecodedImage Panel(string path,int width=0,int height=0) =>
+        Ground(path,(width+3)&~3,(height+3)&~3).DecodeColor(width,height);
+
+    /// <summary>Decode directly into an existing colour plane. The caller can append relief rows.</summary>
+    public void DecodeInto(Span<byte> rgba)
+    {
+        if(rgba.Length!=checked(Width*Height*4))throw new InvalidDataException("BC7 plane size");
+        AssetRipper.TextureDecoder.Bc.Bc7.Decompress<AssetRipper.TextureDecoder.Rgb.Formats.ColorRGBA<byte>,byte>(
+            Blocks(0),Width,Height,rgba);
+    }
+
+    // NCV1: dimensions, used 4x4 blocks, paired DDS digest, then one lossless alpha byte
+    // per texel. The DDS contains the same row-major non-empty block stream as NexTiles.
+    public static DecodedImage MaskedPanel(string path,int width=0,int height=0)
+    {
+        using var file=new BinaryReader(File.OpenRead(Path.ChangeExtension(path,".coverage")));
+        if(file.ReadUInt32()!=0x3156434E)throw new InvalidDataException("Expected NCV1 coverage");
+        int w=file.ReadInt32(),h=file.ReadInt32(),blocks=file.ReadInt32();
+        if(w is <1 or >8192 || h is <1 or >8192 || w*h>16*1024*1024 ||
+           (width>0 && w!=width) || (height>0 && h!=height) ||
+           blocks<=0 || blocks>((w+3)/4)*((h+3)/4))
+            throw new InvalidDataException("BC7 coverage dimensions");
+        var digest=file.ReadBytes(32);
+        var data=File.ReadAllBytes(path);
+        if(!System.Security.Cryptography.SHA256.HashData(data).AsSpan().SequenceEqual(digest))
+            throw new InvalidDataException("BC7 and coverage do not match");
+        var page=new Bc7Dds(data);
+        if(page.Levels!=1 || page.Width!=NexTiles.PageWidth ||
+           page.Height!=4*((blocks+page.Width/4-1)/(page.Width/4)))
+            throw new InvalidDataException("BC7 block page dimensions");
+        byte[] alpha=new byte[w*h];
+        using(var control=new System.IO.Compression.ZLibStream(file.BaseStream,System.IO.Compression.CompressionMode.Decompress))
+        {
+            control.ReadExactly(alpha);
+            if(control.ReadByte()!=-1)throw new InvalidDataException("Excess BC7 coverage data");
+        }
+        AssetRipper.TextureDecoder.Bc.Bc7.Decompress<AssetRipper.TextureDecoder.Rgb.Formats.ColorRGBA<byte>,byte>(
+            page.Blocks(0)[..(blocks*16)],4,blocks*4,out byte[] colors);
+        int offset=0;
+        var pixels=TileFootprint.Unpack(alpha,w,h,false,colors,ref offset,preserveAlpha:true);
+        if(offset!=colors.Length)throw new InvalidDataException("Unused BC7 coverage blocks");
+        return new(w,h,pixels);
+    }
+
     public Bc7Dds(byte[] bytes)
     {
         int Read(int i) => BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i,4));
@@ -66,4 +134,4 @@ public sealed class Bc7Dds
     public int Rows(int level) => (Math.Max(1,Height >> level) + 3) / 4;
     public ReadOnlySpan<byte> Blocks(int level) => data.AsSpan(offsets[level], offsets[level+1]-offsets[level]);
 }
-#endif
+

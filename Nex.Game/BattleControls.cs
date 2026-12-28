@@ -2,6 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Collections.Generic;
 using Nex.Core;
 using Nex.Engine;
 
@@ -14,8 +15,26 @@ public sealed partial class Ra2Game
     private Action<BattleButton>? _battleHandler;
     private readonly OrderMetrics _orders = new();
 
+    private bool _shiftAtPress;
+    private SelectionChange SelectionMode(bool box) =>
+        Bindings.Selection(box, _shiftAtPress, Input.IsKeyDown(Key.Shift), Input.IsKeyDown(Key.Control));
+
+    // 战场、编队面板和航母甲板共用加减选；只在新加入单位时应答一次。
+    private bool ModifySelection(IEnumerable<Unit> hits, bool box)
+    {
+        var change = SelectionMode(box);
+        if (change == SelectionChange.Replace) return false;
+        ClearClickChain();
+        _lastPanelClickUnit = null;
+        if (_world.ModifySelection(hits, change == SelectionChange.Toggle) is {} added && added.Owner == PlayerOwner)
+            PlayUnit(_world.SelectionVoice(added), added, .85f);
+        return true;
+    }
+
     private void HandleBattleButton(BattleButton button)
     {
+        if (_optionsOpen) return;
+        if (button==BattleButton.Hotkey && ChangePowerStyle(Input.EventChord)) return;
         _orders.SampleInput(Input.EventTime);
         // Invalidate velocity before any radar skin can consume the click.
         // A subsequent drag establishes a new direction at the destination.
@@ -24,17 +43,32 @@ public sealed partial class Ra2Game
             foreach(var view in _groundViews)view?.ResetGroundPrediction();
             if(_groundViews[ZoneTemperate]==null)_temperateView?.ResetGroundPrediction();
         }
+        if (InFrontier && button==BattleButton.LeftDown && ClickFrontier())return;
+        if (FlightUI && AvInput(button)) return;
+        if (button is BattleButton.Text or BattleButton.MiddleUp) return;
+        if (DeckOn && DeckInput(button))return;
         switch (button)
         {
             case BattleButton.LeftDown:
+                _shiftAtPress = Input.IsKeyDown(Key.Shift);
                 HandleLeftClick();
                 break;
             case BattleButton.LeftUp:
+                if (_pressedPassenger!=null) { FinishPassengerGesture(); break; }
                 if (_timeDragging) { SeekLabTime(); _timeDragging=false; break; }
                 if (_wheelBoxSelecting) FinishDeckWheelBoxSelection();
                 else if (_boxSelecting) FinishBoxSelection();
                 if (_unitPanelResizeRow >= 0) UpdateUnitPanelResize();
                 UpdateMinimapDrag();
+                break;
+            case BattleButton.RightDown when _pressedPassenger!=null || _markedPassenger!=null:
+                CancelPassengerGesture();
+                _rightPanArmed=_rightPanDragging=false;
+                break;
+            case BattleButton.RightDown when _planning:
+                _planning=false;
+                _route.Clear();
+                _noticeTime=0;
                 break;
             case BattleButton.RightDown:
             case BattleButton.RightUp:
@@ -42,9 +76,16 @@ public sealed partial class Ra2Game
                 break;
             case BattleButton.Stop:
             case BattleButton.Hotkey:
-                SkillKey(button == BattleButton.Stop ? Key.Space : Input.EventKey);
+                DispatchCommand(button == BattleButton.Stop ? Bindings["StopObject"] : Input.EventChord);
+                break;
+            case BattleButton.KeyRelease:
+                if (_planning && (Input.EventKey & 255)==(Bindings["PlanningMode"] & 255)) FinishRoute();
                 break;
             case BattleButton.Cancel:
+                _shiftAtPress = false;
+                CancelPassengerGesture();
+                _planning=false;
+                _route.Clear();
                 _skillTarget = null;
                 _timeDragging=false;
                 _boxSelecting = _wheelBoxSelecting = _rightPanArmed = _rightPanDragging = false;
@@ -54,23 +95,37 @@ public sealed partial class Ra2Game
                 _boxStartStructure = null;
                 break;
         }
+        if (button == BattleButton.LeftUp) _shiftAtPress = false;
     }
 
     private void AdvanceBattle(float delta)
     {
+        bool preview=FrontierWeatherPreview;
         if (!ReferenceEquals(_clockWorld, _world))
         {
             _battleClock.Reset();
+            _fieldDrops.Clear();
             _clockWorld = _world;
+            _world.Vortex.LimitTo(_mapCells);
         }
         var steps = _battleClock.Advance(delta);
         for (var i = 0; i < steps && _world.Outcome == SkirmishOutcome.Ongoing; i++)
         {
             UpdateWeatherSchedule(BattleClock.Step);
+            if ((_weatherLab || preview) && WeatherEvents.Find(_world.Weather.Type) is {Vortex:true,Enabled:true} storm
+                && (_weatherLab || storm.Impact.LabPlacement) && _weatherOverlay.NeedsLabSite(_world.Vortex,storm))
+            {
+                var origin=TileToScreen(0,0);
+                _weatherOverlay.SetView(_world,origin.X,origin.Y,Zoom,_maxTileLevel,_mapCells,(int)SidebarLeft,Height);
+                _weatherOverlay.PrepareLabVortex(storm);
+            }
             if (_ecoAi!=null)
                 foreach (var ai in _ecoAi) ai.Update(BattleClock.Step);
             AdvanceShakes(BattleClock.Step);
+            TrackFieldExits();
             _world.Update(BattleClock.Step);
+            RecordFieldExits();
+            StepWindScene(BattleClock.Step);
             StepVolcano(BattleClock.Step);
         }
         _orders.Report(delta);

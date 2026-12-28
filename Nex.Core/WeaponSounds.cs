@@ -79,6 +79,10 @@ public static class WeaponSounds
 
     public static string ForUnit(Unit unit, IDamageable target)
     {
+        return AlliedPresentation.Active.Report(unit.PendingWeapon??unit.WeaponName,Legacy(unit,target))??string.Empty;
+    }
+    private static string Legacy(Unit unit,IDamageable target)
+    {
         if (unit.UsesAntiAirWeapon(target) && UnitRules.Get(unit.Type)?.SecondaryWeapon is { } secondary)
             return ForWeapon(secondary, false);
         if (unit.IsDeployed && unit.Type is "gi" or "ggi")

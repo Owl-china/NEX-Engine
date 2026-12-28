@@ -26,6 +26,14 @@ internal sealed partial class WeatherOverlay
         _trackClock = 0;
     }
 
+    // 只记录积雪上的接地印记，沿用每帧的采样上限。水坑与涉水由各自的地表检测处理。
+    public void RecordSnowTrack(float x, float y, int id, bool infantry)
+    {
+        if (_cover < .04f || _feetCount >= _steps.Length) return;
+        ++_feetCount;
+        if (WaterProbe?.Invoke(x, y) != true) RecordTrack(x, y, id, infantry);
+    }
+
     private void RecordTrack(float screenX, float screenY, int id, bool infantry)
     {
         float x = (screenX - _originX) / _zoom;

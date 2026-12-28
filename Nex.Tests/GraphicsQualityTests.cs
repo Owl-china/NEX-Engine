@@ -12,6 +12,91 @@ namespace Nex.Tests;
 
 internal static class GraphicsQualityTests
 {
+    private static void CheckScenePalette(TestRunner t)
+    {
+        var art=new ScenePalette();
+        var kinds=System.Enum.GetValues<Nex.Engine.SceneMaterial>();
+        var off=art.Apply(UnitRules.ParseSections("[ScenePalette]\nEnabled=0\n"));
+        t.Check(kinds.All(k=>off.Weight(k)==0) && art.Weight(Nex.Engine.SceneMaterial.None)==0,
+            "停用统一调色、独立影子和未标记纹理不改原色");
+        var custom=off.Apply(UnitRules.ParseSections("[ScenePalette]\nEnabled=1\nGround=0\nMountains=19\nAllied=240\nObjects=40\nWildlife=-1\n"));
+        t.Check(custom.Weight(Nex.Engine.SceneMaterial.Ground)==0 && custom.Weight(Nex.Engine.SceneMaterial.Mountain)==.19f &&
+            custom.Weight(Nex.Engine.SceneMaterial.Metal)==1 && custom.Weight(Nex.Engine.SceneMaterial.Wildlife)==0,
+            "明暗风格按类别独立覆盖并约束强度");
+        var next=custom.Apply(UnitRules.ParseSections("[ScenePalette]\nObjects=no-value\nWildlife=67\n"));
+        t.Check(next.Weight(Nex.Engine.SceneMaterial.Foliage)==.4f && next.Weight(Nex.Engine.SceneMaterial.Stone)==.4f &&
+            next.Weight(Nex.Engine.SceneMaterial.Ore)==.4f && next.Weight(Nex.Engine.SceneMaterial.Wildlife)==.67f &&
+            next.Mountains==19 && custom.Wildlife==0,"各地物沿用同一设置，错误值和后续规则不污染原快照");
+    }
+
+    private static void CheckUrbanStoneBank(TestRunner t)
+    {
+        for(int i=1;i<=5;i++)
+        {
+            var q=GraphicsQuality.Resolve((QualityLevel)i,0,1920,1080);
+            t.Check(InlandWater.Detail(q,2,true)==i && InlandWater.Detail(q,2,false)==1 &&
+                q.Allows(QualityLevel.Medium)==(i>=3) && q.Allows(QualityLevel.Low)==(i>=2),
+                "清水石岸缺材质保留基础水色，低档起有河石，中档起有岸景 "+i);
+        }
+        const int n=Alluvium.Side;
+        var originUv=new Waterfront(64,64).Transform;
+        // A 2 by 2 facade over a lower river. Transparent art and opaque black
+        // art use the same bounds, enabling an exact coverage and channel check.
+        byte[] Render(int alpha,float shift,int water=1)
+        {
+            var site=new Waterfront(64,64);
+            var dst=new byte[4*n*n];
+            for(int i=0;i<dst.Length;i+=4)dst[i]=dst[i+2]=dst[i+3]=73;
+            const int w=120,h=150;
+            var source=new byte[w*h*4];
+            for(int j=3;j<source.Length;j+=4)source[j]=(byte)alpha;
+            var footprint=new SceneItem(32+shift,32-shift,2,2,null,null,-1);
+            site.AddReflection(footprint,2*shift-2,56,w,h,1,source,water,false,false);
+            site.BakeReflection(dst);
+            return dst;
+        }
+        var dark=Render(255,0);
+        var none=Render(0,0);
+        var moved=Render(255,8);
+        var lower=Render(255,0,0);
+        int Lookup(byte[] dst,float x,float y) =>
+            dst[4*((int)((originUv.X*x+originUv.Z)*n)+(int)((originUv.Y*y+originUv.W)*n)*n)+1];
+        bool intact=true,empty=true;
+        for(int k=0;k<dark.Length;k+=4)
+        {
+            intact &= dark[k]==73 && dark[k+2]==73 && dark[k+3]==73;
+            empty &= none[k+1]==0;
+        }
+        t.Check(intact && empty && Lookup(dark,0,68)>160 && Lookup(dark,0,64)==0 &&
+            Lookup(dark,0,79)==0 && Lookup(lower,0,79)>0,
+            "轮廓镜像取水位和建筑等距前缘，只写绿色通道，透明外观无投影");
+        t.Check(Lookup(moved,16,68)==Lookup(dark,0,68) && Lookup(moved,0,68)==0 &&
+            dark.SequenceEqual(Render(255,0)),
+            "移动与折返复现原岸景，水下轮廓不随屏幕重定位");
+    }
+
+    private static void CheckVolcanicDetails(TestRunner t)
+    {
+        const int pixels=768*768*4;
+        for(int tier=1;tier<=5;tier++)
+        {
+            var q=GraphicsQuality.Resolve((QualityLevel)tier,0,1920,1080);
+            t.Check(q.UseVolcanicSheet(pixels)==(tier>=2) && !q.UseVolcanicSheet(0) &&
+                    !q.UseVolcanicSheet(pixels-1),"火山灰图集按档位载入，缺图或截断时回退 "+tier);
+            t.Check(q.VolcanicScatter==(tier>=3) && q.VolcanicRefraction==(tier>=4),
+                    "火山灰云反光和热浪分级 "+tier);
+            t.Check(q.VentSparks(3)>=55 && q.WeatherCount(820)>=205,
+                    "多喷口和极低画质仍能识别喷发 "+tier);
+            int before=q.VentSparks(2);
+            int steam=q.VentSteamPercent;
+            t.Check(steam is >=25 and <=100 && (tier!=1 || steam==25) && (tier!=5 || steam==100) &&
+                    q.AshArcBranches==(tier==1?0:tier==2?2:3),"接触蒸汽最低保留四分之一，云内局部闪光分档 "+tier);
+            foreach(int site in new[]{12,17,23,16,21,17})
+                _=q.VentSparks(site%4 is 0 or 2?1:site%4==1?2:3);
+            t.Check(q.VentSparks(2)==before && q.VentSteamPercent==steam && q.UseVolcanicSheet(pixels)==(tier>=2),
+                    "跨气候折返不丢失火山装饰预算 "+tier);
+        }
+    }
     private static void Urban(TestRunner t)
     {
         var q=GraphicsQuality.Resolve(QualityLevel.Ultra,0,1920,1080);
@@ -73,6 +158,120 @@ internal static class GraphicsQualityTests
         }
     }
 
+    private static void CheckWater(TestRunner t)
+    {
+        var optics=OceanOptics.Default;
+        for(int i=1;i<=5;i++)
+        {
+            var quality=GraphicsQuality.Resolve((QualityLevel)i,0,1920,1080);
+            var stage=optics.Select(quality,null,true);
+            t.Check(stage.Stage==2 && stage.Swell>0 && stage.Clarity>0,
+                "近海与外海基础层在每档都可读 "+i);
+            t.Check((stage.Reflection>0)==(i>=2) && (stage.Caustics>0)==(i>=3) &&
+                (stage.Refraction>0)==(i>=3) && (stage.Shafts>0)==(i>=4) &&
+                stage.Motes==(i<4?0:quality.ParticlePercent*.01f),"水下细节按实际画质分档 "+i);
+            var first=optics.Select(quality,"1",true);
+            t.Check(first.Stage==1 && first.Swell>0 && first.Caustics+first.Refraction+
+                first.Motes+first.Shafts==0,"第一阶段不执行新增的水下着色 "+i);
+            t.Check(optics.Select(quality,"0",true)==default &&
+                optics.Select(quality,"2",false)==default,"关闭或管线缺失时走兼容路径 "+i);
+        }
+
+        t.Check(optics.Next(2)==0 && optics.Next(0)==1 && optics.Next(1)==2 &&
+            (optics with {Stage=1}).Next(1)==0,"同一镜头循环切换时不越过启用的阶段");
+        var rules=optics.Read(UnitRules.ParseSections("[OceanOptics]\nStage=1\nSwell=.42\nClarity=0\nReflection=1.8"));
+        var local=rules.Read(UnitRules.ParseSections("[oceanoptics]\nStage=2\nMotes=-2\nSHAFTS=.35 ; 覆盖\nCaustics=NaN"));
+        t.Check(rules.Stage==1 && local.Stage==2 && local.Swell==.42f && local.Reflection==1.5f &&
+            local.Clarity==0 && local.Shafts==.35f && local.Motes==0 && local.Caustics==1,
+            "海洋 INI 按顺序覆盖，保留缺省值，拒绝非数，限制强度");
+        t.Check(System.Runtime.InteropServices.Marshal.SizeOf<Nex.Engine.SeafloorLight>()==13*16,
+            "海床根常量不越过现有 13 组向量预算");
+        Vector2 Project(Vector2 camera,float z)
+        {
+            var tile=new Vector2(-122.5f,-334.75f)*z-camera;
+            var screen=tile+new Vector2(30+17*30,-7*15)*z;
+            var origin=OceanOptics.Origin(tile,z);
+            return new((screen.X-origin.X)*origin.Z,(screen.Y-origin.Y)*origin.W);
+        }
+        var start=Project(Vector2.Zero,1);
+        foreach(var zoom in new[]{.33f,.71f,1.57f,2.35f,1f})
+        {
+            var other=Project(new Vector2(512,-190),zoom);
+            t.Check(Vector2.Distance(other,start)<.0001f && Project(Vector2.Zero,1)==start,
+                "海洋局部坐标在平移、缩放和折返后不跳变 "+zoom);
+        }
+
+        byte[] full=new byte[257*257*4], bands=new byte[1280*65*4];
+        WaterLens.Copy(full,257,0,0,false);
+        WaterLens.Copy(bands,1280,0,0,true);
+        bool seams=true, varying=false;
+        for(int y=0;y<=256;y++)
+        for(int x=0;x<=256;x++)
+        for(int c=0;c<4;c++)
+        {
+            var expected=full[((y&255)*257+(x&255))*4+c];
+            int strip=System.Math.Min(y/64,3);
+            seams &= full[(y*257+x)*4+c]==expected;
+            seams &= bands[((y-strip*64)*1280+x+strip*257)*4+c]==expected;
+            if(y>0 && y%64==0)
+                seams &= bands[(64*1280+x+(y/64-1)*257)*4+c]==expected;
+            varying |= expected!=full[c];
+        }
+        t.Check(seams && varying,"焦散场在原图边界和四条图集接缝上逐通道一致");
+    }
+
+    private static void CheckClimateTerrain(TestRunner t)
+    {
+        int[] covers={0,35,65,100,100};
+        for(int tier=1;tier<=5;tier++)
+        {
+            var q=GraphicsQuality.Resolve((QualityLevel)tier,0,1920,1080);
+            t.Check(q.CoverPercent==covers[tier-1] && q.SceneryShadows==(tier>1),
+                "林下覆盖、树冠与沉积遵守地表预算 "+tier);
+            t.Check(q.FieldDetail==(tier>=4),"自然对象从高档开始上传完整采样 "+tier);
+        }
+        var tiles=new MapTileEntry[31*31];
+        for(short y=0;y<31;y++) for(short x=0;x<31;x++)
+            tiles[y*31+x]=new MapTileEntry{X=x,Y=y};
+        var world=new GameWorld(31,31);
+        world.FillTerrain(0,0,31,31,TerrainType.Clear);
+        world.FillTerrain(7,7,4,4,TerrainType.Water);
+        world.FillTerrain(0,20,6,5,TerrainType.Water);
+        var profile=new SkirmishArtProfile{Seed=437,GroundStrength=65};
+        foreach(var tag in new[]{"TEMPERATE","SNOW","DESERT"})
+        {
+            var map=MapFile.CreateTerrain("terrain",tag,16,31,tiles);
+            var field=new SkirmishLandscape(map,world,profile);
+            bool ok=field.BasinCorners(8,8)==Vector4.One && field.BasinCorners(2,22)==Vector4.Zero;
+            for(int y=0;y<30;y++) for(int x=0;x<30;x++)
+            {
+                var a=field.BasinCorners(x,y);
+                var b=field.BasinCorners(x+1,y);
+                var c=field.BasinCorners(x,y+1);
+                ok &= a.Y==b.X && a.W==b.Z && a.Z==c.X && a.W==c.Y;
+            }
+            t.Check(ok && field.BankAt(-30,255)==1 && world.TerrainAt(6,8)==TerrainType.Clear &&
+                world.TerrainAt(7,8)==TerrainType.Water,"水岸共享角点、内外海和原始通行 "+tag);
+        }
+        var raw=new byte[768];
+        raw[3]=55;raw[4]=18;raw[5]=5;
+        var pal=Palette.Load(raw);
+        var tile=new TmpImage{TileData=Enumerable.Repeat((byte)1,900).ToArray()};
+        var survey=new RoadSurvey();
+        for(int i=-8;i<=8;i++)survey.Add(i*30-30,i*15-15,tile,pal,false,false,null,null);
+        var whole=new Vector2[64*32];
+        var sample=new Vector2[32*32];
+        survey.Fit(-32,-16,64,32,whole);
+        bool fit=whole.Any(x=>x.Y>.1f);
+        foreach(int block in new[]{0,1,0})
+        {
+            survey.Fit(-32+block*32,-16,32,32,sample);
+            for(int y=0;y<32;y++)for(int x=0;x<32;x++)
+                fit &= whole[y*64+x+block*32]==sample[y*32+x];
+        }
+        t.Check(fit,"土路跨越负坐标，平移、分块和折返方向一致");
+    }
+
     private static void CheckCliffChart(TestRunner t,int id)
     {
         if(id==0)
@@ -87,15 +286,15 @@ internal static class GraphicsQualityTests
             t.Check(isolated && CliffSurface.LedgeSupport(strip,k,15)==1 &&
                 CliffSurface.LedgeSupport(strip,k-3*15,15)==1,"不把孤点扩展为悬空碎片，保留狭窄岩台及其边缘");
         }
-        string name=new[]{"Sandstone","Alpine","Glacier"}[id];
+        string name=new[]{"Sandstone","Alpine","Glacier","Temperate"}[id];
         string root=System.IO.Path.Combine(System.AppContext.BaseDirectory,"Assets","GroundV4","CliffFaces");
         string prefix=System.IO.Path.Combine(root,"Relief",name);
-        bool present=System.IO.File.Exists(prefix+"_Color.png") && System.IO.File.Exists(prefix+"_Profile.png");
+        bool present=System.IO.File.Exists(prefix+"_Color.dds") && System.IO.File.Exists(prefix+"_Profile.png");
         var off=new CliffArt().Apply(UnitRules.ParseSections("[CliffArt]\nFieldModels=0"));
         var on=off.Apply(UnitRules.ParseSections("[CliffArt]\nFieldModels=1"));
         t.Check(new CliffArt().FieldModels && !off.FieldModels && on.FieldModels &&
             !off.Apply(UnitRules.ParseSections("[CliffArt]\nFieldModels=bad")).FieldModels,"实景模型开关支持覆盖和无效值回退 "+name);
-        string climate=id==0?"des":"sno";
+        string climate=id==0?"des":id==3?"tem":"sno";
         foreach(int tier in new[]{1,5})
         {
             var q=GraphicsQuality.Resolve((QualityLevel)tier,0,1920,1080);
@@ -128,7 +327,13 @@ internal static class GraphicsQualityTests
 
     public static void Run(TestRunner t)
     {
+        AlliedRadarTests.Run(t);
+        PowerMeterTests.Run(t);
+        PowerPresentationTests.Quality(t);
+        WindFoamTests.Run(t);
+        MarineBreakTests.Run(t);
         VirtualGroundTests.Run(t);
+        CheckScenePalette(t);
         {
             var palette=new int[256];palette[1]=2;
             var shore=new Shoreline(6,new byte[36],palette);
@@ -137,6 +342,7 @@ internal static class GraphicsQualityTests
             shore.RegisterInset(new MapTileEntry{X=2,Y=2},waterBlue,"clifx",world);
             shore.RegisterInset(new MapTileEntry{X=3,Y=2},waterBlue,"wclifx",world);
             t.Check(!shore.HasChannel(2,2) && shore.HasChannel(3,2),"同色的冰壁不漏水，冰岸保留水面");
+            CheckCliffChart(t,3);
             foreach(int id in new[]{0,1,2})
             {
                 CheckCliffChart(t,id);
@@ -157,13 +363,162 @@ internal static class GraphicsQualityTests
                     "三维崖体投影周期与负坐标一致 "+id);
             }
         }
+        foreach(int tier in new[]{1,2,3,4,5,1,5})
+            t.Equal(tier-1,GraphicsQuality.Resolve((QualityLevel)tier,0,1920,1080).ConsoleLightLayers,
+                "盟军侧栏光效分级可折返，主体图标不依赖增强贴图 "+tier);
+        foreach(int tier in new[]{1,3,5,1})
+            foreach(var size in new[]{(1280,720),(1920,1080)})
+                t.Check(GraphicsQuality.Resolve((QualityLevel)tier,0,size.Item1,size.Item2).DrawerGlass==(tier>=3),
+                    "副屏玻璃效果随画质折返，与视口和素材无关 "+tier);
+        CheckWater(t);
+        CheckClimateTerrain(t);
+        CheckVolcanicDetails(t);
+        VolcanicTerrainTests.Run(t);
+        VolcanicTerrainTests.CheckRift(t);
+        VolcanicActivityTests.Run(t);
+        VolcanicTerrainTests.CheckShore(t);
+        CalderaTests.Run(t);
+        CheckUrbanStoneBank(t);
+        ShelfHabitatTests.Run(t);
+        SnowShoreTests.Run(t);
+        UrbanHarborTests.Run(t);
+        LunarTerrainTests.Run(t);
+        InlandWaterTests.Run(t);
+        t.Check(WeatherOverlay.SurfaceReflection(WeatherType.Clear) &&
+            WeatherOverlay.SurfaceReflection(WeatherType.Heat) &&
+            WeatherOverlay.SurfaceReflection(WeatherType.Aurora) &&
+            !WeatherOverlay.SurfaceReflection(WeatherType.Smog) &&
+            !WeatherOverlay.SurfaceReflection(WeatherType.Sandstorm) &&
+            !WeatherOverlay.SurfaceReflection(WeatherType.HeavySnow),
+            "水面反光先于单位提交，雾霾、风沙与雪粉仍在上方");
+        var lunarLow=GraphicsQuality.Resolve(QualityLevel.VeryLow,0,1920,1080);
+        var lunarUltra=GraphicsQuality.Resolve(QualityLevel.Ultra,0,1920,1080);
+        t.Check(!lunarLow.SceneryShadows && LunarDaylight.Refresh(lunarLow)==0 &&
+            lunarUltra.MountainShadows && LunarDaylight.Refresh(lunarUltra)==.08f,"月面极低档保留基础照明，超高档启用动态投影");
+        LunarDaylight ReadDay(string text,LunarDaylight d)=>d.Apply(IniFile.ParseText("[LunarDaylight]"+System.Environment.NewLine+text).GetSection("LunarDaylight"));
+        var baseDay=new LunarDaylight();
+        var faster=ReadDay("CycleSeconds=30",baseDay);
+        t.Check(baseDay.Advance(0,15)==.1f && faster.Advance(0,15)==.5f &&
+            ReadDay("CycleSeconds=NaN",faster).Seconds==30 && ReadDay("TransitSeconds=0",faster).Transit==0 &&
+            ReadDay("Enabled=no",faster).Enabled==false,"月面日照时钟服从 INI 覆盖、关闭与无效值回退");
+        t.Check(baseDay.Apply(null)==baseDay && ReadDay("EclipseSeconds=999",baseDay).Eclipse==90,
+            "无增强素材使用基础光照，日食时长不越界");
+        var sunMap=new LunarShade();
+        var lander=new LunarArt();
+        lander.PrepareShadow(LunarArt.Form.Lander);
+        void Shadow(float x,float az){
+            System.Array.Clear(sunMap.Pixels);
+            lander.ProjectShadow(sunMap,new Vector2(x,0),1,new Vector2(az,.45f));
+        }
+        Shadow(0,1.3f);
+        var firstCast=sunMap.Pixels.ToArray();
+        Shadow(-500,-1.3f);
+        bool different=!firstCast.SequenceEqual(sunMap.Pixels);
+        Shadow(0,1.3f);
+        t.Check(different && firstCast.SequenceEqual(sunMap.Pixels),"月面登月舱投影平移与折返一致");
+        sunMap.Dispose();
+        FootWaveTests.Run(t);
+        AlliedFeedbackTests.Run(t);
+        WeaponPresentationTests.Run(t);
         Urban(t);
+        CliffArtTests.Run(t);
         UrbanArtTests.Run(t);
+        SkirmishMountainTests.Run(t);
         int[] old = [1,3,1,2,4,1,1];
         var upgraded = CommandSettings.Normalize(old);
         t.Check(upgraded.Take(7).SequenceEqual(old) && upgraded[7]==0,"原界面设置完整保留，画质默认为自动");
         t.Equal(0,CommandSettings.Normalize(null)[7],"初次启动使用自动档");
         t.Equal(0,CommandSettings.Normalize([0,0,0,1,3,0,0,99])[7],"损坏的画质值回到自动");
+        {
+            var rule = new LandscapeRules();
+            LandscapeRules Shadows(int percent) => rule.Overlay(UnitRules.ParseSections(
+                $"[NaturalLandscape]\nEnabled=0\nShadowPercent={percent}\n"));
+            byte[] cast = [1,2,3,0, 4,5,6,200, 7,8,9,255];
+            rule.ScaleShadow(cast,.5f);
+            t.Check(cast.SequenceEqual(new byte[]{1,2,3,0, 4,5,6,118, 7,8,9,150}) &&
+                rule.ShadowAlpha(110)==130, "投影仅加深已有遮罩，保留透明背景、颜色和原版树石回退");
+            var baseline = Shadows(100);
+            t.Check(Enumerable.Range(0,256).All(a=>baseline.ShadowAlpha((byte)a)==a &&
+                baseline.ShadowAlpha((byte)a,.5f)==System.MathF.Round(a*.5f)),
+                "100% 逐级恢复树木、地被和岩石原有透明度");
+            t.Check(Enumerable.Range(0,255).All(a=>rule.ShadowAlpha((byte)a)>=a &&
+                rule.ShadowAlpha((byte)a)<=rule.ShadowAlpha((byte)(a+1))) &&
+                rule.ShadowAlpha(200)==210 && rule.ShadowAlpha(240)==243 && rule.ShadowAlpha(255)==255,
+                "岩石深影保持明暗次序，不大面积压到纯黑");
+            t.Check(!baseline.Enabled && Shadows(8).ShadowAlpha(100)==50 &&
+                Shadows(218).ShadowAlpha(100)==150 && Shadows(115).ShadowAlpha(100)==115 &&
+                baseline.Overlay(UnitRules.ParseSections("[NaturalLandscape]\nShadowPercent=bad\n")).ShadowPercent==100,
+                "地形对象投影独立于选种开关，分层覆盖、越界和无效值处理");
+            t.Check(LandscapeRules.NaturalTheater(".tem","TEMPERATE") && LandscapeRules.NaturalTheater(".sno","SNOW") &&
+                LandscapeRules.NaturalTheater(".des","DESERT") && !LandscapeRules.NaturalTheater(".urb","URBAN") &&
+                !LandscapeRules.NaturalTheater(".ubn","NEWURBAN") && !LandscapeRules.NaturalTheater(".tem"," urban ") &&
+                !LandscapeRules.NaturalTheater(".tem","NEWURBAN") && !LandscapeRules.NaturalTheater(".lun",null),
+                "自然地形不改变城市、新城市和月面，含借用温带素材时");
+            byte[] sample = [100,60,20,255, 0,255,0,0, 230,230,255,0, 20,40,60,255];
+            byte[] small = Ra2Game.HalfFieldBody(sample,1,1);
+            t.Check(small.SequenceEqual(new byte[]{60,50,40,128}) &&
+                Ra2Game.HalfFieldBody(new byte[16],1,1).All(v=>v==0),"新版自然主体缩小保留枝叶颜色与透明度");
+            var field=System.IO.Path.Combine(System.AppContext.BaseDirectory,"Assets","GroundV3","FieldArt");
+            if (System.IO.Directory.Exists(field) && System.Environment.GetEnvironmentVariable("NEX_FIELD_ART")!="0")
+            {
+                foreach (var climate in new[]{"tem","sno","des"})
+                {
+                    int treeCount=climate=="des"?36:28;
+                    for(int i=1;i<=treeCount+12;i++)
+                    {
+                        bool rock=i>treeCount;
+                        var id=rock?i-treeCount:i;
+                        string key=(rock?"rock":"tree")+id.ToString("D2");
+                        var art=Ra2Game.FieldLayers(climate,key,rock?224:416,rock?240:256,true,true);
+                        t.Check(art is {} sprite && sprite.Body.Width==2*sprite.Shadow.Width &&
+                            sprite.Shadow.Rgba.Any(v=>v!=0),"自然对象主体和投影 "+climate+"/"+key);
+                    }
+                    foreach(string type in new[]{"gold","gem"})
+                    for(int i=0;i<24;i++)
+                    {
+                        var key=type+i.ToString("D2");
+                        t.Check(new[]{120,240}.All(size=>{
+                            var dir=size==240?"Ultra":"";
+                            var file=System.IO.Path.Combine(field,dir,"ore",climate,key+".png");
+                            return Bc7Dds.ForPng(file,size,size)!=null ||
+                                System.IO.File.Exists(file) && Nex.Engine.PngDecoder.Decode(file).Width==size;
+                        }),"同一气候的矿床两种采样 "+climate+"/"+key);
+                    }
+                }
+                var city=Ra2Game.FieldLayers("tem","tree04",416,256,false,true);
+                var natural=Ra2Game.FieldLayers("tem","tree04",416,256,true,true);
+                var again=Ra2Game.FieldLayers("tem","tree04",416,256,true,true);
+                t.Check(city is {} c && natural is {} n && again is {} r &&
+                    c.Shadow.Rgba.SequenceEqual(n.Shadow.Rgba) && !c.Body.Rgba.SequenceEqual(n.Body.Rgba) &&
+                    n.Body.Rgba.SequenceEqual(r.Body.Rgba),"城市与自然地形只共用投影，切换后重新加载不变");
+                t.Check(Ra2Game.FieldLayers("tem","rock06",224,240,false,true)==null &&
+                    Ra2Game.FieldLayers("tem","tree99",416,256,true,true)==null,
+                    "城市不加载扩展岩石，缺图不查历史版本");
+            }
+
+            var config=rule.Overlay(Nex.Core.UnitRules.ParseSections(
+                "[NaturalLandscape]\nRockVariants=8\nGroveMix=100\nTall=9,12,0,44\nEdge=3\nEdgeCover=101\n"));
+            int SelectAt(int x,int y) => config.Species(x,y,28,5,false,false,.9f,.8f,.25f);
+            int first=SelectAt(36,28), adjacent=SelectAt(37,28);
+            _=SelectAt(640,17);
+            t.Check(first==8 && adjacent==11 && SelectAt(36,28)==first && config.EdgeCover==100 &&
+                config.Species(36,28,28,5,false,false,.2f,.8f,.25f)==2 && config.RockVariants==8,
+                "INI 选种与密度覆盖，邻格错开，远距离平移折返后不换树");
+            var off=config.Overlay(Nex.Core.UnitRules.ParseSections("[NaturalLandscape]\nEnabled=0\nGroveMix=0\n"));
+            t.Check(!off.Enabled && LandscapeRules.NaturalTheater(".tem",null) && off.RockVariants==8 &&
+                off.Species(36,28,28,5,false,false,.9f,.1f,.25f)==5,"关闭规则与分层覆盖");
+            t.Check(rule.BankPick(.25f,.75f,.1f)==.75f && rule.BankPick(.25f,.75f,.95f)==.25f,
+                "岸边小物成组并保留个体差异");
+            var grove=new VegetationNeighborhood(8,2);
+            grove.Note(0,0,false);
+            grove.Note(1,1,false);
+            grove.Note(2,2,true);
+            grove.Note(7,7,true);
+            t.Check(grove.Trees(0,0)==2 && grove.Rocky(0,0) && grove.Trees(3,3)==1 &&
+                !grove.Rocky(7,0) && grove.Rocky(6,6) && grove.Trees(7,7)==0,"林缘和岩石邻域不跨行");
+        }
+
+
         var factors = new[]{1,1,2,2,4};
         int previous=0;
         for(int i=1;i<=5;i++)
@@ -194,7 +549,7 @@ internal static class GraphicsQualityTests
             t.Check(tiles.All(b=>b.Length==bytes),"批量预取不能借到更大尺寸的缓冲 "+i);
             foreach(var b in tiles)pool.Return(b);
             t.Check(!q.Allows(QualityLevel.Auto) && q.FieldDetail==(i>=4) &&
-                q.CloudShadows==(i>=3) && q.LightShafts==(i>=4) &&
+                q.CloudShadows==(i>=3) && q.LightShafts==(i>=4) && q.CloudRelief==(i>=4) && q.CloudDetail==(i==5) &&
                 q.SceneryShadows==(i>=2) && q.MountainShadows==(i>=3),"画质开关 "+i);
         }
         foreach (var (vram,level) in new[]{(0,1),(2048,2),(4096,3),(8192,4),(16191,5)})
@@ -202,13 +557,83 @@ internal static class GraphicsQualityTests
         t.Equal(QualityLevel.High,GraphicsQuality.Resolve(QualityLevel.Auto,12288,3840,2160).Level,"4K 预留");
         var ultra=GraphicsQuality.Resolve(QualityLevel.Ultra,0,0,0);
         var low=GraphicsQuality.Resolve(QualityLevel.VeryLow,0,0,0);
+        // 独立进图配置和天体方向。正午相位为零，凌晨、傍晚斜率反号。
+        var clouds=new CloudSettings();
+        var morning=CloudSun.At(Nex.Engine.DayNightCycle.PhaseOfHour(9),clouds);
+        var noon=CloudSun.At(Nex.Engine.DayNightCycle.PhaseOfHour(12),clouds);
+        var afternoon=CloudSun.At(Nex.Engine.DayNightCycle.PhaseOfHour(15),clouds);
+        t.Check(morning.Slope>0 && afternoon.Slope<0 && System.MathF.Abs(noon.Slope)<.001f,
+            "光束随太阳转向，正午垂直");
+        t.Check(morning.Length>noon.Length && noon.Warmth<afternoon.Warmth && afternoon.Evening>morning.Evening,
+            "正午短白光、晨昏长暖光");
+        var layer=clouds.Apply(Nex.Core.UnitRules.ParseSections("[NexClouds]\nNoonLength=220\nObjectResponse=0.5\nCoverage=1.2"));
+        var custom=layer.Apply(Nex.Core.UnitRules.ParseSections("[NexClouds]\nNoonLength=268\nMediumHz=999\nVariation=NaN"));
+        t.EqualFloat(268,CloudSun.At(0,custom).Length,"Beta 覆盖时实测正午光束长度");
+        t.Check(custom.MediumHz==30 && custom.Variation==clouds.Variation && custom.ObjectResponse==.5f &&
+            custom.Coverage==1.2f && layer.NoonLength==220,"云影配置限幅、缺省继承、非数值回退及快照隔离");
+        var fixedLight=custom with {SunTrack=0};
+        t.Equal(CloudSun.At(.125f,fixedLight),CloudSun.At(.875f,fixedLight),"关闭太阳联动后方向固定");
+        var reliefWorld=new Nex.Core.GameWorld(32,32);
+        reliefWorld.SetTileLevels(Enumerable.Repeat((byte)3,1024).ToArray());
+        var sky=new WeatherOverlay();
+        sky.SetView(reliefWorld,0,0,1,3);
+        var initial=new float[100]; var back=new float[100];
+        sky.SampleCloudTerrain(-45,180,6,10,10,initial);
+        sky.SampleCloudTerrain(1500,2300,6,10,10,back);
+        t.Check(initial.All(x=>x==45) && back.All(x=>x==0),"缺少增强山脉时，沿基础地格高度投影，图外无高度");
+        sky.SampleCloudTerrain(-45,180,6,10,10,back);
+        t.Check(initial.SequenceEqual(back),"云影高程缓冲平移、折返一致");
+        sky.SetView(new Nex.Core.GameWorld(32,32),0,0,1);
+        sky.SampleCloudTerrain(-45,180,6,10,10,back);
+        t.Check(back.All(x=>x==0) && sky.CloudTransmission(100,100)==1,"平地换局清空旧高度，无云时不改投影");
+
         var attempts=new List<QualityLevel>();
         string? Load(QualityLevel l) { attempts.Add(l); return l==QualityLevel.High ? "Detail" : null; }
         t.Check(ultra.Variant(Load, QualityLevel.High)=="Detail" &&
             attempts.SequenceEqual(new[]{QualityLevel.Ultra, QualityLevel.High}),"超高素材缺失时按顺序回退");
         attempts.Clear();
         t.Check(low.Variant(Load, QualityLevel.High)==null && attempts.Count==0,"低档跳过高档文件读取");
+        t.Check(low.ColumnSamples==9 && ultra.ColumnSamples==30 && low.AuroraSamples==8 &&
+            ultra.AuroraSamples==24,"风柱和极光跨画质保留主体，采样有上限");
+        foreach (var level in new[] {QualityLevel.VeryLow,QualityLevel.Low,QualityLevel.Medium,
+            QualityLevel.High,QualityLevel.Ultra})
+            CheckWeatherPan(t,GraphicsQuality.Resolve(level,0,1920,1080));
         t.Check(low.ParticleCount(100)==0 && low.CoverPercent==0 && ultra.ParticleCount(100)==100,"微细节开关");
+    }
+
+    private static void CheckWeatherPan(TestRunner t, GraphicsQuality q)
+    {
+        int[] shed=[0,3,7,11,14];
+        t.Check(q.WindShedCount==shed[(int)q.Level-1],"车体带出的砂砾只改变可选细节 "+q.Level);
+        int[] trail=[2,4,6,9,11];
+        t.Check(q.WindTrailDetail==trail[(int)q.Level-1],"风柱轨迹分档且保留基础痕迹 "+q.Level);
+        int[] limits=[18,38,92,156,206];
+        t.Check(q.LensDropLimit==limits[(int)q.Level-1],"镜头水珠分档数量上限 "+q.Level);
+        t.Check(q.Variant<string>(_=>null,QualityLevel.High)==null && q.LensDropLimit>0 && q.ColumnSamples>0
+            && q.AuroraSamples>0,"无外部增强素材时保留程序化天气 "+q.Level);
+        var map=new GameWorld(40,40);
+        var sky=new WeatherOverlay();
+        sky.SetView(map,480,-180,1,viewWidth:960,viewHeight:600);
+        sky.Update(.05f,WeatherType.Tornado,1,960,600);
+        var location=sky.VortexPosition;
+        var motion=sky.CrownMotion(600,322);
+        var curve=sky.PathOfVortex();
+        float depth=sky.VortexDepth;
+        var item=SceneItem.Point(5,depth-4,-3,bias:9);
+        float local=WeatherOverlay.WindDepth(item,depth,30f/405);
+        t.Check(System.MathF.Abs(local-30f/405)<.00001f &&
+            local==WeatherOverlay.WindDepth(item with { Bias=-3 },depth,30f/405),
+            "风柱内垂直升降不能越过前后遮挡面 "+q.Level);
+        sky.SetView(map,-2300,-1700,2,viewWidth:960,viewHeight:600);
+        t.Check(!sky.VortexVisible && location!=null && sky.VortexPosition==location,
+            "平移后保留视野外世界落点 "+q.Level);
+        sky.SetView(map,480,-180,1,viewWidth:960,viewHeight:600);
+        t.Check(sky.VortexVisible && location==sky.VortexPosition && curve==sky.PathOfVortex() &&
+            depth==sky.VortexDepth && motion==sky.CrownMotion(600,322),
+            "缩放折返时复用风场和树冠相位 "+q.Level);
+        t.Check(local==WeatherOverlay.WindDepth(item,sky.VortexDepth,30f/405),
+            "机位折返后风柱内相对深度不变 "+q.Level);
+        sky.ReleaseWeatherTextures();
     }
 
     private static void CheckWashPan(TestRunner t, GraphicsQuality quality)

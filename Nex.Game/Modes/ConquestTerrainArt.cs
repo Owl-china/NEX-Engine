@@ -942,8 +942,8 @@ internal static class ConquestTerrainArt
     {
         try
         {
-            var path = Path.Combine(AppContext.BaseDirectory, "Modes", "Terrain", name + ".png");
-            var image = PngDecoder.Decode(path);
+            var path = Path.Combine(AppContext.BaseDirectory, "Modes", "Terrain", name + ".dds");
+            var image = Nex.Engine.Formats.Bc7Dds.Panel(path);
             return new TerrainTexture(image.Rgba, image.Width, image.Height, scale, offsetX, offsetY,
                 tintR, tintG, tintB);
         }

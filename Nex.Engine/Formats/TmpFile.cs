@@ -9,7 +9,7 @@ namespace Nex.Engine.Formats;
 ///
 /// 每个地块是一块 60×30 的等距菱形：像素按行从中间向外扩宽再收窄，
 /// 可选附带深度数据（z）和矩形扩展区（崖壁、悬挑等超出本格的美术）。
-/// 像素值都是调色板索引，0 表示透明。
+/// NEX 包使用独立的 BC7 颜色及材质通道。控制值 0 始终透明。
 /// </summary>
 public sealed class TmpImage
 {
@@ -32,7 +32,15 @@ public sealed class TmpImage
     public byte RadarGreenRight { get; init; }
     public byte RadarBlueRight { get; init; }
 
-    /// <summary>菱形地块像素，长度固定为 BlockWidth*BlockHeight/2。</summary>
+    /// <summary>按菱形和扩展区顺序解出的原生颜色。仅离线导入和格式测试可为空。</summary>
+    public byte[]? TileRgba { get; init; }
+    public byte[]? ExtraRgba { get; init; }
+    internal TileLight? Light { get; init; }
+
+    public (byte R, byte G, byte B) GroundColor(int pixel, Palette palette) =>
+        TileRgba is { } c ? (c[4*pixel],c[4*pixel+1],c[4*pixel+2]) : palette.GetColor(TileData[pixel]);
+
+    /// <summary>材质控制值，长度固定为 BlockWidth*BlockHeight/2。</summary>
     public byte[] TileData { get; init; } = Array.Empty<byte>();
 
     /// <summary>逐像素深度：值越大越靠近观察者。</summary>
@@ -76,11 +84,14 @@ public sealed class TmpFile
     public int BlockWidth { get; }
     public int BlockHeight { get; }
     public IReadOnlyList<TmpImage> Images { get; }
+    /// <summary>Stable cache identity of the validated NXT/BC7 pair and its template record.</summary>
+    public ReadOnlyMemory<byte> GroundRevision { get; internal init; }
+    public int GroundOffset { get; internal init; }
 
     /// <summary>单格像素数量，即 TMP 中菱形数据的长度（宽*高/2）。</summary>
     public int PixelsPerTile => BlockWidth * BlockHeight / 2;
 
-    private TmpFile(int width, int height, int blockWidth, int blockHeight, IReadOnlyList<TmpImage> images)
+    internal TmpFile(int width, int height, int blockWidth, int blockHeight, IReadOnlyList<TmpImage> images)
     {
         Width = width;
         Height = height;

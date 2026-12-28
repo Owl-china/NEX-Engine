@@ -121,17 +121,9 @@ internal sealed class PolarArt
         float q=Volume(u*12,v*12,z*13),f=Volume(u*41,v*41,z*28);
         float layer=z+.17f*u+.084f*v+.012f*q+.003f*f;
         float bands=11*N(layer*42,u*3)+7*N(layer*163,v*3)+4*N(layer*270,u*5);
-        float sky=Clamp(.42f+.56f*n.Z+.06f*q);
-        float snow=S((n.Z-.53f+.08f*q+.03f*f)*2.55f);
-        float sun=direct*(.88f+.12f*occ);
-        var ice=new Vector3(50,82,107)+new Vector3(76,69,62)*sky+new Vector3(95,87,78)*sun;
-        ice+=new Vector3(bands+q*9+f*6);
-        var cap=new Vector3(109,130,157)+new Vector3(98,89,77)*sun+new Vector3(q*8+f*6+bands*.32f);
+        float sun=PolarIce.Sun(direct,occ);
+        var c=PolarIce.Surface(n.Z,sun,occ,layer,bands,q,f,grain);
         float wet=S((z+.018f*q+.009f*f)*8.4f);
-        // 压实冰层沿倾斜的积雪层理透出色带，背阴处保留海水的蓝灰色。
-        float old=S((.35f-layer+.085f*q+.027f*f)*5)*(1-.87f*snow);
-        ice=Vector3.Lerp(ice,new Vector3(41,83,111)+new Vector3(68,64,59)*sun+new Vector3(bands+12*q+8*f+14*sky),old*.62f);
-        var c=Vector3.Lerp(ice,cap,snow)*occ+new Vector3(10*grain);
         return Vector3.Lerp(new Vector3(26,56,77)+new Vector3(23*sun+7*q+3*grain),c,.31f+.69f*wet);
     }
     private Raster Berg(int id)
@@ -203,10 +195,11 @@ internal sealed class PolarArt
         facing=dx1*.78f+dy1;
         return MathF.Sqrt(d2)-MathF.Sqrt(d1);
     }
-    public byte[] Shelf()
+    public byte[] Shelf(ReadOnlySpan<Raster> floes,float strength)
     {
         const int w=1024,h=512;
         var rgba=new byte[w*h*4];
+        bool addPans=strength>0 && !floes.IsEmpty;
         Parallel.For(0,h,y=>
         {
             for(int x=0;x<w;x++)
@@ -227,9 +220,53 @@ internal sealed class PolarArt
                 var c=Vector3.Lerp(new(83,105,128),new(167,180,199),1-bare);
                 c+=new Vector3(10*salt+13*grain+6*dust+9*powder-16*rubble*slush+edge*(11-28*face));
                 float opacity=.91f-.31f*bare-.19f*cracks-slush*(.26f+.25f*rubble+.17f*chip);
+                // 冰板下留出蓝色水道，避免与浮冰阴影叠成一层灰白的厚壳。
+                if(addPans)opacity*=1-.43f*Clamp(strength)*S(.64f+.46f*drift+.30f*bare);
                 Put(rgba,y*w+x,Vector3.Lerp(c,new Vector3(27,49,72),Clamp(cracks)),opacity);
             }
         });
+        // 直接复用本局已生成的浮冰及其蓝灰断面。只在载入时合成进同一张环绕贴图。
+        if(addPans)
+        {
+            var random=new Random(73523);
+            float R()=>random.NextSingle();
+            void Stamp(Raster shape,int cx,int cy,int radius,float density)
+            {
+                int extent=radius*3/2;
+                float scale=(float)shape.R/radius;
+                for(int j=-radius;j<radius;j++)
+                {
+                    int row=(int)((j+radius)*scale)*shape.Width;
+                    int dest=(cy+j)&(h-1);
+                    for(int i=-extent;i<extent;i++)
+                    {
+                        int s=(row+(int)((i+2*radius)*scale))*4;
+                        int a=shape.Pixels[s+3];
+                        if(a==0)continue;
+                        int d=(dest*w+((cx+i)&(w-1)))*4;
+                        float weight=a*(1f/255)*density;
+                        float keep=(1-weight)*rgba[d+3];
+                        float alpha=255*weight+keep;
+                        float mix=255*weight/alpha;
+                        for(int k=0;k<3;k++)
+                            rgba[d+k]=(byte)float.Lerp(rgba[d+k],shape.Pixels[s+k],mix);
+                        rgba[d+3]=(byte)MathF.Min(255,alpha);
+                    }
+                }
+            }
+            for(int j=0;j<8;j++)
+            for(int i=0;i<8;i++)
+            {
+                int cx=i*128+(int)(101*R()),cy=j*64+(int)(50*R());
+                int r=54+(int)(94*R());
+                if(R()<.24f)r/=2;
+                float opacity=Clamp(strength*(.89f+.14f*R()));
+                Stamp(floes[random.Next(floes.Length)],cx,cy,r,opacity);
+                for(int t=0;t<3;t++)
+                    Stamp(floes[random.Next(floes.Length)],cx+(int)(222*R())-111,
+                        cy+(int)(116*R())-58,12+(int)(37*R()),opacity);
+            }
+        }
         return rgba;
     }
     // 风向决定冰排的长轴。扭曲的冰缘沿裂口分离，浮冰之间留出水道。
@@ -288,6 +325,3 @@ internal sealed class PolarArt
     }
 }
 #endif
-
-
-

@@ -55,7 +55,6 @@ public sealed class LavaFlowField
         }
         if(!changed&&found==_nearby.Count)return false;
         _nearby.Clear();
-        Array.Fill(_cost,float.PositiveInfinity);Array.Fill(_next,-1);
         for(int j=0;j<_height;j+=Scale)for(int i=0;i<_width;i+=Scale)
         {
             int x=_left+i/Scale,y=_top+j/Scale;
@@ -72,22 +71,9 @@ public sealed class LavaFlowField
                 Array.Fill(_wall,true,y*_width+l,r-l);
         }
         int sink=Key(Goal);float closest=float.PositiveInfinity;
-        for(int k=0;k<_wall.Length;k++)
-        {
-            if(_wall[k])continue;
-            var p=Center(k);float d=Vector2.DistanceSquared(p,Goal);
-            if(d<closest){closest=d;sink=k;}
-            var delta=p-Start;
-            float offset=(_axis.X*delta.Y-_axis.Y*delta.X)*_side;
-            // Paired inlets prefer opposite banks, with either side available if the other closes.
-            int x=k%_width,y=k/_width;
-            bool near=x==0||x==_width-1||y==0||y==_height-1||
-                _wall[k-1]||_wall[k+1]||_wall[k-_width]||_wall[k+_width];
-            _weight[k]=1+.12f*Abs(offset)+1.75f*Math.Clamp(-offset,0,1)+(near?.65f:0);
-        }
         Guided=false;
         _queue.Clear();_ribbon.Clear();_distance.Clear();Length=0;
-        if(_wall[sink]||_wall[Key(Start)])return true;
+        if(_wall[Key(Start)])return true;
         // The ground reach inherits the bends of the original channel. Validate every
         // segment again on a footprint change, then fall back to obstacle integration.
         if(_guide is {Length:>0} && !_wall[Key(Goal)])
@@ -108,6 +94,23 @@ public sealed class LavaFlowField
                 return true;
             }
         }
+        // Most routes use the authored guide. Allocate integration work only
+        // when that guide is obstructed or the target is itself blocked.
+        Array.Fill(_cost,float.PositiveInfinity);Array.Fill(_next,-1);
+        for(int k=0;k<_wall.Length;k++)
+        {
+            if(_wall[k])continue;
+            var p=Center(k);float d=Vector2.DistanceSquared(p,Goal);
+            if(d<closest){closest=d;sink=k;}
+            var delta=p-Start;
+            float offset=(_axis.X*delta.Y-_axis.Y*delta.X)*_side;
+            // Paired inlets prefer opposite banks, with either side available if the other closes.
+            int x=k%_width,y=k/_width;
+            bool near=x==0||x==_width-1||y==0||y==_height-1||
+                _wall[k-1]||_wall[k+1]||_wall[k-_width]||_wall[k+_width];
+            _weight[k]=1+.12f*Abs(offset)+1.75f*Math.Clamp(-offset,0,1)+(near?.65f:0);
+        }
+        if(_wall[sink])return true;
         _queue.Enqueue(sink,0);_cost[sink]=0;
         while(_queue.TryDequeue(out int k,out float cost))
         {

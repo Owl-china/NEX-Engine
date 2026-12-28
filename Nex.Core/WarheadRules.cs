@@ -10,10 +10,16 @@ namespace Nex.Core;
 /// </summary>
 public sealed class WarheadRule
 {
+#if NEX_BETA
+    // Original Verses keep their double value for the fire/retaliation gates.
+    internal double[]? Interactions { get; set; }
+    internal double AgainstTier(int tier) => Interactions is {Length:>0} values
+        ? values[Math.Clamp(tier-1,0,values.Length-1)] : ModifierFor(tier);
+#endif
     public string Name = string.Empty;
 
     /// <summary>
-    /// 对 1~7 级护甲的伤害倍率，对应原版 Verses；下标 0 是 1 级甲。
+    /// 对各列护甲的伤害倍率，对应原版 Verses；下标 0 是 1 级甲。
     /// 全 1 表示不修正。
     /// </summary>
     public float[] Verses = { 1f, 1f, 1f, 1f, 1f, 1f, 1f };
@@ -23,19 +29,14 @@ public sealed class WarheadRule
 
     /// <summary>命中动画的 SHP 名（如 piff.shp）；null 走引擎默认的命中火星。</summary>
     public string? Anim;
-#if NEX_BETA
-    public string[]? MediaImpacts;
-    public string? ImpactArt(float damage) => Anim ?? (MediaImpacts is {Length:>0} choices
-        ? choices[Math.Clamp((int)(damage/25f),0,choices.Length-1)] : null);
-#endif
 
-    /// <summary>溅射半径（格）：0 表示只命中单体。</summary>
+    /// <summary>溅射半径，单位为格。</summary>
     public float CellSpread;
 
     /// <summary>命中闪光强度倍率，1 为默认。</summary>
     public float Bright = 1f;
 
-    /// <summary>取某级护甲（1~7）对应的伤害倍率；越界按 1 级/7 级夹取。</summary>
+    /// <summary>取指定护甲对应的伤害倍率；越界按表长度夹取。</summary>
     public float ModifierFor(int armorTier)
     {
         if (armorTier <= 0)
@@ -49,7 +50,7 @@ public sealed class WarheadRule
 /// <summary>
 /// 弹头表。内置一份按「轻武器 / 穿甲 / 高爆 / 破甲 / 火箭 / 电击 / 光棱」分好的默认值，
 /// 启动时由 ra2.mix 的原版 rules(md).ini 与本地 rules\rulesmd.ini 覆盖。
-/// 只在载具侧生效：步兵暂不接入护甲与弹头。
+/// Beta 步兵与载具共用护甲表。
 /// </summary>
 public static class WarheadRules
 {
@@ -162,6 +163,12 @@ public static class WarheadRules
     private static void ApplyVerses(WarheadRule rule, string raw)
     {
         var parts = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+#if NEX_BETA
+        // 保留原版建筑与特殊甲。仍使用 7 项的本地弹头保持原有越界处理。
+        if (parts.Length >= UnitRules.ArmorCount && rule.Verses.Length < UnitRules.ArmorCount)
+            Array.Resize(ref rule.Verses, UnitRules.ArmorCount);
+        rule.Interactions=Array.ConvertAll(rule.Verses,x=>(double)x);
+#endif
         for (var i = 0; i < Math.Min(parts.Length, rule.Verses.Length); i++)
         {
             var text = parts[i].TrimEnd('%').Trim();
@@ -170,6 +177,10 @@ public static class WarheadRules
 
             // 百分比写法统一换算成倍率，和原版一样以 100 为基准
             rule.Verses[i] = parts[i].Contains('%') ? value / 100f : value;
+#if NEX_BETA
+            if(double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out double exact) && double.IsFinite(exact))
+                rule.Interactions[i]=parts[i].Contains('%') ? exact/100d : exact;
+#endif
         }
     }
 }

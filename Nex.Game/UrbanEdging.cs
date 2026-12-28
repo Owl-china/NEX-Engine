@@ -15,11 +15,11 @@ internal sealed partial class UrbanSurface
         int count=kinds.Length;
         var distance=new float[count];
         Array.Fill(distance,Reach);
-        int Group(int k)=>raw[4*k]>=RouteTag?1:kinds[k] switch
+        int Group(int k)=>raw[4*k]>=RouteTag && raw[4*k]<=RouteTag+PublicSpace?1:kinds[k] switch
         {
             Kind.Paving or Kind.Road or Kind.Lot or Kind.Slope=>1,
             Kind.Brick=>2,
-            Kind.Lawn or Kind.Scrub or Kind.Dirt or Kind.Soil or Kind.Sand or Kind.Field=>3,
+            Kind.Lawn or Kind.Scrub or Kind.Dirt or Kind.Soil or Kind.Sand or Kind.Field or Kind.GrassRamp or Kind.Beach or Kind.Bank=>3,
             Kind.Open or Kind.Wall or Kind.Span or Kind.Rock=>4,
             _=>0
         };

@@ -31,7 +31,7 @@ internal sealed partial class TemperateView : IDisposable
         public int X => (Col-Row)*30-30;
         public int Y => (Col+Row)*15-15;
     }
-    private readonly Dictionary<(string Family,TmpFile Tmp,ushort Route),ushort> _artKeys = new();
+    private readonly Dictionary<(string Family,TmpFile Tmp,ushort Route,int Base),ushort> _artKeys = new();
     private readonly List<(string Family,TmpFile Tmp)> _templates = new();
     private readonly record struct Sprite(byte[] Pixels, int W, int H, int X, int Y);
     private readonly Dictionary<(int,int),List<Tile>> _tiles = new();
@@ -40,11 +40,19 @@ internal sealed partial class TemperateView : IDisposable
     private readonly Shoreline? _shore;
     private readonly TemperateHd? _atlas;
     private readonly UrbanSurface? _city;
-    internal bool IsUrban => _city != null;
-    private readonly List<Palette> _urbanMasks=new();
+    internal bool IsUrban => _city != null && _cliffs?.Lunar!=true;
+    private readonly CliffKit? _cliffs;
+    private IceCrown? iceCrown;
+    internal bool UseCliffTemplate(string family) => _cliffs!=null && _cliffs.Family(family)!=CliffTag.Skip;
+    private readonly List<(Palette Mask,int Slant)> _urbanMasks=new();
+    internal readonly List<(int X,int Y,int Level,int Slant)> QuayCorners=new();
+    internal InlandField? CityBasins;
     private TemperateHd.Transition? transition;
     internal TemperateHd.Transition? Zones => transition;
     public WeatherLabSurface? LabSurface { get; set; }
+    internal byte[,]? GeneratedCorners { get; set; }
+    internal CliffRamp[] MapRamps { get; set; }=[];
+    internal SkirmishLandscape? Landscape {get;set;}
     public static void LinkZones(TemperateView? desert, TemperateView? meadow, TemperateView? snow, int west,int east)
     {
         if(desert==null||meadow==null||snow==null)return;
@@ -64,6 +72,7 @@ internal sealed partial class TemperateView : IDisposable
         this.trackPalette=trackPalette;
         _palette = palette;
         _shore = shore;
+        _cliffs=TemperatePack.Fourth ? CliffArt.Begin(_quality,climate) : null;
         _atlas = ClimateAtlas(climate);
     }
 
@@ -71,38 +80,56 @@ internal sealed partial class TemperateView : IDisposable
         Atlases.GetOrAdd(climate,key => new Lazy<TemperateHd>(() =>
             new TemperateHd(Path.Combine(AppContext.BaseDirectory,"Assets",TemperatePack.Folder),key))).Value;
 
-    internal TemperateView(Palette palette, Shoreline shore, bool modern)
+    internal TemperateView(Palette palette, Shoreline shore, bool modern, CliffKit? lunar=null)
     {
         _palette=palette;
         _shore=shore;
         tracks=new();
+        _cliffs=lunar ?? CliffArt.Begin(_quality,modern?"ubn":"urb");
         TemperateHd? parks=null;
-        try { parks=ClimateAtlas("tem"); }
+        try { if(lunar==null)parks=ClimateAtlas("tem"); }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or NotSupportedException
             or ArgumentException or IndexOutOfRangeException or InvalidDataException)
         {
             Console.WriteLine($"City parks: procedural fallback ({e.Message})");
         }
-        _city=new UrbanSurface(palette,modern,parks);
+        _city=new UrbanSurface(palette,modern,parks,_cliffs);
     }
 
     public void Register(string family, TmpFile tmp, MapTileEntry tile, int index=0)
     {
         // 世界投影坐标可为负。为过渡滤波保留 12 像素边界，并纳入崖壁和斜坡扩展。
-        ushort route=_city==null?(ushort)0:UrbanSurface.RoadPhase(family,index,tile);
-        if (!_artKeys.TryGetValue((family,tmp,route),out var key))
+        ushort route=!IsUrban?(ushort)0:UrbanSurface.RoadPhase(family,index,tile);
+        var image = tmp.Images[tile.SubTileIndex];
+        if(_cliffs is {Snow:true,Glacier:>0,ModelStrength:>0} &&
+            family is ("clifx" or "clifxl" or "mclfx") &&
+            image.Height==Nex.Core.TerrainHeight.CliffRise && tile.Level>=image.Height)
+            (iceCrown??=new IceCrown(_cliffs)).Add(tile.X,tile.Y,tile.Level);
+        int datum=_city!=null && (_cliffs?.Family(family)&CliffTag.Material)==CliffTag.Wall ?
+            Math.Clamp(tile.Level-image.Height,0,31):0;
+        if (!_artKeys.TryGetValue((family,tmp,route,datum),out var key))
         {
             key=checked((ushort)_templates.Count);
             _templates.Add((family,tmp));
-            if(_city!=null)_urbanMasks.Add(_city.Mask(family,index,route));
-            _artKeys.Add((family,tmp,route),key);
+            if(_city!=null)_urbanMasks.Add((_city.Mask(family,index,route,datum),CliffSurface.Slant(family,index+1)));
+            _artKeys.Add((family,tmp,route,datum),key);
         }
         var t = new Tile(tile.X,tile.Y,key,tile.SubTileIndex,tile.Level);
-        var image = tmp.Images[tile.SubTileIndex];
+        RecordLine(t,family,tmp,image);
+        if(_cliffs?.City==true && family.StartsWith("wclif",StringComparison.Ordinal))
+        {
+            int slant=_urbanMasks[key].Slant;
+            _shore?.AlignQuay(t.Col,t.Row,image,slant);
+            if(slant!=0 && image is {Height:4,X:0,Y:30} && t.Level>=4)
+                QuayCorners.Add((t.Col,t.Row,datum,slant));
+        }
         if(TemperatePack.Fourth && family is ("w-a-" or "w-b-" or "w-c-" or "w-d-"))
-            RegisterFalls(t,image);
+        {
+            if(_cliffs!=null && family is ("w-a-" or "w-b-"))RegisterCurtain(t,tmp,family=="w-a-");
+            else RegisterFalls(t,image);
+        }
         int left=t.X, top=t.Y-15*tile.Level, right=left+60, bottom=top+30;
-        if (LabSurface?.Corners != null && family == "slope") top -= 15;
+        if ((GeneratedCorners ?? LabSurface?.Corners) != null && family == "slope") top -= 15;
         else if(image.HasExtraData)
         {
             var ex=left+image.ExtraX-image.X;
@@ -112,17 +139,20 @@ internal sealed partial class TemperateView : IDisposable
             right=Math.Max(right,ex+Math.Abs(image.ExtraWidth));
             bottom=Math.Max(bottom,ey+Math.Abs(image.ExtraHeight));
         }
-        if (LabSurface?.Corners is {} h && family=="cliff")
+        if ((GeneratedCorners ?? LabSurface?.Corners) is {} h && family is ("cliff" or "clifx"))
         {
             int baseY=t.Y-15*WeatherLabSlope.At(h,tile.X,tile.Y).Level;
             top=Math.Min(top,baseY-15);
             bottom=Math.Max(bottom,baseY+30);
         }
-        int border=Ra2Game.HybridEnabled && LabSurface is { IsEarth:false } ? 56 : 12;
+        bool newCliff=UseCliffTemplate(family);
+        bool legacyWide=Ra2Game.HybridEnabled && LabSurface is { IsEarth:false };
+        // Register neighbours in the same order so overlap always respects the TMP Z test.
+        int border=_cliffs!=null || legacyWide ? CliffKit.Border : 12;
         for(int j=(int)Math.Floor((top-(double)border)/H);j<=(int)Math.Floor((bottom+border-1d)/H);j++)
         for(int i=(int)Math.Floor((left-(double)border)/W);i<=(int)Math.Floor((right+border-1d)/W);i++)
         {
-            if(border==56 && family=="cliff") _wideCliffs.Add((i,j));
+            if(newCliff || legacyWide && family=="cliff") _wideCliffs.Add((i,j));
             if(!_tiles.TryGetValue((i,j),out var list)) _tiles[(i,j)]=list=new();
             list.Add(t);
         }
@@ -143,8 +173,10 @@ internal sealed partial class TemperateView : IDisposable
     readonly Dictionary<byte[],Sprite> _shadowCache = new();
     public void Scenery(byte[] data, int w, int h, int x, int y, bool casts)
     {
+        if(!casts && IsUrban && _city!.ScannedGround && !urbanProjection.ContainsKey(data))
+            urbanProjection[data]=IsGroundProjection(data,w,h);
         IndexSprite(_sprites, new Sprite(data,w,h,x,y));
-        if(!casts || !TemperatePack.Third || !_quality.SceneryShadows)return;
+        if(!casts || !_quality.SceneryShadows)return;
         if(!_shadowCache.TryGetValue(data,out var stamp))
             _shadowCache[data]=stamp=Project(data,w,h);
         if(stamp.W>0)IndexSprite(_shadows, stamp with { X=stamp.X+x, Y=stamp.Y+y });
@@ -179,52 +211,122 @@ internal sealed partial class TemperateView : IDisposable
         return new Sprite(rgba,sw,sh,-5,bottom-6);
     }
 
-    private byte[] Bake(int left, int top,int factor,byte[]? output = null,byte[]? control=null)
+    private byte[] Bake(int left, int top,int factor,byte[]? output = null,byte[]? control=null,System.Threading.CancellationToken cancel=default,byte[]? cliffCover=null)
     {
+        if(volcanicGround!=null)
+        {
+            if(volcanicGround.ThermalBanks)output??=new byte[8*W*H*factor*factor];
+            return volcanicGround.Bake(left,top-volcanicGround.Origin,W,factor,output);
+        }
         byte[] pixels;
         if(_city!=null)
         {
-            int pad=UrbanSurface.Pad;
+            bool detailed=_cliffs!=null && _wideCliffs.Contains((left/W,top/H));
+            int pad=detailed?CliffKit.Border:UrbanSurface.Pad;
+            if(_cliffs?.Lunar==true && !detailed)
+            {
+                pixels=output??new byte[W*H*factor*factor*4];
+                Array.Clear(pixels);
+                return pixels;
+            }
             var mask=new Nex.Engine.Rendering.IsoTileSurface(W+2*pad,H+2*pad);
             foreach(var t in _tiles[(left/W,top/H)])
-                mask.DrawTile(_templates[t.Art].Tmp,t.Sub,t.X-left+pad,t.Y-top+pad,
-                    t.Col+t.Row,t.Level,_urbanMasks[t.Art]);
-            pixels=_city.Render(mask,left,top,factor,_quality,output);
+                mask.DrawMaterialMask(_templates[t.Art].Tmp,t.Sub,t.X-left+pad,t.Y-top+pad,
+                    t.Col+t.Row,t.Level,_urbanMasks[t.Art].Mask);
+            if(detailed && _cliffs!.City)
+                foreach(var t in _tiles[(left/W,top/H)])
+                {
+                    int slant=_urbanMasks[t.Art].Slant;
+                    if(slant==0)continue;
+                    // Use the template origin, independent of which sub-tile touched this chunk.
+                    var piece=_templates[t.Art].Tmp.Images[t.Sub];
+                    CliffSurface.AlignSlant(mask,t.X-left+pad-piece.X,t.Y-top+pad-piece.Y,
+                        t.Level-piece.Height,slant,top-pad);
+                }
+            if (CityBasins is {} basins && _shore!=null)
+            {
+                foreach (var t in _tiles[(left/W,top/H)])
+                {
+                    string family=_templates[t.Art].Family;
+                    if (family=="shore" && basins.Get(t.Col,t.Row).Full &&
+                        _shore.Patch(t.Col,t.Row) is {} bank)
+                        UrbanSurface.ParkBank(mask,t.X-left+pad,t.Y-top+pad,t.Level,bank);
+                    else if (family is "green" or "glat" && basins.NextToParkBank(_shore,t.Col,t.Row))
+                        UrbanSurface.ParkBank(mask,t.X-left+pad,t.Y-top+pad,t.Level,null);
+                }
+            }
+            pixels=_city.Render(mask,left,top,factor,_quality,output,pad);
         }
-        else pixels=BakeClimate(left,top,factor,output,control);
+        else pixels=BakeClimate(left,top,factor,output,control,cancel,cliffCover);
+        cancel.ThrowIfCancellationRequested();
+        if(curtains.Count!=0)PaintCurtains(pixels,left,top,factor);
         return AddSprites(left,top,factor,pixels);
     }
 
-    private byte[] BakeClimate(int left,int top,int factor,byte[]? output,byte[]? control=null)
+    private byte[] BakeClimate(int left,int top,int factor,byte[]? output,byte[]? control,System.Threading.CancellationToken cancel,byte[]? cliffCover)
     {
+        cancel.ThrowIfCancellationRequested();
         bool wide=_wideCliffs.Contains((left/W,top/H));
         var pool=wide?_cliffScratch:_scratch;
         if (pool.TryTake(out var chunk)) chunk.Reset(left,top,factor);
-        else chunk = new TemperateHd.Chunk(_atlas!,W,H,left,top,_palette,factor,wide?56:12);
-        List<Tile>? walls=null;
-        foreach (var t in _tiles[(left/W,top/H)])
+        else chunk = new TemperateHd.Chunk(_atlas!,W,H,left,top,_palette,factor,wide?CliffKit.Border:12);
+        try
         {
-            var (family,tmp) = _templates[t.Art];
-            if (LabSurface?.Corners is {} corners && family is "slope" or "cliff")
+            chunk.Cliffs=wide?_cliffs:null;
+            chunk.Crown=iceCrown;
+            chunk.GeneratedRelief=GeneratedCorners!=null;
+            chunk.CliffCover=cliffCover;
+            // 生成地图的崖壁 TMP 只覆盖立面，先按共享角点补上背坡与崖顶底层。
+            // 沿用常规剧场的后续材质、坡面光照和模板深度测试。
+            if (GeneratedCorners is {} relief)
+            foreach (var t in _tiles[(left/W,top/H)])
+                if (_templates[t.Art].Item1 is "cliff" or "clifx" or "slope")
+                    chunk.DrawSlope(WeatherLabSlope.At(relief,t.Col,t.Row),t.X,t.Y);
+            List<Tile>? walls=null;
+            foreach (var t in _tiles[(left/W,top/H)])
             {
-                chunk.DrawSlope(WeatherLabSlope.At(corners,t.Col,t.Row), t.X,t.Y);
-                if (family=="cliff") (walls??=new()).Add(t);
-                continue;
+                var (family,tmp) = _templates[t.Art];
+                if (LabSurface?.Corners is {} corners && family is "slope" or "cliff" or "clifx")
+                {
+                    chunk.DrawSlope(WeatherLabSlope.At(corners,t.Col,t.Row), t.X,t.Y);
+                    if (family is "cliff" or "clifx") (walls??=new()).Add(t);
+                    continue;
+                }
+                chunk.Draw(family,tmp,t.Sub,t.X,t.Y,t.Col+t.Row-(LabSurface?.IsEarth==true ? 2*EarthMap.Center : 0),t.Level,_shore?.Patch(t.Col,t.Row),
+                    trackPalette!=null && tracks.TryGetValue(tmp,out var guide) ? guide.Images[t.Sub].TileData : null,trackPalette);
             }
-            chunk.Draw(family,tmp,t.Sub,t.X,t.Y,t.Col+t.Row-(LabSurface?.IsEarth==true ? 2*EarthMap.Center : 0),t.Level,_shore?.Patch(t.Col,t.Row),
-                trackPalette!=null && tracks.TryGetValue(tmp,out var guide) ? guide.Images[t.Sub].TileData : null,trackPalette);
+            // 先铺满连续底面，再画真实崖体，避免后画的相邻坡面裁掉崖沿。
+            if (walls!=null)
+            foreach (var t in walls)
+            {
+                var (family,tmp) = _templates[t.Art];
+                chunk.Draw(family,tmp,t.Sub,t.X,t.Y,t.Col+t.Row-(LabSurface!.IsEarth ? 2*EarthMap.Center : 0),
+                    t.Level,null,null,null);
+            }
+            chunk.Mountains = _skirmishMountains;
+            chunk.Landscape = Landscape;
+            chunk.Survey = survey;
+            chunk.GroundCover = _quality.CoverPercent;
+            chunk.Geography = Geography;
+            if(wide && _cliffs!=null && LabSurface==null)
+                foreach(var ramp in MapRamps)chunk.JoinRampEnds(ramp);
+            cancel.ThrowIfCancellationRequested();
+            var pixels = chunk.Render(out _,_shore is null,transition,LabSurface,output,control,cancel);
+            // A ramp can extend into a narrow, soil-only chunk. Use the scene's immutable
+            // palette on both sides of the boundary, before object shadows and sprites.
+            if(LabSurface!=null)
+            {
+                foreach(var site in LabSurface.Plateaus)
+                    chunk.RampShoulders(pixels,W*factor,H*factor,site.Ramp,_cliffs,fromTemplate:false);
+            }
+            else if(_cliffs!=null)
+            {
+                foreach(var ramp in MapRamps)
+                    chunk.RampShoulders(pixels,W*factor,H*factor,ramp,_cliffs);
+            }
+            return pixels;
         }
-        // 先铺满连续底面，再画真实崖体，避免后画的相邻坡面裁掉崖沿。
-        if (walls!=null)
-        foreach (var t in walls)
-        {
-            var (family,tmp) = _templates[t.Art];
-            chunk.Draw(family,tmp,t.Sub,t.X,t.Y,t.Col+t.Row-(LabSurface!.IsEarth ? 2*EarthMap.Center : 0),
-                t.Level,null,null,null);
-        }
-        var pixels = chunk.Render(out _,_shore is null,transition,LabSurface,output,control);
-        pool.Add(chunk);
-        return pixels;
+        finally { chunk.CliffCover=null;pool.Add(chunk); }
     }
 
     private byte[] AddSprites(int left,int top,int factor,byte[] pixels)
@@ -239,6 +341,11 @@ internal sealed partial class TemperateView : IDisposable
             var x1 = Math.Min(W,s.X+s.W-left);
             var y1 = Math.Min(H,s.Y+s.H-top);
             if (x0>=x1 || y0>=y1) continue;
+            if(pass==1 && urbanProjection.Count!=0 && urbanProjection.TryGetValue(s.Pixels,out bool projected) && projected)
+            {
+                ReceiveProjection(s.Pixels,s.W,s.H,s.X-left,s.Y-top,pixels,factor,x0,y0,x1,y1);
+                continue;
+            }
             for (var y=y0; y<y1; y++)
             for (var x=x0; x<x1; x++)
             {
@@ -261,8 +368,11 @@ internal sealed partial class TemperateView : IDisposable
     {
         Drop(key);
         int side=W*factor;
-        cache[key]=new Cached(Texture.FromGround(side,side,pixels),factor,frame);
-        bytes+=side*side*4;
+        var image=volcanicGround?.ThermalBanks==true
+            ?Texture.FromLinearGround(side,2*side,pixels):Texture.FromGround(side,side,pixels);
+        if (_atlas!=null && _city==null && volcanicGround==null) image.Styled(SceneMaterial.Ground);
+        cache[key]=new Cached(image,factor,frame);
+        bytes+=pixels.Length;
     }
 
     private Task<Dictionary<(int X,int Y),byte[]>>? _initial;
@@ -286,7 +396,7 @@ internal sealed partial class TemperateView : IDisposable
         if (CanUseVirtualGround) return;
         if(frame!=0 || _initial!=null)return;
         var (x0,y0,x1,y1,factor)=Bounds(x,y,zoom,width,height);
-        if((long)(x1-x0+1)*(y1-y0+1)*W*H*factor*factor*4>Math.Min(96,_quality.CacheMiB)*MiB)return;
+        if((long)(x1-x0+1)*(y1-y0+1)*W*H*factor*factor*TileBytes>Math.Min(96,_quality.CacheMiB)*MiB)return;
         var keys=new List<(int X,int Y)>();
         for(int j=y0;j<=y1;j++)
         for(int i=x0;i<=x1;i++)
@@ -343,7 +453,7 @@ internal sealed partial class TemperateView : IDisposable
                 return;
             }
             if (frame==1) FirstView(x0,y0,x1,y1,factor);
-            else if(_city!=null) CompleteUrbanView(x0,y0,x1,y1,factor);
+            else if(_city!=null || volcanicGround!=null) CompleteUrbanView(x0,y0,x1,y1,factor);
             StreamGround(renderer,x,y,zoom,x0,y0,x1,y1,factor);
         }
         catch (AggregateException ex)
@@ -372,13 +482,13 @@ internal sealed partial class TemperateView : IDisposable
         Parallel.For(0,missing.Count,new ParallelOptions{MaxDegreeOfParallelism=6},i=>{
             var (x,y)=missing[i];
             var (level,job)=pending[i];
-            if(job!=null && level!=factor)PixelPool(level).Return(job.Result);
+            if(job!=null && level!=factor)SurfacePool(level).Return(job.Result);
             ready[i]=level==factor?job!.Result:Bake(x*W,y*H,factor);
         });
         for(int i=0;i<missing.Count;i++)
         {
             Upload(missing[i],factor,ready[i]);
-            if(pending[i].Factor==factor)PixelPool(factor).Return(ready[i]);
+            if(pending[i].Factor==factor)SurfacePool(factor).Return(ready[i]);
         }
     }
 
@@ -396,7 +506,7 @@ internal sealed partial class TemperateView : IDisposable
         cache.Clear();
         foreach (var (factor,task) in jobs.Values)
             _ = task.ContinueWith(t => {
-                if (t.IsCompletedSuccessfully) PixelPool(factor).Return(t.Result);
+                if (t.IsCompletedSuccessfully) SurfacePool(factor).Return(t.Result);
                 else _ = t.Exception;
             }, TaskScheduler.Default);
         jobs.Clear();

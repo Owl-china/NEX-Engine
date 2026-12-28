@@ -74,39 +74,62 @@ function weather(x,y,g,s){
 // Bed height and hardness vary independently. Weak beds retreat under the
 // cap, while resistant bands break into long benches between fracture zones.
 const strata=[
-    [0,.33],[3,-.89],[7,1.55],[23,-1.15],[28,.55],[31,1.56],[50,-.61],
-    [54,.13],[57,-.97],[61,1.47],[75,-.51],[79,.87],[91,-1.21],[97,.22],
-    [100,1.12],[115,.35],[121,-1.32],[128,.33],
-    [137,1.84],[142,-.46],[147,.95],[169,-1.54],[173,.45],[175,-.81],[179,1.37],
-    [188,.12],[193,-.41],[197,1.06],[211,-1.29],[220,.47],[225,1.62],[231,-.56],
-    [233,.76],[235,-.66],[240,1.21],[252,-.78],[256,.33]
+    [0,.38],[6,-.47],[10,1.16],[26,-.44],[31,.82],[56,-1.0],[62,-.52],
+    [66,.83],[77,-.38],[82,.32],[87,1.14],[111,-.85],[117,.14],[119,-.45],
+    [123,1.35],[140,-.24],[144,.60],[167,-.89],[173,-.06],[177,.85],
+    [196,-.47],[199,1.16],[214,-1.07],[221,.27],[227,-.47],[232,.91],
+    [245,-.56],[249,.38],[256,.38]
 ];
 function sandstone(x,y,g) {
     const {broad,bend,grit,flake}=g;
-    const a=x+3.8*bend+2.53*noise(x,y,31,7,34)+.58*flake+.18*grit;
-    const j=fracture(a,y+3.6*broad,11,2,491);
-    const offset=(j.tone*1.32+1.46*j.plane)*smooth(0,.053,j.gap);
-    const fold=5.51*noise(x,y,3,2,18)+3.15*noise(x,y,8,3,73)+1.25*bend+.57*flake+.14*grit;
+    // Broad bedding persists across joints. Deep vertical cuts are spaced
+    // independently of both bed thickness and small-scale mineral streaks.
+    const rake=3.3*sin(TAU*y/V)+2.7*noise(x,y,14,3,13)+2.42*bend+.77*flake+.13*grit;
+    const a=x+rake;
+    const j=fracture(a,y+2.15*broad,10,2,491);
+    const fold=6.28*noise(x,y,3,1,18)+2.73*noise(x,y,8,3,73)+1.18*bend+.43*flake+.105*grit;
+    const offset=(j.tone*2.05+1.18*j.plane)*smooth(.001,.041,j.gap);
     const v=wrap(y+fold+offset,V);
     let i=0;
     while(strata[i+1][0]<=v)i++;
-    const [low,hard]=strata[i];
-    const thickness=strata[i+1][0]-low;
+    const [low,hard]=strata[i],thickness=strata[i+1][0]-low;
     const t=(v-low)/thickness;
-    const f=hash(i,0,440),rim=min(v-low,low+thickness-v);
-    const stack=fracture(x+3.15*bend+1.16*flake-1.3*offset,y+fold,24,6,81);
-    const side=1-smooth(.012,.252,j.gap),cleft=1-smooth(.003,.054,j.gap);
-    const erosion=smooth(-.58,.68,noise(x,y,11,6,804)+.34*flake+.16*grit);
-    const sunken=smooth(-.45,.63,noise(x,y,21,5,74)+.21*flake);
-    const hinge=2.35*j.tone+4.8*j.plane+3.7*broad+1.39*facets(a,v,37,5,378);
-    const shelf=1.57*hard*(.68+.63*noise(x,y,7,3,139))+.87*hard*(1-2*t);
-    const undercut=(1-smooth(0,2.43,rim))*(.3+1.86*erosion+.33*f);
-    const breakage=(1-smooth(.002,.104,stack.gap))*sunken*(.89+.77*noise(x,y,18,11,192));
-    const rill=noise(x,v,12,77,4)*.25+noise(x,v,22,139,456)*.12;
-    const chips=weather(a,v,g,607)*(.53+.85*erosion);
-    const z=11.1+hinge+shelf-(2.92*side+2.24*cleft)*(.58+.84*sunken)-undercut-2.29*breakage+
-        1.06*stack.plane+.36*stack.tone+.72*bend+.39*flake+.21*grit+rill+chips;
-    return {z,unit:v,plane:f,joint:clamp(sunken*cleft+.48*breakage),mineral:hard*.35+.38*j.tone+.18*stack.tone};
+    const f=hash(i,0,440),base=min(v-low,low+thickness-v);
+    const stack=fracture(a-.87*offset+.21*flake,y+fold,21,3,81);
+    const side=1-smooth(.013,.205,j.gap),cleft=1-smooth(.006,.045,j.gap);
+    const erosion=smooth(-.44,.65,noise(x,y,8,5,804)+.28*flake+.11*grit);
+    const soft=smooth(-.58,.75,noise(x,y,16,5,74)+.21*flake);
+    const hinge=1.98*j.tone+3.61*j.plane+3.35*broad+1.33*facets(a,v,32,6,378);
+    const shelf=1.51*hard*(.71+.63*noise(x,y,6,3,139))+.75*hard*(1-2*t);
+    const undercut=(1-smooth(.06,2.85,base))*(.27+1.78*erosion+.28*f);
+    const breakage=(1-smooth(.002,.092,stack.gap))*soft*(.78+.8*noise(x,y,13,7,192));
+    const rill=noise(x,v,12,55,4)*.15+noise(x,v,22,123,456)*.08;
+    const chips=weather(a,v,g,607)*(.44+.79*erosion);
+    const z=10.48+hinge+shelf-(2.62*side+2.28*cleft)*(.55+.71*soft)-undercut-2.48*breakage+
+        .98*stack.plane+.27*stack.tone+.62*bend+.29*flake+.13*grit+rill+chips;
+    return {z,unit:v,plane:f,joint:clamp(soft*cleft+.53*breakage),mineral:hard*.35+.36*j.tone+.15*stack.tone};
+}
+// Temperate ledges. Resistant gritstone and a sparse set of weathered joints
+// are separated by soil pockets. The lip follows shallow discontinuous bedding.
+function gritstone(x,y,g){
+    const {broad,bend,grit,flake}=g;
+    const lean=9.4*sin(TAU*y/V)+2.2*bend+.58*flake;
+    const bed=wrap(y-6.2*sin(TAU*(2*x/U+.032))+.82*broad+.45*bend+.17*flake,V);
+    const a=fracture(x+lean+1.54*broad,bed,9,2,3106);
+    const b=fracture(x+.76*lean+1.42*bend+.34*flake,bed+1.21*bend,19,4,851);
+    const c=fracture(x+.8*lean+1.6*flake,bed+.64*bend,47,9,965);
+    const run=1-smooth(.003,.17,a.gap),cut=1-smooth(.002,.052,a.gap);
+    const open=smooth(-.51,.67,noise(x,y,17,7,688)+.22*flake);
+    const flakeEdge=(1-smooth(.002,.08,b.gap))*(.16+.84*open);
+    const chips=(1-smooth(.001,.128,c.gap))*smooth(-.29,.76,bend+.64*flake);
+    const moss=clamp(.32*run+.32*flakeEdge+.14*chips+.55*noise(x,y,8,3,972)+.21*bend);
+    const bank=wrap(bed+1.24*a.dip+1.36*noise(x,y,8,2,85),V);
+    const d=min(abs(bank-19),abs(bank-54),abs(bank-103),abs(bank-159),abs(bank-201),abs(bank-213));
+    const notch=(1-smooth(.08,2.02,d))*smooth(-.37,.61,noise(x,bed,12,5,485)+.22*bend+.13*flake);
+    const mass=3.6*a.tone+4.47*a.plane+1.06*b.tone+1.92*b.plane+.55*c.plane;
+    const z=11.2+mass+2.66*broad-2.7*run-2.63*cut-2.06*flakeEdge-1.34*chips-2.5*notch+
+       .63*bend+.36*flake+.134*grit+weather(x+lean,bed,g,817)*(.36+.37*open);
+    return {z,unit:bed,plane:a.dip,joint:clamp(cut+.52*flakeEdge+.22*chips+.27*notch),mineral:moss};
 }
 function schist(x,y,g){
     const {broad,bend,grit,flake}=g;
@@ -148,7 +171,7 @@ function glacier(x,y,g) {
         const main=.5+.5*hash(j,0,125);
         const length=(.38+main*.62)*V*.25;
         const strength=clamp(1-abs(v)/length);
-        const width=.18+(1.66+3.9*main)*pow(strength,1.45);
+        const width=.17+(1.79+4.05*main)*pow(strength,1.45);
         const taper=clamp(strength*7.5);
         const edge=abs(dx)/(width*(1+.14*bend));
         const cut=(1-smooth(.03,1.12,edge))*taper;
@@ -186,10 +209,10 @@ function glacier(x,y,g) {
     const chips=smooth(.18,.92,noise(x,y,31,11,166)+.42*flake);
     const glass=fracture(x+.3*lean+.21*grit,y+1.8*flake,59,10,41);
     const chipDepth=(1.7*glass.plane+.5*glass.tone-1.13*(1-smooth(.006,.108,glass.gap)))*chips;
-    const z=10.2+2.83*broad+3.5*plates.plane+1.11*plates.tone-2.08*rib-.83*depth-1.3*scales+
+    const z=10.2+2.83*broad+3.5*plates.plane+1.11*plates.tone-2.03*rib-.96*depth-1.19*scales+
         .79*broken.plane+.7*bend+.35*flake+.14*grit+.17*noise(u,compressed,26,40,521)+fan+splinter+chipDepth;
     return {z,unit:compressed,plane:plates.dip,joint:clamp(.84*opening+.28*ice+.15*spur+.19*seam),
-        mineral:clamp(.48*ice+.3*rib+.31*scales+.16*opening+.14*broad+.4*(1-flank))};
+        mineral:clamp(.48*ice+.3*rib+.31*scales+.16*opening+.14*broad+.29*(1-flank))};
 }
 function snowLoad(z){
     // Probe the exposed shelf and the lip above it, then settle a finite
@@ -198,15 +221,15 @@ function snowLoad(z){
     for(let j=0,k=0;j<H;j++)for(let i=0;i<W;i++,k++){
         const slope=z[index(i,j+3)]-z[index(i,j-3)];
         const span=z[index(i,j+7)]-z[index(i,j-5)];
-        const lee=clamp((z[k]-z[index(i,j-13)]+2.5)*.27);
+        const lee=clamp((z[k]-z[index(i,j-15)]+2.3)*.29);
         const ledge=clamp(.35*slope+.165*span);
-        support[k]=smooth(.37,1,ledge)*(.18+.82*lee);
+        support[k]=smooth(.38,.98,ledge)*(.22+.78*lee)*(.67+.33*smooth(-.75,.19,noise(i/P,j/P,9,3,324)+.34));
     }
     for(let j=0,k=0;j<H;j++)for(let i=0;i<W;i++,k++){
         let maxHold=0;
-        for(let t=-4;t<=4;t++)for(let r=-2;r<=2;r++){
+        for(let t=-5;t<=6;t++)for(let r=-3;r<=3;r++){
             const a=index(i+r,j+t);
-            const fade=(1-.14*abs(t)-.12*abs(r))*clamp(1-abs(z[k]-z[a])*.25);
+            const fade=(1-.117*abs(t)-.10*abs(r))*clamp(1-abs(z[k]-z[a])*.25);
             maxHold=max(maxHold,support[a]*fade);
         }
         const x=i/P,y=j/P;
@@ -224,13 +247,13 @@ function snowLoad(z){
         }
         snow[k]=smooth(.09,.89,s/w);
     }
-    for(let k=0;k<cap.length;k++)z[k]+=.67*snow[k];
+    for(let k=0;k<cap.length;k++)z[k]+=.83*snow[k];
     return snow;
 }
-const names=['Sandstone','Alpine','Glacier'];
+const names=['Sandstone','Alpine','Glacier','Temperate'];
 function sculpt(kind){
     const z=field(),unit=field(),joint=field(),mineral=field(),plane=field();
-    const body=[sandstone,schist,glacier][kind];
+    const body=[sandstone,schist,glacier,gritstone][kind];
     for(let j=0,k=0;j<H;j++)for(let i=0;i<W;i++,k++){
         const x=i/P,y=j/P;
         const broad=noise(x,y,7,3,362+kind)+.39*noise(x,y,15,4,995);

@@ -63,7 +63,15 @@ public sealed partial class Ra2Game
         }
 #endif
         if (!_sceneryTextures.TryGetValue(a.Pixels, out var t))
-            _sceneryTextures[a.Pixels] = t = Texture.FromPixels(a.Width*a.Scale, a.Height*a.Scale, a.Pixels);
+        {
+#if NEX_BETA
+            var material = a.Climate!=null && _v1Layout.ContainsKey(a.Type) ? SceneMaterial.Metal : SceneMaterial.None;
+            t = SceneTextures.Body(a.Width*a.Scale, a.Height*a.Scale, a.Pixels, material);
+#else
+            t = Texture.FromPixels(a.Width*a.Scale, a.Height*a.Scale, a.Pixels);
+#endif
+            _sceneryTextures[a.Pixels] = t;
+        }
         Renderer.Draw(t,x,y,a.Width*z,a.Height*z);
     }
 

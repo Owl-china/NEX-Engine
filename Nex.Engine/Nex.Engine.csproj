@@ -9,6 +9,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Nex.Tests" />
+    <InternalsVisibleTo Include="Nex.NativeGround" />
+    <PackageReference Include="AssetRipper.TextureDecoder" Version="2.6.2" />
     <PackageReference Include="Vortice.Direct3D12" Version="3.8.3" />
     <PackageReference Include="Vortice.DXGI" Version="3.8.3" />
   </ItemGroup>

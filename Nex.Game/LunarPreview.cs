@@ -16,7 +16,7 @@ public sealed partial class Ra2Game
     private static readonly (int X,int Y,int Span)[] LunarViews =
     [
         (0,0,1904), (-350,-115,1050), (330,41,1140), (1040,-515,1260),
-        (-1160,420,1430), (975,461,1540), (0,0,3780),(0,0,900),(456,-253,984),(-1010,-128,990),(-1090,-610,1030),
+        (-1160,420,1430), (975,461,1540), (0,0,3780),(0,0,900),(820,-306,1090),(767,322,990),(-707,-650,1030),
         (1160,-212,1024),(1020,-551,1040),(0,112,1030),(-66,570,1100),(513,-118,985)
     ];
 
@@ -37,7 +37,10 @@ public sealed partial class Ra2Game
         for(int i=0;i<9;i++)
             if(Input.IsKeyDown(Key.Digit1+i)) FocusLunar(i+1);
         bool light=Input.IsKeyDown('L');
-        if(light && !_lunarLightHeld) _lunarLight=(_lunarLight+1)%3;
+        if(light && !_lunarLightHeld){
+            _cycle=_dynamicSun=_dark=false;_lunarLight=(_lunarLight+1)%3;
+            Inform("固定光位    /    T 恢复动态日照");
+        }
         _lunarLightHeld=light;
         if(Input.RightDown || Input.IsKeyDown(Key.Up) || Input.IsKeyDown(Key.Down) ||
             Input.IsKeyDown(Key.Left) || Input.IsKeyDown(Key.Right)) _lunarFollow=false;
@@ -49,6 +52,12 @@ public sealed partial class Ra2Game
         _lunarDragX=Input.MouseX;
         _lunarDragY=Input.MouseY;
         UpdateDrive(delta);
+        if(_testTank is {} tank)
+        {
+            var p=Driver(tank);
+            var target=Plain(p);
+            _lunarDetail?.Follow(target.X,target.Y*.5f-Alt(p)*15);
+        }
     }
 
     private void BakeLunar(LunarSoil soil,IsoTileSurface surface)
@@ -79,6 +88,7 @@ public sealed partial class Ra2Game
 
     private void ReleaseLunar()
     {
+        _lunarDetail?.Access.Invalidate();
         ReleaseExpedition();
         _lunarDetail?.Dispose();
         _lunarDetail=null;
@@ -90,5 +100,3 @@ public sealed partial class Ra2Game
     }
 }
 #endif
-
-

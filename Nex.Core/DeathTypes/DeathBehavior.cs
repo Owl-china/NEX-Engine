@@ -261,12 +261,16 @@ public sealed partial class GameWorld
         float distance = Vector3.Distance(origin,new Vector3(aim.X,aim.Y,target == null ? 0 : aim.Z));
         float time = distance / Math.Max(.01f,projectile?.Speed ?? 45);
         for (int i=0; i<weapon.Burst; ++i)
+        {
             _shells.Add(new Shell(origin.X,origin.Y,weapon.Damage!.Value,time,target,
                 shooter:unit,projectile:projectile,warhead:warhead)
             {
                 FiredWeapon=weapon.Name, TargetX=aim.X, TargetY=aim.Y,
                 StartAltitude=origin.Z, Altitude=origin.Z, DeathShot=true
             });
+            PresentLaunch(_shells[^1],unit,index:i,count:weapon.Burst,
+                origin:new FirePoint(origin.X,origin.Y,origin.Z*Media.CellPixels),flash:false);
+        }
     }
 }
 #endif

@@ -15,6 +15,7 @@ namespace Nex.Engine.Native
         float4 mode;  // enhanced, image width, site id, hull count
         float4 light; // sun transmission, low sun, east/west bias, wind
         float4 hull[10];
+        float4 optics; // refraction, caustics, shafts, motes
     };
     float4 tex(float2 uv) {
         float h=mode.y*.5;
@@ -30,23 +31,83 @@ namespace Nex.Engine.Native
         int2 q=(int2)floor(p);
         float2 f=frac(p);
         f=f*f*(3-2*f);
-        float4 c=lerp(image.Load(int3(q&511,0)),image.Load(int3((q+int2(1,0))&511,0)),f.x);
-        float4 b=lerp(image.Load(int3((q+int2(0,1))&511,0)),image.Load(int3((q+int2(1,1))&511,0)),f.x);
-        return lerp(c,b,f.y)*2-1;
+        return image.SampleLevel(sampling,(float2(q&511)+f+.5)/float2(4096,1537),0)*2-1;
     }
     float4 wallSample(float2 p){
         float2 at=clamp((p+512)*4,float2(0,0),float2(4094,1022));
-        int2 cell=(int2)at+int2(0,512);
-        float2 f=frac(at);
-        float4 a=lerp(image.Load(int3(cell,0)),image.Load(int3(cell+int2(1,0),0)),f.x);
-        float4 b=lerp(image.Load(int3(cell+int2(0,1),0)),image.Load(int3(cell+1,0)),f.x);
-        return lerp(a,b,f.y);
+        return image.SampleLevel(sampling,(at+float2(.5,513.5))/float2(4096,1537),0);
+    }
+    // Water-column response in projected world units. Never samples the framebuffer,
+    // displaces a silhouette, or creates a second geometry/particle layer.
+    float2 lens(float2 p,float t,float2 r) {
+        float2 bend=float2(sin(.62*p.x+.24*p.y+.59*t+.58*r.y),
+                           cos(.45*p.x-.87*p.y-.66*t+.62*r.x));
+        return optics.x*(.038+.024*light.w)*(.76*bend+.54*r.yx);
+    }
+    float4 curvature(float2 pos) {
+        float2 q=frac(pos)*256;
+        float2 sampleAt;
+        if(mode.z==37) {
+            float band=floor(q.y/64);
+            sampleAt=(float2(q.x+257*band,q.y-64*band+2049)+.5)/float2(1280,2114);
+        } else if(mode.z>38.5) {
+            sampleAt=(q+float2(1024.5,.5))/float2(4096,1537);
+        } else {
+            sampleAt=(q+float2(1024.5,mode.y*.5+.5))/float2(mode.y,mode.y*.5+512);
+        }
+        return (image.SampleLevel(sampling,sampleAt,0)-128./255.)*2.28;
+    }
+    float3 waterColumn(float3 bed,float2 p,float t,float2 r,float depth,float sheltered) {
+        float transmission=light.x*(1-.58*light.w)*(1-.73*light.y);
+        float sunny=transmission*sheltered*(1-smoothstep(.50,.93,depth));
+        [branch] if(sunny<.002 || (optics.y+optics.z+optics.w)==0) return bed;
+
+        float2 q=p+.07*r;
+        [branch] if(optics.y>.001 && depth<.76) {
+            // Sum the Hessians of two moving wave trains (one rotated 90 degrees).
+            // A small area determinant is a fold in the refracted ray bundle.
+            float4 a=curvature((q-float2(.45,.31)*t)*.054);
+            float4 b=curvature((q.yx*float2(1,-1)+float2(.34,.56)*t)*.071);
+            float3 h=a.xyz+.68*float3(b.y,b.x,-b.z);
+            float det=abs((1-h.x)*(1-h.y)-h.z*h.z);
+            float fold=1-smoothstep(.014,.235+.25*depth,det);
+            float halo=saturate(1-det);
+            float group=saturate(.56+.28*a.w+.2*b.w+.19*r.x-.25*depth);
+            float net=(.63*fold+.37*halo*halo)*group;
+            float illumination=sunny*optics.y*(1-smoothstep(.14,.76,depth));
+            bed+=illumination*(net-.087)*(bed*float3(.31,.26,.21)+float3(.046,.072,.064));
+        }
+        // Project a broad, soft cone into the water. Each opening has a broken edge
+        // and fades to zero below the visible column. No streaks in empty abyssal water.
+        [branch] if(optics.z+optics.w>.001) {
+            float axis=q.x-(.26+.19*light.z)*q.y;
+            float veil=sin(.31*axis+.19*q.y+.18*t)+.52*cos(.59*q.y-.14*t);
+            float slit=sin(.77*axis+.27*t+.45*veil)+.44*cos(1.69*axis-.16*t+.24*r.x);
+            float pool=smoothstep(.22,1.29,slit)*smoothstep(-.58,1.33,veil);
+            float glow=pool*(.88+.13*r.x+.14*r.y)*sunny;
+            bed+=float3(.048,.103,.111)*optics.z*glow*(.68+.48*depth);
+            [branch] if(optics.w>.001 && glow>.004) {
+                // Sparse deterministic motes. The population advects with the water,
+                // survives camera returns and never enters the simulation particle list.
+                float2 m=(p-float2(.13,-.061)*t+.018*r)*float2(.56,.39);
+                float3 h=frac(floor(m).xyx*float3(.1031,.11369,.13787));
+                h+=dot(h,h.yxz+19.19);
+                float3 rnd=frac((h.xxy+h.yzz)*h.zyx);
+                float2 d=(frac(m)-(.15+.70*rnd.xy))*float2(1,.72);
+                float size=.00025+.00087*rnd.y;
+                float dust=saturate(1-dot(d,d)/size);
+                float pulse=.61+.39*sin(.92*t+6.28*rnd.x);
+                bed+=float3(.54,.79,.71)*optics.w*dust*glow*pulse*smoothstep(.24,.62,rnd.z);
+            }
+        }
+        return bed;
     }
     float4 boundaryWater(VSOut input){
         float2 p=input.uv;
         float t=mode.y;
         float2 swell=float2(sin(p.y*3.18+p.x*1.42+t),sin(p.y*2.44-p.x*3.8-.89*t));
         p+=.036*swell;
+        [branch] if(optics.x>0) p+=.81*lens(p,t,swell);
         float4 rock=noise4(p*float2(2.42,1.68)+42);
         float4 grit=noise4(p*float2(8.19,5.74)+.4*rock.xy);
         float4 facet=wallSample(p+.17*rock.xy+.065*grit.zw);
@@ -71,6 +132,8 @@ namespace Nex.Engine.Native
         float lip=smoothstep(1.8,4.4,z)*smoothstep(.38,.89,k);
         bed+=float3(.033,.064,.067)*lip;
         bed=lerp(bed,float3(.003,.026,.073),smoothstep(.04,.95,down));
+        [branch] if(optics.y+optics.z>0)
+            bed=waterColumn(bed,p,t,swell,.33+.67*down,.63*(1-slope*.47));
         return float4(bed,facet.a*input.col.a*(.82+.095*k)*(1-smoothstep(.72,.995,down)));
     }
 
@@ -162,24 +225,25 @@ namespace Nex.Engine.Native
     float3 sediment(float2 cell,float2 local,int zone,float mid) {
         uint key=asuint((int)cell.x)*43933u+asuint((int)cell.y)*103231u;
         key^=key>>15;key*=0x86d15a35u;key^=key>>13;
-        int id=(int)round(255*image.Load(int3(zone*256+(int)(key&255),2048,0)).r);
-        float2 flip=float2((key&256)?-1:1,(key&512)?-1:1);
+        float3 choice=image.Load(int3(zone*256+(int)(key&255),2048,0)).rgb;
+        // Preserve the up axis of projected colonies and escarpments.
+        float2 flip=float2((key&256)?-1:1,(key&512)&&choice.z<.5?-1:1);
         float2 q=clamp(127.5+local*flip*171,0,254.99);
-        int2 base=int2(id%5*256,id/5*512)+(int2)q;
-        float4 material=0;
-        [unroll] for(int j=0;j<2;j++){
-            int2 a=base+int2(0,256*j);
-            float2 f=frac(q);
-            float4 top=lerp(image.Load(int3(a,0)),image.Load(int3(a+int2(1,0),0)),f.x);
-            float4 bottom=lerp(image.Load(int3(a+int2(0,1),0)),image.Load(int3(a+1,0)),f.x);
-            material+=lerp(top,bottom,f.y)*(j==0?1-mid:mid);
-        }
+        // Clamp before filtering, so no sample can borrow a neighbour's biome.
+        float2 at=(choice.xy*float2(255*256,255*512)+q+.5)/float2(1280,2114);
+        float4 material=image.SampleLevel(sampling,at,0);
+        [branch] if(mid>0)
+            material=lerp(material,image.SampleLevel(sampling,at+float2(0,256./2114.),0),mid);
         return material.rgb*(.68+.64*material.a);
     }
     float3 stratum(float2 p,int zone,float mid){
         float2 cell=floor(p+.5),s=p-cell;
         float2 stepTo=sign(s);
-        float2 weight=.5*smoothstep(.264,.5,abs(s));
+        // A wider solid interior keeps the projected forms intact. The rim
+        // still converges to an equal blend on both sides of each shared edge.
+        float2 edge=abs(s);
+        edge+=(edge-.5)*(zone==3?0:.42*hull[0].w);
+        float2 weight=.5*smoothstep(.264,.5,edge);
         float3 a=sediment(cell,s,zone,mid);
         [branch]if(weight.x>0)
             a=lerp(a,sediment(cell+float2(stepTo.x,0),s-float2(stepTo.x,0),zone,mid),weight.x);
@@ -198,6 +262,7 @@ namespace Nex.Engine.Native
         float2 ripple=float2(sin(dot(p,float2(2.57,3.76))+t),cos(dot(p,float2(2.8,-2.7))-.85*t));
         float2 shoal=float2(sin(dot(p,float2(.147,.067))),cos(dot(p,float2(.062,-.111))));
         float2 distortion=shoal*2.16+.48*sin(.47*p.yx+shoal)+.042*ripple;
+        [branch] if(optics.x>0) distortion+=lens(p,t,ripple)*(.52+input.col.b);
         float2 q=p+distortion;
         float2 local=float2(q.x+.24*q.y,q.y-.38*q.x)/float2(19.7,26.9);
         bool lake=input.col.r>.5;
@@ -207,13 +272,13 @@ namespace Nex.Engine.Native
         float mid=smoothstep(.24,.82,sea+.18*ledge);
         // Sand stays legible near shore. Only isolated outcrops show through the middle water.
         float glimpses=smoothstep(.57,1.45,ledge+.32*shoal.y);
-        float visibility=lerp(1,.042+.61*glimpses,offshore);
-        mid*=.75+.25*glimpses;
+        float visibility=lerp(1,.042+.206*hull[0].w+.61*glimpses,offshore);
+        mid*=lerp(.75+.25*glimpses,1,lake?0:hull[0].w);
         int zone=lake?3:p.x<hull[0].x?0:p.x>hull[0].y?2:1;
         float3 bed=stratum(local,zone,mid);
         // Blend pale sand and low gravel into the shallow biome, keeping the rock patches irregular.
-        [branch]if(!lake && offshore<.97){
-            float sand=(1-offshore)*(.42+.27*shoal.y+.13*shoal.x);
+        float sand=(1-offshore)*(.42+.27*shoal.y+.13*shoal.x-(zone==1?.22*hull[0].z:0));
+        [branch]if(!lake && offshore<.97 && sand>0){
             bed=lerp(bed,stratum(local*1.29+float2(11.6,-4.3),3,0),sand);
         }
         float border=min(p.x-hull[0].x,hull[0].y-p.x);
@@ -231,10 +296,15 @@ namespace Nex.Engine.Native
         float3 fluid=lerp(float3(.01,.19,.24),float3(.005,.098,.203),sea);
         float3 relief=bed*filter*(.89+.116*shoal.x+.097*ledge+.044*ripple.y+.027*glimmer);
         float3 rgb=fluid+relief*(.72+.28*light.x);
+        [branch] if(optics.y+optics.z+optics.w>0)
+            rgb=waterColumn(rgb,p,t,ripple,sea,lake?.54:1);
         return float4(rgb,input.col.a*visibility*(.76-.067*sea));
     }
     float4 Seafloor(VSOut input):SV_Target {
         if(mode.z==37)return continentalWater(input);
+        // Fully transparent borders include the freshwater half of an estuary.
+        // No bed, caustic, hull, or refraction term contributes here.
+        [branch] if(input.col.a<=0)return 0;
         if(mode.z>38.5)return boundaryWater(input);
         if(mode.z>37.5){
             if(dot(input.uv,input.uv)>275)return 0;
@@ -272,24 +342,14 @@ namespace Nex.Engine.Native
         float2 swell=float2(sin(.64*p.y+.43*p.x-t*1.4+b)+a,cos(.52*p.x+.68*p.y+t*1.16+a)+b);
         float ripple=sin(p.y*6.23+p.x*2.1+t*2.18+b+.76*a);
         float2 warped=uv+(.25+saturate(depth*.056))*(.00036+.00024*light.w)*(swell+.27*float2(ripple,waves));
+        [branch] if(optics.x>0)
+            warped+=lens(p,t,float2(a,b))*(.42+.81*depth01)/64;
         float4 floor=tex(warped);
         if(floor.a<=.002) return 0;
         float2 blur=float2(.00047,.00094)*(.34+depth01*1.57);
         float3 soft=tex(warped+blur).rgb+tex(warped-blur).rgb+
                     tex(warped+blur*float2(-1,1)).rgb+tex(warped+blur*float2(1,-1)).rgb;
         float3 albedo=lerp(floor.rgb,soft*.25,.09+.62*depth01);
-        float foam=0;
-        [loop] for(int i=0;i<(int)mode.w;i++){
-            float4 ship=hull[2*i], dims=hull[2*i+1];
-            float2 q=p-ship.xy;
-            float2 axis=ship.zw;
-            float2 seaTile=.5*float2(q.x+q.y,q.y-q.x);
-            float back=-dot(seaTile,axis)-dims.x*.63;
-            float across=abs(dot(seaTile,float2(-axis.y,axis.x)));
-            float ray=abs(across-dims.y*.7-max(0,back)*.28+.113*b);
-            float wake=smoothstep(-.52,.92,back)*(1-smoothstep(1,9,back))*saturate(dims.z*.56);
-            foam=max(foam,wake*(1-smoothstep(.12,.72,ray))*(.61+.32*ripple));
-        }
         // Anisotropic extinction, shallow moving caustics and blue-green in-scatter.
         float sun=light.x;
         float3 trans=exp(-float3(.058,.030,.017)*depth);
@@ -318,26 +378,29 @@ namespace Nex.Engine.Native
 
         float glint=pow(saturate(.49*waves+.23*ripple+.18*a+.28),6);
         underwater+=float3(.046,.078,.09)*glint*sun*(1-.76*deep);
+        [branch] if(optics.y+optics.z+optics.w>0)
+            underwater=waterColumn(underwater,p,t,float2(a,b),depth01,(1-recess)*(1-emissive)*(1-abyssal));
         float alpha=floor.a*input.col.a*lerp(.92-.16*depth01,.96,recess);
         alpha*=1-.64*abyssal;
-        return float4(underwater, saturate(alpha+floor.a*input.col.a*(.14*emissive-.61*foam)));
+        return float4(underwater, saturate(alpha+floor.a*input.col.a*.14*emissive));
     }
     """;
         private Task<byte[]>? _seafloorCode;
 
-        internal void StartSeafloor()
+        internal void StartSeafloor(bool labSurface)
         {
+            if (labSurface) StartLabSurface();
             if (_ps[(int)Pass.LabSeabed] == null)
                 _seafloorCode ??= Task.Run(() => DxShaders.Compile("Seafloor","ps_5_1",LabSeabedShader));
         }
 
-        // 只在加载综合试验场时初始化。图形设备及资源仍由窗口线程管理。
-        internal void PrepareSeafloor()
+        // 共用海床管线。只有综合试验场需要额外的合成水面。
+        internal void PrepareSeafloor(bool labSurface)
         {
-            StartSeafloor();
+            StartSeafloor(labSurface);
             _ps[(int)Pass.LabSeabed] ??= _seafloorCode!.GetAwaiter().GetResult();
             _seafloorCode = null;
-            PrepareFoam();
+            if (!labSurface || !PrepareLabSurface()) PrepareFoam();
             foreach (int depth in new[] { 2, 5 })
             {
                 var key = new Key(Pass.LabSeabed, 0, depth, CullMode.None);
@@ -373,6 +436,7 @@ namespace Nex.Engine
     {
         public Vector4 Mode,Sun;
         private Vector4 a,b,c,d,e,f,g,h,i,j;
+        public Vector4 Optics;
         public void Set(int index,Vector4 pos,Vector4 dims)
         {
             switch(index)
@@ -387,8 +451,8 @@ namespace Nex.Engine
     }
     public sealed partial class SpriteRenderer
     {
-        public void StartSeafloor() => DrawList.StartSeafloor();
-        public void PrepareSeafloor() => DrawList.PrepareSeafloor();
+        public void StartSeafloor() => DrawList.StartSeafloor(labSurface: true);
+        public void PrepareSeafloor(bool labSurface = false) => DrawList.PrepareSeafloor(labSurface);
         public void DrawLabSeabed(WaterGrid grid, int tiles, SeafloorVertex[] vertices, Texture texture, SeafloorLight light)
             => DrawList.LabSeabed(grid, tiles, vertices, texture.Id, light);
     }

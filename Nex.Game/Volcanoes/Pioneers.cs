@@ -21,25 +21,35 @@ public sealed partial class Ra2Game
         internal readonly Channel Channel=channel;
         internal readonly LavaFlowField Field=field;
         internal readonly float Width=width;
-        internal int Next;
-        internal float Transport;
+        internal int Next,Mouth;
+        internal float PressureAt;
+        internal float Transport,FeedTime;
+        internal Vector2? LastHeat;
+        internal bool First,Started;
+        private float _offset;
+        internal float Phase=>_offset+Transport;
         internal void MoveMaterial(float delta)
         {
             // Advance only for distance actually covered. Reconnecting to a new
             // field can move the path cursor upstream but never reverses the melt.
-            Transport+=Max(0,delta);
-            Channel.Transport=Max(Channel.Transport,Transport);
+            if(delta<=0)return;
+            if(Transport==0)_offset=Channel.Transport;
+            Transport+=delta;
+            Channel.Transport=Max(Channel.Transport,Phase);
         }
         private readonly Vector2 _root=Local(channel.Bank[channel.Foot]);
         private readonly Vector2 _original=Local(channel.Bank[^1])-Local(channel.Bank[channel.Foot]);
         private Vector2 _along,_across,_mapAlong,_mapAcross;
-        internal void SetFrame(Vector2 goal)
+        internal void SetFrame(Vector2 goal,float widening)
         {
             var axis=goal-_root;
             _along=Vector2.Normalize(axis);
             _across=new(-_along.Y,_along.X);
             _mapAlong=_original/axis.Length();
-            _mapAcross=new Vector2(-_mapAlong.Y,_mapAlong.X)/Sqrt(_mapAlong.Length());
+            // Compensate for shortening the plain, so a wider simulated
+            // cross-section samples the whole V2 ribbon instead of a thin core.
+            float scale=Sqrt(_mapAlong.Length());
+            _mapAcross=new Vector2(-_mapAlong.Y,_mapAlong.X)/(scale*widening);
         }
         internal bool SampleGround(float x,float y,out Channel.Pixel point)
         {
@@ -53,27 +63,58 @@ public sealed partial class Ra2Game
     private Vector2[][] _guides=[];
     private int[] _lanes=[];
     private static Vector2 Local(Channel.Point p)=>new(p.U,p.V);
-    private void Plan(Volcano v)
+    private int _plannedMode=-1,_plannedCycle=-1;
+    private float[] _delays=[];
+    private void Plan(Volcano v,int beat=0)
     {
-        if(_planned==v.Id && _goals.Length==v.FrontCount)return;
+        var sequence=v==_active?_sequence:new VentSequence(_waves,v);
+        int count=sequence.Fronts[beat];
+        if(beat==0 && _planned==v.Id && _goals.Length==count &&
+            _plannedMode==_waveIndex && _plannedCycle==v.Cycles)return;
         LoadChannels(v.Id);
-        _planned=v.Id;_goals=new Vector2[v.FrontCount];
-        _guides=new Vector2[v.FrontCount][];_lanes=new int[v.FrontCount];
+        _planned=v.Id;_plannedMode=_waveIndex;_plannedCycle=v.Cycles;
+        _goals=new Vector2[count];_guides=new Vector2[count][];_lanes=new int[count];
+        _delays=new float[count];
+        var slots=sequence.Beats[beat];
+        var profile=sequence.Profile;
+        // Associate each authored gully with the lip it actually starts on.
+        // Interleave mouths before reusing an outlet, even on small INI budgets.
+        Span<int> owners=stackalloc int[_channels.Length],joined=stackalloc int[_channels.Length];
+        for(int c=0;c<_channels.Length;c++){
+            var head=Local(_channels[c].Bank[0]);
+            owners[c]=VentSequence.ClosestMouth(v.Vents,head.X,head.Y);
+        }
+        int lanes=0;
+        Span<int> order=stackalloc int[_channels.Length];
+        Span<float> lag=stackalloc float[_channels.Length];
+        for(int round=0;round<_channels.Length;round++)
+        foreach(var slot in slots){
+            int seen=0;
+            for(int c=0;c<_channels.Length;c++){
+                if(owners[c]!=slot.Mouth || seen++!=round)continue;
+                order[lanes]=c;lag[lanes++]=slot.At-_waves.Beats[beat].Time;
+                break;
+            }
+        }
+        if(lanes==0)throw new System.IO.InvalidDataException("No channel at active volcanic outlet");
+        joined.Clear();
         int longest=_ventRandom.Next(_goals.Length);
         for(int i=0;i<_goals.Length;i++)
         {
             // Every outlet keeps the same V2 bank across eruptions. A second
             // pioneer in that bank cannot leave it until the relief falls to 16.
-            int lane=_lanes[i]=i%_channels.Length;
+            int lane=_lanes[i]=order[i%lanes];
+            _delays[i]=lag[i%lanes]+_waves.FrontSpacing*(profile.Mode==VentMode.Relay?joined[lane]:i);
+            int branch=joined[lane]++;
             var c=_channels[lane];
             var root=Local(c.Bank[c.Foot]);
             var delta=Local(c.Bank[^1])-root;
-            int branches=1+(_goals.Length-1-lane)/_channels.Length;
-            float spread=branches==1?0:(i/_channels.Length/(float)(branches-1)-.5f)*.89f;
+            int branches=1+(_goals.Length-1-i%lanes)/lanes;
+            float spread=branches==1?0:(branch/(float)(branches-1)-.5f)*profile.Fan;
             float heading=Atan2(delta.Y,delta.X)+spread+.24f*(v.Route-1);
             float rank=_goals.Length==1?_ventRandom.NextSingle():
                 ((i+_goals.Length-longest)%_goals.Length)/(float)(_goals.Length-1);
-            float reach=Min(612,delta.Length()*(1.17f-.68f*rank+.11f*_ventRandom.NextSingle()));
+            float reach=Min(612,delta.Length()*(1.17f-.68f*rank+.11f*_ventRandom.NextSingle())*profile.Runout);
             Vector2 axis=default;
             for(int attempt=0;attempt<32;attempt++)
             {
@@ -103,17 +144,30 @@ public sealed partial class Ra2Game
             _guides[i]=guide.ToArray();
         }
     }
-    private void LaunchPioneers(Volcano v)
+    private void LaunchPioneers(Volcano v,int beat=0)
     {
-        Plan(v);_turned=_laid=_burnedBuildings=0;_singed.Clear();_fields.Clear();_runs.Clear();_redirects=0;
+        bool refill=beat!=0;
+        Plan(v,beat);
+        var profile=_sequence.Profile;
+        if(!refill){
+            _turned=_laid=_burnedBuildings=0;_singed.Clear();_fields.Clear();_runs.Clear();_redirects=0;
+        }
+        if(!refill)foreach(var c in _channels)c.Transport=0;
+        float feed=Max(0,v.Age);
         for(int i=0;i<_goals.Length;i++)
         {
             var channel=_channels[_lanes[i]];
-            var b=v.EmitLavaFront(channel.Bank[0].Pos,_goals[i],Warning+FlowStart+.13f*i);
+            var b=v.EmitLavaFront(channel.Bank[0].Pos,_goals[i],(refill?0:Warning)+FlowStart+_delays[i]);
             var field=_fields[b.Id]=new LavaFlowField(LocalToTile(v,Local(channel.Bank[channel.Foot])),
                 LocalToTile(v,b.Goal),i%2==0?-1:1,b.Supply,_guides[i]);
-            _runs[b.Id]=new Runoff(channel,field,.81f+.29f*_ventRandom.NextSingle());
-            _runs[b.Id].SetFrame(b.Goal);
+            _runs[b.Id]=new Runoff(channel,field,(.81f+.29f*_ventRandom.NextSingle())*profile.Width);
+            _runs[b.Id].FeedTime=feed;
+            var head=channel.Bank[0];
+            int mouth=_runs[b.Id].Mouth=VentSequence.ClosestMouth(v.Vents,head.U,head.V);
+            foreach(var slot in _sequence.Beats[beat])
+                if(slot.Mouth==mouth)_runs[b.Id].PressureAt=feed+slot.At-_waves.Beats[beat].Time;
+            _runs[b.Id].First=i==0;
+            _runs[b.Id].SetFrame(b.Goal,profile.Width);
         }
         _planned=-1;
     }
@@ -122,18 +176,30 @@ public sealed partial class Ra2Game
     private static Vector2 TileToLocal(Volcano v,Vector2 xy)=>
         new(30*(xy.X-v.X-xy.Y+v.Y),30*(xy.X-v.X+xy.Y-v.Y));
 
-    private static float FlowLifetime(Volcano source,float reach)
+    private float FlowLifetime(Volcano source,float reach,Runoff run)
     {
-        float remaining=Volcano.FinishAt-source.Age;
-        if(source.Id!=BrightVent)return Max(.01f,remaining);
+        float remaining=Min(_waves.End,run.FeedTime+_waves.HeatWindow*_airState.Heat)-source.Age;
         // Both the damage sensor and the renderer read this local expiry time.
         // Late reroutes get a short hot interval without outliving the eruption.
-        return Max(.01f,remaining-Min(3.65f*reach,Max(0,remaining-1.7f)));
+        float life=Max(.01f,remaining-Min(_waves.EndCoolingLead*reach,Max(0,remaining-_waves.MinHot)));
+        run.Field.Supply.RimCooling=Min(_airState.Rim,Max(0,life-_waves.MinHot));
+        return life;
     }
     private void AdvancePioneer(VolcanoBody front,float dt)
     {
         var run=_runs[front.Id];
         var flow=run.Field;
+        if(!run.Started){
+            run.Started=true;
+            if(run.First){
+                Cue("current",run.FeedTime==0?.59f:.41f);
+            }
+        }
+        // A short jet can end before the pioneer arrives. Propagate its pressure
+        // from that pioneer's actual release, independent of the texture offset.
+        float phase=_age-front.Born+run.PressureAt-.29f*run.Transport;
+        float boost=_waves.BaseSpeed+_waves.Boost*_sequence.Power(run.Mouth,phase);
+        front.Time+=(boost-1)*dt;dt*=boost;
         var from=front.Position;
         var channel=run.Channel;
         var bank=channel.Bank;
@@ -149,7 +215,9 @@ public sealed partial class Ra2Game
             var tile=LocalToTile(_active!,Local(p));
             float radius=Math.Clamp(p.Radius/42.4264f,.16f,1.16f);
             float reach=.4f*p.Distance/Max(1,bank[channel.Foot].Distance);
-            _world.GenerateOverlay(new("LAVA",radius,FlowLifetime(_active!,reach)),tile.X,tile.Y,flow.Supply);
+            float life=FlowLifetime(_active!,reach,run);
+            _world.GenerateOverlay(new("LAVA",radius,life),tile.X,tile.Y,flow.Supply);
+            HeatPath(run,p.U,p.Y,p.Radius,life);
             front.Position=p.Pos;front.Radius=p.Radius;front.Travel=p.Distance/42.4264f;
             _laid++;
         }
@@ -199,24 +267,26 @@ public sealed partial class Ra2Game
             run.MoveMaterial(step/3.6f);
             int sample=run.Channel.Foot+(int)((bank.Length-1-run.Channel.Foot)*progress);
             float radius=float.Lerp(foot.Radius,bank[sample].Radius*run.Width,SmoothPlume(flow.Distance/1.4f))/42.4264f;
-            radius=Math.Clamp(radius*(1+.095f*Sin(flow.Distance*4.1f)),.2f,1.16f);
+            radius=Math.Clamp(radius*(1+.095f*Sin(flow.Distance*4.1f)),.2f,_waves.MaxRadius);
             if(front!=null)
             {
                 front.Position=new(uv,h);front.Travel=foot.Distance/42.4264f+flow.Distance;
                 front.Radius=radius*42.4264f;
             }
-            _world.GenerateOverlay(new("LAVA",radius,FlowLifetime(source,.4f+.6f*progress)),pos.X,pos.Y,supply);
-            TraceMelt(source.Id,prev,pos,supply.Time,radius,h,flow.Guided || source.Id==BrightVent?run:null);
+            float life=FlowLifetime(source,.4f+.6f*progress,run);
+            _world.GenerateOverlay(new("LAVA",radius,life),pos.X,pos.Y,supply);
+            HeatPath(run,uv.X,uv.Y*.5f-h*.8660254f,radius*42.4264f,life);
+            TraceMelt(source.Id,prev,pos,supply.Time,radius,h,run);
             _laid++;
         }
     }
     private void UpdateFlowFields(float dt)
     {
-        if(_age>=Volcano.FinishAt)return;
+        if(_age>=_waves.End)return;
         foreach(var run in _runs.Values)
         {
             var flow=run.Field;
-            if(!flow.Finished || flow.Supply.Empty)continue;
+            if(!flow.Finished || flow.Supply.Empty || _age>=run.FeedTime+_waves.HeatWindow*_airState.Heat)continue;
             if(flow.Refresh(_world))
             {
                 flow.Reconnect(_world);

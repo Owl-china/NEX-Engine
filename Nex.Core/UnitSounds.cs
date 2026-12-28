@@ -101,15 +101,36 @@ public static class UnitSounds
         ["asw"] = new(null, null, null, "OspreyDie", "BlackOpsMoveLoop"),
     };
 
+    private static readonly Dictionary<string,VoiceSet> Original = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void BindVoices(IEnumerable<OriginalUnit> units)
+    {
+        Original.Clear();
+        foreach (var item in units)
+        {
+            // 空白音效沿用本地值，显式 none 表示禁用。常用音效在载入时解析一次。
+            var old = Table.GetValueOrDefault(item.Type);
+            string? Cue(string key,string? fallback)
+            {
+                if (!item.Effective.TryGetValue(key,out var value) || string.IsNullOrWhiteSpace(value)) return fallback;
+                return value.Equals("none",StringComparison.OrdinalIgnoreCase) ||
+                    value.Equals("<none>",StringComparison.OrdinalIgnoreCase) ? null : value;
+            }
+            Original[item.Type] = new(Cue("VoiceSelect",old.Select),Cue("VoiceMove",old.Move),
+                Cue("VoiceAttack",old.Attack),Cue("DieSound",old.Death),Cue("MoveSound",old.MoveLoop));
+        }
+    }
+
     public static void RegisterMedia(string type,string? select,string? move,string? attack,string? death,string? loop)
     {
+        if (Original.ContainsKey(type)) return;
         var prior=Find(type);
         Table[type]=new VoiceSet(prior?.Select ?? select,prior?.Move ?? move,prior?.Attack ?? attack,
             prior?.Death ?? death,prior?.MoveLoop ?? loop);
     }
 
     private static VoiceSet? Find(string? type)
-        => type is not null && Table.TryGetValue(type, out var set) ? set : null;
+        => type is not null && (Original.TryGetValue(type, out var set) || Table.TryGetValue(type,out set)) ? set : null;
 
     /// <summary>选中回应语音；没登记类型返回 null（安静）。</summary>
     public static string? Select(string? type) => Find(type)?.Select;
@@ -136,6 +157,8 @@ public static class UnitSounds
     /// <summary>部署（展开）与解除部署的语音。载具展开成建筑用通用的建造声。</summary>
     public static string? Deploy(string? type, bool deploy)
     {
+        if (type != null && AlliedPresentation.Active.Cue(type, deploy ? "DeploySound" : "UndeploySound") is {} cue)
+            return cue;
         return type switch
         {
             "gi" => deploy ? "GIDeploy" : "GIUndeploy",

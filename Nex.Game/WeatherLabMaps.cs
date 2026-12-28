@@ -157,8 +157,8 @@ public static class WeatherLabMap
         }
         else if (u < 0)
         {
-            double river = u+121 - 32*Sin(v*.033) - 9*Sin(v*.067);
-            d = Min(d, Max(Abs(river) - 11 - Max(0, 22-.22*v), v-422));
+            double river = u-ForestDrainage.River(v);
+            d = Min(d, Max(Abs(river)-ForestDrainage.RiverRadius(v), v-422));
             d = Min(d, Oval(u+93, v-407, 1.28, 30));
         }
         else
@@ -169,7 +169,12 @@ public static class WeatherLabMap
         double blend = Clamp((Max(Abs(u+v), Abs(v-u)) - 24) / 46, 0, 1);
         blend *= blend * (3-2*blend);
         double quay = v-u + 2.7*Sin((u+v)*.225) + .76*Cos((u+v)*.46);
-        return ((1-blend)*quay + blend*(d+irregular)) * .5;
+        double shore=d+irregular;
+        // A tributary is much narrower than the old continental noise amplitude.
+        // Give it its own banks before the shared corner locks, slopes and vegetation.
+        if (InlandWater.Config.Tributary && u<0 && v>218)
+            shore=Min(shore,ForestDrainage.Tributary(u,v,InlandWater.Config));
+        return ((1-blend)*quay + blend*shore) * .5;
     }
 
     internal static double Patch(double x, double y)
@@ -285,7 +290,7 @@ public static class WeatherLabMap
         int DryZone(int x,int y) => Ground(x-y,x+y-2*Center)>3 ? Zone(x,y) : -1;
         var (_,gx,gy)=Sites[8];
         var (_,cx,cy)=Sites[9];
-        terrain.Plateau(gx,gy,8,7,CliffPlateau.Gate.X,DryZone);
+        terrain.Plateau(gx,gy,8,7,CliffRampRules.Loaded.ProvingGround,DryZone);
         terrain.Plateau(cx,cy,7,6,CliffPlateau.Gate.Closed,DryZone);
         LimitSlopes(h,WorldSize);
 

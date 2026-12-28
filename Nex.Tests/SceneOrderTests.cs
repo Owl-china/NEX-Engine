@@ -9,6 +9,23 @@ internal static class SceneOrderTests
     public static void Run(TestRunner t)
     {
         var sorter = new SceneOrder();
+        var random = new System.Random(250);
+        foreach (int count in new[] { 4096, 255, 256, 1200 })
+        {
+            var sample = new List<SceneItem>();
+            for (int i = 0; i < count; ++i)
+            {
+                int x = random.Next(16), y = random.Next(16);
+                sample.Add(i % 3 == 0
+                    ? new SceneItem(x, y, 0, 0, null, new Unit(i, "gtnk", 1, x, y, 1), -1, DrawSlot: i + 1)
+                    : SceneItem.Point(x, y, i, i % 2 * .01f));
+            }
+            var expected = new List<SceneItem>(sample);
+            expected.Sort(SceneItem.Compare);
+            sorter.Sort(sample);
+            t.Check(System.Linq.Enumerable.SequenceEqual(sample, expected),
+                $"连续排序键和绘制槽与直接排序一致 {count}");
+        }
         var items = new List<SceneItem>();
         SceneItem Building(int id, int x, int y, BuildingDefinition d) =>
             SceneItem.Building(new Structure(id, d.Type, 1, x, y, d.Width, d.Height, 100));

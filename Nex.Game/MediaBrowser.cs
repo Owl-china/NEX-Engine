@@ -16,21 +16,22 @@ public sealed partial class Ra2Game
 {
     protected override void OnGameExit()
     {
+        FinishPowerCapture();
+        ReleasePowers();
         CommandSettings.CloseAudio();
         StopRecording();
         _saving?.GetAwaiter().GetResult();
+        if(_lunarDetail!=null)ReleaseLunar();
         ReleaseSun();
         ReleaseV1();
         _mediaBrowser?.Dispose();
         _sound?.Dispose();
     }
     private MediaBrowser? _mediaBrowser;
-    private bool _mediaKey, _waitEscape;
+    private bool _waitEscape;
     private bool UpdateMediaBrowser(float delta)
     {
-        bool key=Input.IsKeyDown(0x77); // F8
-        bool toggle=key && !_mediaKey;
-        _mediaKey=key;
+        bool toggle=Bindings.Pressed(Input,"NexMedia");
         if(_waitEscape && Input.IsKeyDown(Key.Escape)) return true;
         _waitEscape=false;
         if(_mediaBrowser!=null)
@@ -55,6 +56,7 @@ internal sealed class MediaBrowser : IDisposable
 {
     private readonly string _dir;
     private readonly MediaCatalog _media;
+    private readonly Ra2AssetLibrary _ground;
     private readonly Entry[] _entries;
     private readonly HashSet<int> _held=new();
     private readonly HashSet<string> _anim=new(StringComparer.OrdinalIgnoreCase);
@@ -85,8 +87,10 @@ internal sealed class MediaBrowser : IDisposable
             if(it.Group=="Animations") _anim.Add(it.Image+".shp");
             if(it.Group=="InfantryTypes") _inf.Add(it.Image+".shp");
         }
+        _ground=Ra2AssetLibrary.Open(dir);
+        var blocks=_ground.GroundNames().Select(n=>new Entry("NEX/BC7/"+n,n,"bc7","BC7",""));
         _entries=_media.Entries.Where(e=>e.Format is "shp" or "sha" or "pcx" or "pal" or "vxl" or "hva" or "wav" or "aud"
-            or "mrf" or "bik" or "fnt" or "vpl" or "tem" or "sno" or "urb" or "ubn" or "lun" or "des").OrderBy(e=>e.Name,StringComparer.OrdinalIgnoreCase).ToArray();
+            or "mrf" or "bik" or "fnt" or "vpl" or "tem" or "sno" or "urb" or "ubn" or "lun" or "des").Concat(blocks).OrderBy(e=>e.Name,StringComparer.OrdinalIgnoreCase).ToArray();
         _query=query;
         Filter();
     }
@@ -120,7 +124,7 @@ internal sealed class MediaBrowser : IDisposable
         _clip=null;_shp=null;_tile=null;_palette=null;
         _time=0;_count=1;_frame=-1;_pause=false;_color="";_info="";
     }
-    public void Dispose()=>Release();
+    public void Dispose(){Release();_ground.Dispose();}
     private void Open()
     {
         Release();
@@ -128,6 +132,17 @@ internal sealed class MediaBrowser : IDisposable
         var e=_shown[_sel];
         try
         {
+            if(e.Format=="bc7")
+            {
+                _tile=_ground.LoadTmp(e.Name) ?? throw new FileNotFoundException(e.Name);
+                _palette=_ground.LoadPalette("iso"+Path.GetExtension(e.Name)[1..]+".pal");
+                _count=_tile.Images.Count;
+                _info=$"NEX BC7    {_tile.Width} × {_tile.Height}    {_tile.Images.Count(t=>!t.IsEmpty)} 个有效图块";
+                _pause=true;
+                int first=Array.FindIndex(_tile.Images.ToArray(),t=>!t.IsEmpty);
+                _time=Math.Max(0,first)/12f;
+                return;
+            }
             var b=_media.Read(e.Path) ?? throw new FileNotFoundException();
             if(e.Format is "wav" or "aud")
             {
@@ -202,13 +217,6 @@ internal sealed class MediaBrowser : IDisposable
                     ?? throw new InvalidDataException("未找到配套 VXL");
                 _count=_voxel.FrameCount;
                 _info=$"{_voxel.LimbCount(0)} 个部件    {_count} 帧    16 向"+(_voxel.HasHva?"":"    静态回退");
-            }
-            else if(zone && !MediaDecoder.IsSprite(b))
-            {
-                _tile=TmpFile.Parse(b);_count=_tile.Images.Count;
-                _info=$"TMP    {_count} 个图块";_pause=true;
-                var first=Array.FindIndex(_tile.Images.ToArray(),t=>!t.IsEmpty);
-                _time=Math.Max(0,first)/12f;
             }
             else
             {
@@ -362,7 +370,7 @@ internal sealed class MediaBrowser : IDisposable
         }
         else Text("没有匹配项，按 Delete 清空关键词",left+25,80,16);
         Text("Tab 切换分类    ↑ ↓ 选择    PgUp / PgDn 翻页    Delete 清空搜索",22,h-62,15);
-        Text("空格 播放 / 暂停    ← → 逐帧    [ ] 缩放    F9 色盘    F8 / Esc 返回",22,h-33,15);
+        Text("空格 播放 / 暂停    ← → 逐帧    [ ] 缩放    F9 色盘    Esc 返回",22,h-33,15);
     }
 }
 #endif

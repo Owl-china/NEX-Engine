@@ -12,41 +12,41 @@ namespace Nex.App;
 /// </summary>
 internal static class UiText
 {
-    private readonly record struct TextKey(string Text, int PixelHeight, int Color);
+    private readonly record struct TextKey(string Text, int PixelHeight, int Color, bool Fine);
 
     private static readonly Dictionary<TextKey, Texture> Cache = new();
     private static Texture? _fallback;
 
     /// <summary>在指定位置画一行文字，左上角对齐；pixelHeight 是字符高度（像素）。</summary>
     public static void Draw(SpriteRenderer renderer, string text, float left, float top,
-        float pixelHeight, (byte R, byte G, byte B) color, float alpha = 1f)
+        float pixelHeight, (byte R, byte G, byte B) color, float alpha = 1f, bool fine = false)
     {
         if (string.IsNullOrEmpty(text))
             return;
 
-        var texture = Get(text, pixelHeight, color);
+        var texture = Get(text, pixelHeight, color, fine);
         renderer.Draw(texture, MathF.Round(left), MathF.Round(top), texture.Width, texture.Height, alpha);
     }
 
     /// <summary>测量一行文字绘制后的像素尺寸，供面板排版使用。</summary>
-    public static (float Width, float Height) Measure(string text, float pixelHeight)
+    public static (float Width, float Height) Measure(string text, float pixelHeight, bool fine = false)
     {
         if (string.IsNullOrEmpty(text))
             return (0f, pixelHeight);
 
-        var texture = Get(text, pixelHeight, (255, 255, 255));
+        var texture = Get(text, pixelHeight, (255, 255, 255), fine);
         return (texture.Width, texture.Height);
     }
 
-    private static Texture Get(string text, float pixelHeight, (byte R, byte G, byte B) color)
+    private static Texture Get(string text, float pixelHeight, (byte R, byte G, byte B) color, bool fine)
     {
         var height = Math.Clamp((int)MathF.Round(pixelHeight), 8, 160);
-        var key = new TextKey(text, height, color.R << 16 | color.G << 8 | color.B);
+        var key = new TextKey(text, height, color.R << 16 | color.G << 8 | color.B, fine);
 
         if (Cache.TryGetValue(key, out var cached))
             return cached;
 
-        var texture = Render(text, height, color);
+        var texture = Render(text, fine ? 2*height : height, color, fine);
 #if NEX_BETA
         // 滚动浏览上万条素材时限制 GDI 字符串纹理占用。
         if (Cache.Count>=1024)
@@ -68,7 +68,7 @@ internal static class UiText
     /// 两遍绘制：先用内存 DC 与目标字体测出文字宽度，再建同尺寸的顶向下 DIB，
     /// 用透明背景把文字画上去。像素的亮度就是抗锯齿覆盖率，直接当透明度用。
     /// </summary>
-    private static Texture Render(string text, int pixelHeight, (byte R, byte G, byte B) color)
+    private static Texture Render(string text, int pixelHeight, (byte R, byte G, byte B) color, bool fine)
     {
         var hdc = IntPtr.Zero;
         var font = IntPtr.Zero;
@@ -82,7 +82,7 @@ internal static class UiText
             if (hdc == IntPtr.Zero)
                 return Fallback;
 
-            font = Gdi.CreateFontW(-pixelHeight, 0, 0, 0, 600, 0, 0, 0,
+            font = Gdi.CreateFontW(-pixelHeight, 0, 0, 0, fine ? 500 : 600, 0, 0, 0,
                 1, 0, 0, 4, 0, "Microsoft YaHei");
             if (font == IntPtr.Zero)
                 return Fallback;
@@ -90,7 +90,7 @@ internal static class UiText
             previousFont = Gdi.SelectObject(hdc, font);
             Gdi.GetTextExtentPoint32W(hdc, text, text.Length, out var size);
 
-            var padding = Math.Max(2, pixelHeight / 10);
+            var padding = Math.Max(fine ? 4 : 2, pixelHeight / 10);
             var width = Math.Max(1, size.Width + padding * 2);
             var height = Math.Max(1, size.Height + padding);
 
@@ -115,7 +115,7 @@ internal static class UiText
 
             Gdi.SetBkMode(hdc, 1); // TRANSPARENT
             Gdi.SetTextColor(hdc, (uint)(color.R | color.G << 8 | color.B << 16));
-            Gdi.TextOutW(hdc, padding, 1, text, text.Length);
+            Gdi.TextOutW(hdc, padding, fine ? 2 : 1, text, text.Length);
 
             var raw = new byte[width * height * 4];
             Marshal.Copy(bits, raw, 0, raw.Length);
@@ -137,6 +137,22 @@ internal static class UiText
                 rgba[i * 4 + 3] = (byte)alpha;
             }
 
+            // 小字号按两倍高度排字，只在建缓存时合并覆盖率。最终的字距和着色均使用原生像素。
+            if (fine)
+            {
+                int w=(width+1)/2, h=(height+1)/2;
+                var compact=new byte[w*h*4];
+                for (int y=0; y<h; y++)
+                for (int x=0; x<w; x++)
+                {
+                    int p=(y*w+x)*4, a=0;
+                    for (int j=2*y; j<Math.Min(height,2*y+2); j++)
+                    for (int i=2*x; i<Math.Min(width,2*x+2); i++)
+                        a+=rgba[(j*width+i)*4+3];
+                    (compact[p],compact[p+1],compact[p+2],compact[p+3])=(color.R,color.G,color.B,(byte)((a+2)/4));
+                }
+                return Texture.FromPixels(w,h,compact);
+            }
             return Texture.FromPixels(width, height, rgba);
         }
         catch

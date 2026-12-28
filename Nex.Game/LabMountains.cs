@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading.Tasks;
 using Nex.Core;
 using Nex.Engine;
+using Nex.Engine.Formats;
 using static System.MathF;
 
 namespace Nex.App;
@@ -103,6 +104,12 @@ public sealed partial class Ra2Game
     private bool ClickRange()
     {
         if(!HasRanges)return false;
+        if(_rangeIndex>=12 && _climate.Cycle && EruptionButton(4))
+        {
+            _periods[_rangeIndex]!.Toggle(_eventSite==_rangeIndex);
+            return true;
+        }
+        if(_rangeIndex>=12 && EruptionButton(3)){CycleEruption();return true;}
         if(_rangeIndex>=12 && EruptionButton(0)){DeployTrial(_rangeIndex);return true;}
         if(_rangeIndex>=12 && EruptionButton(1)){ToggleEruption(_rangeIndex);return true;}
         if(_rangeIndex>=12 && EruptionButton(2)){TestBuildings(_rangeIndex);return true;}
@@ -126,9 +133,19 @@ public sealed partial class Ra2Game
         }
         return false;
     }
+    private void QueueChannels(int i)
+    {
+        if(i>=12 && _flowShape!=i && _queuedSite!=i)
+        {
+            _queuedSite=i;
+            _queuedChannels=Task.Run(()=>ReadChannels(i));
+        }
+    }
     private void FocusRange(int i)
     {
         _rangeIndex=i;
+        EnsurePreset(i);
+        QueueChannels(i);
         _currentBase=-1;
         var (x,y)=LabRanges.Center(i);
         float start=_labHidden?0:Min(SidebarLeft*.47f,LabPanelLeft+LabPanelWidth);
@@ -145,10 +162,12 @@ public sealed partial class Ra2Game
         for(int i=0;i<_ranges.Length;i++)_ranges[i]=new RangeArt(i);
         LabRanges.Block(_world, i => _ranges[i]!.Vents);
         _world.SetFlightTerrain(new RangeFlightTerrain(_world, i => _ranges[i]!.Heights));
+        if (GraphicsQuality.Active.CloudRelief) _weatherOverlay.SetCloudRanges(i => _ranges[i]!.Heights);
     }
 
     private void ReleaseRanges()
     {
+        _weatherOverlay.SetCloudRanges(null);
         ClearVents();
         for(int i=0;i<_ranges.Length;i++){_ranges[i]?.Dispose();_ranges[i]=null;}
         foreach(var stream in _rivers)stream.Dispose();
@@ -194,7 +213,7 @@ public sealed partial class Ra2Game
     private static DecodedImage[] ReadAsh(int unused)
     {
         var sheets=new DecodedImage[12];
-        for(int i=0;i<sheets.Length;i++)sheets[i]=PngDecoder.Decode(LabRanges.Asset($"ash{i}.png"));
+        for(int i=0;i<sheets.Length;i++)sheets[i]=Bc7Dds.MaskedPanel(LabRanges.Asset($"ash{i}.dds"),184,184);
         return sheets;
     }
 
@@ -202,7 +221,8 @@ public sealed partial class Ra2Game
     {
         // Climates reuse identical 8x8 animation sheets. Upload each row separately
         // so even the twin crater (30 MiB) never requires a single large transfer.
-        var image=PngDecoder.Decode(LabRanges.Asset($"{12+shape}-lava.png"));
+        var image=Bc7Dds.MaskedPanel(LabRanges.Asset($"{12+shape}-lava.dds"));
+        if((image.Width|image.Height)%8!=0)throw new InvalidDataException("Lava frame grid");
         int height=image.Height/8,bytes=height*image.Width*4;
         var rows=new DecodedImage[8];
         for(int j=0;j<rows.Length;j++)
@@ -210,7 +230,7 @@ public sealed partial class Ra2Game
         return rows;
     }
 
-    private sealed class RangeStream : IDisposable
+    private sealed class RangeStream(bool mountain = false) : IDisposable
     {
         internal int Level { get; private set; }=-1;
         internal Texture[]? Images { get; private set; }
@@ -234,6 +254,7 @@ public sealed partial class Ra2Game
             {
                 var page=data[_next];
                 _stage[_next]=Texture.FromGround(page.Width,page.Height,page.Rgba);
+                if(mountain) _stage[_next].Styled(SceneMaterial.Mountain);
                 bytes+=page.Rgba.Length;
                 data[_next++]=default;
             }
@@ -250,6 +271,12 @@ public sealed partial class Ra2Game
         }
     }
 
+    private float RangeGap(int i)
+    {
+        var (x,y)=RangeOrigin(i);
+        float z=Zoom;
+        return Max(Max(-x,x-Width)-940*z,Max(-y-460*z,y-810*z-Height));
+    }
     private void QueueRanges()
     {
         if(!HasRanges)return;
@@ -258,10 +285,8 @@ public sealed partial class Ra2Game
         _nearRanges.Clear();
         for(int i=0;i<_ranges.Length;i++)
         {
-            var (x,y)=RangeOrigin(i);
-            float dx=Max(-x,x-Width),dy=Max(-y-460*z,y-810*z-Height);
             // Start work ahead of the viewport. Visible sites win on a camera jump.
-            float gap=Max(dx-940*z,dy);
+            float gap=RangeGap(i);
             if(gap>Max(960,RangeArt.ShadowWidth*z*.5f))continue;
             _nearRanges.Add((i,gap));
         }
@@ -277,6 +302,7 @@ public sealed partial class Ra2Game
                 {
                     StartStream(_smoke,0,ReadAsh);
                     StartStream(_rivers[i%4],i%4,ReadLava);
+                    QueueRock(i,art);
                 }
             }
             var (x,y)=RangeOrigin(i);
@@ -301,13 +327,14 @@ public sealed partial class Ra2Game
         int inactive=0,oldest=-1;
         for(int i=0;i<_ranges.Length;i++)
         {
-            if(_ranges[i] is not {} art || art.LastSeen<0 || art.LastSeen==_elapsed || art.Body.Busy || art.Transition.Busy)continue;
+            if(_ranges[i] is not {} art || art.LastSeen<0 || art.LastSeen==_elapsed || art.Body.Busy || art.Transition.Busy || art.Bare.Busy)continue;
             inactive++;
             if(oldest<0 || art.LastSeen<_ranges[oldest]!.LastSeen)oldest=i;
         }
         if(oldest>=0 && (inactive>5 || _elapsed-_ranges[oldest]!.LastSeen>24))
         {
             _ranges[oldest]!.Evict();
+            _lakes[oldest]?.Drop();_lakes[oldest]=null;
         }
     }
 
@@ -321,15 +348,24 @@ public sealed partial class Ra2Game
         float left=x+art.Left*z,top=y+art.Top*z;
         PaintCaps(i,art,left,top,z,east);
         if(i<12)return;
+        DrawThaw(i,art,left,top,z,east);
         // The static high-frequency rock grain stays visible through the moving crust.
         DrawGroundOverlays(i);
         // Fade back the narrow perennial veins before the flow finishes.
         DrawRiver(art,x,y,.84f*VeinWeight(i));
         Overflow(i,x,y);
+        DrawVapour(i,x,y,z);
+        DrawContactSteam(i,x,y,z);
         if(_smoke.Images is not {} smoke)return;
+        float breath=Breath(i),heat=LakeHeat(i),cold=ColdCap(i);
+        if(cold>=1)return;
+        var profile=_waves.Shapes[i%4];
+        var origins=_lakeShapes[i%4]!.SmokeRoots;
+        float smokeLift=_lakes[i]!.SmokeLift;
         for(int k=0;k<art.Vents.Length;k++)
         {
             var vent=art.Vents[k];
+            var roots=origins[k];
             float size=Math.Clamp(Sqrt(vent.R/112f),.54f,1.32f);
             float cx=x+vent.X*z,cy=y+((vent.Y-.38f*vent.R)*.5f-vent.H*.8660254f)*z;
             // A dense hot column feeds a broader layer of ash. The two sides curl away
@@ -346,21 +382,33 @@ public sealed partial class Ra2Game
                     int seed=cycle-j+61*k+37*layer+i*11;
                     float t=(j+seedTime-cycle)/count;
                     float a=Sin(seed*13.37f),b=Cos(seed*7.71f),swell=Sin(t*4.5f+a*2);
-                    float fade=SmoothPlume(t*9)*SmoothPlume((1-t)*(core?1.56f:2.16f));
+                    float fade=SmoothPlume(t*(9+profile.SmokeSpread*8))*SmoothPlume((1-t)*(core?1.56f:2.16f));
                     float climb=(core?205:367)*t*(1.23f-.32f*t);
                     float turn=handed*(t*5.7f+seed*.73f);
                     float eddy=(9+42*t)*(core?.39f:1);
                     float lateral=(core?0:handed*(12+31*t))+eddy*(a*.64f+Cos(turn)*.63f);
-                    float drift=(20*t+214*t*t)*(core?.48f:1);
+                    float drift=(20*t+214*t*t)*(core?.48f:1)*(1+_airState.Wind);
                     float sx=lateral+drift*_ashWindX+9*Sin(_elapsed*.96f+t*5+k);
                     float sy=-climb+eddy*.42f*Sin(turn)-drift*.49f*_ashWindY;
                     float radius=(core?25+64*t:35+119*t)*(1+.15f*b+.09f*swell);
                     float opacity=(core?.55f:.4f)*fade*(.93f+.15f*a);
+                    opacity*=(.28f+.16f*breath+.56f*heat)*(1-cold);
+                    float px=cx,py=cy;
+                    if(roots.Length>0){
+                        // Each puff keeps its original source during ascent. The
+                        // columns gradually mix as they enter the same wind.
+                        var root=roots[(int)((uint)(seed*3+layer)%roots.Length)];
+                        float separation=1-.76f*SmoothPlume(t*1.48f);
+                        px+=separation*(x+root.X*z-cx);
+                        py+=separation*(y+(root.Y-smokeLift)*z-cy);
+                    }
+                    radius*=float.Lerp(profile.SmokeSize,1, .67f*t);
+                    opacity*=float.Lerp(profile.SmokeOpacity,1, .56f*t);
                     int index=(seed%12+12)%12;
                     var stamp=smoke[index];
                     float scale=size*z;
-                    Renderer.Draw(stamp,cx+(sx-radius)*scale,cy+(sy-radius)*scale,
-                        2*radius*scale,2*radius*scale,opacity);
+                    Renderer.Draw(stamp,px+(sx-radius)*scale,py+(sy-radius)*scale,
+                        2*radius*scale,2*radius*scale,Min(1,opacity));
                 }
             }
         }
@@ -407,29 +455,31 @@ public sealed partial class Ra2Game
     // in the ambient pass, using the exact same river texels as the moving lava.
     private float VeinWeight(int site)
     {
-        if(_eventSite!=site)return 1;
-        return 1-SmoothPlume((_age-FlowStart)/2.4f)*SmoothPlume((Volcano.FinishAt-_age)/3f);
+        if(_eventSite!=site)return 1-ColdCap(site);
+        return 1-SmoothPlume((_age-FlowStart)/2.4f)*SmoothPlume((_waves.End-_age)/3f);
     }
     private void DrawRangeGlow()
     {
         if(!HasRanges)return;
         float night=Math.Clamp((1-_lightField.Ambient.G)*2.1f,0,1);
-        if(night<.02f)return;
+        if(night<.02f && _world.SurfaceClock>=_pitLightUntil)return;
         Renderer.BeginAdditive();
         DrawMeltLight(night);
+        if(night>.02f)DrawAshLight(night);
+        if(night<.02f){Renderer.EndAdditive();return;}
         for(int i=12;i<_ranges.Length;i++)
         {
             if(_ranges[i] is not {} art)continue;
             var (x,y)=RangeOrigin(i);
             if(x+900*Zoom<0 || x-900*Zoom>Width || y+460*Zoom<0 || y-810*Zoom>Height)continue;
-            if(i==BrightVent)LakeAt(i).Emit(this,x,y,Zoom,night);
-            if(_rivers[art.Shape].Images!=null)DrawRiver(art,x,y,(i==BrightVent?.04f:.445f)*night*VeinWeight(i),true);
+            _lakes[i]?.Emit(this,i,x,y,Zoom,night);
+            if(_rivers[art.Shape].Images!=null)DrawRiver(art,x,y,.04f*night*VeinWeight(i),true);
             foreach(var vent in art.Vents)
             {
                 float r=vent.R*Zoom;
                 float pulse=.92f+.08f*Sin(_elapsed*2.7f+vent.X);
                 Renderer.FillGlow(x+vent.X*Zoom,y+(vent.Y*.5f-vent.H*.8660254f)*Zoom,
-                    r*1.26f,r*.72f,1,.265f,.025f,.105f*night*pulse);
+                    r*1.26f,r*.72f,1,.265f,.025f,.105f*night*pulse*(1-ColdCap(i)));
             }
         }
         Renderer.EndAdditive();
@@ -437,7 +487,8 @@ public sealed partial class Ra2Game
 
     private sealed class RangeArt : IDisposable
     {
-        internal RangeStream Body=new(),Transition=new();
+        internal RangeStream Body=new(true),Transition=new(true);
+        internal readonly RangeStream Bare=new(true);
         internal int Shape=>_id%4;
         private Texture? _preview;
         internal float LastSeen=-1;
@@ -455,7 +506,6 @@ public sealed partial class Ra2Game
         internal RangeArt(int id)
         {
             _id=id;
-            _fallback=File.ReadAllBytes(LabRanges.Asset($"{id}.preview"));
             _heights=File.ReadAllBytes(LabRanges.Asset($"{id}.dem"));
             int[] values=Array.ConvertAll(File.ReadAllText(LabRanges.Asset($"{id}.txt")).Split(' '),int.Parse);
             int n=0;
@@ -465,25 +515,25 @@ public sealed partial class Ra2Game
             _rects=values[n..];
             Left=_rects[0];Top=_rects[1]-16;
             Width=_rects[2];Height=_rects[3]+16;
+            _fallback=Bc7Dds.MaskedPanel(LabRanges.Asset($"{id}.small.dds"),(Width+3)/4,(Height+3)/4).Rgba;
         }
 
-        // A direct camera jump can outrun prefetch. Use a small, uncompressed
-        // quarter-resolution silhouette until the first full pair is resident.
-        internal Texture Preview()=>_preview??=Texture.FromGround((Width+3)/4,(Height+3)/4,_fallback);
+        // Keep the quarter-resolution silhouette resident for a direct jump before prefetch completes.
+        internal Texture Preview()=>_preview??=Texture.FromGround((Width+3)/4,(Height+3)/4,_fallback).Styled(SceneMaterial.Mountain);
         internal void ReleasePreview(){_preview?.Dispose();_preview=null;}
         internal DecodedImage[] Surfaces(int level)=>[Surface(level,0),Surface(level,1)];
 
         // Cropped snow deltas only store pixels changed by the snow height and its shadows.
         private DecodedImage Surface(int level,int side)
         {
-            var image=PngDecoder.Decode(LabRanges.Asset($"{_id}-0-{side}.png"));
+            var image=Bc7Dds.MaskedPanel(LabRanges.Asset($"{_id}-0-{side}.dds"),Width,Height-16);
             int w=Width,h=Height;
             byte[] pixels=new byte[4*w*h];
             image.Rgba.CopyTo(pixels,16*w*4);
             if(level>0)
             {
                 int q=(level*2+side)*4;
-                var cap=PngDecoder.Decode(LabRanges.Asset($"{_id}-{level}-{side}.png"));
+                var cap=Bc7Dds.MaskedPanel(LabRanges.Asset($"{_id}-{level}-{side}.dds"),_rects[q+2],_rects[q+3]);
                 int x=_rects[q]-Left,y=_rects[q+1]-Top;
                 var src=System.Runtime.InteropServices.MemoryMarshal.Cast<byte,int>(cap.Rgba.AsSpan());
                 var dst=System.Runtime.InteropServices.MemoryMarshal.Cast<byte,int>(pixels.AsSpan());
@@ -491,7 +541,8 @@ public sealed partial class Ra2Game
                 for(int col=0;col<cap.Width;col++)
                 {
                     int pixel=src[row*cap.Width+col];
-                    if(pixel!=0)dst[(row+y)*w+x+col]=pixel;
+                    // BC7 colour can bleed into fully transparent texels. Only coverage authorizes a write.
+                    if((pixel>>24)!=0)dst[(row+y)*w+x+col]=pixel;
                 }
             }
             return new(w,h,pixels);
@@ -576,7 +627,7 @@ public sealed partial class Ra2Game
         }
         internal void Evict()
         {
-            Body.Dispose(); Transition.Dispose();
+            Body.Dispose(); Transition.Dispose(); Bare.Dispose();
             ReleasePreview();
             DropShadow();
             _minute=-1;

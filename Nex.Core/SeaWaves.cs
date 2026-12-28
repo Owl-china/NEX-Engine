@@ -110,12 +110,13 @@ public sealed partial class SeaWaves
         _dirty = true;
     }
 
-    /// <summary>只有八种天气会加浪。粒子强度只决定有无天气，浪势按档平滑过渡。</summary>
+    /// <summary>新增天气从各自的 WaveStrength 读取海况。粒子强度只决定有无天气，浪势按档平滑过渡。</summary>
     public static float TargetStrength(WeatherType type, float intensity)
     {
         if (intensity <= 0f)
             return CalmStrength;
 
+        if (WeatherEvents.Find(type) is { } weather) return weather.WaveStrength;
         return type switch
         {
             WeatherType.LightRain => 0.20f,

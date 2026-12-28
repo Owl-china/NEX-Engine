@@ -13,6 +13,7 @@ public sealed partial class Ra2Game
     private Bathymetry _subterrain=>_labBed??=new();
     private bool HasOceanSites=>_oceanMesh.Laboratory is {Active.Count:>0};
     private int _oceanIndex=-1,_rimView=-1;
+    private float _compareUntil;
     private bool _rimHeld;
     private void FocusRim(int facing)
     {
@@ -35,6 +36,8 @@ public sealed partial class Ra2Game
         if (_oceanMesh.Laboratory is { Gpu: true }) Renderer.ReleaseOcean();
         _oceanMesh.Laboratory?.Dispose();
         _oceanMesh.Laboratory=null;
+        _oceanMesh.ReleaseInland();
+        _compareUntil=0;
         _oceanMesh.ReleaseProjectionCache();
         _lastWaterView = default;
         _waterBounds = [];
@@ -54,15 +57,23 @@ public sealed partial class Ra2Game
     {
         ReleaseWeatherOcean();
         var floor = _oceanMesh.Laboratory=new OceanMesh.LabFloor(_waterDepth);
+        var gravel=InlandField.BeginGravel(InlandWater.Config,GraphicsQuality.Active);
+        if (InlandWater.Config.Enabled)
+            _oceanMesh.Fresh=new InlandField(InlandWater.Config,_waterCells,floor.Inland);
         _sea.StormSounding = (x,y,u,v,depth) => floor.Inland(x,y) ? 0f : floor.Sounding(x,y,u,v,depth);
         IndexLabWater();
         PrepareIce();
-        Renderer.PrepareSeafloor();
+        Renderer.PrepareSeafloor(labSurface: true);
+        string? trial=System.Environment.GetEnvironmentVariable("NEX_SEA_TRIAL");
+        floor.Style=OceanOptics.Config.Select(GraphicsQuality.Active,trial,Renderer.LabSurfaceReady);
+        floor.ViewStage=floor.Style.Stage;
+        floor.BasicInland=!Renderer.LabSurfaceReady && OceanOptics.Config.Stage>0;
         _oceanMesh.PrepareLabWater(_sea, _shoreline, _waterCells, Height);
-        floor.PrepareOcean(Renderer);
+        if (floor.Style.Stage > 0 || Renderer.PrepareGpuFoam()) floor.PrepareOcean(Renderer);
         _oceanMesh.Laboratory.GroundAtlas();
         _oceanMesh.Laboratory.EdgeTexture();
         _oceanMesh.Laboratory.Karst();
+        if (floor.Style.Stage>0) _oceanMesh.Fresh?.PrepareGravel(gravel);
     }
     private void FocusWeatherOcean(int index)
     {
@@ -87,13 +98,21 @@ public sealed partial class Ra2Game
     }
     private void UpdateWeatherOcean()
     {
+        if(_oceanMesh.Laboratory==null)return;
+        if(Bindings.Pressed(Input,"NexInland"))NextInlandView();
+        if(_pendingWaterView>=0)FinishWaterView();
+        if(HasOceanSites){ OpticalKeys(); MarineKeys(); }
+        if (Bindings.Pressed(Input,"NexOceanCompare") && _oceanMesh.Laboratory is { Style.Stage: > 0 } lab)
+        {
+            lab.ViewStage=lab.Style.Next(lab.ViewStage);
+            _optical=true;
+            _compareUntil=_elapsed+2.4f;
+        }
         if(!HasOceanSites)return;
-        OpticalKeys();
-        MarineKeys();
-        bool edge=Input.IsKeyDown(0x4c);
+        bool edge=Bindings.Pressed(Input,"NexRim");
         if(edge&&!_rimHeld)FocusRim(_rimView+1);
         _rimHeld=edge;
-        bool prev=Input.IsKeyDown(0x21),next=Input.IsKeyDown(0x22);
+        bool prev=Bindings.Pressed(Input,"NexPrev"),next=Bindings.Pressed(Input,"NexNext");
         if((prev||next)&&!_oceanPageHeld)StepWeatherOcean(prev?-1:1);
         _oceanPageHeld=prev||next;
     }
@@ -113,11 +132,11 @@ public sealed partial class Ra2Game
     {
         if(!HasOceanSites)return;
         var sites=_oceanMesh.Laboratory!.Active;
-        string title=_oceanIndex<0?"海洋巡览 F4   珊瑚礁 · 沉船 · 破冰":$"巡览 F4   {_oceanIndex+1:00}  {sites[_oceanIndex].Name}";
+        string title=_oceanIndex<0?$"海洋巡览 {Bindings.Label("NexTour")}   珊瑚礁 · 沉船 · 破冰":$"巡览 {Bindings.Label("NexTour")}   {_oceanIndex+1:00}  {sites[_oceanIndex].Name}";
         for(int i=0;i<3;i++)
         {
             float x=LabPanelLeft+14+(i==0?0:i==1?126:432),w=i==1?298:118;
-            string label=i==0?"上一处 PgUp":i==2?"下一处 PgDn":title;
+            string label=i==0?"上一处":i==2?"下一处":title;
             Renderer.Fill(x,OceanRowTop,w,34,.085f,.29f,.32f,OceanHit(i)?1f:.71f);
             UiText.Draw(Renderer,label,x+(w-UiText.Measure(label,16).Width)*.5f,OceanRowTop+7,16,(193,236,230));
         }

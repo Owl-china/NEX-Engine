@@ -149,6 +149,27 @@ internal static class SeaWaveTests
         t.Check(local.Length == 68 && local[..36].SequenceEqual(bytes) &&
             BitConverter.ToSingle(local[36..]) == 11 && BitConverter.ToSingle(local[52..]) == 15,
             "特效水格保持原水面顶点和两个海床层的布局");
+        foreach (int n in new[]{4,8,16})
+        {
+            int count=WaterGrid.Get(n).VerticesPerTile;
+            var surface=new WaterVertex[count];
+            var ground=new Vector4[count];
+            var layer=new Vector4[count];
+            surface[count-1]=vertex;
+            ground[count-1]=new(7,8,9,10);
+            layer[0]=new(11,12,13,14);
+            foreach(int mask in new[]{0,1,2,3})
+            {
+                bool a=(mask&1)!=0,b=(mask&2)!=0;
+                var buffer=new byte[LocalWater.Size(count,a,b)];
+                LocalWater.Pack(buffer,surface,a?ground:default,b?layer:default);
+                t.Check(buffer.Length==(36+(a?16:0)+(b?16:0))*count &&
+                    buffer.AsSpan((count-1)*36,36).SequenceEqual(bytes) &&
+                    (!a || BitConverter.ToSingle(buffer,count*52-16)==7) &&
+                    (!b || BitConverter.ToSingle(buffer,count*(a?52:36))==11),
+                    $"混合水面只上传可见层、着色器偏移不越界 {n} / {mask}");
+            }
+        }
         var view = Layout(new OceanView(default,default,default,new(1,2,3,4),new(5,6,7,8)));
         t.Check(view.Length == 80 && BitConverter.ToSingle(view[56..]) == 3 &&
             BitConverter.ToSingle(view[64..]) == 5 && SeaWaves.RenderSine.Length == 65536 &&
@@ -157,6 +178,13 @@ internal static class SeaWaveTests
         foreach (int n in new[] { 4, 8, 16 })
         {
             var grid = WaterGrid.Get(n);
+            int capacity = Nex.App.OceanMesh.ProjectionCapacity(n);
+            var near = WaterGrid.Get(SeaWaves.Steps);
+            int batches = n == 4 ? 8 : n == 8 ? 3 : 1;
+            t.Check(capacity == batches * WaterGrid.BatchSize &&
+                capacity * grid.VerticesPerTile <= WaterGrid.BatchSize * near.VerticesPerTile &&
+                capacity * grid.IndicesPerTile <= WaterGrid.BatchSize * near.IndicesPerTile,
+                $"海面 {n} 档跨批投影保留完整提交批次，顶点和 CPU 白沫索引不越界");
             var faces = grid.Faces;
             t.Check(ReferenceEquals(grid, WaterGrid.Get(n)) && faces.Length == WaterGrid.BatchSize * n * n * 6,
                 $"海面 {n} 档索引缓存及三角形数量");
@@ -326,9 +354,76 @@ internal static class SeaWaveTests
         t.Check(hull.Current.Roll < -.08f && hull.Flooding == 0, "带伤侧倾但不下沉");
         for (int i = 0; i < 150; i++) hull.Step(flat, large, .02f, 1, 0, 0, false, 0);
         t.Check(MathF.Abs(hull.Current.Roll) < .001f, "修复后逐步回正");
-        for (int i = 0; i < 250; i++) hull.Step(flat, large, .02f, 0, 0, 0, true, 0);
+        var dinghy=new HullResponse();
+        for(int i=0;i<250;i++)
+        {
+            hull.Step(flat,large,.02f,0,0,0,true,0);
+            dinghy.Step(flat,small,.02f,0,0,0,true,0);
+        }
+        t.Check(dinghy.Flooding==1 && hull.Flooding is >0 and <1,"小艇沉完时大型舰船仍在下沉");
+        var timing=new ShipSinking();
+        t.Check(timing.Duration(HullProfile.FromDimensions(3,1,5))>timing.Duration(HullProfile.FromDimensions(3,1,2))
+            && timing.Duration(HullProfile.FromDimensions(3,1,5))<timing.Duration(HullProfile.FromDimensions(5,1,5)),
+            "同水线面积时重量越大沉没越慢，同重量时水线越大沉没越慢");
+        var tuning=timing.Read(UnitRules.ParseSections("[ShipSinking]\nMinSeconds=1\nMaxSeconds=3\n"));
+        t.Check(tuning.Duration(large)==3 && timing.Duration(large)>3,"INI 调整沉没时长上限生效");
+        t.Check(tuning.Read(UnitRules.ParseSections("[ShipSinking]\nMinSeconds=8")).Duration(large)==8,
+            "仅覆盖沉没下限时，时长上限同步保持有效");
+        for (int i=0;i<500 && hull.Flooding<1;i++) hull.Step(flat,large,.02f,0,0,0,true,0);
         t.Check(hull.Flooding == 1 && hull.Current.Heave < -3 && hull.Current.Roll < -1,
             "沉没动画保留受击方位并在有限时间内完成");
+        float bottom=timing.BedDepth(5);
+        hull.RestOnBed(bottom,-.4f);
+        t.Check(MathF.Abs(hull.Current.Heave-.4f+bottom)<.001f &&
+            hull.Current.Surge==0 && hull.Current.Sway==0 && hull.Current.Pitch==0,
+            "触底时以当前模型最低点支承，停止随浪漂移和纵倾");
+        t.Check(timing.BedDepth(2)<bottom && bottom<timing.BedDepth(12),"浅中深海依次降低残骸落点");
+        var wreck=timing.Read(UnitRules.ParseSections("[ShipSinking]\nWreckLimit=0\nBedDepthScale=.4\nUnderwaterOpacity=0\n"));
+        t.Check(wreck.WreckLimit==0 && wreck.UnderwaterOpacity==0 && wreck.BedDepth(5)>bottom,
+            "沉船可见度、残骸上限、海床深度均可由规则层覆盖");
+    }
+
+    private static void WakeRows(TestRunner t)
+    {
+        var small = new WakeField();
+        var large = new WakeField();
+        var shape = new HullProfile(1.1f, .34f, 1.3f);
+        foreach (var field in new[] { small, large })
+        {
+            field.Begin(0);
+            for (int i = 0; i < 32; i++)
+            {
+                var p = new Vector2(i % 5 - 2.3f, i % 11 - 5.1f);
+                field.Displace(p, i * .51f, shape, 2, .14f, 0, true);
+                field.EmitShortWave(p, Vector2.Normalize(new Vector2(.12f, 1)), 1.65f, .7f, 0);
+            }
+        }
+        // 远处波包只增加调度负载，视野内两组应逐顶点相同。
+        for (int i = 0; i < 300; i++)
+            large.EmitShortWave(new Vector2(200, 200), Vector2.UnitY, 1, 1, 0);
+        for (int frame = 1; frame <= 6; frame++)
+        {
+            var view = new WakeField.View(Vector2.Zero, 40, 40, frame % 2 == 0);
+            small.Begin(frame * .17f, null, view);
+            large.Begin(frame * .17f, null, view);
+            int seen = 0;
+            bool same = small.TileCount > 0 && small.TileCount == large.TileCount;
+            for (int y = -16; y <= 16; y++)
+            for (int x = -16; x <= 16; x++)
+            {
+                var a = small.Tile(x, y);
+                var b = large.Tile(x, y);
+                if (a == null) continue;
+                seen++;
+                same &= b != null && a.Steps == b.Steps &&
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(a.Cells.AsSpan()).SequenceEqual(
+                        System.Runtime.InteropServices.MemoryMarshal.AsBytes(b.Cells.AsSpan()));
+            }
+            t.Check(same && seen == small.TileCount, $"尾浪近远景跨分区逐点一致，第 {frame} 帧");
+        }
+        large.Reset();
+        large.Begin(.5f);
+        t.Check(large.TileCount == 0, "重置后不保留波包和分区任务");
     }
 
     public static void Run(TestRunner t)
@@ -339,6 +434,32 @@ internal static class SeaWaveTests
         CheckWaterGrid(t);
         CheckSubmarineMotion(t);
         CheckStormDepth(t);
+        CheckBreakers(t);
+        WakeRows(t);
+        t.Check(System.Runtime.InteropServices.Marshal.SizeOf<WaterOverlayVertex>() == 24 &&
+            BitConverter.ToUInt32(System.Runtime.InteropServices.MemoryMarshal.AsBytes(
+                new WaterOverlayVertex[] { new(1, 2, 3, 4, 5, 0x12345678) }.AsSpan())[20..]) == 0x12345678,
+            "海床、岸冰顶点与精灵管线布局相同");
+        foreach (int steps in new[] { 4, 8 })
+        {
+            var patch = new WakeField.Patch { Steps = steps };
+            for (int i = 0; i < patch.Cells.Length; i++)
+                patch.Cells[i] = new() { Height = .1f*i, Foam = .21f*i, Ripple = -.033f*i,
+                    Bubbles = .13f*i, Bow = new Vector3(i, i*.012f, -i) };
+            foreach (int n in new[] { 4, 8, 16 })
+            {
+                bool matches = true;
+                for (int j = 0; j <= n; j++)
+                for (int i = 0; i <= n; i++)
+                {
+                    var old = patch.Sample(i/(float)n,j/(float)n);
+                    var current = patch.SampleGrid(i,j,n);
+                    matches &= old.Height == current.Height && old.Foam == current.Foam &&
+                        old.Ripple == current.Ripple && old.Bubbles == current.Bubbles && old.Bow == current.Bow;
+                }
+                t.Check(matches, $"尾浪 {steps} 到海面 {n} 网格的整点、边界与插值一致");
+            }
+        }
         WindSwell(t);
         TidalShore(t);
         WindClips(t);
@@ -637,6 +758,33 @@ internal static class SeaWaveTests
         t.Check(sea.HullOffset(destroyer) == default, "气垫单位不叠加海浪");
         carrier.TakeDamage(carrier.MaxHp * 2f);
         t.Check(sea.HullOffset(carrier) == default, "残骸不叠加海浪");
+    }
+    private static void CheckBreakers(TestRunner t)
+    {
+        var sea=new SeaWaves();
+        float max=0,retreat=0,outer=-1,inner=-1,wall=0,spray=0,tempest=0;
+        var storm=new SeaWaves();
+        for(int i=0;i<300;i++)storm.Update(.05f,WeatherType.Storm,1);
+        for(int i=0;i<112;i++)
+        {
+            SeaWaves.Breaker At(float d,float level=1)=>sea.BreakAt(0,0,new(d,0,0,1),1,0,1,level);
+            var near=At(.08f);
+            spray=Math.Max(spray,near.Spray);
+            tempest=Math.Max(tempest,storm.BreakAt(0,0,new(.08f,0,0,1),1,0,1,1).Spray);
+            storm.Update(.05f,WeatherType.Storm,1);
+            if(outer<0 && At(.63f).Lift>.015f)outer=sea.Time;
+            if(inner<0 && near.Lift>.015f)inner=sea.Time;
+            max=Math.Max(max,near.Foam);
+            retreat=Math.Max(retreat,At(.36f).Return);
+            wall=Math.Max(wall,sea.BreakAt(0,0,default,1,1,.60f,1).Lift);
+            sea.Update(.05f,WeatherType.Clear,1);
+        }
+        t.Check(outer>=0 && inner>outer && max>.5f && retreat>.1f,"浪脊先过浅水再撞岸，破碎后向海回流");
+        t.Check(wall>.08f && sea.BreakAt(0,0,default,1,1,0,1)==default,"岸墙水侧起浪，干侧不越墙");
+        t.Check(spray>.15f && tempest>spray,"浪头撞岸才溅起水花，暴风雨比晴天更强");
+        t.Check(storm.BreakAt(0,0,new(2,0,0,1),1,0,1,1)==default &&
+            storm.BreakAt(0,0,new(.08f,0,0,0),1,0,1,1)==default,"拍岸浪不扩散到离岸远处和无遮罩的地面");
+        t.Check(sea.BreakAt(0,0,new(.1f,0,0,1),1,0,1,0)==default,"关闭拍岸增强不产生位移和泡沫");
     }
 }
 #endif

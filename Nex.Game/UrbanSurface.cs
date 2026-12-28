@@ -11,21 +11,36 @@ namespace Nex.App;
 
 // Render a material ID and the original palette index through the normal TMP depth test.
 // Water pixels leave the shoreline / ocean renderer visible through this pass.
-internal sealed partial class UrbanSurface(Palette source, bool modern,TemperateHd? parks=null)
+internal sealed partial class UrbanSurface(Palette source, bool modern,TemperateHd? parks=null,CliffKit? cliffs=null)
 {
-    internal enum Kind : byte { Open, Detail, Paving, Brick, Lawn, Scrub, Soil, Sand, Road, Lot, Wall, Field, Pool, Slope, Dirt, Rubble, Span, Rock, Falls }
-    private readonly Dictionary<(string,int,ushort),Palette> masks=new();
-    public Palette Mask(string family,int index,ushort route=0)
+    internal enum Kind : byte { Open, Detail, Paving, Brick, Lawn, Scrub, Soil, Sand, Road, Lot, Wall, Field, Pool, Slope, Dirt, Rubble, Span, Rock, Falls, Coping, GrassRamp, Beach, Strand, Bank }
+    private readonly Dictionary<(string,int,ushort,int),Palette> masks=new();
+    public Palette Mask(string family,int index,ushort route=0,int datum=0)
     {
-        if(masks.TryGetValue((family,index,route),out var mask))return mask;
+        bool harbor=Port!=null;
+        if(!harbor && route>>8>PublicSpace)route=0;
+        if(masks.TryGetValue((family,index,route,datum),out var mask))return mask;
         var colors=new (byte,byte,byte)[256];
+        var face=cliffs?.Family(family)??CliffTag.Skip;
         for(int i=0;i<256;i++)
         {
             var (r,g,b)=source.GetColor(i);
             byte tag=route==0?(byte)Identify(family,index+1,modern,r,g,b):(byte)(RouteTag+(route>>8));
-            colors[i]=(tag,(byte)i,(byte)route);
+            if(harbor && family=="shore" && route==0)tag=(byte)Kind.Strand;
+            if(harbor && modern && route==0)
+            {
+                // The brown dry tufts and pebbles in a natural ramp are part of
+                // the same incline. Only slpex carries the paved city ramp.
+                if(family is "slope" or "rmpfx")tag=(byte)Kind.GrassRamp;
+                if(family is "sandy" or "dlat")tag=(byte)Kind.Scrub;
+                if(family is "green" or "glat")tag=(byte)Kind.Beach;
+            }
+            if(face==CliffTag.Wall && tag!=(byte)Kind.Open &&
+                (family=="cliff" && index>=22 || family=="cliffc" && index>0))tag=(byte)Kind.Coping;
+            // Route pixels own the phase byte even when they intersect a quay.
+            colors[i]=(tag,(byte)i,route!=0?(byte)route:CliffSurface.EncodeMask(face,datum));
         }
-        return masks[(family,index,route)]=source.Remap(0,colors);
+        return masks[(family,index,route,datum)]=source.Remap(0,colors);
     }
 
     internal static Kind Identify(string name,int num,bool ubn,int r,int g,int b)
@@ -74,6 +89,42 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
         }
     }
 
+    // Encode dry distance in the unused route byte of an inland shore. Run
+    // after the ordinary TMP depth test, once per cached terrain chunk. No
+    // street, quay, span, other height, or water pixel is reclassified here.
+    internal static void ParkBank(IsoTileSurface mask,int sx,int sy,int level,Shoreline.Point[]? bank)
+    {
+        int z=level*15;
+        sy-=z;
+        for(int y=Math.Max(0,sy);y<Math.Min(mask.Height,sy+30);y++)
+        for(int x=Math.Max(0,sx);x<Math.Min(mask.Width,sx+60);x++)
+        {
+            int k=y*mask.Width+x;
+            if(mask.HeightBuffer[k]!=z)continue;
+            // TMP rows contain 4,8,...,60,56,...,4,0 pixels. The centre
+            // of the footprint is y+1. Half-centres leave a dotted border.
+            float dx=(x+.5f-sx-30)/60,dy=(y+1f-sy)/30;
+            float a=dy+dx,b=dy-dx;
+            if(a<0 || b<0 || a>=1 || b>=1) continue;
+            if(bank==null)
+            {
+                // The outer grass transition can contain the same yellow
+                // shoreline palette. Restore the park material on that part only.
+                if((Kind)mask.Pixels[4*k] is Kind.Sand or Kind.Beach)
+                    mask.Pixels[4*k]=(byte)Kind.Lawn;
+                continue;
+            }
+            // Harbor03 marks coastal pixels for sand dune blending. A pond has
+            // a grass margin, including the channel side of a clipped tile.
+            if(mask.Pixels[4*k]==(byte)Kind.Strand)mask.Pixels[4*k]=(byte)Kind.Open;
+            if(mask.Pixels[4*k]!=(byte)Kind.Open) continue;
+            float d=Shoreline.Sample(bank,a,b).Distance;
+            if(d>=.05f)continue;
+            mask.Pixels[4*k]=(byte)Kind.Bank;
+            mask.Pixels[4*k+2]=Byte(4-145*d);
+        }
+    }
+
     internal const int Pad=10;
     static float Sat(float t)=>Math.Clamp(t,0f,1f);
     static float Frac(float t)=>t-MathF.Floor(t);
@@ -110,6 +161,7 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
     Vector3 Paving(CivicMaterials mat,float u,float v,float wear,float grime,float grain,
         float aa,int mip,bool brick)
     {
+        if(Port is { } atlas)return HarborPaving(atlas,u,v,wear,grime,grain,aa,mip,brick);
         float patch=Noise(u*.024f,v*.029f);
         float twist=Noise(v*.062f,u*.043f)*.84f;
         if(Design!=UrbanDesign.Original)
@@ -157,6 +209,7 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
     Vector3 Asphalt(CivicMaterials mat,float u,float v,float wear,float dust,float grain,
         float aa,int mip,bool lot)
     {
+        if(Port is { } atlas)return HarborAsphalt(atlas,u,v,wear,dust,grain,aa,mip,lot);
         float fault=Noise(u*.059f,v*.066f);
         float aging=Noise(u*.012f+12,v*.011f-10);
         float x=(u+.55f*fault)/158,y=(v+.85f*fault)/158;
@@ -203,7 +256,7 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
             stone=Smooth(108,151,mean);
         }
         c+=new Vector3((Min(86,light)-62)*.24f);
-        float fade=Sat(.94f+grain*.018f+wear*.18f);
+        float fade=Port!=null ? OldPaint(u,v,wear,grain,aa,1) : Sat(.94f+grain*.018f+wear*.18f);
         c=Vector3.Lerp(c,new Vector3(225,221,209)+new Vector3(grain),white*fade);
         c=Vector3.Lerp(c,new Vector3(227,177,75)+new Vector3(grain),amber*fade);
         if(stone>0)
@@ -329,11 +382,18 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
         }
     }
 
-    public byte[] Render(IsoTileSurface mask,int left,int top,int factor,GraphicsQuality quality,byte[]? output=null)
+    public byte[] Render(IsoTileSurface mask,int left,int top,int factor,GraphicsQuality quality,byte[]? output=null,int pad=Pad)
     {
-        int w=mask.Width,h=mask.Height,width=w-2*Pad,height=h-2*Pad;
+        int w=mask.Width,h=mask.Height,width=w-2*pad,height=h-2*pad;
         var pixels=output??new byte[width*height*factor*factor*4];
-        var raw=TransitionTags(mask.Pixels,w,left-Pad,top-Pad);
+        if(cliffs?.Lunar==true)
+        {
+            Array.Clear(pixels);
+            CliffSurface.Special(mask,pixels,left,top,factor,pad,source,cliffs);
+            return pixels;
+        }
+        if(pad==CliffKit.Border && cliffs?.City==true)CliffSurface.RestoreWalls(mask,top-pad);
+        var raw=TransitionTags(mask.Pixels,w,left-pad,top-pad);
         var table=source.RgbaTable;
         var mat=CivicMaterials.Shared;
         var park=new TemperateHd.ParkSampler(parks,factor);
@@ -345,7 +405,8 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
             int c=4*raw[4*k+1];
             return new(table[c],table[c+1],table[c+2]);
         }
-        Kind Initial(int k)=>raw[4*k]>=RouteTag?Kind.Road:(Kind)raw[4*k];
+        Kind Initial(int k)=>raw[4*k]>=RouteTag?Kind.Road:
+            (Kind)raw[4*k]==Kind.Strand?Kind.Open:(Kind)raw[4*k]==Kind.Coping?Kind.Paving:(Kind)raw[4*k];
         // Remove isolated palette outliers while leaving coastline and object silhouettes intact.
         var types=new Kind[w*h];
         for(int k=0;k<types.Length;k++)types[k]=Initial(k);
@@ -371,11 +432,24 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
             types[k]=p>=6?Kind.Paving:b>=6?Kind.Brick:g>=6?Kind.Lawn:r>=6?Kind.Road:
                 m>=5?Kind.Wall:s>=6?Kind.Scrub:q>=5?Kind.Rock:a;
         }
+        var harbor=Port;
+        bool shore=false;
+        if(harbor!=null)
+        {
+            for(int k=0;k<types.Length;k++)
+            {
+                shore|=raw[4*k]==(byte)Kind.Strand;
+                int site=raw[4*k]-RouteTag-PublicSpace;
+                if(site>0)types[k]=SquareEdge(site,raw[4*k+2],left-pad+k%w+.5f,top-pad+k/w+.5f);
+            }
+        }
+        var beach=shore?BeachDistance(raw,w):null;
+        var land=harbor!=null ? LandWeights(types,raw,table,w) : null;
         var borders=Design==UrbanDesign.Quay?Edges(types,raw,w):null;
         for(int j=0;j<height;j++)
         for(int i=0;i<width;i++)
         {
-            int k=(j+Pad)*w+i+Pad;
+            int k=(j+pad)*w+i+pad;
             var id=types[k];
             int route=Math.Max(0,raw[k*4]-RouteTag);
             int sx=left+i,sy=top+j;
@@ -388,28 +462,35 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
             float edge=0;float grassEdge=0;
             if(id is Kind.Paving or Kind.Lawn or Kind.Scrub or Kind.Brick or Kind.Soil or Kind.Sand)
             {
-                bool Diff(int p)=>types[p]!=id && raw[4*p]<RouteTag;
+                bool Diff(int p)=>types[p]!=id && raw[4*p]<RouteTag &&
+                    (harbor==null || !Natural(id) || !Natural(types[p]));
                 if(Diff(k-2)||Diff(k-w))edge+=.40f;
                 if(Diff(k+2)||Diff(k+w))edge+=.24f;
                 if(Diff(k-5)||Diff(k-2*w)||Diff(k+5)||Diff(k+2*w))edge+=.21f;
                 if(Diff(k-8)||Diff(k-4*w)||Diff(k+8)||Diff(k+4*w))edge+=.15f;
             }
-            if(id is Kind.Paving or Kind.Brick && Design==UrbanDesign.Garden)
+            if(id is Kind.Paving or Kind.Brick && (Design==UrbanDesign.Garden ||
+                harbor!=null && route==0 && borders![k]<Reach))
             {
-                bool Turf(int p)=>types[p] is Kind.Lawn or Kind.Scrub;
+                bool Turf(int p)=>types[p] is Kind.Lawn or Kind.Scrub || harbor!=null &&
+                    types[p] is Kind.GrassRamp or Kind.Dirt or Kind.Soil;
                 if(Turf(k-8)||Turf(k+8)||Turf(k-4*w)||Turf(k+4*w))grassEdge=.33f;
                 if(Turf(k-4)||Turf(k+4)||Turf(k-2*w)||Turf(k+2*w))grassEdge=.68f;
                 if(Turf(k-2)||Turf(k+2)||Turf(k-w)||Turf(k+w))grassEdge=1;
             }
             float verge=Reach,normalX=0,normalY=0;
+            bool cut=false;
             if(borders!=null && route==0 && borders[k]<Reach &&
-                id is Kind.Paving or Kind.Brick or Kind.Lawn or Kind.Scrub)
+                (id is Kind.Paving or Kind.Brick or Kind.Lawn or Kind.Scrub || harbor!=null && Natural(id)))
             {
                 float Signed(int p)=>types[p]==id?borders[p]:-borders[k];
                 float west=Signed(k-1),east=Signed(k+1),north=Signed(k-w),south=Signed(k+w);
                 verge=(4*borders[k]+west+east+north+south)*.125f;
                 normalX=(east-west)*.5f;normalY=(south-north)*.5f;
+                if(harbor!=null && borders[k]<2.2f)
+                    cut=CutLine(types,k,w,id,ref verge,ref normalX,ref normalY);
             }
+            bool fringe=beach!=null && beach[k]<6 && route==0 && Natural(id);
             bool road=route==0 && id is Kind.Road or Kind.Lot;
             float a1=0,a2=0;
             if(road)
@@ -449,12 +530,22 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
                         c=RoadDetail(mat,original,avg,u,v,wear,grain,step,mip,id==Kind.Lot);break;
                     case Kind.Paving:case Kind.Brick:
                         c=Paving(mat,u,v,wear,edge,grain,step,mip,id==Kind.Brick);
-                        if(grassEdge>0)
+                        if(harbor==null && grassEdge>0)
                             c=Vector3.Lerp(c,Leaves(u,v,grain,wear),Smooth(.32f,.78f,grassEdge+.023f*grain+wear*.47f));
                         c+=new Vector3((local.Y-(id==Kind.Brick?100:178))*.055f);
                         break;
+                    case Kind.Bank:
+                        float bankDistance=(raw[4*k+2]-4)*(1f/145);
+                        float outside=bankDistance+.32f*wear+.007f*grain+.11f*Noise(.11f*u,.11f*v);
+                        var turf=Commons(park,Kind.Lawn,X,Y,u,v,local,original,wear,0,grain,step);
+                        var earth=Commons(park,Kind.Soil,X,Y,u,v,local,original,wear,0,grain,step);
+                        earth*=.59f+.42f*Smooth(-.05f,.58f,outside);
+                        c=Vector3.Lerp(earth,turf,Smooth(.32f,1.12f,outside));
+                        break;
+                    case Kind.GrassRamp:case Kind.Beach:
                     case Kind.Lawn:case Kind.Scrub:case Kind.Dirt:case Kind.Field:case Kind.Soil:case Kind.Sand:
-                        c=Commons(park,id,X,Y,u,v,local,original,wear,edge,grain,step);break;
+                        c=harbor!=null ? HarborCommons(harbor,park,id,X,Y,u,v,original,wear,edge,grain,step,LandAt(land,k,w,dx,dy))
+                            : Commons(park,id,X,Y,u,v,local,original,wear,edge,grain,step);break;
                     default:
                         c=Structure(mat,park,id,X,Y,original,avg,u,v,wear,grain,step,mip);break;
                 }
@@ -462,10 +553,23 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
                 {
                     float distance=verge+dx*normalX+dy*normalY;
                     float course=normalX*normalY<0?u:v;
-                    c=QuayEdge(c,id,distance,course,wear,grain,step,u,v);
+                    c=harbor!=null ? HarborEdge(harbor,c,id,distance,course,wear,grain,step,u,v,mip,cut,grassEdge)
+                        : QuayEdge(c,id,distance,course,wear,grain,step,u,v);
+                }
+                if(fringe)
+                {
+                    int shift=dy<0?-w:w,col=dx<0?-1:1;
+                    float inland=float.Lerp(float.Lerp(beach![k],beach[k+col],Abs(dx)),
+                        float.Lerp(beach[k+shift],beach[k+shift+col],Abs(dx)),Abs(dy));
+                    c=Dune(harbor!,c,inland,u,v,grain,wear,mip);
                 }
                 pixels[q]=Byte(c.X);pixels[q+1]=Byte(c.Y);pixels[q+2]=Byte(c.Z);pixels[q+3]=255;
             }
+        }
+        if(pad==CliffKit.Border && cliffs!=null)
+        {
+            CliffSurface.Special(mask,pixels,left,top,factor,pad,source,cliffs);
+            CliffSurface.Coping(mask,pixels,left,factor,pad,cliffs);
         }
         return pixels;
     }

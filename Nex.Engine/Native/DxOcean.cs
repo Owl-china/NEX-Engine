@@ -1,6 +1,7 @@
 #if NEX_BETA
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Vortice.Direct3D12;
 using Vortice.DXGI;
 
@@ -10,7 +11,29 @@ namespace Nex.Engine
     public readonly record struct OceanTile(Vector4 Position, Vector4 Depth, Vector4 Slots, Vector2 Site);
     public readonly record struct OceanCarrier(float Height, float Offset, float Specular, uint Deep,
         float Surf, float Cap, float Lip, float Grain);
-    public readonly record struct LocalWater(WaterVertex Water, Vector4 Ground, Vector4 Layer);
+    public readonly record struct LocalWater(WaterVertex Water, Vector4 Ground, Vector4 Layer)
+    {
+        // One contiguous range per cell: water followed only by visible planes.
+        public static int Size(int count,bool ground,bool layer) =>
+            checked(count*(36+(ground?16:0)+(layer?16:0)));
+        public static void Pack(Span<byte> target,ReadOnlySpan<WaterVertex> vertices,
+            ReadOnlySpan<Vector4> ground,ReadOnlySpan<Vector4> layer)
+        {
+            if ((!ground.IsEmpty && ground.Length!=vertices.Length) ||
+                (!layer.IsEmpty && layer.Length!=vertices.Length))
+                throw new ArgumentException("Water plane length");
+            var water=MemoryMarshal.AsBytes(vertices);
+            water.CopyTo(target);
+            int offset=water.Length;
+            if(!ground.IsEmpty)
+            {
+                var data=MemoryMarshal.AsBytes(ground);
+                data.CopyTo(target[offset..]);
+                offset+=data.Length;
+            }
+            if(!layer.IsEmpty) MemoryMarshal.AsBytes(layer).CopyTo(target[offset..]);
+        }
+    }
     public readonly record struct OceanView(Vector4 Waves, Vector4 Wind, Vector4 Cloud, Vector4 View, Vector4 Phases);
 
     public sealed partial class SpriteRenderer
@@ -19,7 +42,7 @@ namespace Nex.Engine
         public void ReleaseOcean() => DrawList.ReleaseOcean();
         public void BeginOcean(OceanView view, OceanCarrier[] waves, float[] clouds, int pixels, long skyRevision = 0)
             => DrawList.BeginOcean(view, waves, clouds, pixels, skyRevision);
-        public void DrawOcean(WaterGrid grid, OceanTile[] tiles, int count, LocalWater[] local, int copied,
+        public void DrawOcean(WaterGrid grid, OceanTile[] tiles, int count, byte[] local, int copied,
             Texture surface, Texture foam) => DrawList.ProjectWater(grid,tiles,count,local,copied,surface.Id,foam.Id);
         public void DrawOceanLayer(WaterGrid grid, int start, int count, Texture texture, SeafloorLight light)
             => DrawList.OceanLayer(grid,start,count,texture.Id,light);
@@ -41,7 +64,7 @@ namespace Nex.Engine.Native
         {
             if (sine.Length != 65536 || sizeof(OceanTile) != 56 || sizeof(LocalWater) != 68 ||
                 sizeof(OceanCarrier) != 32 || sizeof(OceanView) != 80 || sizeof(WaterVertex) != 36 ||
-                sizeof(SeafloorVertex) != 24 || !PrepareFoam()) return false;
+                sizeof(SeafloorVertex) != 24 || (!LabSurfaceReady && !PrepareFoam())) return false;
             try
             {
                 if (_waveBuffer == null)
@@ -133,31 +156,32 @@ namespace Nex.Engine.Native
         }
 
         // 上传页可能因贴图流送提前提交。提交后需重新取得当前页的 GPU 地址。
-        private void EnsureWaveInputs()
+        private void EnsureWaveInputs(int steps)
         {
             if (_waveAddress != 0 && _waveSerial == _serial) return;
             _waveSerial = _serial;
-            var carrier=Stream(_waveData,_waveData.Length,out int v,out _);
+            // Grid spacing leaves 3/4 or 15/16 of the carrier unused at smaller LODs.
+            int side=16*steps;
+            var carrier=Stream(_waveData,side*side,out int v,out _);
             _waveAddress=carrier.Address+(ulong)v;
             _cloudAddress = _skyPixels > 0 ? OceanSkyAddress() : _waveAddress;
         }
 
         private int _wavePoints, _cornerCount;
-        internal void ProjectWater(WaterGrid grid,OceanTile[] tiles,int count,LocalWater[] local,int copied,int surface,int foam)
+        internal void ProjectWater(WaterGrid grid,OceanTile[] tiles,int count,byte[] local,int copied,int surface,int foam)
         {
-            if (count<=0 || count>WaterGrid.BatchSize || count>tiles.Length || (uint)copied>(uint)count)
+            if (count<=0 || count>WaterGrid.BatchSize || count>tiles.Length || (uint)copied>(uint)local.Length ||
+                copied>count*grid.VerticesPerTile*sizeof(LocalWater))
                 throw new ArgumentOutOfRangeException(nameof(count));
             Flush();
             var indices=WaterIndices(grid);
-            EnsureWaveInputs();
+            EnsureWaveInputs(grid.Steps);
             var page=Stream(tiles,count,out int start,out _);
             ulong input=page.Address+(ulong)start;
             ulong special=input;
             if(copied>0)
             {
-                int n=copied*grid.VerticesPerTile;
-                if(local.Length<n) throw new ArgumentException(nameof(local));
-                var extra=Stream(local,n,out int e,out _);
+                var extra=Stream(local,copied,out int e,out _);
                 special=extra.Address+(ulong)e;
             }
             var output=_waveBuffer!;
@@ -182,6 +206,7 @@ namespace Nex.Engine.Native
             uint faces=(uint)(count*grid.IndicesPerTile);
             _cmd.IASetIndexBuffer(indices.GPUVirtualAddress,faces*4,Format.R32_UInt);
             int sampler=-1;
+            if (DrawLabSurface(faces)) return;
             DrawWaterLayer(surface,faces,false,ref sampler);
             BuildCaps(address,grid.Steps,faces);
             DrawWaterLayer(foam,faces,true,ref sampler);

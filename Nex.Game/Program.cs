@@ -319,13 +319,25 @@ try
         var shotGame = new Ra2Game(shotPath, shotFrame, stayBehind: true, shotHour, ReadOption(args, "--mode"),
             ReadOption(args, "--faction"), ReadOption(args, "--difficulty"), mapOrdinal, campaignMap, revealMap,
             ReadOption(args, "--weather"));
+#if NEX_BETA
+        shotGame.ConfigureFrontier(ReadOption(args,"--layout"));
+        shotGame.ConfigurePowers(ReadOption(args,"--variant"),ReadOption(args,"--weapon"),null);
+#endif
         shotGame.Run();
         return;
     }
 
-    var game = new Ra2Game(launchMode: ReadOption(args, "--mode"), faction: ReadOption(args, "--faction"),
+    var game = new Ra2Game(
+#if NEX_BETA
+        stayBehind: ReadOption(args,"--mode")=="superpowers" && ReadOption(args,"--power-movie")!=null,
+#endif
+        launchMode: ReadOption(args, "--mode"), faction: ReadOption(args, "--faction"),
         difficulty: ReadOption(args, "--difficulty"), mapOrdinal: mapOrdinal,
         campaignMap: campaignMap, revealMap: revealMap, weather: ReadOption(args, "--weather"));
+#if NEX_BETA
+    game.ConfigureFrontier(ReadOption(args,"--layout"));
+    game.ConfigurePowers(ReadOption(args,"--variant"),ReadOption(args,"--weapon"),ReadOption(args,"--power-movie"));
+#endif
     game.Run();
 }
 catch (Exception exception)

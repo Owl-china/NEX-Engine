@@ -72,7 +72,7 @@ public sealed partial class Ra2Game
         g.Box(x+5,0,158,20,Lens);
         g.Line(x+6,19,x+162,19,Frost,.9f);
         g.Text("$",x+14,.2f,13,Ice);
-        g.Text(_world.Credits.ToString("N0"),x+84,-1,15,Snow,1,.5f);
+        g.Text((DeckOn?_displayCredits:_world.Credits).ToString("N0"),x+84,-1,15,Snow,1,.5f);
         for(int i=0;i<3;i++)
         {
             float u=x+140+i*5;
@@ -95,8 +95,8 @@ public sealed partial class Ra2Game
         // Keep the curved tool buttons and backlit category icons in their familiar slots.
         Renderer.Draw(_sidebarTabs,SidebarLeft,ToolbarTop,SidebarWidth,69*s);
         int hover=ToolAt();
-        Renderer.Draw(_repairMode||hover==0?_repairLit:_sidebarRepairButton,SidebarLeft+21*s,ToolY,64*s,31*s);
-        Renderer.Draw(_sellMode||hover==1?_sellLit:_sidebarSellButton,SidebarLeft+85*s,ToolY,64*s,31*s);
+        Renderer.Draw(_repairMode||hover==0?_repairLit:_sidebarRepairButton,SidebarLeft+21*s,ToolY+(DeckOn&&Input.LeftDown&&hover==0?KeyTravel*s:0),64*s,31*s);
+        Renderer.Draw(_sellMode||hover==1?_sellLit:_sidebarSellButton,SidebarLeft+85*s,ToolY+(DeckOn&&Input.LeftDown&&hover==1?KeyTravel*s:0),64*s,31*s);
         for(int i=0;i<4;i++)
         {
             var frames=_sidebarTabFrames[i];
@@ -138,6 +138,7 @@ public sealed partial class Ra2Game
         }
         int supply=_world.PowerOutputFor(PlayerOwner),load=_world.PowerUsageFor(PlayerOwner);
         float top=SidebarCameoTop/s+5,span=Math.Max(1,bottom-top-5);
+        if(DeckOn)DrawBranches(g,x);
         float capacity=Math.Max(500,(Math.Max(supply,load)/500+1)*500);
         var power=load>supply?Red:load>supply*.8f?Amber:((byte)69,(byte)248,(byte)165);
         g.Box(x+5,top-2,12,span+4,Lens);
@@ -154,6 +155,7 @@ public sealed partial class Ra2Game
             g.Line(x+4,y,x+18,y,Snow,1,1.5f);
             Renderer.FillTriangle((x+14)*s,y*s,(x+20)*s,(y-3)*s,(x+20)*s,(y+3)*s,1,1,1,1);
         }
+        if(DeckOn) DrawProjectedLoad(g,x,top,span,capacity,supply,load);
         // Separate the scroll rail from the power meter.
         g.Box(x+150,top,6,span,Lens,.85f);
         float step=span/Math.Max(1,MaxScroll+SidebarCameoRows);
@@ -201,6 +203,7 @@ public sealed partial class Ra2Game
 
     private void DrawAlliedScope()
     {
+        if(UseAlliedSignal)return;
         float s=SidebarScale,x=MinimapLeft/s,y=MinimapTop/s,w=MinimapWidth/s,h=MinimapHeight/s;
         var g=new OpsCanvas(Input,Width,Height,Renderer,s);
         g.Corners(x-1,y-1,w+2,h+2,Frost,8);
@@ -210,9 +213,9 @@ public sealed partial class Ra2Game
             g.Line(x+w*i/4,y,x+w*i/4,y+h,Frost,.09f);
             g.Line(x,y+h*i/4,x+w,y+h*i/4,Frost,.09f);
         }
-        if(CommandSettings.Scan&&CommandSettings.Motion)
+        if(CommandSettings.Scan&&DeckMotion && (!FlightUI||DeckLayers>=2))
         {
-            float t=(_elapsed*.24f)%1;
+            float t=(_elapsed*(DeckOn?1000f/DeckRules.SweepMs:.24f))%1;
             g.Line(x,y+t*h,x+w,y+t*h,Ice,.34f);
             for(int i=1;i<12&&i<t*h;i++)g.Box(x,y+t*h-i,w,1,Ice,(12-i)*.004f);
         }

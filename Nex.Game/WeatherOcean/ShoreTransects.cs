@@ -4,6 +4,7 @@ using System.IO;
 using System.Numerics;
 using Nex.Core;
 using Nex.Engine;
+using Nex.Engine.Formats;
 namespace Nex.App;
 internal sealed partial class OceanMesh
 {
@@ -16,13 +17,25 @@ internal sealed partial class OceanMesh
             [1,2,3,4,7,8,9,10,12,13,14,15,16,18,19,20],
             [1,4,5,6,8,11,12,13,14,17,20],
             [1,4,7,8,12,13,18,20]];
+        private readonly byte[] _coastChoice=new byte[4*256];
+        private readonly bool[] _oriented=new bool[21];
+        private static readonly int[] ReefKinds=[3,2,15,19,3,15,2,19,15,2,3,19,2,3,19,15];
         private readonly float[] _coastOpacity=new float[Stride*Stride];
         private void InitCoast(WaterDepthMap sea)
         {
             foreach(var r in OceanRegion.All){
-                var bytes=File.ReadAllBytes(Path.ChangeExtension(PathFor(r.Anchor,false),".coast"));
-                if(bytes.Length!=2*256*256*4)throw new InvalidDataException(r.Name);
+                var bytes=Bc7Dds.Panel(Path.ChangeExtension(PathFor(r.Anchor,false),".coast.dds"),256,512).Rgba;
+                _gardens.Coast(bytes,r.Profile);
+                _oriented[r.Profile]=_gardens.Living(r.Profile)||_gardens.Rocky(r.Profile);
                 _coast[r.Profile]=bytes;
+            }
+            // The lake row is also used for the bare sand between patches.
+            for(int zone=0;zone<LocalKinds.Length;zone++)for(int i=0;i<256;i++){
+                var ids=LocalKinds[zone];
+                int profile=ids[i%ids.Length];
+                if(zone==1 && _gardens.Living(3) && (i*73%256)<114*_gardens.Reefs)
+                    profile=ReefKinds[(i/16+i*3)%ReefKinds.Length];
+                _coastChoice[zone*256+i]=(byte)profile;
             }
             for(int y=0;y<Size;y++)
             for(int x=0;x<Size;x++){
@@ -42,22 +55,29 @@ internal sealed partial class OceanMesh
             if(_materials!=null)return _materials;
             // Four rows of five paired 256px transects plus one row of biome lookup indices.
             const int width=1280;
-            byte[] bytes=new byte[width*2049*4];
+            byte[] bytes=new byte[width*(2049+WaterLens.StripHeight)*4];
             for(int i=0;i<20;i++)for(int j=0;j<512;j++)
                 Buffer.BlockCopy(_coast[i+1],j*1024,bytes,((i/5*512+j)*width+i%5*256)*4,1024);
             for(int zone=0;zone<LocalKinds.Length;zone++)for(int i=0;i<256;i++){
-                var ids=LocalKinds[zone];
-                bytes[(2048*width+256*zone+i)*4]=(byte)(ids[i%ids.Length]-1);
+                int p=(2048*width+256*zone+i)*4;
+                int profile=_coastChoice[zone*256+i];
+                // Supply the two indices directly. Per-fragment addressing then only
+                // needs a scale, no division/modulo or extra lookup for orientation.
+                bytes[p]=(byte)((profile-1)%5);
+                bytes[p+1]=(byte)((profile-1)/5);
+                bytes[p+2]=(byte)(_oriented[profile]?255:0);
             }
-            return _materials=Texture.FromGround(width,2049,bytes);
+            if (Style.Caustics > 0) WaterLens.Copy(bytes,width,0,2049,true);
+            return _materials=Texture.FromLinearGround(width,2049+WaterLens.StripHeight,bytes);
         }
         private Vector3 Material(int zone,int i,int j,float a,float b,float mid)
         {
             uint n=unchecked((uint)(i*43933+j*103231));
             n^=n>>15;n=unchecked(n*0x86d15a35u);n^=n>>13;
-            var opts=LocalKinds[zone];
-            var data=_coast[opts[n%opts.Length]];
-            float u=128+a*((n&32)==0?194:-194),v=128+b*((n&64)==0?194:-194);
+            int profile=zone==1 ? _coastChoice[256+(int)(n&255)]
+                : LocalKinds[zone][n%LocalKinds[zone].Length];
+            var data=_coast[profile];
+            float u=128+a*((n&32)==0?194:-194),v=128+b*((n&64)==0||_oriented[profile]?194:-194);
             int k=((int)u+256*(int)v)*4;
             Vector3 Read(int pos){
                 var sample=new Vector3(data[pos],data[pos+1],data[pos+2]);

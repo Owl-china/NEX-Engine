@@ -6,7 +6,15 @@ namespace Nex.Engine;
 
 // Sun 指向太阳，单位为地图坐标。树木和建筑的投影朝屏幕右下，
 // 在等距投影中对应地图 +X。环境色仍由整帧的 ApplyAmbient 统一处理。
-public readonly record struct UnitLight(Vector3 Sun, float Direct, Vector3 LocalDirection, Vector3 Radiance);
+public readonly record struct UnitLight(Vector3 Sun, float Direct, Vector3 LocalDirection, Vector3 Radiance)
+{
+#if NEX_BETA
+    // Optional surface response. Zero preserves the original material and lighting.
+    public float ArmorTint { get; init; }
+    // Nearby molten surface: strength and moving wave phase. Zero away from lava.
+    public Vector2 Melt { get; init; }
+#endif
+}
 
 public sealed class UnitLighting
 {
@@ -65,7 +73,11 @@ public sealed partial class SpriteRenderer
 {
     // 原图保存了步兵细节与脚下影子，只给动作帧加方向渐变，不修改图集和命中区域。
     public void DrawLitUnit(Texture sheet, float sx, float sy, float sw, float sh,
-        float x, float y, float w, float h, in UnitLight light)
+        float x, float y, float w, float h, in UnitLight light
+#if NEX_BETA
+        ,float radians=0,float pivotX=0,float pivotY=0
+#endif
+        )
     {
         float u = sx / sheet.Width, v = sy / sheet.Height;
         float s = (sx + sw) / sheet.Width, t = (sy + sh) / sheet.Height;
@@ -80,6 +92,14 @@ public sealed partial class SpriteRenderer
             return Color((1 - d) * exposure + glow.X, (.99f - .88f * d) * exposure + glow.Y,
                 (.99f - .65f * d) * exposure + glow.Z, 1);
         }
+#if NEX_BETA
+        if(radians!=0)
+        {
+            TurnedQuad(sheet,x,y,w,h,pivotX,pivotY,radians,u,v,s,t,
+                Shade(0,0),Shade(1,0),Shade(1,1),Shade(0,1));
+            return;
+        }
+#endif
         DrawList.Quad(sheet.Id, new(x, y, 0, u, v, Shade(0,0)), new(x+w, y, 0, s, v, Shade(1,0)),
             new(x+w, y+h, 0, s, t, Shade(1,1)), new(x, y+h, 0, u, t, Shade(0,1)));
     }

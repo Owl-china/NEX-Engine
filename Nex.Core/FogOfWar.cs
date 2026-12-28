@@ -29,6 +29,11 @@ public sealed class FogOfWar
 
     /// <summary>本帧的临时视野表，重算时先清空再逐格标记。</summary>
     private readonly bool[] _visible;
+#if NEX_BETA
+    private GameWorld? _world;
+    private int _viewer;
+    private readonly System.Collections.Generic.HashSet<int> _announced=new();
+#endif
 
     public FogOfWar(int width, int height)
     {
@@ -42,6 +47,10 @@ public sealed class FogOfWar
 
     public int Height => _height;
     public long Revision { get; private set; }
+#if NEX_BETA
+    // 局部测试地图的观测模式。仅当前世界生效，普通对局默认为关。
+    public bool FullVisibility { get; set; }
+#endif
 
     /// <summary>
     /// 按当前世界重新计算迷雾：玩家侧活着的单位与已完工建筑点亮视野圆，
@@ -52,15 +61,26 @@ public sealed class FogOfWar
     public void Recompute(GameWorld world, int owner)
     {
         Array.Clear(_visible);
+#if NEX_BETA
+        if(_world!=world||_viewer!=owner)_announced.Clear();
+        _world=world;
+        _viewer=owner;
+#endif
 
         foreach (var unit in world.Units)
         {
             if (unit.Owner != owner || unit.IsDead)
                 continue;
 
-            var radius = SightRadiusForUnit(unit.Type);
 #if NEX_BETA
-            radius = world.Weather.UnitSight(radius);
+            if(unit.IsLoaded)continue;
+#endif
+            var radius = SightRadiusForUnit(unit.ProfileType);
+#if NEX_BETA
+            radius = world.Weather.UnitSight(unit.PromotedSight(radius));
+            if(unit.CameraUntil>world.MatchSeconds)radius=Math.Max(radius,unit.CameraSight);
+            if (world.Avionics is { UnitAbilities:true } avionics && unit.PulseUntil > world.MatchSeconds && !unit.IsLoaded)
+                radius = Math.Max(radius, avionics.ScanRadius);
 #endif
             RevealCircle(unit.X, unit.Y, radius);
         }
@@ -68,20 +88,34 @@ public sealed class FogOfWar
         // 施工中的建筑还不算基地的一部分，等完工后再提供视野
         foreach (var structure in world.Structures)
         {
-            if (structure.Owner != owner || structure.IsDead || structure.IsUnderConstruction)
+            if (structure.IsDead || structure.IsUnderConstruction)continue;
+            if (structure.Owner != owner)
+            {
+#if NEX_BETA
+                if(BattleRules.Active is not {} rules || !rules.Intel.Has("RevealToAll",true) ||
+                    rules.Site(structure.Type)?.Data.Has("RevealToAll")!=true || !_announced.Add(structure.Id))continue;
+#else
                 continue;
+#endif
+            }
 
             RevealCircle(structure.CenterX, structure.CenterY, SightRadiusForStructure(structure.Type));
         }
 
         // 间谍卫星（GASPYSAT）：建成后全图地形直接算已探索，但敌方单位仍需真实视野才可见
+#if NEX_BETA
+        var hasSpySat = world.HasActiveSatellite(owner);
+        bool reveal = FullVisibility || hasSpySat && BattleRules.Active?.Economy.Has("SpySatRevealsUnits",true)==true;
+#else
         var hasSpySat = world.HasCompletedStructure(owner, BuildingCatalog.SpySat);
+        const bool reveal = false;
+#endif
 
         bool changed = false;
         for (var i = 0; i < _states.Length; i++)
         {
             var old = _states[i];
-            var next = _visible[i] ? FogState.Visible
+            var next = _visible[i] || reveal ? FogState.Visible
                 : old == FogState.Visible || hasSpySat ? FogState.Explored : old;
             if (old == next) continue;
             _states[i] = next;
@@ -89,6 +123,13 @@ public sealed class FogOfWar
         }
         if (changed) Revision++;
     }
+#if NEX_BETA
+    internal void ForgetExploration()
+    {
+        Array.Clear(_states);
+        Revision++;
+    }
+#endif
 
     /// <summary>把全图标成已探索（观战 / 截图调试用），仍保留敌方单位的真实视野限制。</summary>
     public void RevealAll()
@@ -121,7 +162,11 @@ public sealed class FogOfWar
     public bool IsVisible(float x, float y) => StateAt(x, y) == FogState.Visible;
 
     /// <summary>单位所在格当前是否在视野内。单位是点状站位，按脚下格判定。</summary>
-    public bool IsVisible(Unit unit) => IsVisible(unit.X, unit.Y);
+    public bool IsVisible(Unit unit) =>
+#if NEX_BETA
+        !unit.IsLoaded && _world?.HiddenInWater(unit,_viewer)!=true &&
+#endif
+        IsVisible(unit.X, unit.Y);
 
     /// <summary>
     /// 建筑占地里只要有一格在视野内，整栋建筑就算被看见。
@@ -148,6 +193,11 @@ public sealed class FogOfWar
     /// </summary>
     public static float SightRadiusForUnit(string type)
     {
+#if NEX_BETA
+        // 隐形侦察和投送平台可以显式设置 Sight=0。禁止回退成普通载具视野。
+        if (OriginalUnits.Active?.FindType(type)?.Effective.ContainsKey("Sight")==true && UnitRules.Get(type) is {} actor)
+            return actor.Sight;
+#endif
         if (UnitRules.Get(type)?.Sight is > 0f and var vehicleSight)
             return vehicleSight;
 
@@ -166,7 +216,11 @@ public sealed class FogOfWar
     /// 建筑类型的视野半径（格）。基地类建筑最高，兵营与防御工事依次收小，
     /// 保证基地周围亮、外围逐渐进入压暗区。
     /// </summary>
-    public static float SightRadiusForStructure(string type) => type switch
+    public static float SightRadiusForStructure(string type) =>
+#if NEX_BETA
+        BattleRules.For(type)?.Sight ??
+#endif
+        type switch
     {
         BuildingCatalog.Refinery or BuildingCatalog.WarFactory => 9f,
         BuildingCatalog.PowerPlant or BuildingCatalog.Barracks => 8f,

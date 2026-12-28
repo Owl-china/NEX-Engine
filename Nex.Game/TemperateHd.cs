@@ -15,20 +15,10 @@ internal sealed partial class TemperateHd
     private static readonly string[] Families = ["clear","ruff","sandy","green","clat","dlat","glat","droads","droadc","droadj","shore","water","slope","rmpfx","drslpe"];
     private static bool IsCliff(string family) => family is "cliff" or "clifx" or "clifxl" or "cliffx"
         or "cliffa" or "cliffc" or "wclifx" or "crevas" or "rmpx";
-    public static bool Supports(string family) => Families.Contains(family) || (TemperatePack.Third && IsCliff(family));
+    public static bool Supports(string family) => Families.Contains(family) || IsCliff(family);
     readonly Material[] materials;
     readonly Lazy<byte[][]> tiles,half,quarter;
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string,Lazy<Material>> grains=new();
-    // 以 2×2 均值预滤材质，远景不用为整屏绘制四倍像素。
-    static byte[] Reduce(byte[] src,int width){
-        var dst=new byte[src.Length/4];
-        int stride=width*4;
-        for(int y=0;y<width/4;y++)for(int x=0;x<width/2;x++){
-            int a=y*2*stride+x*8,b=(y*width/2+x)*4;
-            for(int c=0;c<3;c++,a++)dst[b+c]=(byte)((src[a]+src[a+4]+src[a+stride]+src[a+stride+4]+2)/4);
-        }
-        return dst;
-    }
     readonly bool snow, desert;
     internal string Climate => snow ? "sno" : desert ? "des" : "tem";
     public TemperateHd(string directory,string climate)
@@ -36,13 +26,13 @@ internal sealed partial class TemperateHd
         snow=climate=="sno"; desert=climate=="des";
         string[] names=["meadow","lush","earth","sand","dirt","shingle","grain"];
         materials=names.Select(name=>{
-            string path=Path.Combine(directory,name=="grain"?"":climate,name+".png");
+            string path=Path.Combine(directory,name=="grain"?"":climate,name+".dds");
             return name=="grain" ? grains.GetOrAdd(path,p=>new Lazy<Material>(()=>new Material(p,2048))).Value
                                  : new Material(path,2048);
         }).ToArray();
         Lazy<byte[][]> Mip(int level)=>new(()=>Array.ConvertAll(materials,m=>m.Level(level)));
         tiles=Mip(0);half=Mip(1);quarter=Mip(2);
-        Console.WriteLine($"Ground {climate} BC7 {materials.Count(m=>m.Compressed)}/7");
+        Console.WriteLine($"Ground {climate} BC7 {materials.Length}/7");
         if(TemperatePack.Fourth)
         {
             try { detailSet=new V4Atlas(Path.Combine(AppContext.BaseDirectory,"Assets","GroundV4"),climate); }
@@ -87,6 +77,47 @@ internal sealed partial class TemperateHd
         float[]? slopeLift;
         readonly Vector4[] variation;
         readonly byte[] rock;
+        internal CliffKit? Cliffs {get;set;}
+        internal byte[]? CliffCover {get;set;}
+        internal bool GeneratedRelief {get;set;}
+        CliffTag[]? cliffTags;
+        byte[]? cliffZ;  // 0 outside the template, 1 + height above its own datum inside.
+
+        // The wall is laid over a continuation of its neighbouring soil. This provides
+        // real turf, sand or snow below receding edges instead of a coloured halo.
+        bool TagCliff(int pos,int index,CliffTag family,int datum)
+        {
+            if(cliffZ!=null)
+                cliffZ[pos]=family is CliffTag.Rock or CliffTag.Ice
+                    ? CliffSurface.EncodeRise(src.ZBuffer[pos],top+pos/w,datum) : (byte)0;
+            if(family==CliffTag.Skip)
+            {
+                if(cliffTags!=null)cliffTags[pos]=CliffTag.Skip;
+                return false;
+            }
+            int c=4*index;
+            var rgb=pal.RgbaTable;
+            var tag=Cliffs!.Classify(family,rgb[c],rgb[c+1],rgb[c+2]);
+            if(tag==CliffTag.Skip && (family&CliffTag.Bank)!=0)
+            {
+                // The same deep blue is used for sea pixels and the interior
+                // of a glacier. Only submerged pixels should reveal the original.
+                int height=src.ZBuffer[pos]+14-top-pos/w-15*datum;
+                bool cascade=(family&CliffTag.Cascade)!=0;
+                if((family&CliffTag.Fissure)!=0 || height>1 && (!cascade || height<57))tag=family;
+                else if(cascade)return false;
+                else if((family&CliffTag.Material)==CliffTag.Ice)
+                    tag=CliffTag.Soil;
+            }
+            cliffTags![pos]=tag;
+            rock[pos]=CliffKit.Face(tag)?(byte)1:(byte)0;
+            if(features!=null)features[pos]=Feature.None;
+            if(slopeLift!=null)slopeLift[pos]=0;
+            slopeShade[pos]=0;
+            land[pos]=default;
+            detail[pos]=tag==CliffTag.Skip ? default : new Vector4(0,0,-1.6f,1);
+            return true;
+        }
         void CliffPixel(int pos,float r,float g,float b)
         {
             if (slopeLift!=null) slopeLift[pos]=0;
@@ -160,7 +191,7 @@ internal sealed partial class TemperateHd
                     float v=row[3*w+i]+.51f*row[4*w+i];
                     int k=j*w+i;
                     float shadow=0;
-                    if(i>=10&&j>=5)
+                    if(Cliffs==null && i>=10&&j>=5)
                         shadow=(rock[k-1]*.5f+rock[k-w-2]*.49f+rock[k-w-3]*.41f+rock[k-2*w-4]*.36f+
                             rock[k-2*w-6]*.3f+rock[k-3*w-7]*.25f+rock[k-3*w-9]*.19f)*.112f;
                     variation[k]=new Vector4(a+.52f*b+.23f*c,v,c,shadow);
@@ -183,11 +214,16 @@ internal sealed partial class TemperateHd
         {
             left=x-Pad;top=y-Pad;factor=scale;atlas=Atlas(scale);
             Array.Clear(src.Pixels);
+            hasDressing=false;
+            hasWays=hasDirt=ramps=false;
+            if(incline!=null) Array.Clear(incline);
             Array.Fill(src.ZBuffer,short.MinValue);
             Array.Clear(src.HeightBuffer);
             Array.Clear(land);Array.Clear(detail);
             Array.Clear(slopeShade);Array.Clear(rock);
             hasCliffs=false;
+            if(cliffTags!=null)Array.Clear(cliffTags);
+            if(cliffZ!=null)Array.Clear(cliffZ);
             if(features!=null)Array.Clear(features);
             if (slopeLift!=null) Array.Clear(slopeLift);
         }
@@ -195,7 +231,7 @@ internal sealed partial class TemperateHd
         // 以原版两条轮迹的明暗确定路宽与压实程度。三种调色板的底色不同。
         void Road(ref Vector4 d,float r,float g,float b)
         {
-            d.X=source.snow?Clamp((226-g)/105):source.desert?Clamp((r-g-39)/17):Clamp((r-g-5)/32);
+            d.X=RoadSurvey.Pressure(r,g,source.snow,source.desert);
             d.Y=source.snow?Clamp((g-60)/145):source.desert?Clamp((g-103)/103):Clamp((.29f*r+.57f*g+.14f*b-75)/135);
         }
         // 实验室按四角重建坡面，不依赖旧坡图的透明像素、调色板和扩展区。
@@ -227,17 +263,23 @@ internal sealed partial class TemperateHd
             x-=left;y-=top;
             src.DrawTile(tmp,sub,x,y,gridDepth,level,pal);
             var feature=source.detailSet==null ? Feature.None : Category(family);
+            hasDirt |= RoadSurvey.Dirt(family);
+            hasWays |= feature==Feature.Asphalt || hasDirt;
+            var cliffKind=Cliffs?.Family(family)??CliffTag.Skip;
+            if(cliffKind is CliffTag.Rock or CliffTag.Ice)cliffZ??=new byte[w*h];
+            if(cliffKind!=CliffTag.Skip)cliffTags??=new CliffTag[w*h];
             // 雪崖和坡道沿用同一套积雪顶面判定，避免旧图亮雪在平地上形成方块。
             bool snowFace=source.snow && feature==Feature.BankRock;
             if (snowFace) feature=Feature.None;
             bool special=feature!=Feature.None;
-            if((!special&&!snowFace&&!Supports(family))||sub>=tmp.Images.Count)return;
+            if((!special&&!snowFace&&cliffKind==CliffTag.Skip&&!Supports(family))||sub>=tmp.Images.Count)return;
             if(special) features??=new Feature[w*h];
-            bool cliff=snowFace || IsCliff(family);
+            bool cliff=snowFace || IsCliff(family) || cliffKind!=CliffTag.Skip;
             bool cliffSide=CliffV2 && source.detailSet!=null && family is ("wcliff" or "dcliff");
             hasCliffs |= cliff || cliffSide;
             var image=tmp.Images[sub];
             bool slope=family is "slope" or "rmpfx" or "drslpe";
+            if(slope && source.detailSet!=null){ramps=true;incline??=new byte[w*h];}
             bool snow=source.snow, desert=source.desert;
             float reference=snow?234f:desert?177f:172f;
             if(image.IsEmpty||((image.Height!=0||image.RampType!=0)&&!slope&&!cliff&&!special)||tmp.BlockWidth!=60||tmp.BlockHeight!=30)return;
@@ -253,10 +295,19 @@ internal sealed partial class TemperateHd
                     if(image.HasZData && src.ZBuffer[pos]!=gridDepth*15-image.ZData![at])continue;
                     depth[pos]=src.ZBuffer[pos];
                     if(features!=null)features[pos]=feature;
+                    if(TagCliff(pos,code,cliffKind,level-image.Height))continue;
                     if(special)
                     {
                         detail[pos]=land[pos]=default;
                         rock[pos]=cliffSide && CliffSidePixel(code) ? (byte)1 : (byte)0;
+                        if(feature==Feature.Slabs || (feature==Feature.Ford && edge!=null))
+                        {
+                            hasDressing=true;
+                            if(feature==Feature.Ford) Crossing(pos,edge!,i,j);
+                            else detail[pos]=new(0,0,-1.6f,1);
+                            slopeShade[pos]=0;
+                            continue;
+                        }
                         if(feature is Feature.Falls or Feature.Ford)
                         {
                             int c=code*4;
@@ -279,6 +330,7 @@ internal sealed partial class TemperateHd
                     if(cliff){CliffPixel(pos,r,g,b);continue;}
                     rock[pos]=0;
                     Vector4 a=default,d=new(0,0,-1.6f,1);
+                    if(incline!=null)incline[pos]=slope?(byte)1:(byte)0;
                     slopeShade[pos]=slope ? Math.Clamp((g-reference)*.0028f,-.16f,.145f) : 0f;
                     switch(family){
                         case "green":a.X=1;break;
@@ -297,7 +349,7 @@ internal sealed partial class TemperateHd
                                 int index=4*guide[at];
                                 var table=guidePalette.RgbaTable;
                                 float rr=table[index],gg=table[index+1],bb=table[index+2];
-                                d.X=Clamp((rr-gg-5)/32);
+                                d.X=RoadSurvey.Pressure(rr,gg,false,false);
                                 d.Y=Clamp((.29f*rr+.57f*gg+.14f*bb-75)/135);
                             }
                             break;
@@ -328,6 +380,7 @@ internal sealed partial class TemperateHd
                     if(image.ExtraZData is {Length:>0} z && src.ZBuffer[pos]!=gridDepth*15-z[i])continue;
                     depth[pos]=src.ZBuffer[pos];
                     if(features!=null)features[pos]=feature;
+                    if(TagCliff(pos,extra[i],cliffKind,level-image.Height))continue;
                     if(special){
                         detail[pos]=land[pos]=default;
                         rock[pos]=cliffSide && CliffSidePixel(extra[i]) ? (byte)1 : (byte)0;
@@ -338,6 +391,7 @@ internal sealed partial class TemperateHd
                         CliffPixel(pos,colors[c],colors[c+1],colors[c+2]);continue;
                     }
                     rock[pos]=0;
+                    if(incline!=null)incline[pos]=slope?(byte)1:(byte)0;
                     slopeShade[pos]=slope?Math.Clamp((colors[extra[i]*4+1]-reference)*.0028f,-.16f,.145f):0;
                     land[pos]=default;
                     detail[pos]=new Vector4(0,0,-1.6f,1);
@@ -353,16 +407,17 @@ internal sealed partial class TemperateHd
                 }
             }
         }
-        void Blur(Vector4[] a,Vector4[] c,int rx,int ry)
+        void Blur(Vector4[] a,Vector4[] c,int rx,int ry) => FilterRows(a,temp,c,rx,ry,h);
+
+        void FilterRows(Vector4[] a,Vector4[] b,Vector4[] c,int rx,int ry,int rows)
         {
-            var b=temp;
             // Fixed summation order makes separately baked chunks bit-identical.
-            for(int y=0;y<h;y++)for(int x=rx;x<w-rx;x++){
+            for(int y=0;y<rows;y++)for(int x=rx;x<w-rx;x++){
                 Vector4 sum=default;
                 for(int dx=-rx;dx<=rx;dx++)sum+=a[y*w+x+dx];
                 b[y*w+x]=sum/(2*rx+1);
             }
-            for(int y=ry;y<h-ry;y++)for(int x=0;x<w;x++){
+            for(int y=ry;y<rows-ry;y++)for(int x=0;x<w;x++){
                 Vector4 sum=default;
                 for(int dy=-ry;dy<=ry;dy++)sum+=b[(y+dy)*w+x];
                 c[y*w+x]=sum/(2*ry+1);
@@ -515,23 +570,34 @@ internal sealed partial class TemperateHd
         }
 
         public byte[] Render(out int hdPixels, bool sandbox,Transition? zones,WeatherLabSurface? lab, byte[]? output = null,
-            byte[]? control=null)
+            byte[]? control=null,System.Threading.CancellationToken cancel=default)
         {
             
             for(int j=0;j<detail.Length;j++){
                 if(detail[j].W>0 && src.ZBuffer[j]!=depth[j]){detail[j]=default;land[j]=default;}
             }
-            bool third=TemperatePack.Third;
             bool fourth=source.detailSet!=null;
             local=adjacent=null;
             if(fourth && zones!=null && (zones.Desert.detailSet==null||zones.Meadow.detailSet==null||zones.Snow.detailSet==null))fourth=false;
-            if(third) BuildVariation();
+            BuildVariation();
             _castOpacity=lab?.CastOpacity??1;
             bool hasRelief=lab?.IsEarth==true;
             if (lab == null)
             {
-                Blur(land,weights,3,2);
-                Blur(weights,weights,2,1);
+                if(fourth)
+                {
+                    // Only widen material weights. Water, tracks and the depth mask remain native.
+                    // Sum of support radii plus interpolation stays inside the 12px margin.
+                    for(int k=0;k<weights.Length;k++)
+                        weights[k]=new Vector4(land[k].X+land[k].W,land[k].Y,land[k].Z,detail[k].W);
+                    Blur(weights,weights,7,4);
+                    Blur(weights,weights,4,3);
+                }
+                else
+                {
+                    Blur(land,weights,3,2);
+                    Blur(weights,weights,2,1);
+                }
             }
             else
             {
@@ -552,6 +618,8 @@ internal sealed partial class TemperateHd
             }
             Blur(detail,borders,3,2);Blur(borders,borders,2,1);
             Blur(detail,tracks,1,1);
+            bool routes=hasWays && fourth && lab==null;
+            if(routes) AlignRoad();
             // 没有岸线数据的自定义沙盘仍可依据水陆相邻关系生成湿沙带。
             Vector4[]? shore=null;
             if(sandbox)
@@ -560,8 +628,16 @@ internal sealed partial class TemperateHd
                 Blur(land,shore,8,4);Blur(shore,shore,3,2);
             }
             bool hasDunes=hasRelief && BuildLedges(lab!);
-            bool cliffs=fourth && hasCliffs && CliffV2;
+            bool cliffs=fourth && hasCliffs && CliffV2 && Cliffs==null;
             if(cliffs) BuildCliffFaces();
+            var ecology=lab==null ? Landscape : null;
+            filteredRamp=ramps && fourth && lab==null;
+            if(filteredRamp) BlendSlope();
+            climateField=fourth && lab==null && Geography!=null
+                ? pocket??=new Vector4[w*(BandRows+2)] : null;
+            if(climateField==null && ecology!=null) PrepareEcology(ecology,0,h,0);
+            bool dress=hasDressing && fourth && !hasRelief;
+            if(dress) PrepareDressing();
             int width=(w-2*Pad)*factor,height=(h-2*Pad)*factor,tw=512*factor;
             // 每条像素分支都覆盖 RGBA 四个通道，不依赖旧缓冲中的值。
             var rgba=output ?? new byte[width*height*4];
@@ -574,7 +650,15 @@ internal sealed partial class TemperateHd
                 mid=zones.Meadow.AtlasAt(factor);
                 east=zones.Snow.AtlasAt(factor);
             }
+            int bandBase=0;
             for(int j=0;j<height;j++){
+                if((j&15)==0)cancel.ThrowIfCancellationRequested();
+                if((routes || climateField!=null) && j%(factor*BandRows)==0)
+                {
+                    int first=Pad-1+j/factor;
+                    bandBase=first*w;
+                    PrepareBand(first,routes,ecology);
+                }
                 int nonempty=0;
                 for(int i=0;i<width;i++){
                     int ox=(i/factor)+Pad,oy=(j/factor)+Pad,k=oy*w+ox;
@@ -590,7 +674,10 @@ internal sealed partial class TemperateHd
                     if(fy<0){oy--;fy++;}
                     int p=oy*w+ox;
                     Vector4 d=Sample(borders,p,fx,fy),a=Sample(weights,p,fx,fy);
-                    if (lab==null) a/=Math.Max(.015f,d.W);
+                    if (lab==null) {
+                        a/=Math.Max(.015f,fourth?a.W:d.W);
+                        if(fourth) a.W=0;
+                    }
                     Vector4 r=Sample(tracks,p,fx,fy);
                     d/=Math.Max(.015f,d.W);
                     int X=i+factor*(left+Pad),Y=j+factor*(top+Pad);
@@ -620,7 +707,7 @@ internal sealed partial class TemperateHd
                             atlas=leftHalf?west!:mid!;
                             blendB=leftHalf?mid:east;
                             float f=lab==null ? Clamp(.5f+distance/145f+wobble*1.38f)
-                                : Clamp(.5f+distance/365f+wobble*.55f+(third?variation[k].X*.10f:0));
+                                : Clamp(.5f+distance/365f+wobble*.55f+variation[k].X*.10f);
                             blendWeight=f*f*(3-2*f);
                         }else{
                             atlas=Atlas(factor);
@@ -628,7 +715,7 @@ internal sealed partial class TemperateHd
                         }
                     }
                     Vector4 zone=default;
-                    if(third){
+                    {
                         zone=Sample(variation,p,fx,fy);
                         weight=Clamp(.5f+1.74f*zone.X+.39f*wobble);
                         weight=weight*weight*(3-2*weight);
@@ -642,6 +729,8 @@ internal sealed partial class TemperateHd
                             var orig=new Vector3(src.Pixels[4*k],src.Pixels[4*k+1],src.Pixels[4*k+2]);
                             var shaded=rock[k]!=0 && (features==null || features[k]==Feature.None) ?
                                 Mix(orig,Layer(8)*(.52f+.0042f*orig.Y),.54f+.08f*zone.Z) :
+                                routes && features![k]==Feature.Asphalt ?
+                                MetalledRoad(PaintAt(orig,k,p,fx,fy),Sample(ways!,p-stripeBase,fx,fy),zone,n,(X+.5f)/factor,(Y+.5f)/factor) :
                                 Finish(features![k],orig,n,zone,(float)X/factor,(float)Y/factor);
                             if(cliffs && rock[k]!=0)
                                 shaded=LightCliff(shaded,k,p,fx,fy,n);
@@ -712,6 +801,10 @@ internal sealed partial class TemperateHd
                         }
                         color*=1f+.037f*n.X+.016f*n.Y;
                     }
+                    else if(fourth)
+                    {
+                        color=WeatheredSoil(color,a,zone,n,wobble,t);
+                    }
                     else
                     {
                         color=Mix(color,Tex(1,t),(a.Y-.25f+wobble)*2.25f);
@@ -723,20 +816,39 @@ internal sealed partial class TemperateHd
                             color=Mix(color,Tex(3,t),(sand-.32f)*2.36f);
                         }
                     }
+                    if(ecology!=null)
+                        color=EcoSurface(color,Sample(land,p,fx,fy),d,a,t,n.X,ecology.Strength);
                     if(fourth)
                         color=Soil(color,zone,n,a,profile)*(1+.043f*n.Z+.034f*n.X);
-                    if(d.X>.018f){
+                    var site=climateField!=null ? Sample(climateField,p-bandBase,fx,fy) : default;
+                    if(fourth && lab==null && d.Z<.02f && rock[k]==0)
+                        color=OpenGround(color,a,zone,n,site);
+                    if(source.desert && ecology?.VolcanicSoil is {} ash)
+                    {
+                        var vent=FrontierMap.Volcano;
+                        float dx=(X+.5f)/factor-(vent.X-vent.Y)*30;
+                        float dy=2*(Y+.5f)/factor-(vent.X+vent.Y)*30;
+                        float deposit=Smooth(710,370,MathF.Sqrt(dx*dx+dy*dy)+wobble*135+n.X*30);
+                        if(deposit>0)color=Mix(color,ash.Sample(dx,dy*.5f),deposit);
+                    }
+                    if(routes && (features==null || features[k]==Feature.None))
+                    {
+                        var lane=Sample(ways!,p-stripeBase,fx,fy);
+                        if(lane.X>.002f || d.X>.07f)
+                            color=CountryRoad(color,d,r,lane,zone,n,site,t,(X+.5f)/factor,2f*(Y+.5f)/factor);
+                    }
+                    else if(d.X>.018f){
                         float rut=r.X/Math.Max(.01f,r.W);
                         float roadWidth=.82f*d.X+.18f*rut;
                         float edge=roadWidth+wobble*.51f;
                         var bed=Mix(Tex(4,t),Tex(5,t),.105f+.22f*Clamp(1-roadWidth*2));
                         float groove=Clamp(.47f+(rut-d.X)*1.93f);
-                        float tone=(r.Y/Math.Max(.01f,r.W)-.54f)*(third?(source.snow?56:source.desert?48:43):(source.snow?74:53));
+                        float tone=(r.Y/Math.Max(.01f,r.W)-.54f)*(source.snow?56:source.desert?48:43);
                         bed+=new Vector3(tone+8-(source.snow?35:26)*groove+2*n.X+2*n.Z);
                         color=Mix(color,Tex(2,t)*.97f,(edge-.026f)*5);
                         if(source.snow)bed+=new Vector3(-4,0,5);
-                        if(third){
-                            // 轮槽依照原 TMP 走向，保留沿路肩的松散沉积和轮印间的凸脊。
+                        {
+                            // 轮槽依照地形分类走向，保留沿路肩的松散沉积和轮印间的凸脊。
                             float cross=r.X/Math.Max(.01f,r.W)-d.X;
                             float narrow=Clamp(.49f+cross*3.5f);
                             float lip=Clamp(1-MathF.Abs(edge-.23f)*7f);
@@ -753,9 +865,9 @@ internal sealed partial class TemperateHd
                                 color=Mix(color,Layer(1),shoulder*.43f*(1-imprint));
                             }
                             color=Mix(color,bed,imprint);
-                        }else color=Mix(color,bed,(edge-.076f)*4.7f);
+                        }
                     }
-                    if(third){
+                    {
                         float density=zone.Y*.093f+zone.Z*.024f;
                         zone.W*=_castOpacity;
                         color*=1+density-zone.W;
@@ -778,13 +890,23 @@ internal sealed partial class TemperateHd
                             coverage=Smooth(-1.32f,-.46f,d.Z);
                         }
                         if(fourth)
+                        {
                             color=Intertidal(color,z,n,zone,Tex(3,t),Tex(5,t),(float)X/factor,2f*Y/factor);
+                            if(z>-.84f && z<.28f && (features==null || features[k]==Feature.None) && rock[k]==0)
+                            {
+                                float grain=.47f*n.X+.34f*n.Y+.19f*n.Z;
+                                float exposed=Smooth(-.85f,-.48f,z)*Smooth(.27f,-.14f,z);
+                                float ridge=Smooth(.03f,.48f,.69f*zone.Y+.51f*zone.Z+.31f*grain);
+                                float amount=exposed*(.088f+.61f*ridge);
+                                color=ShingleStones(color,(float)X/factor,2f*Y/factor,amount,grain,Smooth(-.4f,.01f,z));
+                            }
+                        }
                         else
                         {
                         float wet=Clamp((z+.65f+.46f*wobble)*1.95f);
                         var shingle=Tex(5,t);
                         var beach=Mix(Tex(3,t),shingle,Clamp((z+.44f+.75f*wobble)*1.75f));
-                        if(third){
+                        {
                             float wrack=Clamp(1-Math.Abs(z+.56f+zone.Z*.08f+wobble*.37f)*6f);
                             beach=Mix(beach,shingle*.81f,wrack*Clamp(.31f+zone.X*.58f));
                         }
@@ -793,19 +915,40 @@ internal sealed partial class TemperateHd
                         color=Mix(color,beach,(z+.91f+.36f*wobble)*3.5f);
                         color=Mix(color,submerged,(z+.015f)*3.65f);
                         }
+                        if(fourth && lab==null && z<.46f && rock[k]==0 &&
+                            (features==null || features[k]==Feature.None))
+                            color=Sediment(color,n,zone,site,z,(X+.5f)/factor,2f*(Y+.5f)/factor);
                         color=Vector3.Lerp(inland,color,coverage);
+                    }
+                    if(dress && features![k] is Feature.Ford or Feature.Slabs)
+                    {
+                        var mask=Sample(temp,p,fx,fy);
+                        float wx=(X+.5f)/factor,wy=(Y+.5f)/factor;
+                        if(features[k]==Feature.Ford)
+                            color=CrossingBed(color,mask,n,zone,wx,2*wy,d.Z);
+                        else
+                            color=WornConcrete(color,mask,new(src.Pixels[4*k],src.Pixels[4*k+1],src.Pixels[4*k+2]),n,zone,wx,wy);
                     }
                     rgba[dest]=Byte(color.X);rgba[dest+1]=Byte(color.Y);rgba[dest+2]=Byte(color.Z);rgba[dest+3]=255;
                 }
                 total+=nonempty;
             }
-            if(cliffs)
+            if(climateField!=null && GroundCover>0)FieldMargins(rgba,width,height);
+            if(Crown!=null)SurfaceIce(rgba,width,height,Crown.Art);
+            if(Cliffs is {} kit && hasCliffs && cliffTags is {} labels)
+            {
+                for(int k=0;k<labels.Length;k++)
+                {
+                    if(!Face(k)) labels[k]=SoilAt(k) && detail[k].Z< -1.4f ? CliffTag.Soil : CliffTag.Skip;
+                    if(cliffZ!=null && (labels[k]==CliffTag.Skip || depth[k]!=src.ZBuffer[k]))cliffZ[k]=0;
+                }
+                CliffSurface.Paint(src,labels,rgba,left+Pad,top+Pad,factor,Pad,kit,_castOpacity,Mountains,lab,levels:cliffZ,cover:CliffCover,generated:GeneratedRelief);
+            }
+            else if(cliffs)
             {
                 if(Pad>=56) CarveColumns(rgba,width,height);
                 else DressCliffs(rgba,width,height);
             }
-            if(lab!=null)
-                foreach(var site in lab.Plateaus) RampShoulders(rgba,width,height,site);
             hdPixels=total;return rgba;
         }
     }

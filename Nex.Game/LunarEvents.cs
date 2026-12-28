@@ -53,7 +53,7 @@ public sealed partial class Ra2Game
     {
         Pt pos=Driver(u);float d=Pt.Distance(pos,p);
         _shells.Add(new(pos,p,Alt(pos)+1.15f+_lunarBounce/15,Alt(p)-.1f,arc?Max(6,d*.38f):0,
-            Math.Clamp(d/(arc?10:17),.45f,3.2f),arc?((_signals&4)>0?92:74):62));
+            Math.Clamp(d/(arc?10:17),.45f,3.2f),arc?_moonOps.Shell:62));
         _fragments.Add(new(pos,Pt.Zero,19+_lunarBounce,0,37,2));
     }
     private void Meteor(Pt p)=>_shells.Add(new(p+new Pt(-2,5),p,Alt(p)+29,Alt(p),0,1.22f,83));
@@ -80,10 +80,10 @@ public sealed partial class Ra2Game
                 float t=float.Lerp(last,s.Time,j/(float)steps);
                 var p=s.Pos(t);float h=s.Z(t)-Alt(p);
                 bool cover=false;
-                if(h<2.65f)foreach(var o in _ruins)
+                if(h<2.65f)foreach(var o in _lunarSites)
                     if(o.Type==Spot.Boulder && h<o.Scale*2.4f && Pt.Distance(o.At,p)<o.Scale*.82f){cover=true;break;}
                 if(h>0 && !cover && t<1)continue;
-                int rocks=_ruins.RemoveAll(o=>o.Type==Spot.Boulder && Pt.Distance(o.At,p)<s.R/40f);
+                int rocks=_lunarSites.RemoveAll(o=>o.Type==Spot.Boulder && Pt.Distance(o.At,p)<s.R/40f);
                 if(rocks>0){_ore++;Inform("岩体破碎  /  回收金属 +1");}
                 Dig(p,s.R);Spray(p,54,true);_shells.RemoveAt(i);break;
             }
@@ -126,7 +126,7 @@ public sealed partial class Ra2Game
             if(!ClearSite(q) || Abs(Alt(q)-Alt(p))>.35f || Pt.Distance(Driver(u),p)<1.6f)
             {Inform("需要平整的 3 × 3 空地，试试 V 回填");return;}
         }
-        _ore-=2;_water--;_ruins.Add(new(Spot.Beacon,p,1.3f,"前哨站"){Done=true});
+        _lastTrace=-1;_ore-=2;_water--;_lunarSites.Add(new(Spot.Beacon,p,1.3f,"前哨站"){Done=true});
         RestorePassage();Inform("前哨站建成  /  区域照明开启");
     }
     private Pt Pointed(LunarGround g)
@@ -134,15 +134,14 @@ public sealed partial class Ra2Game
         var (x,y)=g.Pick((Input.MouseX+_cameraX-_viewOriginX)/Zoom,(Input.MouseY+_cameraY-_viewOriginY)/Zoom-_mapSize*15);
         return new(x+.5f,y+.5f);
     }
-    private Relic? SelectRelic()
+    private LunarSite? SelectLunarSite()
     {
-        Relic? hit=null;float best=1;
-        foreach(var s in _ruins)
+        LunarSite? hit=null;float best=1;
+        foreach(var s in _lunarSites)
         {
             if(s.Name.Length==0)continue;
             var c=LunarPoint(s.At.X,s.At.Y);float k=s.Scale*Zoom;
-            float w=s.Type switch{Spot.Gate=>122,Spot.Archive=>100,Spot.Ark=>191,_=>54};
-            float h=s.Type switch{Spot.Gate=>104,Spot.Archive=>100,Spot.Ark=>73,_=>39};
+            const float w=54,h=39;
             float d=new Pt((Input.MouseX-c.X)/(w*k),(Input.MouseY-c.Y+.68f*h*k)/(h*1.08f*k)).LengthSquared();
             if(d<best){best=d;hit=s;}
         }
@@ -153,8 +152,13 @@ public sealed partial class Ra2Game
         if(CameraKey(0x70))_manualPage=!_manualPage;
         if(CameraKey(9)){_location=_location>=15?9:_location+1;FocusLunar(_location);}
         if(CameraKey('9'))_location=9;
-        if(CameraKey('N')){_cycle=false;_dark=!_dark;}
-        if(CameraKey('T')){_cycle=!_cycle;_cycleTime=0;Inform(_cycle?"自动日照  /  每 18 秒变换太阳位置":"已固定太阳位置");}
+        if(CameraKey('N')){_cycle=_dynamicSun=false;_dark=_night<.5f;}
+        if(CameraKey('T') && _solarRules.Enabled){
+            _cycle=!_cycle;_dynamicSun=true;_dark=false;_lastTrace=-1;MoonClock(0);
+            Inform(_cycle?$"动态日照  /  {_solarRules.Seconds:0.#} 秒一轮":"已固定当前太阳位置");
+        }
+        if(CameraKey('Y')&&_solarRules.Enabled&&_solarRules.Eclipse>0){_eclipseAge=0;Inform($"日食  /  {_solarRules.Eclipse:0.#} 秒后恢复");}
+        if(CameraKey('U')&&_solarRules.Enabled&&_solarRules.Transit>0){_shipAge=0;Inform("轨道飞船经过上空");}
         if(CameraKey('I'))_scanner=!_scanner;
         if(CameraKey('X')){
             _world.OrderStop(u);_goingTo=null;_manualDrive=true;_instrument=0;
@@ -162,8 +166,8 @@ public sealed partial class Ra2Game
         if(CameraKey('B'))SpanRift();
         if(CameraKey('J')&&_jumpTime<=0)_jumpTime=1.85f;
         if(CameraKey('E')){
-            Relic? s=null;float best=2.5f;
-            foreach(var o in _ruins){
+            LunarSite? s=null;float best=2.5f;
+            foreach(var o in _lunarSites){
                 float d=Pt.Distance(o.At,Driver(u))-o.Radius;
                 if(o.Name.Length>0 && d<best){best=d;s=o;}
             }
@@ -174,21 +178,15 @@ public sealed partial class Ra2Game
         if(!_pauseDrive)
         {
             _expTime+=dt;_notificationTime-=dt;_machineTime-=dt;
-            if(_cycle && (_cycleTime+=dt)>=18)
-            {
-                _cycleTime=0;
-                if(_dark){_dark=false;_lunarLight=0;}
-                else if(_lunarLight==1)_dark=true;
-                else _lunarLight=_lunarLight==0?2:1;
-            }
-            _night=float.Lerp(_night,_dark?1:0,Min(1,dt*3));
+            MoonClock(dt);
+            if(!_dynamicSun)_night=float.Lerp(_night,_dark?1:0,Min(1,dt*3));
             Pt v=Plain(Driver(u));float soft=LunarSoil.Soft(v.X,v.Y);
             float momentum=1+Math.Clamp(-g.Grade(u)*.94f,-.18f,.32f);
             g.RollingFactor=float.Lerp(g.RollingFactor,(u.HasRemainingPath?momentum:1)*(1-soft*.38f),Min(1,dt*1.9f));
             bool falling=_jumpTime>0;
             _jumpTime=Max(0,_jumpTime-dt);
             float j=_jumpTime/1.85f;
-            _lunarBounce=4*j*(1-j)*((_signals&1)>0?61:36)-soft*4;
+            _lunarBounce=4*j*(1-j)*_moonOps.Jump-soft*4;
             if(falling && j==0)Spray(Driver(u),26,false);
             if(u.HasRemainingPath && j==0 && (_dustDelay-=dt)<0){
                 _dustDelay=.082f;Spray(Driver(u)-new Pt(Cos(u.BodyAngle),Sin(u.BodyAngle))*.42f,3,false);
@@ -213,7 +211,7 @@ public sealed partial class Ra2Game
             _pauseDrive=false;WorkAt(p,_instrument,u);_instrument=0;return true;
         }
         _goingTo=null;
-        if(SelectRelic() is {} target){Approach(u,target);return true;}
+        if(SelectLunarSite() is {} target){Approach(u,target);return true;}
         return false;
     }
     private void TourMoon(Unit u)
@@ -221,7 +219,7 @@ public sealed partial class Ra2Game
         ReadOnlySpan<float> times=[.12f,1.4f,2.7f,4.6f,6.6f,8.5f,10.4f,11.6f,13.5f,15f,16.8f];
         if(_demoStep>=times.Length || _expTime<times[_demoStep])return;
         switch(_demoStep++){
-            case 0:Approach(u,FindLandmark(Spot.Gate));break;
+            case 0:Approach(u,_lunarSites.Find(s=>s.Type==Spot.Lander)!);break;
             case 1:_jumpTime=1.85f;break;
             case 2:_lunarLight=1;FocusLunar(10);break;
             case 3:_lunarLight=0;FocusLunar(11);break;

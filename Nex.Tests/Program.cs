@@ -4,12 +4,46 @@ namespace Nex.Tests;
 
 internal static class Program
 {
-    private static int Main()
+    private static int Main(string[] args)
     {
         var runner = new TestRunner();
+#if NEX_BETA
+        if (Array.IndexOf(args,"--frontier-ai")>=0)
+            return FrontierAiTrials.Run(args);
+        if (Array.IndexOf(args,"--power-fx")>=0)
+        {
+            RunSuite(runner,"超武显示分档与回退",PowerPresentationTests.Quality);
+            RunSuite(runner,"超武试玩与双阵营规则",StockParityTests.Run);
+            return runner.Report();
+        }
+        RunSuite(runner, "密集编队与索敌", DenseOrderTests.Run);
+        RunSuite(runner, "三维运动路径", MotionPathTests.Run);
+        RunSuite(runner, "运动弹体投影", MotionRenderTests.Run);
+        RunSuite(runner, "单位运动与落地", UnitMotionTests.Run);
+        if (Array.IndexOf(args,"--motion")>=0)
+        {
+            RunSuite(runner,"运动效果集成", MotionIntegrationTests.Run);
+            return runner.Report();
+        }
+#endif
         RunSuite(runner, "场景遮挡", SceneOrderTests.Run);
 #if NEX_BETA
+        RunSuite(runner, "原版快捷键与客户端改键", HotkeyTests.Run);
+        RunSuite(runner, "盟军指挥台", AlliedConsoleTests.Run);
+        RunSuite(runner, "盟军航电版", AvionicsTests.Run);
+        RunSuite(runner, "盟军互动副屏", DrawerTests.Run);
+        RunSuite(runner, "战场指针与移动指令线", BattlePointerTests.Run);
+        RunSuite(runner, "单位血条与稳定定位", UnitHealthBarTests.Run);
+        RunSuite(runner, "战术标识与取样", TacticalHudTests.Run);
+        RunSuite(runner, "选中单位乘员与矿仓", UnitDetailTests.Run);
+        RunSuite(runner, "载具上下车优先顺序", TransportOrderTests.Run);
+        RunSuite(runner, "矿仓成分", MixedOreTests.Run);
+        RunSuite(runner, "军衔与详情配置", RankInsigniaTests.Run);
         RunSuite(runner, "画质分级与配置迁移", GraphicsQualityTests.Run);
+        RunSuite(runner, "五境前哨", FrontierTests.Run);
+        RunSuite(runner, "遭遇战三气候美术", SkirmishArtTests.Run);
+        RunSuite(runner, "遭遇战动物栖息地", WildlifeSkirmishTests.Run);
+        RunSuite(runner, "遭遇战海床", SkirmishOceanTests.Run);
         RunSuite(runner, "VXL 斜面重建", VxlSlopeTests.Run);
 #endif
         RunSuite(runner, "单位光影", UnitLightTests.Run);
@@ -94,6 +128,12 @@ internal static class Program
         RunSuite(runner, "Beta 实战参数下的飞行与返航", AircraftTests.Run);
         RunSuite(runner, "Beta 输入、操控与编队", ControlTests.Run);
         RunSuite(runner, "技能面板", SkillPanelTests.Run);
+        RunSuite(runner, "盟军实战规则与扩展兼容", AlliedAbilityTests.Run);
+        RunSuite(runner, "Beta 原版单位数据、武器与自爆", OriginalUnitTests.Run);
+        RunSuite(runner, "Beta 双阵营建造、经济、武器和行为", StockParityTests.Run);
+        RunSuite(runner, "载具跨过半血线时的限时烟雾", DamageSmokeTests.Run);
+        RunSuite(runner, "夜莺无限机炮与运兵", NightHawkTests.Run);
+        RunSuite(runner, "运动效果集成", MotionIntegrationTests.Run);
 #endif
 
         return runner.Report();

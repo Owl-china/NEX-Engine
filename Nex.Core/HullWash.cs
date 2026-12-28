@@ -98,7 +98,7 @@ public sealed partial class WakeField
 {
     // 不持有舰船或姿态引用。波峰的起点、法线及波速在产生时即固定在世界坐标中。
     private readonly record struct ShortWave(Vector2 Origin, Vector2 Normal, float Span,
-        float Power, float Born, float Speed);
+        float Power, float Born, float Speed, float Foam = 0);
     private readonly List<ShortWave> _shortWaves = new();
     private const float ShortLifetime = 1.75f;
 
@@ -126,13 +126,15 @@ public sealed partial class WakeField
             float fade = 1 - age / ShortLifetime;
             float power = wave.Power * MathF.Min(1, age * 8) * fade * (.6f + .4f * fade);
             if (MathF.Abs(power) > .004f)
-                StampArc(front, wave.Normal, wave.Span + .29f * distance, .43f + .11f * distance, power);
+                StampArc(front, wave.Normal, wave.Span + .29f * distance, .43f + .11f * distance, power,
+                    wave.Foam * fade * fade);
         }
         _shortWaves.RemoveRange(keep, _shortWaves.Count - keep);
     }
 
     // 单个弧形波峰与相邻波谷。两端自然收窄，沿传播方向的高度积分为零。
-    private void StampArc(Vector2 front, Vector2 normal, float span, float width, float power)
+    private void StampArc(Vector2 front, Vector2 normal, float span, float width, float power, float foam = 0,
+        int firstRow = int.MinValue, int lastRow = int.MaxValue)
     {
         int n = _steps;
         float bend = .20f * span;
@@ -140,6 +142,13 @@ public sealed partial class WakeField
         float ry = MathF.Abs(normal.Y) * (width + bend) + MathF.Abs(normal.X) * span;
         int x0 = (int)MathF.Floor(front.X - rx), x1 = (int)MathF.Floor(front.X + rx);
         int y0 = (int)MathF.Floor(front.Y - ry), y1 = (int)MathF.Floor(front.Y + ry);
+        if (_batching)
+        {
+            Queue(front, normal, span, width, power, foam, true, 0, true, y0, y1);
+            return;
+        }
+        y0 = Math.Max(y0, firstRow);
+        y1 = Math.Min(y1, lastRow);
         for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++)
         {
@@ -158,7 +167,14 @@ public sealed partial class WakeField
                 float edge = 1 - t*t, profile = 1 - u*u;
                 if (edge <= 0 || profile <= 0) continue;
                 patch ??= GetPatch(x,y);
-                patch.Cells[j * Stride + i].Ripple += power * edge * edge * profile * profile * (1 - 7*u*u);
+                ref var v = ref patch.Cells[j * Stride + i];
+                float shape = edge * edge * profile * profile;
+                v.Ripple += power * shape * (1 - 7*u*u);
+                if (foam > 0)
+                {
+                    v.Foam = MathF.Max(v.Foam, foam * shape * profile * profile);
+                    v.Bubbles = MathF.Max(v.Bubbles, .72f * foam * shape);
+                }
             }
         }
     }

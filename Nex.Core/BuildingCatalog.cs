@@ -18,9 +18,67 @@ public sealed record BuildingDefinition(
     float MaxHp,
     float BuildSeconds,
     string? Requires = null,
-    bool NeedsWater = false);
+    bool NeedsWater = false)
+#if NEX_BETA
+{
+    // These records can be created before LoadRules. Keep the original fallback for Alpha
+    // and for unconfigured scenarios, but never retain a row from a previous match.
+    private readonly int legacyWidth = Width;
+    public int Width
+    {
+        get => BattleRules.For(Type)?.Width ?? legacyWidth;
+        init => legacyWidth = value;
+    }
+    private readonly int legacyHeight = Height;
+    public int Height
+    {
+        get => BattleRules.For(Type)?.Height ?? legacyHeight;
+        init => legacyHeight = value;
+    }
+    private readonly int legacyCost = Cost;
+    public int Cost
+    {
+        get => BattleRules.For(Type)?.Cost ?? legacyCost;
+        init => legacyCost = value;
+    }
+    private readonly int legacyPower = Power;
+    public int Power
+    {
+        get => BattleRules.For(Type)?.Power ?? legacyPower;
+        init => legacyPower = value;
+    }
+    private readonly float legacyMaxHp = MaxHp;
+    public float MaxHp
+    {
+        get => BattleRules.For(Type)?.Strength ?? legacyMaxHp;
+        init => legacyMaxHp = value;
+    }
+    private readonly float legacyBuildSeconds = BuildSeconds;
+    public float BuildSeconds
+    {
+        get => BattleRules.Active is {Timing:true} rules && rules.Site(Type) is {} site
+            ? rules.Seconds(site.Cost,site.BuildMultiplier,site.Wall) : legacyBuildSeconds;
+        init => legacyBuildSeconds = value;
+    }
+    private readonly string? legacyRequires = Requires;
+    public string? Requires
+    {
+        get => BattleRules.Active is {CheckTech:true} rules && rules.Site(Type) is {} site
+            ? site.Prerequisite : legacyRequires;
+        init => legacyRequires = value;
+    }
+    private readonly bool legacyNeedsWater = NeedsWater;
+    public bool NeedsWater
+    {
+        get => BattleRules.For(Type)?.Naval ?? legacyNeedsWater;
+        init => legacyNeedsWater = value;
+    }
+}
+#else
+    ;
+#endif
 
-/// <summary>玩家可建造的建筑清单。数值按原版量级取整，便于演示电力与生产流程。</summary>
+/// <summary>建筑清单。构造参数仅为基础版与未加载规则时的后备值。</summary>
 public static class BuildingCatalog
 {
     public const string ConstructionYard = "gacnst";
@@ -269,7 +327,11 @@ public static class BuildingCatalog
     public static bool IsRefinery(string type) => type is Refinery or SovietRefinery;
 
     /// <summary>是否围墙类建筑（混凝土墙）：占地一格、只能起阻挡作用。</summary>
-    public static bool IsWall(string type) => type == ConcreteWall;
+    public static bool IsWall(string type) =>
+#if NEX_BETA
+        BattleRules.For(type)?.Wall ??
+#endif
+        type == ConcreteWall;
 
     /// <summary>是否基地主建筑（盟军 GACNST 与苏军 NACNST 在逻辑上完全等价）。</summary>
     public static bool IsConstructionYard(string type) => type is ConstructionYard or SovietConstructionYard;

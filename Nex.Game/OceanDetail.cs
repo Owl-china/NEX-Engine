@@ -20,7 +20,7 @@ internal sealed partial class OceanMesh
         return t * t * (3f - 2f * t);
     }
 
-    private static byte[] BuildFoam()
+    private static byte[] BuildFoam(byte[]? combined = null, byte[]? detail = null)
     {
         var random = new Random(1889);
         var field = new float[FoamSize * FoamSize];
@@ -42,13 +42,23 @@ internal sealed partial class OceanMesh
         {
             var k = (y * FoamSize + x) * 4;
             // 漂沫内部留出大小不同的空洞和细碎泡边，透明度由浪脊的破碎程度控制。
-            var a = x + 5f * Noise(x, y, 16, 16) + 1.4f * Noise(x, y, 4, 4);
-            var b = y + 4f * Noise(x + 48, y, 16, 16) + 1.8f * Noise(x, y + 20, 4, 4);
+            float u = Noise(x, y, 16, 16), v = Noise(x + 48, y, 16, 16);
+            var a = x + 5f * u + 1.4f * Noise(x, y, 4, 4);
+            var b = y + 4f * v + 1.8f * Noise(x, y + 20, 4, 4);
             var pockets = Noise(a, b, 8, 4) + .6f * Noise(a, b, 4, 2) + .36f * At(x, y);
             var lace = Smooth(1f - MathF.Abs(pockets) * 4.8f);
             var bubbles = Smooth((pockets - .09f) * 2.8f);
             foam[k] = foam[k + 1] = foam[k + 2] = 255;
             foam[k + 3] = (byte)Channel(16f + 188f * bubbles + 201f * lace + 29f * At(x, y));
+            if (combined != null)
+            {
+                // Reuse the seamless displacements and original alpha. Two flow bands
+                // and a 2x2 repeat of the short-wave map fit in the otherwise white RGB.
+                combined[k] = (byte)Channel(128+82*u+44*Noise(a,b,32,32));
+                combined[k+1] = (byte)Channel(128+77*v+46*Noise(b+12,a+31,8,8));
+                combined[k+2] = detail![4*((x&255)+(y&255)*DetailSize)];
+                combined[k+3] = foam[k+3];
+            }
         }
         return foam;
     }

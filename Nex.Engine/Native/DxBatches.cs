@@ -19,6 +19,7 @@ internal sealed unsafe partial class DxRenderer
 
     private void Reserve(int id, int v, int i, int depth = 0)
     {
+        if (_modelCount != 0) FlushModels();
         if (_glowCount != 0) FlushGlows();
         if (_vertices > 65536) Flush();
         depth = SpriteDepth(depth);
@@ -37,6 +38,16 @@ internal sealed unsafe partial class DxRenderer
             a.Y < 0 && b.Y < 0 && c.Y < 0 && d.Y < 0 ||
             a.X > _width && b.X > _width && c.X > _width && d.X > _width ||
             a.Y > _height && b.Y > _height && c.Y > _height && d.Y > _height) return;
+#if NEX_BETA
+        if (_windWriting || _windDebris)
+        {
+            // No depth test for ordinary sprite quads. Keep the existing vertex
+            // stride and batching by carrying ground depth in the unused Z lane.
+            float value = id == 0 ? WindSurfaceZ : .5f * WindZ;
+            a = a with { Z = value }; b = b with { Z = value };
+            c = c with { Z = value }; d = d with { Z = value };
+        }
+#endif
         Reserve(id, 4, 6);
         int p = _vertices;
         _points[p] = a; _points[p + 1] = b; _points[p + 2] = c; _points[p + 3] = d;
@@ -87,7 +98,7 @@ internal sealed unsafe partial class DxRenderer
         _faces[_indices++] = _vertices; _points[_vertices++] = b;
         _faces[_indices++] = _vertices; _points[_vertices++] = c;
     }
-    internal void Mesh(float[] xyz, uint[] colors, int[] indices, int count, int texture, float[]? uv, bool depth, bool equal)
+    internal void Mesh(float[] xyz, uint[] colors, int[] indices, int count, int texture, float[]? uv, bool depth, bool equal, float surfaceZ = 0)
     {
         if (count <= 0) return;
         // 海面索引量大，批量找最大顶点。泡沫是稀疏子集，不能由三角形数反推。
@@ -108,7 +119,7 @@ internal sealed unsafe partial class DxRenderer
         {
             int end = n * (part + 1) / parts;
             for (int i = n * part / parts; i < end; i++)
-                _points[first + i] = new Vertex(xyz[stride * i], xyz[stride * i + 1], depth ? xyz[stride * i + 2] : 0,
+                _points[first + i] = new Vertex(xyz[stride * i], xyz[stride * i + 1], depth ? xyz[stride * i + 2] : surfaceZ,
                     uv == null ? 0 : uv[i * 2], uv == null ? 0 : uv[i * 2 + 1], colors[i]);
             int limit = count * (part + 1) / parts;
             int index = count * part / parts;
@@ -147,36 +158,74 @@ internal sealed unsafe partial class DxRenderer
 #if NEX_BETA
         if (image == GroundBatch)
         {
-            _cmd.SetGraphicsRootDescriptorTable(5, _srv.Gpu(0));
+            _cmd.SetGraphicsRootDescriptorTable(6, _srv.Gpu(0));
             if (sampler != 0) _cmd.SetGraphicsRootDescriptorTable(3, _samplers.Gpu(sampler = 0));
             return Pass.Ground;
         }
 #endif
         var picture = _images[image];
+#if NEX_BETA
+        BindTone(picture.Tone);
+#endif
         if (sampler != picture.Sampler)
             _cmd.SetGraphicsRootDescriptorTable(3, _samplers.Gpu(sampler = picture.Sampler));
         _cmd.SetGraphicsRootDescriptorTable(2, picture.View);
         if (image == picture.SilhouetteId) return Pass.Silhouette;
-        return picture.Sampler == 2 ? Pass.Screen : Pass.Surface;
+        return picture.IsScreen ? Pass.Screen : Pass.Surface;
     }
 
 #if NEX_BETA
+    private bool _fixedVisible, _markingLight, _testingLight, _lightActors;
+
+    internal void FixedLight(int id, Vector4 rect, Vector4 uv)
+    {
+        float x=rect.X,y=rect.Y,r=x+rect.Z,b=y+rect.W;
+        if (x>=_width || y>=_height || r<=0 || b<=0) return;
+        Flush();
+        _fixedVisible = _markingLight = true;
+        _cmd.OMSetStencilRef(3);
+        Quad(id,new(x,y,0,uv.X,uv.Y,uint.MaxValue),new(r,y,0,uv.Z,uv.Y,uint.MaxValue),
+            new(r,b,0,uv.Z,uv.W,uint.MaxValue),new(x,b,0,uv.X,uv.W,uint.MaxValue));
+        FlushBatches(Pass.Coverage);
+        _cmd.OMSetStencilRef(1);
+        _markingLight = false;
+    }
+
+    internal void SetLightingPass(bool lighting, bool foreground)
+    {
+        if (!_fixedVisible || (_testingLight == lighting && _lightActors == foreground)) return;
+        Flush();
+        _testingLight = lighting;
+        _lightActors = foreground;
+    }
+
     // Flush before changing pose constants. Each lighting draw owns one quad.
     internal void LightQuad(int id, bool terrain, Vector4 rect, Vector4 view, Vector4 cloud, Vector4 sun)
+        => EffectQuad(id, terrain ? Pass.CliffLight : Pass.Sunlight, rect, view, cloud, sun);
+
+    private void EffectQuad(int id, Pass pass, Vector4 rect, Vector4 view, Vector4 cloud, Vector4 sun, Vector4 surface = default)
     {
         Flush();
-        var pose = new Pose(default,default,view,cloud,sun,default,default);
+        var pose = new Pose(default,default,view,cloud,sun,surface,default);
         _cmd.SetGraphicsRoot32BitConstants(1,pose,0);
         float x=rect.X,y=rect.Y,r=x+rect.Z,b=y+rect.W;
         Quad(id,new(x,y,0,0,0,0),new(r,y,0,1,0,0),new(r,b,0,1,1,0),new(x,b,0,0,1,0));
-        FlushBatches(terrain?Pass.CliffLight:Pass.Sunlight);
+        FlushBatches(pass);
     }
 #endif
     internal void Flush() => FlushBatches(null);
     private void FlushBatches(Pass? lighting)
     {
+        if (_modelCount != 0) FlushModels();
         if (_glowCount != 0) FlushGlows();
         if (_calls == 0) return;
+#if NEX_BETA
+        if (_windDebris)
+        {
+            _cmd.SetGraphicsRootDescriptorTable(5, _windSurface!.View);
+            lighting = Pass.WindDebris;
+        }
+#endif
         var vb = Stream(_points, _vertices, out int v, out uint vbSize);
         var ib = Stream(_faces, _indices, out int x, out uint ibSize);
         _cmd.IASetVertexBuffers(0, new VertexBufferView(vb.Address + (ulong)v, vbSize, (uint)sizeof(Vertex)));
@@ -189,6 +238,15 @@ internal sealed unsafe partial class DxRenderer
             var pass = BindSprite(r.Image, ref sampler);
             Pipeline(lighting ?? pass, r.Blend, r.Depth);
             _cmd.DrawIndexedInstanced((uint)(end - r.Start), 1, (uint)r.Start, 0, 0);
+#if NEX_BETA
+            // Reuse the visible actor geometry and sampler, including the wind
+            // target. Only solid parts of a sprite can cover the protected rock.
+            if (_lightActors && lighting == null && pass == Pass.Surface && r.Blend == 0 && r.Depth == 0)
+            {
+                Pipeline(Pass.Coverage);
+                _cmd.DrawIndexedInstanced((uint)(end - r.Start), 1, (uint)r.Start, 0, 0);
+            }
+#endif
         }
         _calls = _indices = _vertices = 0;
     }
@@ -207,6 +265,7 @@ internal sealed unsafe partial class DxRenderer
     // The normal transform uses three rows. Reuse the fourth register for water
     // coordinates so the root signature and the lighting pass keep their layout.
     internal Vector4 Ocean;
+    internal bool SubmergedWreck;
     private readonly record struct NormalRows(Vector4 X, Vector4 Y, Vector4 Z, Vector4 Water);
     private readonly record struct Pose(Matrix4x4 Transform, NormalRows Normal, Vector4 Sun, Vector4 Parameters, Vector4 Flags,
         Vector4 LocalDirection, Vector4 Radiance);
@@ -217,7 +276,7 @@ internal sealed unsafe partial class DxRenderer
         internal readonly IndexBufferView Indices;
         internal readonly Picture Palette;
         internal readonly int Count;
-        private readonly Vector3 _center, _radius;
+        internal readonly Vector3 _center, _radius;
         internal readonly Format IndexFormat;
 
         // 用最终网格（含平滑轮廓）的局部包围盒计算各轴投影半径。
@@ -287,27 +346,116 @@ internal sealed unsafe partial class DxRenderer
         float brightness, float alpha, float flash, in UnitLight lighting)
     {
         var transform = model * projection;
+#if NEX_BETA
+        // Only defer bounds testing once a long contiguous run has formed.
+        bool defer = _modelCount >= 63 && _modelMesh == mesh && !_windWriting && PrepareCompact();
+        if (!defer && mesh.Outside(transform, _width, _height)) return;
+#else
         if (mesh.Outside(transform, _width, _height)) return;
-        Flush();
+#endif
+        if (_calls != 0 || _glowCount != 0) Flush();
         // 棋盘和素材预览没有战场光源，使用同一着色器的白昼光照。
         var light = lighting.Sun.Z > 0 ? lighting : new UnitLight(SceneLight.UnitSun, 1, Vector3.UnitZ, Vector3.Zero);
         var normal = new NormalRows(
             new(inverse.M11, inverse.M21, inverse.M31, 0),
             new(inverse.M12, inverse.M22, inverse.M32, 0),
             new(inverse.M13, inverse.M23, inverse.M33, 0),
+#if NEX_BETA
+            // Water projection and thermal reflection are mutually exclusive.
+            // Keep wind depth, tint and the shared instance stride unchanged.
+            WaterPass == 2 ? Ocean : new Vector4(light.Melt,0,0));
+#else
             WaterPass == 2 ? Ocean : default);
+#endif
         var pose = new Pose(transform, normal,
             new(light.Sun, SceneLight.Alpha),
             new(SceneLight.LevelScale, brightness, flash, MathF.Floor(Math.Clamp(alpha, 0f, 1f) * 255) / 255),
-            new(WaterPass == 2 ? 1 : 0, light.Direct, 0, 0),
+            new(WaterPass == 2 ? (SubmergedWreck ? 2 : 1) : 0, light.Direct, 0, 0),
+#if NEX_BETA
+            new(light.LocalDirection, 0), new(light.Radiance, light.ArmorTint));
+#else
             new(light.LocalDirection, 0), new(light.Radiance, 0));
-        _cmd.SetGraphicsRoot32BitConstants(1, pose, 0);
+#endif
+#if NEX_BETA
+        if (_windWriting) pose = WithWindDepth(pose, projection);
+#endif
+        int depth = WaterPass == 2 ? 6 : WaterPass * 3 + 1;
+        var cull = model.GetDeterminant() < 0 ? CullMode.Back : CullMode.Front;
+        // 不重排透明物体，仅连续相同网格、材质、光照及深度状态可以共用一次提交。
+        if (_modelCount != 0 && (_modelMesh != mesh || _modelBlend != BlendMode ||
+            _modelDepth != depth || _modelCull != cull || _modelPose.Flags != pose.Flags ||
+            _modelPose.Parameters != pose.Parameters || _modelPose.Sun != pose.Sun ||
+            _modelPose.LocalDirection != pose.LocalDirection || _modelPose.Radiance != pose.Radiance ||
+            _modelPose.Normal.Water != pose.Normal.Water))
+            FlushModels();
+#if NEX_BETA
+        if (defer && _modelCount == 0 && mesh.Outside(transform, _width, _height)) return;
+#endif
+        if (_modelCount == 0)
+        {
+            _modelMesh = mesh;
+            _modelPose = pose;
+            _modelBlend = BlendMode;
+            _modelDepth = depth;
+            _modelCull = cull;
+        }
+        else
+        {
+            if (_modelCount == 1) _instances[0] = new(_modelPose);
+            if (_modelCount == _instances.Length) Array.Resize(ref _instances, _modelCount * 2);
+            _instances[_modelCount] = new(pose);
+        }
+        _modelCount++;
+#if NEX_BETA
+        if (_modelCount == BatchLanes && defer) FlushModels();
+#endif
+    }
+
+    // VoxelGroup 按 7 个 float4 读取。单件仍走原根常量路径，无实例上传。
+    private readonly record struct ModelInstance(Matrix4x4 Transform, Vector4 X, Vector4 Y, Vector4 Z)
+    {
+        internal ModelInstance(in Pose p) : this(p.Transform, p.Normal.X, p.Normal.Y, p.Normal.Z) { }
+    }
+    private ModelInstance[] _instances = new ModelInstance[16];
+    private int _modelCount, _modelBlend, _modelDepth;
+    private Geometry? _modelMesh;
+    private Pose _modelPose;
+    private CullMode _modelCull;
+
+    private void FlushModels()
+    {
+        var mesh = _modelMesh!;
+#if NEX_BETA
+        bool indirect = _modelCount >= 64 && _modelCount <= BatchLanes && !_windWriting && PrepareCompact();
+#endif
+        if (_modelCount > 1)
+        {
+            var page = Stream(_instances, _modelCount, out int offset, out _);
+            ulong address = page.Address + (ulong)offset;
+#if NEX_BETA
+            if (indirect)
+            {
+                Compact(_modelCompute!, address, address, address, new(mesh._center, 0),
+                    new(mesh._radius, 0), new(_modelCount, mesh.Count, _width, _height), 1);
+                address = _compactData!.GPUVirtualAddress;
+            }
+#endif
+            _cmd.SetGraphicsRootShaderResourceView(4, address);
+        }
+        _cmd.SetGraphicsRoot32BitConstants(1, _modelPose, 0);
         _cmd.IASetVertexBuffers(0, mesh.Vertices);
         _cmd.IASetIndexBuffer(mesh.Indices);
         _cmd.SetGraphicsRootDescriptorTable(2, mesh.Palette.View);
-        Pipeline(Pass.Voxel, BlendMode, WaterPass == 2 ? 6 : WaterPass * 3 + 1,
-            model.GetDeterminant() < 0 ? CullMode.Back : CullMode.Front);
-        _cmd.DrawIndexedInstanced((uint)mesh.Count, 1, 0, 0, 0);
+        Pipeline(Pass.Voxel, _modelBlend, _modelDepth, _modelCull, instanced: _modelCount > 1);
+#if NEX_BETA
+        if (indirect) _cmd.ExecuteIndirect(_indexed!, 1, _compactArgs!, 0, null, 0);
+        else
+#endif
+        {
+            _cmd.DrawIndexedInstanced((uint)mesh.Count, (uint)_modelCount, 0, 0, 0);
+        }
+        _modelCount = 0;
+        _modelMesh = null;
     }
 }
 

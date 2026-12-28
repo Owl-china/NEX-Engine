@@ -12,7 +12,7 @@ internal sealed partial class OceanMesh
     internal static int BedSlot(int x, int y, int width)
         => ((x-y) & (width-1)) + (((x+y) >> 1) & (width/2-1))*width;
 
-    private sealed record FixedBed(int Cell, Bottom Floor, Habitat Habitat);
+    private sealed record FixedBed(long Cell, Bottom Floor, Habitat Habitat);
     private sealed class BedSamples
     {
         public int Cell = -1;
@@ -41,13 +41,15 @@ internal sealed partial class OceanMesh
         private readonly BedSamples?[][] _points =
             [new BedSamples[256*128], new BedSamples[128*64], new BedSamples[64*32]];
 
-        public void Terrain(OceanMesh mesh, LabFloor lab, int cell, int x, int y, WaterTile tile,
+        public void Terrain(OceanMesh mesh, LabFloor? lab, int cell, int x, int y, WaterTile tile,
             out Bottom floor, out Habitat habitat)
         {
-            if (lab.PlainWater[cell] != LabFloor.PlainKind.Unknown) { floor = default; habitat = default; return; }
+            if (lab != null && lab.PlainWater[cell] != LabFloor.PlainKind.Unknown) { floor = default; habitat = default; return; }
+            // 普通地图不依赖实验室跨度。水深图或配色变更时由窗口线程释放整个缓存。
+            long key = lab == null ? ((long)x << 32) | (uint)y : cell;
             ref var slot = ref _beds[BedSlot(x,y,256)];
             var entry = Volatile.Read(ref slot);
-            if (entry?.Cell == cell)
+            if (entry?.Cell == key)
             {
                 floor = entry.Floor;
                 habitat = entry.Habitat;
@@ -55,9 +57,9 @@ internal sealed partial class OceanMesh
             }
             floor = mesh.FloorPatch(x,y,tile);
             habitat = mesh.HabitatAt(x,y);
-            if (!floor.Active && habitat.Flags == 0)
+            if (lab != null && !floor.Active && habitat.Flags == 0)
                 lab.PlainWater[cell] = lab.VisibleGround(x,y,tile) ? LabFloor.PlainKind.WithGround : LabFloor.PlainKind.NoGround;
-            else Volatile.Write(ref slot,new FixedBed(cell,floor,habitat));
+            else Volatile.Write(ref slot,new FixedBed(key,floor,habitat));
         }
 
         public BedLease Acquire(int x,int y,int steps)

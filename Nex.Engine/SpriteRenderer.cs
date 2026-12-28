@@ -16,6 +16,11 @@ public sealed partial class SpriteRenderer
         int vertices,int[] faces,int count,System.Numerics.Vector3 phases)
         => DrawList.Snow(atlas.Id,revision,xy,uv,light,weight,vertices,faces,count,phases);
 
+    // Record coverage at the sprite's sorted position, before later actors.
+    public void FixedLight(Texture texture, System.Numerics.Vector4 rect, float top = 0, float bottom = 1)
+        => DrawList.FixedLight(texture.Id,rect,new(0,top,1,bottom));
+    public void SetLightingPass(bool lighting, bool foreground = false) => DrawList.SetLightingPass(lighting,foreground);
+
     public void MarkGpu(int stage) => DrawList.MarkGpu(stage);
     public static string TakeGpuTiming() => DrawList.TakeGpu();
 #endif
@@ -56,6 +61,25 @@ public sealed partial class SpriteRenderer
     public void EndDiamondBatch() { }
     public void BeginCircleBatch() { }
     public void EndCircleBatch() { }
+#if NEX_BETA
+    // Only homogeneous weather strokes. Mixed sprite batches keep immediate order.
+    internal readonly record struct WeatherLine(float X, float Y, float EndX, float EndY, float Width, uint Tint);
+    private WeatherLine[] _strokes = new WeatherLine[64];
+    private int _strokeCount;
+    public void BeginWeatherLines() => _strokeCount = 0;
+    public void AddWeatherLine(float x, float y, float ex, float ey, float width, float r, float g, float b, float a)
+    {
+        if (_strokeCount == _strokes.Length) Array.Resize(ref _strokes, _strokeCount * 2);
+        _strokes[_strokeCount++] = new(x, y, ex, ey, width, Color(r, g, b, a));
+    }
+    public void EndWeatherLines()
+    {
+        if (!DrawList.WeatherLines(_strokes, _strokeCount))
+            foreach (ref readonly var line in _strokes.AsSpan(0, _strokeCount))
+                StrokeEdge(line.X, line.Y, line.EndX, line.EndY, line.Width, line.Tint);
+        _strokeCount = 0;
+    }
+#endif
     public void BeginLineBatch() { }
     public void EndLineBatch() { }
 

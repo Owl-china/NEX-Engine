@@ -3,26 +3,26 @@ using System.Collections.Generic;
 
 namespace Nex.Core;
 
-/// <summary>电脑对手的难度：调整它的节奏、规模、出手时机与采矿收益，但不凭空送兵。</summary>
+/// <summary>电脑对手的难度。Beta 的策略与经济倍率由 SkirmishAi.beta.ini 配置。</summary>
 public enum AiDifficulty
 {
-    /// <summary>发展慢、矿车与坦克少，采矿收益也低，攒一大波才出门。</summary>
+    /// <summary>发展慢、矿车少，攒一大波才出门。</summary>
     Easy,
 
     /// <summary>常规节奏：边补基地边进攻。</summary>
     Normal,
 
-    /// <summary>发展快、多留矿车与坦克，采矿收益更高，攒一小撮就压上来。</summary>
+    /// <summary>发展快、多留矿车与坦克，尽早出击。</summary>
     Hard,
+#if NEX_BETA
+    Nightmare,
+#endif
 }
 
 /// <summary>
-/// 简易敌方 AI：把一个只有基地车的电脑阵营发展成完整基地，
-/// 按科技树补电厂、矿场、兵营与战车工厂，持续生产矿车与战斗单位，
-/// 并每隔一段时间把闲置部队编成一股推向玩家。
-/// 所有决策都由固定计时器驱动，不掷骰子，同样的局面会得到同样的结果。
+/// 每个电脑玩家独立决策。完整的 Beta 规则走 INI 策略，Alpha 和未安装规则的最小世界保留兼容逻辑。
 /// </summary>
-public sealed class SkirmishAi
+public sealed partial class SkirmishAi
 {
     /// <summary>基地车展不开时，隔多久往空地挪一次。</summary>
     private const float RepositionInterval = 4f;
@@ -71,6 +71,19 @@ public sealed class SkirmishAi
         _owner = owner;
         _faction = faction;
         _difficulty = difficulty;
+#if NEX_BETA
+        _policy = ReadPolicy(faction, difficulty);
+        if (BattleRules.Active != null && _policy.Has("UseStrategy"))
+        {
+            _vision = new FogOfWar(world.Width, world.Height) { FullVisibility = _policy.Has("Omniscient",true) };
+            _decisionInterval = _policy.Value("ThinkSeconds",1,.1f,60);
+            _attackTimer = _policy.Value("OpeningSeconds",40,0);
+            _oreIncomePercent = _policy.Int("IncomePercent",100,1,500);
+            _world.SetOreIncomePercent(_owner,_oreIncomePercent);
+            ConfigureForces();
+            return;
+        }
+#endif
 
         switch (difficulty)
         {
@@ -133,6 +146,13 @@ public sealed class SkirmishAi
     {
         if (dt <= 0f)
             return;
+#if NEX_BETA
+        if (_vision != null)
+        {
+            UpdateStrategy(dt);
+            return;
+        }
+#endif
 
         _repositionTimer = MathF.Max(0f, _repositionTimer - dt);
         _fleeTimer = MathF.Max(0f, _fleeTimer - dt);
@@ -174,8 +194,16 @@ public sealed class SkirmishAi
 
         if (mcv is null || mcv.IsDeployed || mcv.State == UnitState.Deploying)
             return;
+#if NEX_BETA
+        // Packing queues a move to safety. Let the order finish before trying to deploy.
+        if (_vision != null && DispatchOutpost(mcv)) return;
+        if (_vision != null && _fleeTimer > 0 && mcv.State == UnitState.Moving) return;
+#endif
 
         var yard = BuildingCatalog.ConstructionYardDef;
+#if NEX_BETA
+        if (_vision != null && _faction == Faction.Soviet) yard = BuildingCatalog.SovietConstructionYardDef;
+#endif
         if (CanExpandAt(mcv, yard.Width, yard.Height))
         {
             mcv.Deploy();
@@ -186,7 +214,22 @@ public sealed class SkirmishAi
             return;
 
         _repositionTimer = RepositionInterval;
-        var spot = FindExpansionSpot(mcv, yard.Width, yard.Height, 8);
+        var radius = 8;
+#if NEX_BETA
+        if (_vision != null)
+        {
+            _repositionTimer = _policy.Value("DeployRetry", RepositionInterval,.1f);
+            radius = _policy.Int("DeploySearch",radius,1,64);
+        }
+#endif
+        var spot = FindExpansionSpot(mcv, yard.Width, yard.Height, radius);
+#if NEX_BETA
+        if (_vision != null && spot == null)
+        {
+            int outer = _policy.Int("DeployFallback",radius,radius,64);
+            if (outer > radius) spot = FindExpansionSpot(mcv,yard.Width,yard.Height,outer,radius+1);
+        }
+#endif
         if (spot is not null)
             _world.OrderMove(mcv, spot.Value.X + 0.5f, spot.Value.Y + 0.5f);
     }
@@ -211,10 +254,19 @@ public sealed class SkirmishAi
             return;
 
         var yard = FindCompleted(BuildingCatalog.ConstructionYard);
-        if (yard is null || yard.IsPacking || yard.Hp > yard.MaxHp * FleeHealthFraction)
+        float fraction=FleeHealthFraction, radius=FleeThreatRadius, cooldown=FleeCooldownSeconds;
+#if NEX_BETA
+        if (_vision != null)
+        {
+            fraction=_policy.Value("PackHealth",fraction,0,1);
+            radius=_policy.Value("PackDanger",radius,0);
+            cooldown=_policy.Value("PackCooldown",cooldown,0);
+        }
+#endif
+        if (yard is null || yard.IsPacking || yard.Hp > yard.MaxHp * fraction)
             return;
 
-        if (!HasArmedEnemyNear(yard.CenterX, yard.CenterY, FleeThreatRadius))
+        if (!HasArmedEnemyNear(yard.CenterX, yard.CenterY, radius))
             return;
 
         var spot = FindRetreatSpot();
@@ -227,14 +279,14 @@ public sealed class SkirmishAi
         if (!_world.BeginPackStructure(yard, targetX, targetY))
             return;
 
-        _fleeTimer = FleeCooldownSeconds;
+        _fleeTimer = cooldown;
     }
 
     /// <summary>附近有没有带武器的敌军：只是路过的话不至于把基地吓跑。</summary>
     private bool HasArmedEnemyNear(float x, float y, float radius)
     {
         var limit = radius * radius;
-        foreach (var unit in _world.Units)
+        foreach (var unit in KnownUnits())
         {
             if (unit.IsDead || unit.IsLoaded || unit.Owner == _owner || unit.AttackDamage <= 0f)
                 continue;
@@ -280,10 +332,18 @@ public sealed class SkirmishAi
     }
 
     /// <summary>到最近一支敌军的距离平方；场上没有敌军时返回最大值。</summary>
+    private IEnumerable<Unit> KnownUnits()
+    {
+#if NEX_BETA
+        if (_vision != null) return _contacts;
+#endif
+        return _world.Units;
+    }
+
     private float NearestEnemyDistanceSquared(float x, float y)
     {
         var nearest = float.MaxValue;
-        foreach (var unit in _world.Units)
+        foreach (var unit in KnownUnits())
         {
             if (unit.IsDead || unit.IsLoaded || unit.Owner == _owner)
                 continue;
@@ -310,7 +370,12 @@ public sealed class SkirmishAi
             return;
 
         var product = ProductCatalog.Get(McvType);
-        if (product is null || _world.CreditsFor(_owner) < product.Cost)
+        if (product is null) return;
+        int cost = product.Cost;
+#if NEX_BETA
+        if (_vision != null) cost = _world.ProductionCostFor(_owner,product);
+#endif
+        if (_world.CreditsFor(_owner) < cost)
             return;
 
         foreach (var structure in _world.Structures)
@@ -337,6 +402,9 @@ public sealed class SkirmishAi
     {
         var baseX = (int)MathF.Floor(xPos - width / 2f + 0.5f);
         var baseY = (int)MathF.Floor(yPos - height / 2f + 0.5f);
+#if NEX_BETA
+        if (_vision != null) return _world.CanSettle(mcv,baseX,baseY,width,height);
+#endif
 
         for (var y = baseY; y < baseY + height; y++)
             for (var x = baseX; x < baseX + width; x++)
@@ -433,6 +501,10 @@ public sealed class SkirmishAi
 
                     var x = centerX + dx;
                     var y = centerY + dy;
+#if NEX_BETA
+                    if (BattleRules.For(definition.Type) is {} rule &&
+                        !_world.WithinBase(_owner,x,y,definition.Width,definition.Height,rule.Adjacent))continue;
+#endif
                     if (!_world.CanPlace(x, y, definition.Width, definition.Height, definition.NeedsWater))
                         continue;
 
@@ -578,7 +650,11 @@ public sealed class SkirmishAi
 
         foreach (var structure in _world.Structures)
         {
-            if (structure.IsDead || structure.Owner == _owner)
+            if (structure.IsDead || structure.Owner == _owner
+#if NEX_BETA
+                || !GameWorld.CanCapture(structure)
+#endif
+                )
                 continue;
 
             var distance = DistanceSquared(structure.CenterX, structure.CenterY, x, y);
@@ -839,14 +915,14 @@ public sealed class SkirmishAi
         return false;
     }
 
-    private (int X, int Y)? FindExpansionSpot(Unit mcv, int width, int height, int radius)
+    private (int X, int Y)? FindExpansionSpot(Unit mcv, int width, int height, int radius, int firstRing=1)
     {
         var centerX = mcv.X;
         var centerY = mcv.Y;
         var originX = (int)MathF.Floor(centerX);
         var originY = (int)MathF.Floor(centerY);
 
-        for (var r = 1; r <= radius; r++)
+        for (var r = firstRing; r <= radius; r++)
             for (var dy = -r; dy <= r; dy++)
                 for (var dx = -r; dx <= r; dx++)
                 {
@@ -862,8 +938,17 @@ public sealed class SkirmishAi
                         continue;
 
                     // 目的地要放得下整座基地，避免在两块仅容车身的空地之间反复掉头。
-                    if (CanExpandAt(mcv, width, height, x + 0.5f, y + 0.5f))
-                        return (x, y);
+                    if (!CanExpandAt(mcv, width, height, x + 0.5f, y + 0.5f))continue;
+#if NEX_BETA
+                    if (_vision != null && _policy.Has("CheckDeployRoute"))
+                    {
+                        _planner ??= new Pathfinder(_world);
+                        _planner.UseMover(mcv);
+                        if (_planner.FindPath(originX,originY,x,y,mcv.CanCrushDecorations,mcv.IsHovering,
+                            false,mcv.PathClearance) is not { Count:>0 }) continue;
+                    }
+#endif
+                    return (x, y);
                 }
 
         return null;

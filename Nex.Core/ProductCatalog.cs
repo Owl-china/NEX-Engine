@@ -11,7 +11,43 @@ namespace Nex.Core;
 /// </summary>
 public sealed record ProductDefinition(
     string UnitType, string FactoryType, int Cost, float Time, string? Requires = null,
-    bool CarrierDeck = false);
+    bool CarrierDeck = false)
+#if NEX_BETA
+{
+    // 目录在规则加载前就可能建立。每次查询只取已解析的价格，不缓存上一局的覆盖值。
+    private readonly string fallbackFactory=FactoryType;
+    internal string DefaultFactory => fallbackFactory;
+    public string FactoryType
+    {
+        get => BattleRules.Active?.Factory(UnitType) ?? fallbackFactory;
+        init => fallbackFactory=value;
+    }
+    private readonly string? fallbackRequires=Requires;
+    public string? Requires
+    {
+        get => BattleRules.Active is {CheckTech:true} rules && rules.Catalog.FindType(UnitType) is {Variant:false}
+            ? rules.Actor(UnitType)["Prerequisite"] : fallbackRequires;
+        init => fallbackRequires=value;
+    }
+    private readonly int fallbackCost = Cost;
+    private readonly float baseSeconds = Time;
+    public float Time
+    {
+        get => BattleRules.Active is {Timing:true} rules &&
+            rules.Catalog.FindType(UnitType) is {Cost:>0,Variant:false} actor
+            ? rules.Seconds(actor.Cost.Value,actor.BuildTimeMultiplier)
+            : baseSeconds * (OriginalUnits.Active?.FindType(UnitType)?.BuildTimeMultiplier ?? 1f);
+        init => baseSeconds = value;
+    }
+    public int Cost
+    {
+        get => OriginalUnits.Active?.FindType(UnitType)?.Cost ?? fallbackCost;
+        init => fallbackCost = value;
+    }
+}
+#else
+    ;
+#endif
 
 /// <summary>玩家可生产的单位清单，按工厂类型分组。</summary>
 public static class ProductCatalog
@@ -65,6 +101,9 @@ public static class ProductCatalog
     public const string SpyPlaneType = "spyp";
 
     // ── 盟军步兵类型名 ──────────────────────────────────────────────────
+    public const string TankDestroyerType = "tnkd";
+    public const string DolphinType = "dlph";
+    public const string ChronoIvanType = "civan";
     public const string AttackDogType = "adog";
     public const string GuardianGiType = "ggi";
     public const string RocketeerType = "jumpjet";
@@ -189,6 +228,12 @@ public static class ProductCatalog
         new(LunarType, BuildingCatalog.Barracks, 800, 10f, BuildingCatalog.SovietBattleLab);
 
     // ── 盟军步兵 ────────────────────────────────────────────────────────
+    public static readonly ProductDefinition TankDestroyer =
+        new(TankDestroyerType, BuildingCatalog.WarFactory, 900, 12f, BuildingCatalog.Airfield);
+    public static readonly ProductDefinition Dolphin =
+        new(DolphinType, BuildingCatalog.NavalYard, 500, 8f, BuildingCatalog.BattleLab);
+    public static readonly ProductDefinition ChronoIvan =
+        new(ChronoIvanType, BuildingCatalog.Barracks, 1750, 12f, BuildingCatalog.SovietBattleLab);
     public static readonly ProductDefinition AttackDog =
         new(AttackDogType, BuildingCatalog.Barracks, 200, 8f);
 
@@ -285,9 +330,9 @@ public static class ProductCatalog
 #if NEX_BETA
         Conscript, FlakTrooper, TeslaTrooper, CrazyIvan, Desolator, Terrorist, Boris, Lunar,
         AttackDog, GuardianGi, Rocketeer, Spy, Seal, Tanya, ChronoLegion, ChronoCommando,
-        PsiTrooper, Sniper,
-        Rhino, Apocalypse, TeslaTank, V3Launcher, TerrorDrone, FlakTrack, DemoTruck, SovietMcv,
-        Kirov, SiegeChopper, Hind, SpyPlane, SovietTransport, SeaScorpion, Dreadnought, Squid,
+        PsiTrooper, Sniper, ChronoIvan,
+        Rhino, Apocalypse, TeslaTank, V3Launcher, TerrorDrone, FlakTrack, DemoTruck, SovietMcv, TankDestroyer,
+        Kirov, SiegeChopper, Hind, SpyPlane, SovietTransport, SeaScorpion, Dreadnought, Squid, Dolphin,
 #endif
     };
 
@@ -295,7 +340,7 @@ public static class ProductCatalog
 #if NEX_BETA
         Conscript, FlakTrooper, TeslaTrooper, CrazyIvan, Desolator, Terrorist, Boris, Lunar,
         AttackDog, GuardianGi, Rocketeer, Spy, Seal, Tanya, ChronoLegion, ChronoCommando,
-        PsiTrooper, Sniper,
+        PsiTrooper, Sniper, ChronoIvan,
 #endif
     };
 
@@ -303,7 +348,7 @@ public static class ProductCatalog
     {
         Grizzly, Harvester, Ifv, Mirage, Prism, Robot, BattleFortress, AlliedMcv,
 #if NEX_BETA
-        Rhino, Apocalypse, TeslaTank, V3Launcher, TerrorDrone, FlakTrack, DemoTruck, SovietMcv,
+        Rhino, Apocalypse, TeslaTank, V3Launcher, TerrorDrone, FlakTrack, DemoTruck, SovietMcv, TankDestroyer,
 #endif
     };
 
@@ -311,7 +356,7 @@ public static class ProductCatalog
     {
         LandingCraft, Destroyer, Aegis, Carrier, Submarine,
 #if NEX_BETA
-        SovietTransport, SeaScorpion, Dreadnought, Squid,
+        SovietTransport, SeaScorpion, Dreadnought, Squid, Dolphin,
 #endif
     };
 
@@ -340,7 +385,18 @@ public static class ProductCatalog
     /// </summary>
     public static bool IsAircraft(string unitType) => UnitRules.Get(unitType)?.Aircraft == true;
 
-    public static ProductDefinition[] ForFactory(string factoryType) => factoryType switch
+    public static bool NeedsBerth(string unitType) => IsAircraft(unitType) &&
+#if NEX_BETA
+        (BattleRules.Active is not {Docks:true} db || db.Factory(unitType) is null or BuildingCatalog.Airfield);
+#else
+        true;
+#endif
+
+    public static ProductDefinition[] ForFactory(string factoryType) =>
+#if NEX_BETA
+        BattleRules.Active is {} rules ? rules.Products(BuildingCatalog.FactoryKind(factoryType)) :
+#endif
+        factoryType switch
     {
         BuildingCatalog.Barracks => BarracksProducts,
         BuildingCatalog.WarFactory => WarFactoryProducts,

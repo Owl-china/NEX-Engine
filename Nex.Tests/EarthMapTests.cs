@@ -91,7 +91,7 @@ internal static class EarthMapTests
         }
         t.Check(zonesOk && Array.TrueForAll(shores,c=>c>0),"世界地图按相邻海岸识别常温、沙漠和冰雪海域");
         t.Check(peak>0 && slope>0,"高原和连续坡地");
-        t.Check(cliffs>0 && plateaus.Select(p=>p.Opening).Distinct().Count()==3,"世界地图覆盖环崖和两个方向的坡口");
+        t.Check(cliffs>0 && plateaus.Count>=3 && plateaus.Select((p,i)=>p.Opening==CliffRampRules.Loaded.At(i)).All(v=>v),"世界地图按配置生成坡口和环崖");
         foreach(var site in plateaus)
         {
             // 在原图取局部窗口做寻路，避免为整张世界地图再分配一套路径缓存。
@@ -112,11 +112,15 @@ internal static class EarthMapTests
             var finder=new Pathfinder(world);
             if (site.Opening!=CliffPlateau.Gate.Closed)
             {
-                int dx=site.Opening==CliffPlateau.Gate.X?1:0,dy=1-dx;
+                int dx=site.Ramp.DX,dy=site.Ramp.DY;
                 var path=finder.FindPath(mid,mid,mid+12*dx,mid+12*dy,clearance:1);
                 t.Check(path!=null && path.Any(p=>site.OnRamp(site.X+p.X-mid,site.Y+p.Y-mid)),
                     "宽车能通过坡口 "+site.Opening);
-                world.FillTerrain(site.RampX-site.X+mid+dx,site.RampY-site.Y+mid+dy,dx+4*dy,dy+4*dx,TerrainType.Rock);
+                for(int lane=0;lane<CliffPlateau.LaneCount;lane++)
+                {
+                    var (gx,gy)=site.Ramp.Cell(1,lane);
+                    world.FillTerrain(gx-site.X+mid,gy-site.Y+mid,1,1,TerrainType.Rock);
+                }
             }
             t.Check(finder.FindPath(mid,mid,mid+12,mid)==null,"台地除坡口外没有旁路 "+site.Opening);
         }

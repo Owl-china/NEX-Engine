@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Nex.Engine;
+using Nex.Core;
 using static System.MathF;
 namespace Nex.App;
 
@@ -104,7 +105,7 @@ internal sealed class ScenePlateaus : List<CliffPlateau>
     static byte[] Bake(CliffPlateau site,HashSet<(int x,int y)> high,int originX,int originY)
     {
         int x0=site.X-site.RadiusX,y0=site.Y-site.RadiusY;
-        int ax=site.RampX,ay=site.RampY;
+        var ramp=site.Ramp;
         var z=new float[W*H];
         for(int y=0;y<H;y++){
             float v=(y*2+originY)/15f+1;
@@ -120,13 +121,14 @@ internal sealed class ScenePlateaus : List<CliffPlateau>
             for(int x=0;x<W;x++){
                 int k=y*W+x;
                 float u=(x*2+originX)/30f;
-                float run=(v+u)*.5f-ax,across=(v-u)*.5f-ay-2;
-                if(site.Opening==CliffPlateau.Gate.Y)
-                    (run,across)=((v-u)*.5f-ay,(v+u)*.5f-ax-2);
-                float bridge=(1-Soft(1.75f,2.55f,Abs(across)))*(1-Soft(2.1f,3.3f,Abs(run-2)));
                 if(z[k]>0 && z[k]<30)
                     z[k]=30*Soft(.15f,.85f,z[k]/30+.045f*Cloud(x*.12f,y*.11f)+.026f*Cloud(x*.47f,y*.5f));
-                if(site.Opening!=CliffPlateau.Gate.Closed && bridge>0)z[k]=float.Lerp(z[k],30*Sat(1-run/4),bridge);
+                if(!ramp.Open)continue;
+                var (run,lane)=ramp.FromGround((v+u)*.5f,(v-u)*.5f);
+                const float length=TerrainHeight.SlopesPerCliff;
+                float across=lane-CliffPlateau.LaneCount*.5f;
+                float bridge=(1-Soft(1.75f,2.55f,Abs(across)))*(1-Soft(2.1f,3.3f,Abs(run-length*.5f)));
+                if(bridge>0)z[k]=float.Lerp(z[k],30*Sat(1-run/length),bridge);
             }
         }
         // Project each ground column. Near faces occlude the rear slope.

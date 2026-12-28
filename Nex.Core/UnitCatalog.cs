@@ -63,13 +63,13 @@ public static class UnitCatalog
     public static bool IsInfantry(string type)
     {
 #if NEX_BETA
-        if (MediaInfantry.Contains(type)) return true;
+        if (InfantryRules.Get(type) != null || MediaInfantry.Contains(type)) return true;
 #endif
 #if NEX_BETA
         // β：苏军步兵与盟军步兵一样，按小体积碰撞体处理
         if (type is "flakt" or "shk" or "ivan" or "deso" or "terror" or "boris" or "lunr"
             or "adog" or "ggi" or "jumpjet" or "spy" or "ghost" or "tany" or "cleg"
-            or "ccomand" or "ptroop" or "snipe")
+            or "ccomand" or "ptroop" or "snipe" or "civan" or "dog")
             return true;
 #endif
         return type is "gi" or "cons" or "engineer";

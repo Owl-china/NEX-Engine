@@ -116,6 +116,13 @@ public sealed partial class Unit : IDamageable
     private const float IdleDelayMax = 8f;
 
     private float _attackTimer;
+#if NEX_BETA
+    public float ReloadLeft => Math.Max(0, _attackTimer);
+    public float AbilityReadyAt { get; internal set; }
+    internal float PulseUntil { get; set; }
+    internal bool RapidUnload { get; set; }
+    internal void PrepareStrike() => _attackTimer = 0;
+#endif
 
     private float _idleStandTime;
 
@@ -203,14 +210,6 @@ public sealed partial class Unit : IDamageable
 
     /// <summary>展开后要变成的建筑类型；null 表示展开只是换形态（如 GI 架枪），不会变成建筑。</summary>
     private string? _deployInto;
-
-    /// <summary>受损烟雾的默认持续时间（秒）；各单位可用 rules 里的 DamageSmokeTime 覆盖。</summary>
-    public const float DefaultDamageSmokeDuration = 8f;
-
-    /// <summary>本轮烟雾还剩多少秒：受伤跌进半血时重置成本类型的完整时长，烧完自动熄灭。</summary>
-    private float _damageSmokeLeft;
-
-    private float _damageSmokeDuration = DefaultDamageSmokeDuration;
 
     private const float RangeHysteresis = 0.6f;
 
@@ -342,6 +341,9 @@ public sealed partial class Unit : IDamageable
 
     public string Type { get; }
 
+    /// <summary>原始数据对应的规则类型。只有共用操作入口的单位才与 Type 不同。</summary>
+    public string ProfileType { get; }
+
     public int Owner { get; private set; }
 
     /// <summary>
@@ -350,9 +352,29 @@ public sealed partial class Unit : IDamageable
     /// </summary>
     public void SetOwner(int owner) => Owner = owner;
 
+#if NEX_BETA
+    public float X { get; private set { if (field != value) SlotChanged(); field = value; } }
+#else
     public float X { get; private set; }
+#endif
 
+#if NEX_BETA
+    // 下令时按需订阅。多个字段连续变化只入队一次，下次读取预约表再重新订阅。
+    internal List<Unit>? SlotChanges;
+    internal (int X, int Y)? LastReservation;
+    private void SlotChanged()
+    {
+        if (SlotChanges is not { } pending) return;
+        SlotChanges = null;
+        pending.Add(this);
+    }
+#endif
+
+#if NEX_BETA
+    public float Y { get; private set { if (field != value) SlotChanged(); field = value; } }
+#else
     public float Y { get; private set; }
+#endif
 
     /// <summary>基础速度：rules 里写的数值，实际速度见 <see cref="Speed"/>。</summary>
     private float _baseSpeed;
@@ -362,7 +384,7 @@ public sealed partial class Unit : IDamageable
     /// 顺风最多 200%、逆风最多 20%，飞行方向与风向垂直时完全不受影响。
     /// </summary>
 #if NEX_BETA
-    public float Speed => _baseSpeed * (IsAircraft ? _windSpeedFactor : TerrainProbe?.SpeedHere(this) ?? 1f);
+    public float Speed => _baseSpeed * RankSpeed * (IsAircraft ? _windSpeedFactor : TerrainProbe?.SpeedHere(this) ?? 1f);
 #else
     public float Speed => _baseSpeed;
 #endif
@@ -433,15 +455,27 @@ public sealed partial class Unit : IDamageable
 
     public void ClearResumeRequest() => NeedsResume = false;
 
+#if NEX_BETA
+    public UnitState State { get; private set { if (field != value) SlotChanged(); field = value; } } = UnitState.Idle;
+#else
     public UnitState State { get; private set; } = UnitState.Idle;
+#endif
 
     public float TargetX { get; private set; }
 
     public float TargetY { get; private set; }
 
+#if NEX_BETA
+    public float GoalX { get; private set { if (field != value) SlotChanged(); field = value; } }
+#else
     public float GoalX { get; private set; }
+#endif
 
+#if NEX_BETA
+    public float GoalY { get; private set { if (field != value) SlotChanged(); field = value; } }
+#else
     public float GoalY { get; private set; }
+#endif
 
     public bool HasPath => _path.Count > 0;
 
@@ -502,25 +536,6 @@ public sealed partial class Unit : IDamageable
     /// <summary>展开后变成的建筑类型；非 null 表示这是一辆基地车（原版 DeploysInto）。</summary>
     public string? DeployInto => _deployInto;
 
-    /// <summary>本轮受损烟雾的剩余秒数；0 表示现在不冒烟。</summary>
-    public float DamageSmokeLeft => _damageSmokeLeft;
-
-    /// <summary>受损烟雾剩余时长占整轮的比例（1 刚点燃、0 已熄灭），渲染据此淡出。</summary>
-    public float DamageSmokeRatio => _damageSmokeDuration <= 0f
-        ? 0f
-        : _damageSmokeLeft / _damageSmokeDuration;
-
-    /// <summary>
-    /// 现在是否该冒烟：耐久必须低于半血，且这一轮烟雾还没烧完。
-    /// 跌进半血会点燃一轮，烧完自动熄灭；再次受击又掉血时会重新点燃。
-    /// </summary>
-    /// <summary>受损（或正在坠毁）冒出的烟：坠机过程全程拖烟，直到摔到地上。</summary>
-    public bool IsSmoking => IsCrashing
-        || (!IsDead && _damageSmokeLeft > 0f && Hp < MaxHp * 0.5f);
-
-    /// <summary>烟雾持续时长由 rules 的 DamageSmokeTime 给出。</summary>
-    public void ConfigureDamageSmoke(float duration) => _damageSmokeDuration = MathF.Max(0f, duration);
-
     /// <summary>重型单位可以压平树木/碎石：寻路时把这类格子当可走，走到上面就把障碍清掉。</summary>
     public bool CanCrushDecorations { get; private set; }
 
@@ -566,6 +581,10 @@ public sealed partial class Unit : IDamageable
     private void ApplyAircraftWeapon()
     {
         var air = WeaponKind == AircraftWeaponKind.Air;
+#if NEX_BETA
+        if (!air && !IsStrikeCraft && Ability is { Siege: true } && ApplyAbilityWeapon()) return;
+        if (ApplyRankedFlightWeapon(air)) return;
+#endif
         AttackRange = air ? _airWeaponRange : _groundWeaponRange;
         AttackDamage = (air ? _airWeaponDamage : _groundWeaponDamage) * _rankDamageBonus;
         AttackCooldown = MathF.Max(0.05f, (air ? _airWeaponCooldown : _groundWeaponCooldown) * _rankCooldownBonus);
@@ -577,7 +596,7 @@ public sealed partial class Unit : IDamageable
     /// <summary>护甲档位 1~7；0 表示还没配，弹头倍率一律按 1 处理。</summary>
     public int ArmorTier { get; private set; }
 
-    public void ConfigureArmor(int tier) => ArmorTier = Math.Clamp(tier, 0, 7);
+    public void ConfigureArmor(int tier) => ArmorTier = Math.Clamp(tier, 0, UnitRules.ArmorCount);
 
     /// <summary>悬浮单位（机器人坦克）：渲染时整体抬离地面，并且可以越过水面。</summary>
     public bool IsHovering { get; private set; }
@@ -635,7 +654,11 @@ public sealed partial class Unit : IDamageable
     public float Altitude { get; private set; }
 
     /// <summary>是否已经离地：腾空后不再占用地面格，也不参与地面推挤与碾压。</summary>
+#if NEX_BETA
+    public bool IsAirborne => IsAirTarget && Altitude > 0.5f;
+#else
     public bool IsAirborne => IsAircraft && Altitude > 0.5f;
+#endif
 
     /// <summary>对地弹药：每投一枚炸弹扣一点。</summary>
     public int GroundAmmo { get; private set; }
@@ -657,6 +680,13 @@ public sealed partial class Unit : IDamageable
 
     /// <summary>两类弹药上限之和。</summary>
     public int MaxAmmo => GroundAmmoMax + AirAmmoMax;
+
+    /// <summary>战场、选择区和乘员详情共用的显示条件。有限弹药即使打空仍保留读数。</summary>
+    public bool HasAmmoReadout => MaxAmmo > 0
+#if NEX_BETA
+        && (!InfiniteAmmo || UnitRules.Get(Type)?.ShowInfiniteAmmo != false)
+#endif
+        ;
 
     /// <summary>当前武器还剩几发。</summary>
     public int SelectedAmmo => WeaponKind == AircraftWeaponKind.Air ? AirAmmo : GroundAmmo;
@@ -808,9 +838,13 @@ public sealed partial class Unit : IDamageable
         // 带对空副武器的地面/水面单位（防空履带车、海蝎、天启）按副武器的射高判定：
         // 高炮打不到飞得更高的目标，副武器没写 MaxAltitude 时视为不限高度
         if (HasAntiAirWeapon)
-            return !target.IsAircraft || target.Altitude <= _antiAirMaxAltitude;
+            return !target.IsAirTarget || target.Altitude <= _antiAirMaxAltitude;
 #endif
+#if NEX_BETA
+        return !target.IsAirTarget || target.Altitude <= MaxAttackAltitude;
+#else
         return !target.IsAircraft || target.Altitude <= MaxAttackAltitude;
+#endif
     }
 
 #if NEX_BETA
@@ -852,11 +886,17 @@ public sealed partial class Unit : IDamageable
 
     /// <summary>这个目标要不要走对空副武器：只有真正的飞行目标才切换。</summary>
     public bool UsesAntiAirWeapon(IDamageable? target)
-        => HasAntiAirWeapon && target is Unit { IsAircraft: true };
+        => HasAntiAirWeapon && target is Unit { IsAirTarget: true };
 
     /// <summary>对某个目标的有效射程：打飞机时用对空副武器的射程。</summary>
     public float RangeAgainst(IDamageable? target)
-        => UsesAntiAirWeapon(target) ? _antiAirRange : AttackRange;
+        => HeadingForService(target) ? ServiceRange : Designator(target) is {} laser ? WeaponRules.Get(laser)?.Range??AttackRange
+            : target is Structure tower && IsCharging(tower) ? WeaponRules.Get(AssaultWeapon(BattleRules.Active!))?.Range??0
+            : target is Unit victim && Demolishes(victim)
+            ? WeaponRules.Get(AbilityRules.General.Text("Sapper"))?.Range ?? AttackRange
+            : Ability?.Craft!=null ? Ability.Number("StrikeRange")
+            : UsesAntiAirWeapon(target) ? _antiAirRange
+            : AttackRange + (target is Unit {IsAirTarget:true} ? Ability?.AirBonus ?? 0 : 0);
 
     /// <summary>对某个目标的有效单发伤害：军衔加成统一在这里乘上。</summary>
     public float DamageAgainst(IDamageable? target)
@@ -928,7 +968,11 @@ public sealed partial class Unit : IDamageable
     public void ConfigureSpawned(bool spawned) => IsSpawned = spawned;
 
     /// <summary>玩家能不能选中这个单位：子机不可选中，避免被玩家拐走。</summary>
-    public bool Selectable => !IsSpawned && !IsDead;
+    public bool Selectable => !IsSpawned && !IsDead
+#if NEX_BETA
+        && !IsWildlife && Ability is not { Selectable: false }
+#endif
+        ;
 
     /// <summary>开火前必须船头对准目标：没有可转炮塔、炮口朝前的单位（驱逐舰主炮）用。</summary>
     public bool MustFaceTarget { get; private set; }
@@ -938,17 +982,32 @@ public sealed partial class Unit : IDamageable
     /// <summary>船头对准目标的允许角度（约 7°）：在这个锥角内才算“头朝攻击方向”。</summary>
     private const float FaceTargetTolerance = 0.12f;
 
+#if NEX_BETA
+    public bool IsWildlife { get; internal set; }
+    public bool Crushable => Ability?.Crushable ?? true;
+    internal int NeutralIndex { get; set; } = -1;
+#endif
     /// <summary>
     /// 能不能把 other 作为攻击目标：潜航潜艇只有反潜武器锁得到；
     /// 反潜机也只对潜艇出手，不会去抢水面目标。
     /// </summary>
     public bool CanTargetUnit(Unit other)
     {
+#if NEX_BETA
+        if (IsWildlife || other.IsWildlife) return false;
+        if (CanDisarm && other.AttachedBomb) return !other.IsDead && !other.IsLoaded;
+        if (CanPlantBomb && other.AttachedBomb || ParasiteAttack && other.Infested) return false;
+        if (!Allows(other)) return false;
+#endif
         // 警犬/狙击手只认步兵：载具、舰船、飞机一律不锁
         if (TargetsInfantryOnly && !UnitCatalog.IsInfantry(other.Type))
             return false;
 
+#if NEX_BETA
+        if (AirTargetsOnly && !other.IsAirTarget)
+#else
         if (AirTargetsOnly && !other.IsAircraft)
+#endif
             return false;
 
         if (other.IsSubmerged && !CanHitSubmarines)
@@ -1156,7 +1215,11 @@ public sealed partial class Unit : IDamageable
     /// <summary>一种武器能否攻击这个目标：对空武器只打飞机，对地武器不打飞机。</summary>
     public bool CanEngage(AircraftWeaponKind kind, IDamageable? target)
     {
+#if NEX_BETA
+        var targetIsAircraft = target is Unit {IsAirTarget:true};
+#else
         var targetIsAircraft = target is Unit { IsAircraft: true };
+#endif
         return kind == AircraftWeaponKind.Air ? targetIsAircraft : !targetIsAircraft;
     }
 
@@ -1164,6 +1227,9 @@ public sealed partial class Unit : IDamageable
     /// <summary>起飞：开始爬升到巡航高度，把停靠的机位让出来，并中止还在进行的降落进近。</summary>
     public void TakeOff()
     {
+#if NEX_BETA
+        if (IsLandedArtillery) LeaveArtilleryStance();
+#endif
         _altitudeTarget = _flightAltitude;
         ParkedPadIndex = -1;
         IsLanding = false;
@@ -1214,9 +1280,21 @@ public sealed partial class Unit : IDamageable
         _rotorStopDelay = 0f;
     }
 
+#if NEX_BETA
+    private void LeaveArtilleryStance()
+    {
+        Stop();
+        IsManualLanded = false;
+        ApplyAircraftWeapon();
+    }
+#endif
+
     /// <summary>地面起飞：先在地面用一秒把旋翼从当前转速加速到慢速，再开始爬升。</summary>
     private void BeginManualTakeoff()
     {
+#if NEX_BETA
+        if (IsLandedArtillery) LeaveArtilleryStance();
+#endif
         IsManualLanded = false;
         _manualLanding = false;
         _takeoffSpinStartSpeed = RotorSpeed;
@@ -1564,7 +1642,11 @@ public sealed partial class Unit : IDamageable
     public List<Unit> Cargo { get; } = new();
 
     /// <summary>已被装进运输船：不参与世界更新、绘制与世界拾取。</summary>
+#if NEX_BETA
+    public bool IsLoaded { get; private set { if (field != value) SlotChanged(); field = value; } }
+#else
     public bool IsLoaded { get; private set; }
+#endif
 
     /// <summary>正在走向的运输船（上船排队）；null 表示没有上船任务。</summary>
     public Unit? BoardingTransport { get; set; }
@@ -1597,6 +1679,9 @@ public sealed partial class Unit : IDamageable
         if (!IsIfv)
             return;
 
+#if NEX_BETA
+        if (ApplyAbilityWeapon()) return;
+#endif
         var passengerType = Cargo.Count > 0 ? Cargo[0].Type : null;
         var stats = IfvModeRules.StatsFor(passengerType);
 
@@ -1627,11 +1712,21 @@ public sealed partial class Unit : IDamageable
     }
 
     /// <summary>一个乘客占多少载员容量：普通运输按 Size，多功能步兵车（fv）按人头 1 格。</summary>
+#if NEX_BETA
+    public int PassengerCargoCost(Unit passenger) =>
+        Ability==null ? (Type=="fv" ? 1 : passenger.CargoSize) :
+        IsIfv || !passenger.IsVehicle ? 1 : passenger.CargoSize;
+#else
     private int PassengerCargoCost(Unit passenger) => Type == "fv" ? 1 : passenger.CargoSize;
+#endif
 
     /// <summary>这艘船还能不能再收下某个单位。</summary>
     public bool CanCarry(Unit other)
         => CargoCapacity > 0 && other != this && !other.IsLoaded
+#if NEX_BETA
+            && !MovementControlled && !other.MovementControlled
+            && (Ability==null || !other.IsAirTarget && !other.IsNaval && PassengerCargoCost(other)<=Ability.Limit && !other.IsDeployed && !other.IsDeployTransactional)
+#endif
             && (!PassengersInfantryOnly || InfantryRules.Get(other.Type) is not null)
             && CargoUsed + PassengerCargoCost(other) <= CargoCapacity;
 
@@ -1650,21 +1745,39 @@ public sealed partial class Unit : IDamageable
     /// </summary>
     public float BoardDelay { get; set; }
 
+#if NEX_BETA
+    internal Unit? OnlyPassenger { get; set; }
+#endif
     public void BeginUnload() => IsUnloading = true;
 
     public void StopUnload()
     {
         IsUnloading = false;
         UnloadDelay = 0f;
+#if NEX_BETA
+        OnlyPassenger = null;
+#endif
     }
 
     /// <summary>上船：钉在船的位置上，退出世界更新、绘制与拾取。</summary>
+#if NEX_BETA
+    public void EnterTransport(Unit transport) => EnterCargo(transport.X,transport.Y);
+    internal void EnterCargo(float x,float y)
+    {
+        ActiveMotion = null;
+#else
     public void EnterTransport(Unit transport)
     {
+#endif
         IsLoaded = true;
         BoardingTransport = null;
+#if NEX_BETA
+        X=x;
+        Y=y;
+#else
         X = transport.X;
         Y = transport.Y;
+#endif
         TargetX = X;
         TargetY = Y;
         GoalX = X;
@@ -1736,7 +1849,18 @@ public sealed partial class Unit : IDamageable
     }
 
     /// <summary>按弹头查这辆单位该吃的伤害倍率；没配护甲或没有弹头时返回 1。</summary>
-    public float DamageMultiplierFor(WarheadRule? warhead) => warhead?.ModifierFor(ArmorTier) ?? 1f;
+    public float DamageMultiplierFor(WarheadRule? warhead)
+    {
+#if NEX_BETA
+        if (warhead!=null && BattleRules.Active is {} rules && rules.Row(warhead.Name).Has("Radiation") &&
+            rules.Actor(ProfileType).Has("ImmuneToRadiation")) return 0;
+#endif
+        var factor = warhead?.ModifierFor(ArmorTier) ?? 1f;
+#if NEX_BETA
+        factor /= RankArmor;
+#endif
+        return factor;
+    }
 
     /// <summary>累计击杀数（由世界层在目标阵亡时记入）。</summary>
     public int Kills { get; private set; }
@@ -1745,7 +1869,11 @@ public sealed partial class Unit : IDamageable
     /// 能不能靠击杀积累军衔：规则里 CanPromote=no 的功能性单位（矿车、基地车等）不参战；
     /// 没有武器的单位（工程师、运输船等）同样不显示经验进度、也不会升级。
     /// </summary>
-    public bool CanPromote => _canPromote && AttackDamage > 0f;
+    public bool CanPromote => _canPromote && (AttackDamage > 0f
+#if NEX_BETA
+        || OriginalTraining && (HasStrikeGroup || IsIfv)
+#endif
+        );
 
     private bool _canPromote = true;
 
@@ -1831,7 +1959,11 @@ public sealed partial class Unit : IDamageable
 
     public float DyingTime { get; private set; }
 
+#if NEX_BETA
+    public bool IsChasing { get; private set { if (field != value) SlotChanged(); field = value; } }
+#else
     public bool IsChasing { get; private set; }
+#endif
 
     /// <summary>当前路线还有没走到的航点：追击重算路线时靠它判断旧路线是否还够用。</summary>
     public bool HasRemainingPath => _pathIndex < _path.Count;
@@ -1937,17 +2069,23 @@ public sealed partial class Unit : IDamageable
     public Unit(int id, string type, int owner, float x, float y, float speed, float maxHp = 100f, float attackRange = 4.5f, float attackDamage = 34f, float attackCooldown = 0.9f, float turnRateDegPerSecond = 0f, float turretTurnRateDegPerSecond = 0f, float idleTurretTurnRateDegPerSecond = 0f)
     {
         Id = id;
+        ProfileType = type;
+#if NEX_BETA
+        Type = OriginalUnits.Active?.Role(type) ?? type;
+#else
         Type = type;
+#endif
         IsVehicle = !UnitCatalog.IsInfantry(type);
         Owner = owner;
         X = x;
         Y = y;
         _baseSpeed = speed;
-        Footprint footprint = UnitCatalog.FootprintFor(type);
+        Footprint footprint = UnitCatalog.FootprintFor(Type);
         FootprintWidth = footprint.Width;
         FootprintLength = footprint.Length;
         // 长宽默认按车体七成碰撞，步兵固定半格。
         var rule = UnitRules.Get(type);
+        ConfigureDamageSmoke(rule?.DamageSmokeTime ?? _smokeRules.DurationSeconds);
         _usesMotionRules = IsVehicle ? rule?.MotionHz > 0f : InfantryRules.Get(type)?.MotionHz > 0f;
         var scale = rule?.CollisionScale ?? 0.7f;
         CollisionWidth = IsVehicle ? MathF.Max(0.3f, FootprintWidth * scale) : 0.5f;
@@ -1971,7 +2109,8 @@ public sealed partial class Unit : IDamageable
         if (rule is { MotionHz: > 0f, Aircraft: false })
         {
             _rollingAngle = rule.RollingTurnDegrees * MathF.PI / 180f;
-            FireOnMove = rule.FireOnMove && _hasTurret && !rule.MustFaceTarget;
+            FireOnMove = rule.FireOnMove && (_hasTurret && !rule.MustFaceTarget ||
+                rule.Naval && BattleRules.Active?.Field.Has("NavalOpportunityFire",true)==true);
             _shotReleaseTime = rule.FireWindup ?? _shotReleaseTime;
             _recovery = rule.FireRecovery;
         }
@@ -2007,7 +2146,23 @@ public sealed partial class Unit : IDamageable
     /// <summary>主武器段名（rules 的 Primary=）：音效层据此挑这一门炮的开火音效。</summary>
     public string? WeaponName { get; private set; }
 
-    public void ConfigureWeaponName(string? weaponName) => WeaponName = weaponName;
+    private WeaponRule? _currentWeapon;
+    public void ConfigureWeaponName(string? weaponName)
+    {
+        WeaponName = weaponName;
+        _currentWeapon = WeaponRules.Get(weaponName);
+    }
+
+    internal float MinimumAgainst(IDamageable target)
+        => UsesAntiAirWeapon(target) ? 0f : _currentWeapon?.MinimumRange ?? 0f;
+
+    // 自爆由发射者当前位置结算。对建筑按占地区域最近的边计算距离。
+    internal float ContactDistance(IDamageable target)
+    {
+        if (target is Structure structure) return GameWorld.DistanceToStructure(X, Y, structure);
+        float dx = X - target.CenterX, dy = Y - target.CenterY;
+        return MathF.Sqrt(dx*dx + dy*dy);
+    }
 #endif
 
     // ---- 死亡自爆（自爆卡车 / 恐怖分子） ----
@@ -2061,6 +2216,7 @@ public sealed partial class Unit : IDamageable
         if (!IsDead && !IsDeployTransactional && !IsDeployed)
         {
 #if NEX_BETA
+            if (InMotion) return;
             BeginDrive();
 #endif
             Target = null;
@@ -2093,6 +2249,7 @@ public sealed partial class Unit : IDamageable
 
         // 新路径覆盖旧的侧移/绕行状态：让路动作作废，按新指令重新开始
 #if NEX_BETA
+        if (InMotion) return;
         BeginDrive();
 #endif
         Target = null;
@@ -2122,10 +2279,15 @@ public sealed partial class Unit : IDamageable
 
     public void Attack(IDamageable target)
     {
+#if NEX_BETA
+        if (InMotion || !Allows(target)) return;
+#endif
         if (!IsDead && !IsDeployTransactional && target != this && !target.IsDead)
         {
 #if NEX_BETA
             _movingTarget = null;
+            _stayOnGuard=false;
+            CashRaid=false;
             ScanDelay = 0f;
 #endif
             // 重复点击同一目标保留追击路径和正在播放的射击动作。
@@ -2136,7 +2298,11 @@ public sealed partial class Unit : IDamageable
             // 对应弹仓打空时不再接受这种目标的攻击指令（对空武器也永远不打地面）
             if (IsAircraft)
             {
+#if NEX_BETA
+                var wantAir = target is Unit {IsAirTarget:true};
+#else
                 var wantAir = target is Unit { IsAircraft: true };
+#endif
                 var kind = wantAir ? AircraftWeaponKind.Air : AircraftWeaponKind.Ground;
                 if (kind == AircraftWeaponKind.Air ? AirAmmo <= 0 : GroundAmmo <= 0)
                     return;
@@ -2311,6 +2477,9 @@ public sealed partial class Unit : IDamageable
 
     public void Deploy()
     {
+#if NEX_BETA
+        if (MovementControlled) return;
+#endif
         if (_canDeploy && !IsDead && !IsDeployed && !IsDeployTransactional)
         {
             ClearOrders();
@@ -2332,6 +2501,7 @@ public sealed partial class Unit : IDamageable
     private void ClearOrders()
     {
 #if NEX_BETA
+        RepairDestination=null;
         _movingTarget = null;
         _pivoting = false;
 #endif
@@ -2347,7 +2517,7 @@ public sealed partial class Unit : IDamageable
         StopIdleAnimation();
     }
 
-    /// <summary>累计一次击杀；达到门槛时晋升，并按新军衔重算伤害与射击间隔。</summary>
+    /// <summary>演示场景与非原版模式的固定击杀门槛。实战按 CreditKill 给予经验。</summary>
     public void RegisterKill()
     {
         // 没有武器的功能性单位不参战，也不该有军衔：直接不记击杀
@@ -2369,6 +2539,14 @@ public sealed partial class Unit : IDamageable
         if (rank == Rank)
             return;
 
+#if NEX_BETA
+        if (OriginalTraining && BattleRules.Active is {} rules)
+        {
+            Experience=rank;
+            ApplyTraining(rank,rules);
+            return;
+        }
+#endif
         Rank = rank;
         _rankDamageBonus = RankDamageBonus[rank];
         _rankCooldownBonus = RankCooldownBonus[rank];
@@ -2386,6 +2564,9 @@ public sealed partial class Unit : IDamageable
 
     private void ApplyDeployedWeapon()
     {
+#if NEX_BETA
+        if (ApplyAbilityWeapon()) return;
+#endif
         if (!(_deployedRange <= 0f))
         {
             AttackRange = _deployedRange;
@@ -2411,6 +2592,9 @@ public sealed partial class Unit : IDamageable
             return;
         }
 
+#if NEX_BETA
+        if (ApplyAbilityWeapon()) return;
+#endif
         AttackRange = _baseRange;
         AttackDamage = _baseDamage * _rankDamageBonus;
         AttackCooldown = MathF.Max(0.05f, _baseCooldown * _rankCooldownBonus);
@@ -2449,17 +2633,29 @@ public sealed partial class Unit : IDamageable
 
     internal void TakeDamage(float amount, IDamageable? killer, DamageOrigin hit = default)
     {
-        if (!IsDead && !IsInvulnerable)
+        bool protectedFromHit = IsInvulnerable;
+#if NEX_BETA
+        // 已卷走的步兵和致命甩出的飞机不可恢复。接触灼伤、常规打击仍遵守无敌。
+        if (ForcedWindLoss(hit.Cause))
+            protectedFromHit = false;
+#endif
+        if (!IsDead && !protectedFromHit)
         {
+            float before = Hp;
+#if NEX_BETA
+            if (amount > 0)
+            {
+                HpBeforeLastHit = Hp;
+                SecondsSinceHit = 0;
+            }
+#endif
             Hp -= amount;
-
-            // 跌进半血就点燃一轮受损烟雾；已经在半血以下又挨打时，本轮时长重新计满
-            if (Hp > 0f && Hp < MaxHp * 0.5f)
-                _damageSmokeLeft = _damageSmokeDuration;
+            UpdateDamageSmoke(before);
 
             if (!(Hp > 0f))
             {
 #if NEX_BETA
+                if(IsMissileBody){EndFlight();return;}
                 RecordFatalHit(hit,killer,amount,Hp);
 #endif
                 Hp = 0f;
@@ -2492,11 +2688,15 @@ public sealed partial class Unit : IDamageable
                 }
                 else
                 {
+#if NEX_BETA
+                    State = SkipGroundBody ? UnitState.Dead : UnitState.Dying;
+#else
                     State = UnitState.Dying;
+#endif
                     DyingTime = 0f;
                 }
 #if NEX_BETA
-                if (!IsCrashing && ActiveDeath != null) CompleteGroundDeath();
+                if (!IsCrashing && ActiveDeath != null && !LostInVortex) CompleteGroundDeath();
 #endif
             }
         }
@@ -2587,7 +2787,9 @@ public sealed partial class Unit : IDamageable
         if (IsDead)
             return;
 
+        float before = Hp;
         Hp = MathF.Min(MaxHp, Hp + amount);
+        UpdateDamageSmoke(before);
     }
 
     /// <summary>
@@ -2631,7 +2833,10 @@ public sealed partial class Unit : IDamageable
 #endif
 #if NEX_BETA
         if (IsSubmarine && !IsDead && !IsLoaded)
+        {
             DiveProgress = MoveTowards(DiveProgress, DiveRequested ? 1f : 0f, dt / 2.4f);
+            TickCloak(dt);
+        }
         if (ScanDelay > 0f) ScanDelay = MathF.Max(0f, ScanDelay - dt);
 #endif
         if (ContinuousReload)
@@ -2653,15 +2858,12 @@ public sealed partial class Unit : IDamageable
             Altitude = MoveTowards(Altitude, _altitudeTarget, climbRate * dt);
         }
 
-        // 烟雾按真实时间烧，和状态机无关：车辆停下、阵亡都不影响这一轮已经点燃的计时
-        if (_damageSmokeLeft > 0f)
-            _damageSmokeLeft = MathF.Max(0f, _damageSmokeLeft - dt);
+        AdvanceDamageSmoke(dt);
 
 #if NEX_BETA
-        // 自愈（原版 SelfHealing=yes）：只在半血以下生效，按原版全局速率慢慢补，
-        // 补到半血就停，不会自己回满
-        if (SelfHealing && !IsDead && Hp > 0f && Hp < MaxHp * 0.5f)
-            Heal(SelfHealHpPerSecond * dt);
+        // 保留未安装原版数据时的旧自愈；避免与世界的统一回复节拍叠加。
+        if (!OriginalRecovery && SelfHealing && !IsDead && Hp > 0f && Hp < MaxHp * 0.5f)
+            HealContinuously(SelfHealHpPerSecond, dt, toHalf: true);
 #endif
 
         // 返航改道冷却按真实时间走：冷却期内飞机不再换落脚点
@@ -2975,6 +3177,9 @@ public sealed partial class Unit : IDamageable
             LoiterTime = 0f;
             IsManualLanded = _manualLanding;
             _manualLanding = false;
+#if NEX_BETA
+            if (IsLandedArtillery) ApplyAircraftWeapon();
+#endif
 
             // 落地后旋翼保持慢速一秒，再慢慢停转
             _rotorStopDelay = HelicopterRotorStopDelaySeconds;
@@ -3215,13 +3420,16 @@ public sealed partial class Unit : IDamageable
         // C4 单位攻击建筑要贴到楼边，而不是站在武器的常规射程外开枪；
         // 打飞机时改用对空副武器的射程（高炮比主炮打得远）
 #if NEX_BETA
-        var attackRange = HasC4 && target is Structure ? 1.2f : RangeAgainst(target);
+        var attackRange = HasC4 && target is Structure ? AbilityRules.General.Number("ContactRange",1.2f) : RangeAgainst(target);
+        if (Ability!=null && target is Structure building && (IsInfiltrator || CanRepairBuilding ||
+            building.Owner==Owner && Ability.Text("OccupyWeapon")!=null)) attackRange=0;
 #else
         var attackRange = HasC4 && target is Structure ? 1.2f : AttackRange;
 #endif
 #if NEX_BETA
+        var engagementDistance = _currentWeapon?.Suicide == true || HeadingForService(target) || UsesContactRange(target) ? ContactDistance(target) : num3;
         if (ContinuousReload)
-            _withinRange = KeepRange(num3, attackRange, dt);
+            _withinRange = KeepRange(engagementDistance, attackRange, dt);
         else
 #endif
         if (_withinRange)
@@ -3238,12 +3446,20 @@ public sealed partial class Unit : IDamageable
 
         // 冲锋碾压（战斗要塞）：对敌方地面单位（步兵与载具）也不停在射程边缘，
         // 目标还活着就一直贴上去，压到它脚下由世界层结算碾压
+#if NEX_BETA
+        if (RamsTargets && target is Unit ramTarget && CanCrush(ramTarget))
+#else
         if (RamsTargets && target is Unit { IsAircraft: false, IsNaval: false })
+#endif
         {
             _withinRange = false;
         }
         if (!_withinRange)
         {
+#if NEX_BETA
+            // 原地架炮不能以飞行速度贴地追击。移动/起飞指令会恢复飞行武器。
+            if (IsLandedArtillery || _stayOnGuard) { CancelAttack(); return; }
+#endif
             if (IsDeployed)
             {
                 IsChasing = false;
@@ -3406,7 +3622,13 @@ public sealed partial class Unit : IDamageable
 
 #if NEX_BETA
             // 离开射程后先保持目标和朝向，迟滞区内不额外延长武器射程。
-            if (ContinuousReload && num3 > attackRange) return;
+            if (ContinuousReload && engagementDistance > attackRange) return;
+#endif
+#if NEX_BETA
+            if (HeadingForService(target) || IsRadiationSource || CanDisarm || target is Structure coil && IsCharging(coil)) return;
+            if (Ability!=null && (RepairsVehicles || HasStrikeGroup || Erases || IsMindController || IsInfiltrator ||
+                HasC4 && target is Structure || target is Unit victim && Demolishes(victim) ||
+                target is Structure home && home.Owner==Owner && Ability.Text("OccupyWeapon")!=null)) return;
 #endif
             UpdateWeaponCycle(target, num4, dt);
         }
@@ -3414,6 +3636,9 @@ public sealed partial class Unit : IDamageable
 
     private void UpdateWeaponCycle(IDamageable target, float bearing, float dt)
     {
+#if NEX_BETA
+        if (MinimumAgainst(target) is > 0f and var min && ContactDistance(target) < min) return;
+#endif
         if (!ContinuousReload)
             _attackTimer -= dt;
 #if NEX_BETA
@@ -3424,7 +3649,7 @@ public sealed partial class Unit : IDamageable
             if (MathF.Abs(NormalizeAngle(bearing - _turretAngle)) > tolerance)
                 return;
         }
-        if (_recoveryLeft > 0f) return;
+        if (_recoveryLeft > 0f || SpawnPool is {Missile:true} rack && !rack.CanOrder(this)) return;
 #endif
         // 炮塔动画没播完就不能准备下一次攻击：必须等回到静态炮塔（第一帧）才放行
         if (_attackTimer <= 0f && !IsPlayingTurretAnimation && (!ContinuousReload || _shotReleased))
@@ -3465,6 +3690,13 @@ public sealed partial class Unit : IDamageable
             TimeSinceShot = 0f;
             _pendingShot = target;
 #if NEX_BETA
+            PendingWeapon = UsesAntiAirWeapon(target) ? AntiAirName : null;
+            if (IsAircraft && Ability!=null)
+                PendingWeapon = IsStrikeCraft || IsLandedArtillery ? WeaponName :
+                    WeaponKind==AircraftWeaponKind.Air ? RankedWeapon("Secondary","EliteSecondary") ?? UnitRules.Get(Type)?.SecondaryWeapon :
+                    target is Unit {IsVehicle:true} && Ability.Strike!=null
+                        ? (Elite ? Ability.Text("EliteStrike") : null) ?? Ability.Strike :
+                    (Elite ? Ability.Text("ElitePrimary") : null) ?? UnitRules.Get(Type)?.PrimaryWeapon;
             if (ContinuousReload && _shotReleaseTime > 0f)
                 _attackTimer = MathF.Max(0f, CooldownAgainst(target) - _shotReleaseTime);
             _recoveryLeft = _recovery;

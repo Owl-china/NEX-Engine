@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
 using System.Threading.Tasks;
 using Nex.Engine;
 using Nex.Engine.Formats;
@@ -28,6 +29,13 @@ internal sealed partial class TemperateView
         internal readonly List<Texture> Pinned=new();
         internal readonly Dictionary<(int X,int Y),long> Fades=new();
         internal readonly Dictionary<(int X,int Y),long> Started=new();
+        internal readonly Dictionary<(int X,int Y),CancellationTokenSource> Tokens=new();
+        internal void Finish((int,int) key)
+        {
+            Started.Remove(key);
+            Tokens.Remove(key,out var source);
+            source?.Dispose();
+        }
         internal readonly Dictionary<(int X,int Y),Texture.GroundUpload> Uploads=new();
         internal readonly Queue<float> Durations=new();
         internal readonly bool Prefetch=Environment.GetEnvironmentVariable("NEX_VT_PREFETCH")!="0";
@@ -46,11 +54,33 @@ internal sealed partial class TemperateView
         }
         public void Dispose()
         {
+            foreach(var token in Tokens.Values){token.Cancel();token.Dispose();}
+            Tokens.Clear();
             foreach(var pending in Uploads.Values)pending.Dispose();
             Uploads.Clear();
             foreach(var t in Pinned)t.Dispose();
             Pinned.Clear();
         }
+    }
+
+    private HashSet<(int,int)> NativeCliffPages()
+    {
+        var pages=new HashSet<(int,int)>();
+        if(_cliffs is not {PinCliffDetail:true})return pages;
+        foreach(var key in _wideCliffs)
+        {
+            foreach(var tile in _tiles[key])
+            {
+                if(_cliffs.Family(_templates[tile.Art].Family) is not (CliffTag.Rock or CliffTag.Ice))continue;
+                pages.Add(key);
+                break;
+            }
+        }
+        if(iceCrown!=null)
+            foreach(var sheet in iceCrown.All)
+            foreach(var (x,y) in _tiles.Keys)
+                if(sheet.Intersects(x*W,y*H,W,H))pages.Add((x,y));
+        return pages;
     }
 
     internal static void PreloadVirtualGround(TemperateView?[] all,Action<int,int>? progress=null)
@@ -61,14 +91,25 @@ internal sealed partial class TemperateView
         int count=views.Sum(v=>v._tiles.Count);
         var quality=views[0]._quality;
         int side=GroundPageTable.RootSide(quality,count);
+        var detail=side<W?views.Select(v=>v.NativeCliffPages()).ToArray():null;
+        int candidates=detail?.Sum(p=>p.Count)??0;
+        bool preserve=GroundPageTable.CliffPagesFit(quality,count,side,candidates);
         int factor=quality.TerrainFactor;
         int capacity=quality.CacheMiB*MiB/(W*H*4*factor*factor*views.Length);
         try
         {
             int completed=0;
             progress?.Invoke(0,count);
-            foreach(var view in views)
-                view.PinGround(side,capacity,ref completed,count,progress);
+            var disk=GroundRootCache.Open();
+            int packed=0;
+            for(int i=0;i<views.Length;i++)
+                packed+=views[i].PinGround(side,capacity,ref completed,count,progress,disk,preserve?detail![i]:null);
+            if(candidates>0)Console.WriteLine($"VT cliff native {packed}/{candidates}, extra {packed*4L*(W*(H+side)-side*side)/1024} KiB");
+            if(disk!=null)
+            {
+                disk.Trim();
+                Console.WriteLine($"VT cache hits={disk.Hits} baked={disk.Misses}");
+            }
             Console.WriteLine($"VT pinned {count} pages, side {side}, root {count*4L*side*side/MiB} MiB, "+
                 $"leaf {factor}x/{capacity} per climate, {timer.ElapsedMilliseconds} ms");
         }
@@ -79,56 +120,75 @@ internal sealed partial class TemperateView
         }
     }
 
-    private void PinGround(int side,int capacity,ref int completed,int total,Action<int,int>? progress)
+    private int PinGround(int side,int capacity,ref int completed,int total,Action<int,int>? progress,
+        GroundRootCache? disk,HashSet<(int,int)>? native)
     {
+        int packed=0;
         var table=new GroundPageTable(_tiles.Keys);
         var vt=_virtual=new VirtualSurface(table,side,capacity);
         bool soil=false;
-        if(_quality.Allows(QualityLevel.Medium) && TemperatePack.Third)
+        if(_quality.Allows(QualityLevel.Medium))
         {
             string path=Path.Combine(AppContext.BaseDirectory,"Assets",TemperatePack.Folder,_atlas!.Climate);
             var sources=new[]{"meadow","lush","earth","sand"}
-                .Select(n=>Bc7Dds.ForPng(Path.Combine(path,n+".png"),2048,1024,3)).ToArray();
-            if(sources.All(s=>s!=null))
-            {
-                var slots=Array.ConvertAll(sources,s=>vt.Keep(Texture.FromBc7(s!)));
-                vt.Materials=new(slots[0],slots[1],slots[2],slots[3]);
-                soil=true;
-            }
+                .Select(n=>Bc7Dds.Ground(Path.Combine(path,n+".dds"),2048,1024,3)).ToArray();
+            var slots=Array.ConvertAll(sources,s=>vt.Keep(Texture.FromBc7(s)));
+            vt.Materials=new(slots[0],slots[1],slots[2],slots[3]);
+            soil=true;
         }
         // Only the loading thread owns D3D12. Bound staging memory independently
         // of map size. Reuse the original static projection, including depth and trees.
         var options=new ParallelOptions { MaxDegreeOfParallelism=Math.Clamp(Environment.ProcessorCount/2,1,10) };
-        foreach(var batch in _tiles.Keys.Chunk(64))
+        var stamp=disk==null ? null : GroundStamp(disk.Stamp,side,soil);
+        // A single writer can overlap CPU baking. No worker touches the renderer.
+        Task pending=Task.CompletedTask;
+        foreach(var (batch,id,roots,masks,hit) in RootBatches(stamp,disk,side,soil,native))
         {
-            var roots=new byte[batch.Length][];
-            var masks=new byte[batch.Length][];
-            Parallel.For(0,batch.Length,options,i=>{
+            if(disk!=null)
+            {
+                if(hit)disk.Hits+=batch.Length;
+                else disk.Misses+=batch.Length;
+            }
+            if(!hit)Parallel.For(0,batch.Length,options,i=>{
                 var key=batch[i];
-                var scratch=Small.Rent(W*H*4);
+                var scratch=side==W ? roots[i] : Small.Rent(W*H*4);
                 try
                 {
-                    var control=soil ? masks[i]=new byte[64*64*4] : null;
-                    var rgba=Bake(key.Item1*W,key.Item2*H,1,scratch,control);
+                    if(soil)Array.Clear(masks[i]); // A failed read may have populated only part of a mask.
+                    var cover=native!=null && native.Contains(key)?new byte[W*H]:null;
+                    var rgba=Bake(key.Item1*W,key.Item2*H,1,scratch,soil ? masks[i] : null,cliffCover:cover);
                     roots[i]=GroundPageTable.Reduce(rgba,side);
-                    if(ReferenceEquals(roots[i],scratch))scratch=null;
+                    if(cover!=null)roots[i]=GroundPageTable.PackCliff(roots[i],side,rgba,cover);
                 }
-                finally { if(scratch!=null)Small.Return(scratch); }
+                finally { if(side!=W)Small.Return(scratch); }
             });
             for(int i=0;i<batch.Length;i++)
             {
-                int root=vt.Keep(Texture.FromGround(side,side,roots[i]));
+                bool cliff=side<W && roots[i].Length==4*W*(side+H);
+                if(cliff)packed++;
+                int root=vt.Keep(Texture.FromGround(cliff?W:side,cliff?side+H:side,roots[i]));
                 int mask=soil ? vt.Keep(Texture.FromGround(64,64,masks[i])) : -1;
-                table.Pin(batch[i],root,mask);
-                if(side==W)Small.Return(roots[i]);
+                table.Pin(batch[i],root,mask,cliff);
             }
+            if(!hit && id!=null)
+            {
+                pending.GetAwaiter().GetResult();
+                pending=Task.Run(() =>
+                {
+                    try { disk!.Write(id,roots,masks,soil,side); }
+                    finally { if(side==W)foreach(var root in roots)Small.Return(root); }
+                });
+            }
+            else if(side==W)foreach(var root in roots)Small.Return(root);
             // D3D and the window belong to the caller, never to a Parallel.For worker.
             completed+=batch.Length;
             progress?.Invoke(completed,total);
         }
-        vt.Directory=Texture.FromGround(table.Width,table.Height,table.Entries);
+        pending.GetAwaiter().GetResult();
+        vt.Directory=Texture.FromGround(table.Width,table.Height,table.Entries).Styled(SceneMaterial.Ground);
         vt.Keep(vt.Directory);
         Console.WriteLine($"VT {_atlas!.Climate}: {_tiles.Count} roots, BC7={soil}, prefetch={vt.Prefetch}, detail={vt.Details}");
+        return packed;
     }
 
     private void DrawVirtual(SpriteRenderer renderer,float x,float y,float zoom,int width,int height)
@@ -164,6 +224,15 @@ internal sealed partial class TemperateView
             new(a,b,c,d),new(table.Left,table.Top,vt.Side,factor),vt.Materials,zoom);
     }
 
+    // Prediction can oscillate by one ring as frame time varies. Keep in-flight
+    // work within the maximum lead, but never enqueue or upload on this basis.
+    internal static bool RetainDetail((int X,int Y) key,bool visible,int a,int b,int c,int d,int rings)
+    {
+        if(!visible)return false;
+        int margin=rings>0 ? rings+1 : 0;
+        return key.X>=a-margin && key.X<c+margin && key.Y>=b-margin && key.Y<d+margin;
+    }
+
     private void StreamVirtualDetails(VirtualSurface vt,long now,(int X,int Y) lead,
         int a,int b,int c,int d,bool visible,int factor)
     {
@@ -191,7 +260,20 @@ internal sealed partial class TemperateView
         // submit even one more row for a page left behind by the camera.
         foreach(var (key,job) in jobs)
         {
-            if(!job.Job.IsCompleted)continue;
+            bool wanted=_requests.Exists(r=>r.X==key.X && r.Y==key.Y);
+            if(!job.Job.IsCompleted)
+            {
+                // The worker owns its buffer until it acknowledges cancellation.
+                // Keep counting this slot so repeated jumps cannot spawn unbounded work.
+                if(!wanted && !RetainDetail(key,visible,a,b,c,d,_quality.PrefetchRings))
+                    vt.Tokens[key].Cancel();
+                continue;
+            }
+            if(job.Job.IsCanceled)
+            {
+                _finished.Add(key);
+                continue;
+            }
             if(!job.Job.IsCompletedSuccessfully)
             {
                 Console.Error.WriteLine(job.Job.Exception);
@@ -199,12 +281,12 @@ internal sealed partial class TemperateView
                 _finished.Add(key);
                 continue;
             }
-            if(_requests.Exists(r=>r.X==key.X && r.Y==key.Y))continue;
+            if(wanted)continue;
             if(vt.Uploads.Remove(key,out var abandoned))abandoned.Dispose();
             PixelPool(factor).Return(job.Job.Result);
             _finished.Add(key);
         }
-        foreach(var k in _finished){ jobs.Remove(k); vt.Started.Remove(k); }
+        foreach(var k in _finished){ jobs.Remove(k); vt.Finish(k); }
         // One bounded upload per climate. Keep the physical slot private until
         // the last row has been recorded, then update the GPU page table.
         foreach(var r in _requests)
@@ -233,7 +315,7 @@ internal sealed partial class TemperateView
             vt.Latency=vt.Durations.Order().ElementAt((vt.Durations.Count-1)*95/100);
             PixelPool(factor).Return(job.Job.Result);
             jobs.Remove(key);
-            vt.Started.Remove(key);
+            vt.Finish(key);
             break;
         }
         _finished.Clear();
@@ -252,7 +334,9 @@ internal sealed partial class TemperateView
             var key=(r.X,r.Y);
             if(cache.ContainsKey(key) || jobs.ContainsKey(key))continue;
             vt.Started[key]=now;
-            StartTile(r.X,r.Y,factor);
+            var source=new CancellationTokenSource();
+            vt.Tokens.Add(key,source);
+            StartTile(r.X,r.Y,factor,source.Token);
         }
     }
 }

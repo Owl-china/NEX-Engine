@@ -19,32 +19,59 @@ public sealed partial class Ra2Game
     private readonly HashSet<int> _flying=new();
     private float _ventBed;
     private int _pools;
-    private const float Warning=Volcano.WarningSeconds;
+    private int _wetPerFour=3,_drawsLeft,_wetLeft;
+    private float _impactBase=.29f,_impactScale=.022f,_depthSmall=.20f,_depthLarge=.39f;
+    private bool DrawWetImpact()
+    {
+        // Draw without replacement. Water, buildings and secondary chips never consume a draw.
+        if(_drawsLeft==0){_drawsLeft=4;_wetLeft=_wetPerFour;}
+        bool wet=_ventRandom.Next(_drawsLeft--)<_wetLeft;
+        if(wet)_wetLeft--;
+        return wet;
+    }
+    private float Warning=>_waves.Warning;
     private void ClearVents()
     {
         foreach(var lake in _lakes)lake?.Drop();
-        _ventBed=0;_lakeHeatUntil=0;
+        _ventBed=0;_vapourTime=0;_echoes.Clear();_waveModes=[];_waveIndex=0;
+        Array.Clear(_lakes);Array.Clear(_lakeShapes);Array.Clear(_lakeHeatUntil);
+        _pools=0;_pitLightUntil=0;
         _active?.Stop();_active=null;_pulses.Clear();_burstSounds.Clear();
         _world?.ClearVolcanoes();
         _planned=-1;_testBuildings.Clear();_fields.Clear();_runs.Clear();_ashClouds.Clear();
         foreach(var chunk in _lavaChunks.Values)chunk.Dispose();
-        _lavaChunks.Clear();_coldSlopes.Clear();
+        _cuts.Clear();_lavaChunks.Clear();_coldSlopes.Clear();
+        ReleaseOptics();
+        _registeredLava.Clear();_paintLava.Clear();_visibleLava.Clear();
         _scorched.Clear();_affected.Clear();
+        _queuedChannels=null;_queuedSite=-1;Array.Clear(_rasterLanes);
         _channels=[];_flowShape=-1;_trialSite=-1;_trialUnits.Clear();
         _snowMass[0]=_snowMass[1]=0;_snowMass[2]=2;
+        Array.Clear(_periods);_manualPreset=-1;ClearClimate();
         _bombSheet?.Dispose();_bombSheet=null;_spallSheet?.Dispose();_spallSheet=null;
+    }
+    private int _queuedSite=-1;
+    private System.Threading.Tasks.Task<(Channel[] Channels,Dictionary<(int,int),uint[]> Slopes)>? _queuedChannels;
+    private static (Channel[],Dictionary<(int,int),uint[]>) ReadChannels(int site)
+    {
+        var channels=new Channel[site%2==0?2:4];
+        var blocks=new Dictionary<(int,int),uint[]>();
+        for(int j=0;j<channels.Length;j++)
+        {
+            channels[j]=new Channel(site,j);
+            channels[j].BakeSlope(blocks);
+        }
+        return (channels,blocks);
     }
     private void LoadChannels(int site)
     {
         if(_flowShape==site)return;
-        _flowShape=site;
-        _channels=new Channel[site%2==0?2:4];
-        for(int j=0;j<_channels.Length;j++)_channels[j]=new Channel(site,j);
-        if(!_coldSlopes.ContainsKey(site))
-        {
-            var blocks=_coldSlopes[site]=new();
-            foreach(var channel in _channels)channel.BakeSlope(blocks);
-        }
+        // Workers decode only private CPU buffers. Publish the completed data
+        // atomically on the game thread, including for a burst without focus.
+        var (channels,blocks)=_queuedSite==site && _queuedChannels!=null
+            ?_queuedChannels.GetAwaiter().GetResult():ReadChannels(site);
+        _queuedChannels=null;_queuedSite=-1;
+        _channels=channels;_coldSlopes[site]=blocks;_flowShape=site;
     }
     private readonly Dictionary<int,Dictionary<(int,int),uint[]>> _coldSlopes=new();
     private float SurfaceHeight(float u,float v)
@@ -60,41 +87,58 @@ public sealed partial class Ra2Game
     private void BeginBurst(int site)
     {
         if(site<12 || _eventSite>=0)return;
+        EnsurePreset(site);
         var source=_world.Volcanoes[site];
+        _sequence=new VentSequence(_waves,source);
+        source.WarningTime=Warning;
+        source.CoolingTime=_waves.Tail+_waves.CoolingDelay;
         if(!source.Begin(SurfaceHeight))return;
         _active=source;
-        _nextBurn=FlowStart;_burns=_hits=_pools=0;_lavaDamage=_rockDamage=0;
+        HeatRims(source);
+        _periods[site]?.Track(source.Age,_waves.Tail);
+        _echoes.RemoveAll(e=>e.Site==site);
+        _nextBurn=FlowStart;_burns=_hits=_pools=_drawsLeft=0;_lavaDamage=_rockDamage=0;
         _flying.Clear();_burstSounds.Clear();
         source.GroundContact+=HitGround;
         source.AdvanceFront+=AdvancePioneer;
         ShakeScreen(source.X,source.Y,1.85f,Warning,1560,6,source,Warning);
         LaunchPioneers(source);
         EmitVolley(source);
-        _bombSheet??=Texture.FromGround(576,2592,File.ReadAllBytes(VPath("bombs.raw")));
-        _spallSheet??=Texture.FromGround(384,192,File.ReadAllBytes(VPath("spalls.raw")));
+        if(_manualPreset>=0)RimSpalls(source);
         PrepareEco(site);
+        if(_waves.Radius>0)_wildlife?.WakeHerd(site,_waves.Radius);
         _soundsAt.Clear(); Cue("siren",.26f);Cue("tremor",.60f);Cue("boil",.35f);
     }
     private void EmitVolley(Volcano source)
     {
         var vents=source.Vents;int site=source.Id;
-        for(int k=0;k<24;k++)
+        var profile=_sequence.Profile;
+        for(int beat=0,k=0;beat<_waves.Beats.Count;beat++)
+        for(int j=0;j<_waves.Beats[beat].Count;j++,k++)
         {
+            var wave=_waves.Beats[beat];
+            var slots=_sequence.Beats[beat];
+            var slot=slots[j%slots.Length];
             int seed=k+source.Cycles*173;
-            float angle=.48f+HashE(seed*9)*2.24f,reach=794+HashE(seed+100)*193;
-            var vent=vents[k%vents.Count];
+            float angle=_sequence.Bearing(slot,HashE(seed*9));
+            float reach=profile.Nearest+HashE(seed+100)*(profile.Farthest-profile.Nearest);
+            int mouth=slot.Mouth;var vent=vents[mouth];
             float u=Cos(angle)*reach,v=Sin(angle)*reach;
             var (x,y)=AtFoot(site,u,v);
             if(!_world.IsInside(x,y)||_world.TerrainAt((int)x,(int)y)==TerrainType.Water)continue;
-            float radius=8+12*HashE(43+seed),drag=1.8f/radius;
-            var launch=site==BrightVent?LakeAt(site).LaunchPoint(_ventRandom,vent,radius)
-                :new Vector3(vent.X,vent.Y,vent.H);
-            float span=(site==BrightVent?2.12f:1.75f)+HashE(23+seed)*.52f;
+            float radius=(8+12*HashE(43+seed))*_waves.StoneScale,drag=1.8f/radius;
+            var launch=LakeAt(site).LaunchPoint(_ventRandom,mouth,vent,radius,_waves.LaunchSpread);
+            float span=(_waves.FlightBase+_waves.FlightPower*wave.Intensity+
+                HashE(23+seed)*_waves.FlightJitter*profile.Jitter)*profile.Flight;
+            // Derive the velocity from the chosen flight time so a lower arc
+            // still reaches the indicated sector instead of hitting the rim.
+            span=Max(span,Sqrt(Max(0,launch.Z)/330f)+profile.RiseMargin);
+            float release=_waves.Release(slot,profile,j,wave.Count,HashE(99+seed));
             float factor=drag/(1-Exp(-drag*span));
             // Launch velocity and gravity determine where a rock actually touches the DEM.
             source.EmitFragment(launch,
                 new((u-launch.X)*factor,(v-launch.Y)*factor,330*span-launch.Z/span),
-                radius,(HashE(17+seed)-.5f)*6.2f,drag,Warning+.4f+(k/6)*1.63f+.66f*HashE(99+seed));
+                radius,(HashE(17+seed)-.5f)*6.2f,drag,Warning+release);
         }
     }
     private static bool Exposed(Unit u)=>!u.IsDead && !u.IsLoaded && !u.IsAircraft && !u.IsNaval && !u.IsSubmarine;
@@ -111,23 +155,31 @@ public sealed partial class Ra2Game
         }
         ShakeScreen(x,y,.24f*b.Radius*strikeSpeed,.34f,1230,10,_active);
         // The same emitter handles direct pool deposition, trails and scripted events.
-        // The main rock contributes one pool, not another set for its bouncing chips.
+        // Only primary impacts can excavate a pit and deposit melt.
         if(_world.IsInside(x,y) && _world.TerrainAt((int)x,(int)y)!=TerrainType.Water
             && !_world.IsOccupied((int)x,(int)y))
         {
-            float size=.29f+.022f*b.Radius;
-            float life=Min(Volcano.FinishAt-_age,3.8f+.17f*b.Radius);
-            _world.GenerateOverlay(new("LAVA",size,life),x,y,origin:b.SourceId);
-            for(int k=0;k<3;k++)
+            bool wet=DrawWetImpact();
+            float size=_impactBase+_impactScale*b.Radius;
+            float life=wet?Min(_waves.End-_age,(_waves.PoolBase+_waves.PoolScale*b.Radius)*_airState.Heat):0;
+            if(wet)
             {
-                float a=HashE(b.Id*13+k)*Tau;
-                _world.GenerateOverlay(new("LAVA",size*(.33f+.3f*HashE(b.Id+7*k)),life*.84f),
-                    x+.67f*size*Cos(a),y+.67f*size*Sin(a),density:.77f,origin:b.SourceId);
+                HeatContact(b.SourceId,p.X,p.Y*.5f-p.Z*.8660254f,size*42.4264f,life);
+                _pitLightUntil=Max(_pitLightUntil,_world.SurfaceClock+life+_waves.PitTail);
+                _world.GenerateOverlay(new("LAVA",size,life),x,y,origin:b.SourceId,impact:true);
+                for(int k=0;k<3;k++)
+                {
+                    float a=HashE(b.Id*13+k)*Tau;
+                    _world.GenerateOverlay(new("LAVA",size*(.33f+.3f*HashE(b.Id+7*k)),life*.84f),
+                        x+.67f*size*Cos(a),y+.67f*size*Sin(a),density:.77f,origin:b.SourceId,impact:true);
+                }
+                _pools++;
             }
-            _pools++;
+            float large=Math.Clamp((b.Radius-8)/12,0,1);
+            float depth=float.Lerp(_depthSmall,Max(_depthSmall,_depthLarge),large);
+            Excavate(b.SourceId,x,y,size,depth,strikeSpeed,b.Id,wet,life);
         }
         Cue("impact",.22f+b.Radius*.011f,.19f,p.X);
-        AddImpactCrater(x,y,b.Radius>14?1.5f:1f);
         AddExplosionScorch(x,y,b.Radius>18?2.4f:1f);
         float r=64+b.Radius*2.6f;
         foreach(var unit in _world.Units)
@@ -153,7 +205,9 @@ public sealed partial class Ra2Game
     {
         if(!HasRanges)return;
         AdvanceSnow(dt);
-        StepAshClouds(dt);
+        AdvanceClimate(dt);
+        StepCycles(dt);
+        StepAshClouds(dt);EchoStep(dt);StepVapourSound(dt);
         if(_eventSite<0 && (_ventBed-=dt)<=0)
         {
             _ventBed=2.8f;
@@ -162,6 +216,7 @@ public sealed partial class Ra2Game
                 var (x,y)=RangeOrigin(i);
                 float distance=Max(Abs(x-SidebarLeft/2),Abs(y-260*Zoom-Height/2));
                 float near=1-SmoothPlume(distance/(800*Zoom));
+                near*=1-ColdCap(i);
                 if(near>.04f){PlayFx("boil",near*.074f);PlayFx("current",near*.064f);break;}
             }
         }
@@ -170,19 +225,13 @@ public sealed partial class Ra2Game
         if(prev< -2.75f && _age>=-2.75f){Cue("churn",.54f);Cue("boil",.65f);}
         if(prev< -1.55f && _age>=-1.55f)Cue("siren",.17f);
         if(_age<0)return;
-        if(prev<0)
-        {
-            _ashClouds.Add(new AshCloud(_eventSite,_active.Cycles));
-            ShakeScreen(_active.X,_active.Y,10.7f,2.65f,1560,7.6f,_active);
-            ShakeScreen(_active.X,_active.Y,2.3f,10,1560,5.8f,_active);
-            Cue("burst",.72f);
-        }
-        if(prev<2 && _age>=2 ||prev<6.9f && _age>=6.9f)Cue("current",.59f);
-        if(prev<11 && _age>=11){Cue("steam",.35f);Cue("current",.18f);}
+        PressureStep(prev);
+
+        if(prev<_waves.End-4 && _age>=_waves.End-4){Cue("steam",.35f);Cue("current",.18f);}
         foreach(var b in _ejecta)
             if(b.Started&&!b.Stopped && b.Velocity.Z< -220 && _flying.Add(b.Id))Cue("whiz",.16f,.48f,b.Position.X);
         UpdateFlowFields(dt);
-        if(_age>=_nextBurn && _age<15)
+        if(_age>=_nextBurn && _age<_waves.End)
         {
             _nextBurn+=.2f;
             BurnEnvironment();
@@ -191,25 +240,32 @@ public sealed partial class Ra2Game
         {
             _active.Commit();
         }
-        if(_age>=Volcano.FinishAt)EndBurst(false);
+        if(_age>=_waves.End)EndBurst(false);
     }
     private void EndBurst(bool manual)
     {
         if(_active is not {} source)return;
         foreach(var cloud in _ashClouds)
             if(cloud.Site==source.Id)cloud.Feed=Min(cloud.Time,cloud.Feed);
-        if(source.Id==BrightVent && _age>=0)_lakeHeatUntil=_world.SurfaceClock+24;
+        if(_age>=0)_lakeHeatUntil[source.Id]=_world.SurfaceClock+_waves.Afterheat;
+        if(!manual && _waves.Echoes.Count!=0)_echoes.Add(new Aftershock(source.Id,_waves,_channels));
         _world.CoolSource(source.Id);
-        foreach(var chunk in _lavaChunks.Values)chunk.ReleaseStream();
+        CoolThermalBanks(source.Id);
+        _periods[source.Id]?.Recover();
+        foreach(var entry in _lavaChunks)
+            if(entry.Key.Site==source.Id)entry.Value.ReleaseStream();
         if(_laid>0)source.Commit();
         if(manual)
         {
             foreach(int h in _burstSounds)_sound?.StopLocal(h);
         }
         _burstSounds.Clear();
-        _channels=[];_flowShape=-1;_runs.Clear();
+        foreach(var c in _channels)c.Transport=0;
+        _runs.Clear();
         _pulses.RemoveAll(p=>ReferenceEquals(p.Owner,source));
         _fields.Clear();source.Stop();_active=null;
+        RestoreManualPreset();
+        EnsurePreset(_rangeIndex);
     }
 }
 #endif

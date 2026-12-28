@@ -53,8 +53,15 @@ public sealed partial class Ra2Game
         if (building != null && _panel.Base?.Products == true && SkillCatalog.Factory(building) &&
             _skills.ShowProducts(building.Type)) ProductCommands(building);
         _skillLift = 0;
-        if (count >= 4 && TryGetUnitPanelRect(out _,out var top,out var right,out _) && right >= SkillX*SkillScale)
-            _skillLift = Math.Clamp(Height-top,0,Math.Max(0,Height-(SkillHeight+84)*SkillScale));
+        // 指令栏只为最终停靠区域让位，不跟着详情的入场动画移动。
+        if (DetailHost is {} host)
+        {
+            var dock=DockedDetailLayout(host);
+            if ((dock.X+dock.W)*dock.Scale>=SkillX*SkillScale) LiftAbove(dock.Y*dock.Scale);
+        }
+        else if (count>=4 && TryGetUnitPanelRect(out _,out var top,out var right,out _) && right>=SkillX*SkillScale)
+            LiftAbove(top);
+        void LiftAbove(float y) => _skillLift=Math.Clamp(Height-y,0,Math.Max(0,Height-(SkillHeight+84)*SkillScale));
         if (_skillTarget is {} target && !_skillCells.Exists(c => c.Button.Command == target && c.Reason == null))
             _skillTarget = null;
     }
@@ -70,6 +77,8 @@ public sealed partial class Ra2Game
             while (index < _skillCells.Count && _skillCells[index].Button != b) index++;
             if (index < _skillCells.Count && _skillCells[index].Reason == null) continue;
             var reason = b.Navigation ? null : SkillCatalog.Blocked(u,b.Command);
+            if (b.Command == MotionSkill && _world.MotionCooldown(u) > 0)
+                reason ??= $"冷却剩余 {MathF.Ceiling(_world.MotionCooldown(u))} 秒";
             if (b.Command == Deck && _world.DockedAircraft(u).Count == 0) reason = "甲板没有停靠的飞机";
             string name = b.Command switch
             {
@@ -146,13 +155,23 @@ public sealed partial class Ra2Game
             var reason = busy ?? (bill?.Held == true ? null :
                 !_world.IsProductUnlocked(PlayerOwner,type) ? "科技条件未满足" :
                 n >= GameWorld.MaxProductionQueue ? "该产品队列已满" :
-                ProductCatalog.IsAircraft(type) && !_world.HasFreeAirfieldBerth(PlayerOwner) ? "没有空闲机位" : null);
+                ProductCatalog.NeedsBerth(type) && !_world.HasFreeAirfieldBerth(PlayerOwner) ? "没有空闲机位" : null);
             _skillCells.Add(new(button, bill?.Held == true ? "继续生产" : bill?.Waiting == true ? "等待资金" : button.Name,
                 reason, bill != null, bill?.Progress ?? -1, n, _panel.Extent+i));
         }
     }
 
-    // 混编冲突优先响应可用的按钮。X 保留潜艇、伪装、挂载、甲板的原有优先级。
+    // 混编冲突优先响应可用的按钮。扩展指令保留潜艇、伪装、挂载、甲板的原有优先级。
+    private static string SkillId(SkillButton b) => b.Command switch
+    {
+        Stop=>"StopObject",Deploy or Pack=>"DeployObject",Repair=>"ToggleRepair",Sell=>"ToggleSell",
+        Build=>"StructureTab",Defense=>"DefenseTab",Move=>"NexMove",Attack=>"NexAttack",Unload=>"NexUnload",
+        Dive or Disguise or Loadout or Deck=>"NexSpecial",SkillCommand.Cycle=>"NexCycle",Harvest=>"NexHarvest",
+        Infiltrate or Capture or Launch=>"NexInteract",Rally=>"NexRally",
+        Produce when b.Key!=0=>"NexProduct"+(ProductKeys.IndexOf((char)b.Key)+1),
+        _=>""
+    };
+
     private int KeyIndex(int key)
     {
         if (key == 0) return -1;
@@ -160,7 +179,7 @@ public sealed partial class Ra2Game
         for (int i = 0; i < _skillCells.Count; i++)
         {
             var cell = _skillCells[i];
-            if (cell.Button.Key != key) continue;
+            if (Bindings[SkillId(cell.Button)] != key) continue;
             int p = cell.Button.Command switch { Dive => 0, Disguise => 1, Loadout => 2, Deck => 3, _ => 4 };
             if (cell.Reason != null) p += 10;
             if (p < priority) { best = i; priority = p; }
@@ -173,7 +192,7 @@ public sealed partial class Ra2Game
         if (SkillModal)
         {
             var menu = _mirageWheelOpen ? Disguise : _weaponPickerOpen ? Loadout : Deck;
-            if (key == Key.X || _skillCells.Exists(c => c.Button.Command == menu && c.Button.Key == key))
+            if (_skillCells.Exists(c => c.Button.Command == menu && Bindings[SkillId(c.Button)] == key))
             {
                 CloseMirageWheel();
                 CloseWeaponPicker();
@@ -182,7 +201,7 @@ public sealed partial class Ra2Game
             return;
         }
         UpdateSkillPanel();
-        if (key == _skills.FocusKey && _panel.Groups > 1)
+        if (key == Bindings["NexFocus"] && _panel.Groups > 1)
         {
             _panel.Cycle();
             _skillTarget = null;
@@ -191,9 +210,6 @@ public sealed partial class Ra2Game
         }
         int i = KeyIndex(key);
         if (i >= 0) { ActivateSkill(_skillCells[i]); return; }
-        int tab = Array.IndexOf(BuildTabCatalog.Hotkeys,key);
-        if (tab >= 0) SelectTab(tab);
-        else if (key is 'K' or 'L') ToggleTool(key == 'K' ? 0 : 1);
     }
 
     private bool ClickSkillPanel()
@@ -238,10 +254,10 @@ public sealed partial class Ra2Game
             case Launch: _superWeaponTargeting = oldWeapon == _skillBuilding ? null : _skillBuilding; break;
             case Produce when _skillBuilding is {} s && cell.Button.Product is string type:
                 if (_world.ActiveBill(s,type) is { Held:true } bill) bill.Held = false;
-                else for (int i = 0; i < (Input.IsKeyDown(Key.Shift) ? 5 : 1); i++)
+                else for (int i = 0; i < (Input.LeftPressed && Input.IsKeyDown(Key.Shift) ? 5 : 1); i++)
                     if (!_world.QueueSidebarUnit(s,type)) break;
                 break;
-            case Move: case Attack: case Rally: case Pack: case Capture: case Infiltrate:
+            case MotionSkill: case Move: case Attack: case Rally: case Pack: case Capture: case Infiltrate:
                 if (previous != cmd) _skillTarget = cmd;
                 break;
             case Disguise: TryOpenMirageWheel(); break;
@@ -274,7 +290,7 @@ public sealed partial class Ra2Game
         if (_skillTarget is not {} cmd) return;
         var (x,y) = SurfacePointAt(Input.MouseX,Input.MouseY);
         IDamageable? target = null;
-        if (_skillBuilding == null && cmd != Move)
+        if (_skillBuilding == null && cmd is not (Move or MotionSkill))
         {
             target = PickUnitAtScreen(Input.MouseX,Input.MouseY);
             target ??= PickStructureAtScreen(Input.MouseX,Input.MouseY);
@@ -291,7 +307,13 @@ public sealed partial class Ra2Game
         {
             var units = SkillActors(cmd);
             if (units.Count == 0) return;
-            if (cmd == Move)
+            if (cmd == MotionSkill)
+            {
+                bool cast = false;
+                foreach (var unit in units) cast |= _world.UseMotionSkill(unit,x,y);
+                if (!cast) return;
+            }
+            else if (cmd == Move)
             {
                 foreach (var u in units)
                     if (u.Type == ProductCatalog.HarvesterType) _world.CancelHarvest(u);
@@ -308,7 +330,7 @@ public sealed partial class Ra2Game
                 }
                 else
                 {
-                    if (target.IsDead || (!force && target.Owner == PlayerOwner) ||
+                    if (target.IsDead || (!force && target.Owner == PlayerOwner && cmd!=Capture) ||
                         target is Unit tu && IsHiddenFromPlayer(tu) ||
                         target is Structure ts && IsHiddenFromPlayer(ts)) return;
                     _world.OrderAttack(units,target);

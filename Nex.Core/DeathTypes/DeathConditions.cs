@@ -8,7 +8,11 @@ namespace Nex.Core;
 
 // 伤害通道是事实记录；通道、武器、弹头与死亡表现的映射仅在 DeathConditions.ini 中。
 internal enum DeathCause { Direct, Shell, Splash, Defense, DeathExplosion, Crush, Flip,
-    Nuclear, Lightning, AcidRain, Hail, TransportLoss }
+    Nuclear, Lightning, AcidRain, Hail, TransportLoss,
+#if NEX_BETA
+    VortexImpact, FireWhirl, VortexCapture,
+#endif
+}
 
 internal readonly record struct DamageOrigin(DeathCause Cause, (float X, float Y)? Point = null,
     string? Weapon = null, string? Warhead = null, ProjectileKind? Projectile = null, float? Applied = null)

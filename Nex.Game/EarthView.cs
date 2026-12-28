@@ -26,7 +26,7 @@ public sealed partial class Ra2Game
 
     private bool UpdateEarthOverview()
     {
-        bool tab=Input.IsKeyDown(0x09);
+        bool tab=Bindings.Pressed(Input,"NexEarth");
         bool toggle=tab && !_tabHeld;
         _tabHeld=tab;
         if (toggle) _overview=!_overview;
@@ -49,7 +49,7 @@ public sealed partial class Ra2Game
 
     private void DrawEarthOverview()
     {
-        Window.CursorVisible=true;
+
         Window.Clear(.032f,.068f,.092f);
         var (x,y,w,h)=EarthFrame();
         float font=Math.Clamp(w/85,14,20);

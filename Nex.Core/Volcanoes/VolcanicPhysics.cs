@@ -26,10 +26,12 @@ public sealed class VolcanoBody
 
     public readonly List<HotTrack> Trace=new();
     public Vector3 Origin,Initial;
+    public Vector2 Drift {get;internal set;}
     public Vector3 At(float t)
     {
         float f=Drag>0?(1-Exp(-Drag*t))/Drag:t;
-        return Origin+new Vector3(Initial.X*f,Initial.Y*f,Initial.Z*t-Gravity*t*t*.5f);
+        var p=Origin+new Vector3(Initial.X*f,Initial.Y*f,Initial.Z*t-Gravity*t*t*.5f);
+        return Drift==Vector2.Zero?p:p+new Vector3(Drift*(.5f*t*t),0);
     }
 }
 public enum VolcanoPhase { Dormant, Warning, Erupting, Cooling }
@@ -51,6 +53,10 @@ public sealed class Volcano
     public bool Running => Phase!=VolcanoPhase.Dormant;
     public bool Committed { get; private set; }
     public const float WarningSeconds=5, CoolingAt=10, FinishAt=15;
+    public float CoolingTime { get; set; }=CoolingAt;
+    public float WarningTime { get; set; }=WarningSeconds;
+    public Vector2 WindAcceleration {get;set;}
+    public float DriftRadius {get;set;}
     private readonly List<VolcanoBody> _volcanics=new(), _bombs=new(), _shards=new(), _fronts=new();
     public IReadOnlyList<VolcanoBody> Bombs=>_bombs;
     public IReadOnlyList<VolcanoBody> Shards=>_shards;
@@ -77,7 +83,7 @@ public sealed class Volcano
     {
         if(Running)return false;
         Finished=PeakTiles=0;RockSurface=surface;Route=Cycles%3;Committed=false;
-        Phase=VolcanoPhase.Warning;PreviousAge=Age=-WarningSeconds;
+        Phase=VolcanoPhase.Warning;PreviousAge=Age=-WarningTime;
         return true;
     }
     public void Commit()
@@ -89,6 +95,7 @@ public sealed class Volcano
     {
         _volcanics.Clear();_bombs.Clear();_fronts.Clear();_shards.Clear();
         RockSurface=null;GroundContact=null;AdvanceFront=null;
+        WindAcceleration=default;DriftRadius=0;
 
         Phase=VolcanoPhase.Dormant;Age=PreviousAge=0;Route=Cycles%3;
     }
@@ -111,13 +118,17 @@ public sealed class Volcano
     {
         if(!Running)return;
         PreviousAge=Age;Age+=dt;
-        Phase=Age<0?VolcanoPhase.Warning:Age<CoolingAt?VolcanoPhase.Erupting:VolcanoPhase.Cooling;
+        Phase=Age<0?VolcanoPhase.Warning:Age<CoolingTime?VolcanoPhase.Erupting:VolcanoPhase.Cooling;
         for(int i=_volcanics.Count-1;i>=0;i--)
         {
             var b=_volcanics[i];
             if(b.Stopped){_volcanics.RemoveAt(i);continue;}
             float step=dt;
             if(b.Wait>0){b.Wait-=dt;if(b.Wait>0)continue;step=-b.Wait;b.Wait=0;}
+            // Sample on release, not when a whole volley is scheduled. A wind
+            // change cannot teleport an airborne body or detach its trail.
+            if(!b.Started && b.Kind==VolcanoBodyType.Bomb && b.Radius<DriftRadius)
+                b.Drift=WindAcceleration*(1-b.Radius/DriftRadius);
             b.Started=true;
             if(b.Kind==VolcanoBodyType.Lava)
             {
@@ -136,6 +147,7 @@ public sealed class Volcano
                 b.Time+=step/n;
                 b.Position=b.At(b.Time);
                 b.Velocity=new(b.Initial.X*Exp(-b.Drag*b.Time),b.Initial.Y*Exp(-b.Drag*b.Time),b.Initial.Z-b.Gravity*b.Time);
+                if(b.Drift!=Vector2.Zero)b.Velocity+=new Vector3(b.Drift*b.Time,0);
                 if(b.Velocity.Z>0 || b.Time<.08f)continue;
                 float floor=RockSurface?.Invoke(b.Position.X,b.Position.Y)??0;
                 if(b.Position.Z-b.Radius*.57f>floor)continue;

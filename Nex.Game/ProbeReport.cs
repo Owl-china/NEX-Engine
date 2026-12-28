@@ -147,6 +147,11 @@ internal static class ProbeReport
 
         foreach (var name in TestFiles)
         {
+            if (name.EndsWith(".tem",StringComparison.OrdinalIgnoreCase) && library.LoadTmp(name) is {} tile)
+            {
+                report.AppendLine($"{name} NEX BC7    模板 {tile.Width}×{tile.Height}    {tile.Images.Count} 个子块");
+                continue;
+            }
             var data = library.ReadFile(name);
             if (data is null)
             {
@@ -170,15 +175,10 @@ internal static class ProbeReport
                     var palette = Palette.Load(data);
                     report.Append($"，{palette.Count} 色");
                 }
-                else if (name.EndsWith(".tem", StringComparison.OrdinalIgnoreCase))
-                {
-                    var tmp = TmpFile.Parse(data);
-                    report.Append($"，模板 {tmp.Width}x{tmp.Height}，单格 {tmp.BlockWidth}x{tmp.BlockHeight}，{tmp.Images.Count} 地块");
-                }
             }
             catch (Exception exception)
             {
-                report.Append($" TMP 解析失败({exception.Message})");
+                report.Append($" 解析失败({exception.Message})");
                 try
                 {
                     var shp = ShpFile.Parse(data);

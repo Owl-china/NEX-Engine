@@ -32,7 +32,7 @@ internal sealed partial class TemperateHd
                     -.072f*(1-Smooth(.0f,.064f,cutLine))-.093f*(1-split)*erosion;
             }
         }
-        static float Noise3(float x,float y,int salt)
+        internal static float Noise3(float x,float y,int salt)
         {
             int i=(int)Floor(x),j=(int)Floor(y);
             float a=x-i,b=y-j;
@@ -42,7 +42,7 @@ internal sealed partial class TemperateHd
         }
 
         // Concave fractures between irregular pieces. Each stone has its own front and bevel planes.
-        static float Fracture(float x,float y,int salt,out float joint,out float tint)
+        internal static float Fracture(float x,float y,int salt,out float joint,out float tint)
         {
             int a=(int)Floor(x),b=(int)Floor(y);
             float d0=10,d1=10,front=0;

@@ -409,7 +409,7 @@ internal sealed class BuildingArt
     /// 所以由调用方分别传入。
     /// 个别建筑（例如围墙）没有剧场变体，目标文件缺失时退回原名，避免美术整个丢失。
     /// </summary>
-    private static string TheaterShp(Ra2AssetLibrary library, string stem, char theaterLetter)
+    internal static string TheaterShp(Ra2AssetLibrary library, string stem, char theaterLetter)
     {
         if (stem.Length < 2)
             return stem + ".shp";
@@ -543,7 +543,7 @@ internal sealed class BuildingArt
             art.Animations.Add(animation);
     }
 
-    private static BuildingAnimationSource? TryAnimation(Ra2AssetLibrary library, string name,
+    internal static BuildingAnimationSource? TryAnimation(Ra2AssetLibrary library, string name,
         float rate, int healthyCount = int.MaxValue, bool switchOnDamage = true, bool behindBody = false,
         bool damagedSecondHalf = false)
     {
@@ -657,6 +657,17 @@ internal sealed class BuildingArt
 
         return Texture.FromPixels(canvasWidth, canvasHeight, rgba);
     }
+
+#if NEX_BETA
+    // Some theaters store the entire building in SuperAnim and leave the body SHP blank.
+    internal void SetPoseBounds(ShpFrame idle)
+    {
+        if(idle.Width<=0 || idle.Height<=0)return;
+        TopInset=FindTopInset(CanvasWidth,CanvasHeight,idle);
+        GroundInsetY=CanvasHeight-FindBottomRow(idle);
+        AnchorOffsetX=FindHorizontalBias(CanvasWidth,idle);
+    }
+#endif
 
     /// <summary>画布顶部到第一行不透明像素的行数。透明度只取决于索引是否为 0，与调色板无关。</summary>
     private static int FindTopInset(int canvasWidth, int canvasHeight, ShpFrame frame)

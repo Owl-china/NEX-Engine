@@ -76,7 +76,13 @@ internal static class WeatherAudioTests
                 t.Check(Collect(type, 0).TrueForAll(b => b.Volume == 0), $"{type} 淡出时所有声层归零");
         }
         t.Check(Has(Collect(WeatherType.AcidRain), WeatherAudioPlan.AcidKey), "酸雨有独立腐蚀声");
-        t.Check(Has(Collect(WeatherType.Aurora), WeatherAudioPlan.AuroraKey), "磁暴有独立环境声");
+        var sky = Collect(WeatherType.Aurora);
+        var storm = Collect(WeatherType.ElectromagneticStorm);
+        t.Check(Has(sky, WeatherAudioPlan.AuroraKey) && Has(sky, WeatherAudioPlan.SnowKey)
+            && !Has(sky, WeatherAudioPlan.WindBlizzardKey), "极光保留轻柔的环境声和雪声");
+        t.Check(Has(storm, WeatherAudioPlan.WindBlizzardKey) && !Has(storm, WeatherAudioPlan.SnowKey)
+            && VolumeOf(storm, WeatherAudioPlan.AuroraKey) > VolumeOf(sky, WeatherAudioPlan.AuroraKey),
+            "电磁风暴采用独立的风声组合和更强的电流声");
     }
 
     private static void WeatherClipsHaveHeadroom(TestRunner t)

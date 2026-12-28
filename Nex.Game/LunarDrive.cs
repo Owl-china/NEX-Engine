@@ -100,8 +100,8 @@ public sealed partial class Ra2Game
 
     private UnitLight LunarUnitLight(Unit unit)
     {
-        float sign=_lunarLight==1?-1:1;
-        float slope=_lunarLight switch {1=>.79f,2=>3.45f,_=>1.22f};
+        float sign=_dynamicSun?-_sunLean*.5f:_lunarLight==1?-1:1;
+        float slope=_dynamicSun?_sunPitch:_lunarLight switch {1=>.79f,2=>3.45f,_=>1.22f};
         var sun=Vector3.Normalize(new Vector3(-2*sign-1,2*sign-1,slope*1.414214f));
         float direct=1;
         if(_lunarGround is {} g)
@@ -120,6 +120,7 @@ public sealed partial class Ra2Game
     private void DrawLunarDrive()
     {
         if(_testTank is not {} u || _lunarGround is not {} g || Input.IsKeyDown(Key.Space))return;
+        CastMoonDay();
         foreach(var (a,b) in _imprints.Values)
         {
             if(MathF.Abs((a.X-a.Y)*30*Zoom+_viewOriginX-_cameraX-Width/2)>Width/2+64)continue;
@@ -186,9 +187,8 @@ public sealed partial class Ra2Game
         {
             float x=Width-545;
             Renderer.Fill(x,Height-59,522,36,.025f,.044f,.077f,.84f);
-            UiText.Draw(Renderer,"左键 行驶 / 调查     8 跟车     9 环门     Tab 巡览     F1 操作说明",x+13,Height-52,15,(222,235,242));
+            UiText.Draw(Renderer,"左键 行驶 / 调查     8 跟车     9 登月区     Tab 巡览     F1 操作说明",x+13,Height-52,15,(222,235,242));
         }
     }
 }
 #endif
-

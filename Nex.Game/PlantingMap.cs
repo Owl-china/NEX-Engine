@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using Nex.Core;
+using Nex.Engine;
 
 namespace Nex.App;
 
@@ -132,6 +133,15 @@ public sealed partial class Ra2Game
                     || _world.TerrainAt(x+1,y+1) != TerrainType.Water) zones.Water(x,y);
                 continue;
             }
+            if (InFrontier)
+            {
+                if (FrontierMap.AtBase(x,y) || FrontierMap.Downtown(x,y) ||
+                    FrontierMap.DistanceFromVent(x,y)<19 || _world.TerrainAt(x,y)!=TerrainType.Clear)
+                    zones.Reserve(x,y,0);
+                else if (WaterNeighborMask(x,y)!=0) zones.Beach(x,y);
+                else zones.NaturalGround(x,y);
+                continue;
+            }
             if (_weatherLab)
             {
                 if (_earth!=null)
@@ -152,9 +162,23 @@ public sealed partial class Ra2Game
             if (set == catalog.ShorePieces) { zones.Water(x,y); zones.Beach(x,y); }
             else if (set == catalog.SandTile ||
                 string.Equals(catalog.GetSet(set)?.FileName,"dlat",StringComparison.OrdinalIgnoreCase)) sand.Add((x,y));
-            else if (set == catalog.ClearTile || set == catalog.GreenTile) zones.NaturalGround(x,y);
+            else if (set == catalog.ClearTile || set == catalog.GreenTile ||
+                (RemasterSkirmish && catalog.GetSet(set)?.FileName.ToLowerInvariant() is "glat" or "clat" or "ruff"))
+                zones.NaturalGround(x,y);
         }
-        foreach (var (x,y) in sand) zones.Sand(x,y);
+        foreach (var (x,y) in sand)
+        {
+            zones.Sand(x,y);
+            if (RemasterSkirmish && !zones.IsCoast(x,y)) zones.NaturalGround(x,y);
+        }
+        if (RemasterSkirmish)
+        {
+            foreach (var start in _map.Waypoints.Values)
+                zones.Reserve(start.X,start.Y,MatchArt.StartClearance);
+            foreach (var tile in _map.Tiles)
+                if (_world.IsInside(tile.X,tile.Y) && _pavedCells?[tile.Y*_mapSize+tile.X]==true)
+                    zones.Reserve(tile.X,tile.Y,0);
+        }
         foreach (var o in _map.Overlays) zones.Reserve(o.X,o.Y,0);
         foreach (var b in _map.Structures) zones.Reserve(b.X,b.Y,3);
     }
@@ -168,21 +192,20 @@ public sealed partial class Ra2Game
     private DecorationSprite? GroundPlant(string key)
     {
         if (_mapArt.TryGetValue(key, out var sprite)) return sprite;
-        if (FieldImage("plants",key,320,128) is { } image)
+        if (FieldLayers("plants",key,160,128) is {} layers)
         {
-            const int stride = 160 * 4;
-            var detail = DetailImage("plants", key, 320, 256);
-            var body = detail?.Rgba ?? new byte[stride * 128];
-            var shadow = new byte[stride * 128];
-            for (int row = 0; row < 128; row++)
+            var body=layers.Body;
+            var shadow=layers.Shadow.Rgba;
+            _landscape.ScaleShadow(shadow, BuildingShadowAlpha);
+            bool half=_naturalArt && !DetailEnabled;
+            var pixels=half ? HalfFieldBody(body.Rgba,160,128) : body.Rgba;
+            sprite=new DecorationSprite(pixels,shadow,80,64,54,2,half?2:body.Width/80)
             {
-                if (detail == null) Buffer.BlockCopy(image.Rgba,row*stride*2,body,row*stride,stride);
-                Buffer.BlockCopy(image.Rgba,(row*2+1)*stride,shadow,row*stride,stride);
-            }
-            for (int p = 3; p < shadow.Length; p += 4)
-                shadow[p] = (byte)MathF.Round(shadow[p] * BuildingShadowAlpha);
-            sprite = new DecorationSprite(body,shadow,80,64,54,2,detail.HasValue ? 4 : 2) { IsGroundCover = true };
+                IsGroundCover=true, Material=!_naturalArt ? SceneMaterial.None :
+                    key.Contains("_talus_",StringComparison.Ordinal) ? SceneMaterial.Stone : SceneMaterial.Foliage
+            };
         }
+        if (sprite!=null && !key.Contains("_talus_",StringComparison.Ordinal)) sprite.WindLoose=true;
         _mapArt[key] = sprite;
         return sprite;
     }
@@ -193,13 +216,20 @@ public sealed partial class Ra2Game
         _planting = null;
         if (zones == null || !FieldEnabled || _launchMode == "riverbank" || _theater == TheaterProfile.Lunar) return;
         int before = _decorations.Count;
-        ScatterNature(zones);
+        VegetationNeighborhood? habitat = _naturalField && GraphicsQuality.Active.CoverPercent > 0
+            ? new VegetationNeighborhood(_mapSize, _landscape.HabitatRadius) : null;
+        ScatterNature(zones, habitat);
+        if (habitat != null)
+            ScatterUnderstory(zones, habitat);
+        float densityScale=RemasterSkirmish ? MatchArt.CoverDensity*.01f : 1;
+        int offset=RemasterSkirmish ? MatchArt.Seed%8191 : 0;
         for (int y = 1; y < _mapSize-1; y++)
         for (int x = 1; x < _mapSize-1; x++)
         {
             if (!zones.CanPlant(x,y) || _world.TerrainAt(x,y) != TerrainType.Clear) continue;
             if (_weatherLab && Math.Abs(x-WeatherLabMap.Center) <= 7 && Math.Abs(y-WeatherLabMap.Center) <= 9) continue;
-            float chance = Hash01(29*x+473,53*y+177);
+            if(densityScale<=0)continue;
+            float chance = Hash01(29*x+473+offset,53*y+177)/densityScale;
             if (chance >= .34f) continue;
             // 只筛选额外花草，位置与时间、镜头、战斗随机数无关。
             int cover = GraphicsQuality.Active.CoverPercent;
@@ -208,11 +238,17 @@ public sealed partial class Ra2Game
             bool desert = climate == TheaterProfile.Desert, winter = climate == TheaterProfile.Snow;
             bool urban = climate == TheaterProfile.Urban || climate == TheaterProfile.NewUrban;
             float patch = ClusterNoise(x+379,y+503);
+            if (_matchLandscape is {} field)
+            {
+                var soil=field.Cell(x,y);
+                patch=Math.Clamp(patch+.21f*soil.X+.28f*soil.Y-.19f*soil.Z+.12f*(.5f-soil.W),0,1);
+            }
             float density = .027f + .31f * Math.Clamp((patch-.35f)*2.25f,0,1);
             if (chance >= density * (winter ? .34f : desert ? .46f : urban ? .32f : 1f)) continue;
             if (!CanDecorate(x,y)) continue;
             if (_world.OreAt(x-1,y)>0 || _world.OreAt(x+1,y)>0 || _world.OreAt(x,y-1)>0 || _world.OreAt(x,y+1)>0) continue;
             float group = ClusterNoise(x+101,y+909);
+            if(!winter && !desert && zones.InWoodland(x,y) && RemasterSkirmish)group*=.52f;
             float pick = Hash01(43*x+1,73*y+91);
             string name = winter ? "sno" : desert ? "des" : "tem";
             string kind;

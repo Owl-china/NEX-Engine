@@ -44,7 +44,10 @@ def bake(path):
 
 if __name__=="__main__":
     assets = Path(__file__).resolve().parents[2] / "Nex.Game" / "Assets"
-    paths = sorted(p for name in ("GroundV3","GroundV4") for p in (assets/name).rglob("*.png"))
+    # NativeGround handles cropped color panels separately. Keep profile and mask data intact.
+    paths = sorted(p for name in ("GroundV3","GroundV4") for p in (assets/name).rglob("*.png")
+                   if not {"UrbanV2","Harbor03","CliffFaces"}.intersection(p.relative_to(assets).parts)
+                   and not p.is_relative_to(assets/"GroundV3"/"FieldArt"/"Shadows"))
     if "--update" in sys.argv:
         paths = [p for p in paths if not p.with_suffix(".dds").exists() or
                  p.stat().st_mtime_ns > p.with_suffix(".dds").stat().st_mtime_ns]

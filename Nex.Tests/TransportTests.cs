@@ -13,6 +13,9 @@ internal static class TransportTests
 {
     public static void Run(TestRunner t)
     {
+#if NEX_BETA
+        TransportDoorsTests.Run(t);
+#endif
         LandingCraftIsNaval(t);
         ShipsOnlySailOnWater(t);
         HoveringShipCrossesShoreline(t);
@@ -73,7 +76,7 @@ internal static class TransportTests
         t.Check(ship.X > 8f, "登陆艇能从陆地开回水面");
     }
 
-    /// <summary>悬浮船停在陆地上时，载具要自己走到船所在的格心才上船。</summary>
+    /// <summary>悬浮船停在陆地上时，载具要自己开到登船点。</summary>
     private static void VehiclesWalkOntoShip(TestRunner t)
     {
         var world = new GameWorld(16, 16);
@@ -82,9 +85,12 @@ internal static class TransportTests
 
         world.OrderLoad(new[] { tank }, ship);
 
-        // 上船目标直接取运输船所在的格，而不是船边随便一块地
+#if NEX_BETA
+        t.Check(tank.GoalX<ship.X && MathF.Abs(tank.GoalY-ship.Y)<.6f,"上船目标在艇尾坡道前");
+#else
         t.Equal((int)MathF.Floor(ship.X), (int)MathF.Floor(tank.GoalX), "上船目标取运输船所在的列");
         t.Equal((int)MathF.Floor(ship.Y), (int)MathF.Floor(tank.GoalY), "上船目标取运输船所在的行");
+#endif
 
         // 离得还远时不能凭空装船，得自己开过去
         for (var i = 0; i < 20; i++)

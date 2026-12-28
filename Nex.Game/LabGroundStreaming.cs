@@ -29,6 +29,32 @@ internal sealed partial class TemperateView
         _ => throw new ArgumentOutOfRangeException(nameof(factor))
     };
 
+    // One requested camera, using the normal job list, pixel pool, upload and
+    // eviction limits. Retain the displayed view until all three zones are ready.
+    private (int X0,int Y0,int X1,int Y1,int Factor)? _wanted;
+    internal bool ViewReady => _wanted==null || failed || _prepared;
+    private bool _prepared;
+    internal void CancelView() => _wanted=null;
+
+    internal void RequestView(float x,float y,float zoom,int width,int height)
+    {
+        _wanted=null;
+        if (_virtual!=null || failed || _tiles.Count==0 || frame==0) return;
+        var bounds=Bounds(x,y,zoom,width,height);
+        var (x0,y0,x1,y1,factor)=bounds;
+        int need=0;
+        for(int j=y0;j<=y1;j++)
+        for(int i=x0;i<=x1;i++)
+            if(_tiles.ContainsKey((i,j)) &&
+                (!cache.TryGetValue((i,j),out var present) || present.Factor<factor)) need++;
+        if(need==0)return;
+        // For unusually large windows keep the standard streaming behaviour
+        // when even one requested view would exceed this quality's budget.
+        if((long)need*W*H*4*factor*factor>_quality.CacheMiB*MiB)return;
+        _prepared=false;
+        _wanted=bounds;
+    }
+
     private void StreamGround(SpriteRenderer renderer, float x, float y, float zoom,
         int x0, int y0, int x1, int y1, int factor)
     {
@@ -43,11 +69,27 @@ internal sealed partial class TemperateView
         _lastY = y;
         _lastZoom = zoom;
         bool moving = _lastMove != 0 && Stopwatch.GetElapsedTime(_lastMove, now).TotalMilliseconds < (factor == 4 && LabSurface?.IsEarth == false ? 110 : 170);
+        bool preparing=_wanted.HasValue;
+        float size=W*zoom;
+        if(_wanted is {} target)
+        {
+            // The camera has not moved yet. Show exactly the current terrain,
+            // without queuing its neighbours or starting duplicate work.
+            for(int j=y0;j<=y1;j++)
+            for(int i=x0;i<=x1;i++)
+            {
+                if(!cache.TryGetValue((i,j),out var tile))continue;
+                tile.Frame=frame;
+                PaintSurface(renderer,tile.Image,x,y,i,j,size);
+            }
+            (x0,y0,x1,y1,factor)=target;
+            moving=false;
+        }
         int dx = moving ? _directionX : 0, dy = moving ? _directionY : 0;
         int columns = x1 - x0 + 1, rows = y1 - y0 + 1;
         int tileBytes = W * H * 4 * factor * factor;
         int budget = _quality.CacheMiB * MiB;
-        int pad = _quality.PrefetchRings;
+        int pad = preparing ? 0 : _quality.PrefetchRings;
         while (pad > 0 && (long)(columns + 2*pad)*(rows + 2*pad)*tileBytes > budget) pad--;
         int left = x0 - pad + Math.Min(dx, 0), right = x1 + pad + Math.Max(dx, 0);
         int top = y0 - pad + Math.Min(dy, 0), bottom = y1 + pad + Math.Max(dy, 0);
@@ -66,7 +108,7 @@ internal sealed partial class TemperateView
                 break;
             }
             if (key.X >= left && key.X <= right && key.Y >= top && key.Y <= bottom &&
-                (job.Factor == factor || (job.Factor < factor && !cache.ContainsKey(key))))
+                (job.Factor == factor || (!preparing && job.Factor < factor && !cache.ContainsKey(key))))
             {
                 int length = job.Job.Result.Length;
                 if (sent > 0 && (sent + length > 4 * MiB ||
@@ -76,7 +118,7 @@ internal sealed partial class TemperateView
                 sent += length;
             }
             // FromGround 已把像素复制到上传页。超预算而延迟提交的结果仍由任务持有。
-            PixelPool(job.Factor).Return(job.Job.Result);
+            SurfacePool(job.Factor).Return(job.Job.Result);
             _finished.Add(key);
         }
         foreach (var key in _finished) jobs.Remove(key);
@@ -86,8 +128,7 @@ internal sealed partial class TemperateView
         // 4× 块占 16 张远景块。缩远且预算紧张时，后台生成目标档，整张就绪才替换。
         bool farView = factor == 1 && LabSurface?.IsEarth == false;
         bool shrink = moving && farView && bytes > budget * 3 / 4;
-        int visible = 0;
-        float size = W * zoom;
+        int visible = 0, ready = 0;
         int aimX = x0 + x1 + dx * (columns / 2), aimY = y0 + y1 + dy * (rows / 2);
         for (int j = top; j <= bottom; j++)
         for (int i = left; i <= right; i++)
@@ -98,9 +139,16 @@ internal sealed partial class TemperateView
             if (inside) visible++;
             if (cache.TryGetValue(key, out var c))
             {
-                if (inside) renderer.DrawGround(c.Image, x + i * size, y + j * size, size, size);
                 c.Frame = frame;
-                if (c.Factor == factor || (moving && !shrink)) continue;
+                if (preparing)
+                {
+                    if(c.Factor>=factor){ready++;continue;}
+                }
+                else
+                {
+                    if (inside) PaintSurface(renderer,c.Image,x,y,i,j,size);
+                    if (c.Factor == factor || (moving && !shrink && volcanicGround==null)) continue;
+                }
             }
             if (jobs.ContainsKey(key)) continue;
             // 移动时先铺 1×，停稳后按原算法恢复全精度。先补空缺，再升级，最后预取。
@@ -109,9 +157,10 @@ internal sealed partial class TemperateView
             if (!inside && moving && !ahead) continue;
             int priority = inside ? (c == null ? 0 : shrink ? -1 : 1) : 2;
             int rank = 1024 * priority + Math.Abs(2*i - aimX) + Math.Abs(2*j - aimY);
-            _requests.Add((rank, i, j, moving ? 1 : factor));
+            _requests.Add((rank, i, j, moving && volcanicGround==null ? 1 : factor));
         }
 
+        if(preparing) _prepared=ready==visible;
         // 三个分区按可见面积分摊并发，给海面投影和游戏逻辑留出 CPU。
         // 停稳后加速补齐目标精度，移动时为海面和场景投影留出余量。
         int workers = !moving
@@ -138,18 +187,18 @@ internal sealed partial class TemperateView
         TrimCache(idle < 3 ? budget : idle < 12 ? Math.Min(96*MiB,budget) : 16 * MiB, farView);
     }
 
-    private void StartTile(int i, int j, int factor)
+    private void StartTile(int i, int j, int factor, System.Threading.CancellationToken cancel=default)
     {
         jobs[(i,j)] = (factor, Task.Run(() =>
         {
-            byte[] pixels = PixelPool(factor).Rent(W * H * 4 * factor * factor);
-            try { return Bake(i * W, j * H, factor, pixels); }
+            byte[] pixels = SurfacePool(factor).Rent(W * H * TileBytes * factor * factor);
+            try { return Bake(i * W, j * H, factor, pixels, cancel:cancel); }
             catch
             {
-                PixelPool(factor).Return(pixels);
+                SurfacePool(factor).Return(pixels);
                 throw;
             }
-        }));
+        },cancel));
     }
 
     private void TrimCache(int budget, bool farView)

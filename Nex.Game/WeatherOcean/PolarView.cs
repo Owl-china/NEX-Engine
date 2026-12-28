@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading.Tasks;
 using Nex.Core;
 using Nex.Engine;
+using Nex.Engine.Formats;
 
 namespace Nex.App;
 
@@ -15,7 +16,8 @@ public sealed partial class Ra2Game
     private const int FirstBerg=-2000000;
     private void PrepareIce()
     {
-        _oceanMesh.EnableIce(true);
+        var shoreIce=OceanOptics.Config.ShoreIce;
+        _oceanMesh.EnableIce(true,shoreIce);
         _waterDepth.PreviewIce((x,y)=>TerrainZoneAt(x,y)==ZoneSnow,WeatherLabMap.Center);
         _iceDrift=new IceDrift(_waterDepth,_waterDepth.Ice!.Pieces);
         _iceJob=Task.Run(()=>
@@ -25,17 +27,21 @@ public sealed partial class Ra2Game
             PolarArt.Raster Load(int i)
             {
                 if(i>=3)return gen.Build(i-3,false);
-                string file=Path.Combine(AppContext.BaseDirectory,"Assets","IceArt",$"berg{i}.bin");
-                if(!File.Exists(file))return gen.Build(i,true);
-                using var data=new BinaryReader(File.OpenRead(file));
-                int width=data.ReadInt32(),height=data.ReadInt32(),r=data.ReadInt32(),line=data.ReadInt32();
-                if(r!=(i==0?440:300)||width!=4*r||height!=5*r/2||line!=3*r/2 ||
-                   data.BaseStream.Length!=16+width*height*4)return gen.Build(i,true);
-                return new(data.ReadBytes(width*height*4),width,height,r,line);
+                string file=Path.Combine(AppContext.BaseDirectory,"Assets","IceArt",$"berg{i}.dds");
+                int r=i==0?440:300;
+                try
+                {
+                    var image=Bc7Dds.MaskedPanel(file,4*r,5*r/2);
+                    return new(image.Rgba,image.Width,image.Height,r,3*r/2);
+                }
+                catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    return gen.Build(i,true);
+                }
             }
             Parallel.For(0,shapes.Length,new ParallelOptions{MaxDegreeOfParallelism=4},i=>
                 shapes[i]=Load(i));
-            return (shapes,gen.Shelf());
+            return (shapes,gen.Shelf(shapes.AsSpan(3),shoreIce));
         });
     }
 

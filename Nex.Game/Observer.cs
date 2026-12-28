@@ -14,7 +14,7 @@ public sealed partial class Ra2Game
     private static readonly string[] CameraKinds={"全部","步兵","车辆","飞机","舰船","建筑","动物"};
     private readonly List<object> _subjects=new();
     private readonly HashSet<int> _cameraHeld=new();
-    private bool _observing,_cleanView,_freeze,_slow,_oldCursor;
+    private bool _observing,_cleanView,_freeze,_slow;
     private (float X,float Y,float Z) _returnView;
     private object? _subject;
     private int _filter,_panX,_panY;
@@ -36,7 +36,7 @@ public sealed partial class Ra2Game
         _noticeTime=0;
         _observing=false;
         (_cameraX,_cameraY,_zoom)=_returnView;
-        Window.CursorVisible=_oldCursor;
+
         _subject=null;
         _subjects.Clear();
         ClampCamera();
@@ -105,7 +105,7 @@ public sealed partial class Ra2Game
     {
         if(_saving is {IsCompleted:true}){Notice(_saving.Result);_saving=null;}
         _noticeTime-=delta;
-        bool toggle=CameraKey(0x7A);
+        bool toggle=Bindings.Pressed(Input,"NexObserver");
         if(_observing&&(toggle||Input.IsKeyDown(Key.Escape)))
         {
             _waitEscape=Input.IsKeyDown(Key.Escape);
@@ -118,8 +118,8 @@ public sealed partial class Ra2Game
             if(!toggle||_matchOver||_overview||TerrainPreview)return false;
             HandleBattleButton(BattleButton.Cancel);
             _returnView=(_cameraX,_cameraY,_zoom);
-            _oldCursor=Window.CursorVisible;
-            Window.CursorVisible=true;
+
+
             _observing=true;
             _cleanView=_freeze=_slow=false;
             _filter=0;
@@ -182,7 +182,7 @@ public sealed partial class Ra2Game
         string state=rec?$"●  {sec/60:00}:{sec%60:00}   R 停止":_saving!=null?"正在保存…":"R  开始录像";
         UiText.Draw(Renderer,state,x+642,y+10,18,rec?((byte)255,(byte)125,(byte)108):((byte)229,(byte)232,(byte)222));
         Renderer.Fill(x+18,y+42,782,1,.31f,.51f,.48f,.5f);
-        UiText.Draw(Renderer,"左键跟拍   右拖平移   滚轮缩放   Tab 切换   空格暂停   V 慢放   H 隐藏   F11 退出",x+18,y+53,17,(182,204,203));
+        UiText.Draw(Renderer,"左键跟拍   右拖平移   滚轮缩放   Tab 切换   空格暂停   V 慢放   H 隐藏   Esc 退出",x+18,y+53,17,(182,204,203));
         string hint=_noticeTime>0?_notice:"0 全部    1 步兵    2 车辆    3 飞机    4 舰船    5 建筑    6 动物 / 换物种";
         float w=UiText.Measure(hint,16).Width+30;
         Renderer.Fill((Width-w)/2,y-39,w,34,.022f,.054f,.066f,.86f);

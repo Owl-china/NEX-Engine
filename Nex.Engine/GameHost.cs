@@ -63,6 +63,10 @@ public abstract class GameHost : IDisposable
     /// </summary>
     protected void CaptureFrame(string path) => _pendingShot = path;
 
+#if NEX_BETA
+    protected bool JournalRequested { get; set; }
+    protected virtual void OnCaptureResult(string path,bool saved) {}
+#endif
     public void Run()
     {
         Load();
@@ -87,13 +91,27 @@ public abstract class GameHost : IDisposable
                 Update(delta);
                 Draw();
 #if NEX_BETA
-                if (_pendingShot is null) JournalFrame.Tick(Input, Width, Height);
+                if (_pendingShot is null) JournalFrame.Tick(JournalRequested, Width, Height);
+                JournalRequested=false;
 #endif
 
                 // 必须在 Present 之前读回，否则后备缓冲内容已失效
                 if (_pendingShot is not null)
                 {
+#if NEX_BETA
+                    try
+                    {
+                        Screenshot.SaveBmp(_pendingShot, Width, Height);
+                        OnCaptureResult(_pendingShot,true);
+                    }
+                    catch(Exception error) when(error is System.IO.IOException or UnauthorizedAccessException)
+                    {
+                        Console.Error.WriteLine(error.Message);
+                        OnCaptureResult(_pendingShot,false);
+                    }
+#else
                     Screenshot.SaveBmp(_pendingShot, Width, Height);
+#endif
                     _pendingShot = null;
                 }
 

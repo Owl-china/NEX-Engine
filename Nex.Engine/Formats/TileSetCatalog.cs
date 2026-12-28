@@ -10,10 +10,11 @@ public sealed class TileSet
     public string FileName { get; init; } = string.Empty;
     public string SetName { get; init; } = string.Empty;
     public int TilesInSet { get; init; }
+    internal bool SingleTemplate { get; init; }
 }
 
 /// <summary>
-/// 瓦片集目录：解析 theater ini（ra2.mix 里的 temperat.ini），
+/// 瓦片集目录使用 NEX 地形包内置的剧场定义，
 /// 并按原版规则给出「集号 + 集内序号 + 格子坐标 → TMP 文件」。
 ///
 /// 变体选择照抄 gamemd：变体数超过 4 的集用 8×8 晶格，
@@ -120,25 +121,28 @@ public sealed class TileSetCatalog
                 FileName = section.ReadString("FileName", string.Empty) ?? string.Empty,
                 SetName = section.ReadString("SetName", string.Empty) ?? string.Empty,
                 TilesInSet = section.ReadInt("TilesInSet"),
+                SingleTemplate = section.ReadBool("NexSingleTemplate"),
             });
         }
     }
 
     /// <summary>
-    /// 载入剧场瓦片表；ra2.mix 缺对应 ini 时返回 null。
-    /// extension 是该剧场的瓦片扩展名（含点），决定同名瓦片从哪套 mix 取图。
+    /// extension 选择 NEX 地形包，旧调用者的 iniName 参数仅保留接口兼容性。
     /// </summary>
     public static TileSetCatalog? Load(Ra2AssetLibrary library, string iniName = "temperat.ini",
         string extension = ".tem")
     {
+        extension=extension.ToLowerInvariant();
+        if (!NexTiles.Supported(extension)) return null;
+        var pack=library.Ground(extension);
 #if NEX_BETA
-        var md=iniName.EndsWith(".ini",StringComparison.OrdinalIgnoreCase) ? iniName[..^4]+"md.ini" : iniName;
-        var data=library.Media.Read(md) ?? library.ReadFile(iniName);
+        return new TileSetCatalog(library, pack.Definitions, extension);
 #else
-        var data = library.ReadFile(iniName);
+        return new TileSetCatalog(library, pack.ClassicDefinitions, extension);
 #endif
-        return data is null ? null : new TileSetCatalog(library, IniFile.Parse(data), extension);
     }
+
+    public int[] WaterHistogram() => (int[])_library.Ground(Extension).WaterHistogram.Clone();
 
     public IReadOnlyList<TileSet> Sets => _sets;
 
@@ -250,6 +254,7 @@ public sealed class TileSetCatalog
 
     private string[] ResolveVariants(TileSet set, int indexInSet)
     {
+        if (set.SingleTemplate) indexInSet=0;
         var key = (set.Number, indexInSet);
         if (_variants.TryGetValue(key, out var cached))
             return cached;
@@ -261,7 +266,7 @@ public sealed class TileSetCatalog
         for (var r = '`'; r <= 'z'; r++)
         {
             var name = baseName + (r >= 'a' ? r.ToString() : string.Empty) + Extension;
-            if (!_library.Contains(name))
+            if (!_library.Ground(Extension).Contains(name))
                 break;
 
             names.Add(name);

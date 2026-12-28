@@ -45,6 +45,37 @@ public sealed partial class Unit
         _hasLiveSample=true;
     }
 
+    // 只给携带短时外力的坠机分配此快照。速度、角速度、坐标均沿用坠毁系统的单位。
+    internal sealed record AirImpulse(Vector2 Delta,Vector3 Spin,float Seconds,float StartRoll)
+    {
+        internal float Fraction(float time)
+        {
+            float u=Math.Clamp(time/Seconds,0,1);
+            return u*u*(3-2*u);
+        }
+    }
+    private AirImpulse? _exitImpulse;
+
+    // 在真实坠机子步中施加有限时长的冲量。累计量在两端导数为零，
+    // 用子步两端之差分配，改变帧率或因高速增加碰撞采样不会重复施力。
+    private float ApplyAirImpulse(float dt)
+    {
+        if(_exitImpulse is not {} impulse)return 1;
+        float f=impulse.Fraction(_crashTime);
+        float portion=f-impulse.Fraction(_crashTime-dt);
+        _crashVelocityX+=impulse.Delta.X*portion;
+        _crashVelocityY+=impulse.Delta.Y*portion;
+        _angularVelocity+=impulse.Spin*portion;
+        if(_crashTime>=impulse.Seconds)_exitImpulse=null;
+        return f;
+    }
+
+    private void TrackBreakupSpin(Vector3 angular)
+    {
+        _worldSpin=CrashAxis(angular.X,0)+new Vector3(MathF.Sin(_bodyAngle)*angular.Y,
+            -MathF.Cos(_bodyAngle)*angular.Y,angular.Z);
+    }
+
     private void LaunchFromMotion()
     {
         var m=Motion;
@@ -63,6 +94,9 @@ public sealed partial class Unit
         _crashLaunchSpeed=MathF.Sqrt(v.X*v.X+v.Y*v.Y);
         _ground=CrashSurfaces.GroundAt(CrashWorld,X,Y);
         if (HitWingSign!=0) _crashSpin=HitWingSign;
+#if NEX_BETA
+        if(CarriedByWind is {FatalEjection:true} air)_exitImpulse=air.ExitImpulse();
+#endif
     }
 
     private Vector3 CrashWind()
@@ -101,6 +135,7 @@ public sealed partial class Unit
 
     private void RecordContact(CrashSurface surface)
     {
+        _exitImpulse=null;
         _lastSurface=surface;
         CrashImpactSpeed=CrashVelocity.Length();
         CrashImpactEnergy=.5f*CrashMass*CrashVelocity.LengthSquared();

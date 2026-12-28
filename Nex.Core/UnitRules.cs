@@ -7,6 +7,10 @@ namespace Nex.Core;
 /// <summary>一辆载具的规则数值，全部对应原版 rules(md).ini 里的载具段与武器段。</summary>
 public sealed class UnitRule
 {
+#if NEX_BETA
+    public DoorLayout? Door;
+    public float? DoorOffset, CushionWash;
+#endif
     /// <summary>耐久，对应载具段的 Strength。</summary>
     public float MaxHp;
 
@@ -58,11 +62,13 @@ public sealed class UnitRule
     /// </summary>
     public string? DeployInto;
 
-    /// <summary>
-    /// 受损烟雾持续多久（秒），对应 rules 里的 DamageSmokeTime。
-    /// 单位跌到半血以下会点燃一轮，烧完熄灭；再挨打重新计满。
-    /// </summary>
-    public float DamageSmokeTime = Unit.DefaultDamageSmokeDuration;
+    /// <summary>按单位覆盖受损烟雾时长，单位为秒。没有覆盖时使用全局值。</summary>
+    internal float? SmokeTimeOverride;
+    public float DamageSmokeTime
+    {
+        get => SmokeTimeOverride ?? UnitRules.DamageSmoke.DurationSeconds;
+        set => SmokeTimeOverride = float.IsFinite(value) ? Math.Clamp(value,0,DamageSmokeRules.MaxSeconds) : null;
+    }
 
     /// <summary>视野半径（格），对应 rules 里的 Sight；0 表示没写，由 FogOfWar 按类型给默认值。</summary>
     public float Sight;
@@ -235,6 +241,8 @@ public sealed class UnitRule
     /// 开火不自减，也不会因为弹尽而返航装填。
     /// </summary>
     public bool InfiniteAmmo;
+    /// <summary>保留无限弹药的余量栏。关掉后，无消耗的机炮不占用舱容行。</summary>
+    public bool ShowInfiniteAmmo = true;
 
     /// <summary>
     /// 副武器是专门的对空炮（本地键 AntiAirSecondary=yes）：打飞机时整套切到 Secondary 那一门。
@@ -252,6 +260,25 @@ public sealed class UnitRule
 /// </summary>
 public static class UnitRules
 {
+#if NEX_BETA
+    public static void ResetTransportDoors()
+    {
+        TransportSettings.Reset();
+        foreach(var rule in Rules.Values)
+        {
+            rule.Door=null;
+            rule.DoorOffset=rule.CushionWash=null;
+        }
+    }
+#endif
+    public static DamageSmokeRules DamageSmoke { get; private set; } = new();
+
+    public static void ResetDamageSmoke()
+    {
+        DamageSmoke = new();
+        foreach (var rule in Rules.Values) rule.SmokeTimeOverride = null;
+    }
+
     /// <summary>旧版 Speed 权重到「格/秒」的换算系数：1 = 0.5 格/秒。</summary>
     public const float SpeedCellsPerSecond = 0.5f;
 
@@ -259,6 +286,9 @@ public static class UnitRules
     public const float LogicFramesPerSecond = 15f;
 
     /// <summary>引擎类型名 → rules(md).ini 段名。</summary>
+#if NEX_BETA
+    internal static string? ActorSection(string type) => SectionNames.GetValueOrDefault(type);
+#endif
     private static readonly Dictionary<string, string> SectionNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["gtnk"] = "GTNK",
@@ -577,7 +607,9 @@ public static class UnitRules
             Naval = true,
             Sight = 8f,
             PrimaryWeapon = "Medusa",
+#if !NEX_BETA
             ScatterTargets = 3,
+#endif
             AirTargetsOnly = true,
             Rot = 1f,
             TurretRot = 0f,
@@ -752,9 +784,30 @@ public static class UnitRules
 
     /// <summary>用 rules(md).ini 文本覆盖默认值。找不到的段与键保持原值。</summary>
     public static void LoadFromIni(string iniText)
+#if NEX_BETA
+        => LoadFromSections(UnitRules.ParseSections(iniText));
+
+    internal static void DropImported(string type)
+    {
+        SectionNames.Remove(type);
+        Rules.Remove(type);
+    }
+
+    internal static void RegisterImported(string type, string section)
+    {
+        SectionNames[type] = section;
+        Rules[type] = new UnitRule();
+    }
+
+    public static void LoadFromSections(Dictionary<string, Dictionary<string, string>> sections)
+    {
+        TransportSettings.Load(sections);
+#else
     {
         var sections = Parse(iniText);
+#endif
 
+        DamageSmoke = DamageSmoke.Apply(sections);
         foreach (var pair in SectionNames)
         {
             if (sections.TryGetValue(pair.Value, out var section))
@@ -788,7 +841,9 @@ public static class UnitRules
             rule.IdleTurretRot = Math.Max(0f, idleTurretRot);
 
 #if NEX_BETA
-        if (TryParseFlag(section, "FireOnMove", out var movingFire)) rule.FireOnMove = movingFire;
+        if (TryParseFlag(section, "FireOnMove", out var movingFire) ||
+            TryParseFlag(section, "OpportunityFire", out movingFire))rule.FireOnMove=movingFire;
+        else if(section.ContainsKey("NexType"))rule.FireOnMove=false;
         if (TryFloat(section, "RollingTurnDegrees", out var rolling) && float.IsFinite(rolling))
             rule.RollingTurnDegrees = Math.Clamp(rolling, 0f, 45f);
         if (TryFloat(section, "FireWindup", out var windup) && float.IsFinite(windup))
@@ -801,9 +856,16 @@ public static class UnitRules
         if (TryFloat(section, "Salvo", out var salvo))
             rule.Salvo = Math.Max(1, (int)salvo);
 
-        // 受损烟雾持续秒数；不写就沿用默认时长
-        if (TryFloat(section, "DamageSmokeTime", out var smokeTime))
-            rule.DamageSmokeTime = Math.Max(0f, smokeTime);
+        if (TryFloat(section, "DamageSmokeTime", out var smokeTime) && float.IsFinite(smokeTime))
+            rule.DamageSmokeTime = smokeTime;
+#if NEX_BETA
+        if(section.TryGetValue("CargoDoor",out var door) && Enum.TryParse<DoorLayout>(door,true,out var layout)
+            && Enum.IsDefined(layout)) rule.Door=layout;
+        if(TryFloat(section,"CargoDoorOffset",out float offset) && float.IsFinite(offset))
+            rule.DoorOffset=Math.Clamp(offset,.1f,1.8f);
+        if(TryFloat(section,"CushionWash",out float wash) && float.IsFinite(wash))
+            rule.CushionWash=Math.Clamp(wash,0,1.5f);
+#endif
 
         // 视野半径（格）：原版 Sight，可在此逐单位覆盖
         if (TryFloat(section, "Sight", out var sight))
@@ -906,13 +968,23 @@ public static class UnitRules
 #if NEX_BETA
             // 原版 Ammo=-1 表示无限弹药（基洛夫飞艇这类不写 Ammo 的飞机也是无限）：
             // 记成「无限」而不是把弹仓清零，否则飞机进不了对地挂载状态
-            if (ammoValue < 0)
-                rule.InfiniteAmmo = true;
-            else
+            rule.InfiniteAmmo = ammoValue < 0;
+            if (!rule.InfiniteAmmo)
 #endif
                 rule.Ammo = Math.Max(0, ammoValue);
         }
 #if NEX_BETA
+        if (TryParseFlag(section, "ShowInfiniteAmmo", out var showAmmo))
+            rule.ShowInfiniteAmmo = showAmmo;
+        if (TryParseFlag(section, "Aircraft", out var aircraft)) rule.Aircraft = aircraft;
+        if (TryParseFlag(section, "Helicopter", out var helicopter)) rule.Helicopter = helicopter;
+        if (TryParseFlag(section, "InfiniteAmmo", out var infinite)) rule.InfiniteAmmo = infinite;
+        if (TryParseFlag(section, "DisguisesAsTree", out var tree)) rule.DisguisesAsTree = tree;
+        if (TryParseFlag(section, "AirTargetsOnly", out var airOnly)) rule.AirTargetsOnly = airOnly;
+        if (TryParseFlag(section, "RamsTargets", out var rams)) rule.RamsTargets = rams;
+        if (TryParseFlag(section, "PassengersInfantryOnly", out var infantry)) rule.PassengersInfantryOnly = infantry;
+        if (TryParseFlag(section, "Ifv", out var ifv)) rule.Ifv = ifv;
+        if (TryFloat(section, "ScatterTargets", out var scatter)) rule.ScatterTargets = Math.Max(1, (int)scatter);
         if (TryParseFlag(section, "SelfHealing", out var selfHealing))
             rule.SelfHealing = selfHealing;
 
@@ -937,7 +1009,7 @@ public static class UnitRules
         if (section.TryGetValue("Secondary", out var secondary) && secondary.Trim().Length > 0)
             rule.SecondaryWeapon = secondary;
 
-        // 护甲：原版 Armor= 统一折算成 1~7 档，数字、字母、常见重量名都认
+        // 护甲：原版 Armor= 由适配表映射到 Verses 对应列，数字、字母、常见重量名都认
         if (section.TryGetValue("Armor", out var armor) && TryParseArmorTier(armor, out var armorTier))
             rule.ArmorTier = armorTier;
 
@@ -955,8 +1027,13 @@ public static class UnitRules
             UnitCatalog.SetFootprint(type, footprintWidth, footprintLength);
     }
 
+#if NEX_BETA
+    internal const int ArmorCount = 11;
+#else
+    internal const int ArmorCount = 7;
+#endif
     /// <summary>
-    /// 护甲写法统一折算成 1~7：数字、字母 A~G、tierN 三种都认。
+    /// 护甲支持数字、旧版 A~G、tierN。Beta 额外保留完整的原版 Verses 列。
     /// 字母和数字只是输入别名，内部只有一套顺序（1 最薄、7 最厚）。
     /// </summary>
     internal static bool TryParseArmorTier(string raw, out int tier)
@@ -968,7 +1045,7 @@ public static class UnitRules
 
         if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
         {
-            if (number is < 1 or > 7)
+            if (number is < 1 or > ArmorCount)
                 return false;
 
             tier = number;
@@ -983,7 +1060,7 @@ public static class UnitRules
 
         if (text.StartsWith("tier", StringComparison.Ordinal)
             && int.TryParse(text[4..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var explicitTier)
-            && explicitTier is >= 1 and <= 7)
+            && explicitTier is >= 1 and <= ArmorCount)
         {
             tier = explicitTier;
             return true;
@@ -1056,6 +1133,20 @@ public static class UnitRules
             if (line.Length == 0 || line.StartsWith(";"))
                 continue;
 
+#if NEX_BETA
+            // [段名] 后可以跟注释。不完整的段也要截断上一节，避免串入前一个单位。
+            if (line.StartsWith('['))
+            {
+                int close = line.IndexOf(']');
+                int commentStart = line.IndexOf(';');
+                string name = close > 1 && (commentStart < 0 || commentStart > close)
+                    ? line[1..close].Trim() : string.Empty;
+                current = null;
+                if (name.Length > 0 && !sections.TryGetValue(name, out current))
+                    sections[name] = current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                continue;
+            }
+#else
             if (line.StartsWith('[') && line.EndsWith(']'))
             {
                 current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1063,6 +1154,7 @@ public static class UnitRules
                 continue;
             }
 
+#endif
             if (current is null)
                 continue;
 

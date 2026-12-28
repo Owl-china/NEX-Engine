@@ -8,13 +8,13 @@ namespace Nex.Core;
 public sealed record CliffTerrainRules(bool SpecialCliffs = true, bool ConnectedExits = true,
     int ExitRadius = 8, bool PreserveBase = true, bool SteepSlopes = true)
 {
-    public static CliffTerrainRules Active { get; set; } = new();
-
     private static FrozenSet<string> ParseSets(string names) =>
         names.Split(',',StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     private static readonly FrozenSet<string> DefaultSets = ParseSets(
         "cliff,cliffa,cliffc,mclif,mclifa,mclifc,dcliff,wcliff,wclifa,wclifb,wclifc,mwclif,mwclfa,mwclfb,wcave,mwcave,ramp,clifx,mclfx,clifxl,cliffx,mclifx,wclifx,mwclfx,rmpx,rampx,crevas,w-a-,w-b-,w-c-,w-d-");
+    // 首次加载 Active 时实例初始化器就需要 DefaultSets。
+    public static CliffTerrainRules Active { get; set; } = new();
     public FrozenSet<string> CliffSets { get; init; } = DefaultSets;
     public bool IsCliffSet(string? name) => SpecialCliffs && name != null && CliffSets.Contains(name);
 

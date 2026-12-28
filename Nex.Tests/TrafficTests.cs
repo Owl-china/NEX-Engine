@@ -21,8 +21,42 @@ internal static class TrafficTests
         StructureDoorwaysAreWalkable(t);
 #if NEX_BETA
         VehicleYieldTests.Run(t);
+        RefillTraffic(t);
 #endif
     }
+
+#if NEX_BETA
+    private static void RefillTraffic(TestRunner t)
+    {
+        var world = new GameWorld(96, 96) { EnemyAi = null, TrackOutcome = false };
+        void Reinforce()
+        {
+            for (int i = 0; i < 256; i++)
+                world.Spawn("cons", Scenario.EnemyOwner, 55.5f + i % 16, 55.5f + i / 16, 1f);
+        }
+        Reinforce();
+        var tanks = new List<Unit>();
+        for (int y = 6; y <= 30; y += 8)
+        {
+            var tank = world.Spawn("gtnk", Scenario.PlayerOwner, 2.5f, y + .5f, 3f);
+            world.Spawn("gi", Scenario.PlayerOwner, 6.5f, y + .5f, 1f);
+            tank.MoveTo(14.5f, y + .5f);
+            tanks.Add(tank);
+        }
+        for (int i = 0; i < 200; i++)
+        {
+            if (i == 24)
+            {
+                // Keep the count unchanged while moving every survivor to a new slot.
+                world.ClearUnits(Scenario.EnemyOwner);
+                Reinforce();
+            }
+            world.Update(.05f);
+        }
+        t.Check(tanks.TrueForAll(u => !u.IsDead && u.X > 9),
+            "大队等量补员后，原有车队保留指令并绕开静止友军");
+    }
+#endif
 
     /// <summary>
     /// 精炼厂与战争工厂占地最右下角那一格是门口（混凝土坡道所在格）：

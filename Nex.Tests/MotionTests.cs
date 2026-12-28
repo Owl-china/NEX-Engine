@@ -1,6 +1,7 @@
 #if NEX_BETA
 using System;
 using System.IO;
+using System.Linq;
 using System.Collections.Generic;
 using Nex.Core;
 
@@ -59,7 +60,7 @@ internal static class MotionTests
     }
 
     /// <summary>先找当前工作目录，再找程序输出目录——和引擎加载规则时的顺序一致。</summary>
-    private static string? ReadBetaRules()
+    internal static string? ReadBetaRules()
     {
         var candidates = new[]
         {
@@ -69,7 +70,12 @@ internal static class MotionTests
 
         foreach (var path in candidates)
             if (File.Exists(path))
-                return File.ReadAllText(path);
+            {
+                var snapshot = Path.Combine(Path.GetDirectoryName(path)!, "OriginalUnits.beta.ini");
+                var data = OriginalUnits.Compose(File.ReadAllText(snapshot), File.ReadAllText(path));
+                return string.Join("\n", data.Sections.Select(section => "[" + section.Key + "]\n" +
+                    string.Join("\n", section.Value.Select(pair => pair.Key + "=" + pair.Value))));
+            }
 
         return null;
     }

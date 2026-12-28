@@ -7,7 +7,7 @@ namespace Nex.App;
 
 internal sealed partial class WeatherOverlay
 {
-    private Texture? _wetAtlas, _vapour, _dustBank, _softFlake;
+    private Texture? _wetAtlas, _softFlake;
     private float _wet, _cover, _airX, _airY, _originX, _originY, _zoom = 1;
     private GameWorld? _surfaceWorld;
     private int _maxLevel;
@@ -15,7 +15,6 @@ internal sealed partial class WeatherOverlay
     private byte[]? _surfaceLevels;
     private (float X, float Y, float Zoom, int Width, int Height)? _surfaceView;
     private float _flowX, _flowY;
-    public (float X, float Y) FogOffset => (_airX / SpanX + _airY / SpanY, _airY / SpanY - _airX / SpanX);
 
     // Anchor ground events to the same projected origin as the terrain, even during zoom.
     public void SetView(GameWorld world, float originX, float originY, float zoom, int maxLevel = 0,
@@ -26,6 +25,8 @@ internal sealed partial class WeatherOverlay
         _viewHeight = Math.Max(0, viewHeight);
         if (!ReferenceEquals(_surfaceWorld, world) || !ReferenceEquals(_cells, cells))
         {
+            _relief?.Dispose();
+            _relief = null;
             _surfaceView = null;
             _landBlocks = null;
             _derivedCorners = _viewCorners = null;
@@ -34,8 +35,13 @@ internal sealed partial class WeatherOverlay
             ConfigureField(world, cells);
             _ = SnowPixels;
             ResetClouds();
+            ClearVortex();
+            _ionSite = false;
+            ResetLightning();
+            _fallVelocity = _fallTravel = default;
             ResetTracks();
             _feetCount = 0;
+            _windLoad = 0;
             _flowX = _flowY = _airX = _airY = 0;
             _wet = _cover = 0;
             _poolLevel = _poolClock = _rainPower = 0;
@@ -43,7 +49,8 @@ internal sealed partial class WeatherOverlay
             ResetPoolContacts();
             _poolBounds = null;
             _activeSplashes = _activeRipples = _activeHails = _activeDrops = 0;
-            _impactBudget = _waterBudget = _pulseTime = _pulseWait = 0;
+            _impactBudget = _waterBudget = 0;
+            _windReady = false;
             _nextStrike = 2.2f;
             _activeHeatPatches = _iceCount = _boltCount = 0;
         }
@@ -79,6 +86,9 @@ internal sealed partial class WeatherOverlay
         {
             WeatherType.Storm or WeatherType.Sandstorm or WeatherType.Blizzard => 102,
             WeatherType.Wind => 67,
+            WeatherType.ElectromagneticStorm => 172*GaleGust*_intensity,
+            WeatherType.Tornado or WeatherType.Waterspout => 84,
+            WeatherType.DustDevil or WeatherType.FireWhirl => 42,
             WeatherType.Smog => 6,
             _ => 19
         };
@@ -150,7 +160,9 @@ internal sealed partial class WeatherOverlay
     public void DrawSurface(SpriteRenderer r, int width, int height, bool[]? mapCells, byte[,]? corners)
     {
         var world = _surfaceWorld;
-        if (world is null || (_wet < .005f && _cover < .005f && _poolLevel < .02f)) return;
+        if (world is null) return;
+        if (_formed) DrawVortexWake(r,world);
+        if (_wet < .005f && _cover < .005f && _poolLevel < .02f) return;
         float w = SpanX * _zoom, h = SpanY * _zoom;
         float left = -_originX/w, top = -_originY/h, right = left+width/w, bottom = top+height/h+.5f*_maxLevel;
         int x0 = Math.Max(0,(int)MathF.Floor(top+left)-2), y0 = Math.Max(0,(int)MathF.Floor(top-right)-2);
@@ -203,49 +215,6 @@ internal sealed partial class WeatherOverlay
         DrawTracks(r, width, height);
     }
 
-    private static Texture Cloud(byte red, byte green, byte blue)
-    {
-        const int size = 256;
-        byte[] data = new byte[size*size*4];
-        for (int i = 0; i < size*size; ++i)
-        {
-            float u = (i%size)/256f, v = (i/size)/256f;
-            float n = Field(u,v,4)*.50f+Field(u,v,8)*.24f+Field(u,v,16)*.14f+Field(u,v,32)*.08f+Field(u,v,64)*.04f;
-            data[i*4] = red; data[i*4+1] = green; data[i*4+2] = blue;
-            data[i*4+3] = (byte)(255 * Math.Clamp((n-.29f)*2.4f,0,1));
-        }
-        return Texture.FromPixels(size,size,data);
-    }
-
-    private void Drift(SpriteRenderer r, Texture tex, int width, int height, float scale, float aspect,
-        float speed, float strength)
-    {
-        float w = scale * _zoom, h = w * aspect;
-        float x0 = (Frac((_originX + _airX * speed * _zoom)/w) - 1) * w;
-        float y0 = (Frac((_originY + _airY * speed * _zoom)/h) - 1) * h;
-        r.BeginSpriteBatch();
-        for (float y = y0; y < height; y += h)
-        for (float x = x0; x < width; x += w)
-            r.Draw(tex,x,y,w,h,strength);
-        r.EndSpriteBatch();
-    }
-
-    private void DrawBanks(SpriteRenderer r, int w, int h, WeatherType type)
-    {
-        float sun = .34f + .66f * Daylight;
-        float power = type == WeatherType.Clear ? 1 : _intensity;
-        if (type == WeatherType.Aurora || power < .01f) return;
-        bool dust = type == WeatherType.Sandstorm;
-        int rain = WeatherRules.RainLevel(type), snow = WeatherRules.SnowLevel(type);
-        if (type is WeatherType.Clear or WeatherType.Heat) return;
-        float mist = type switch {
-            WeatherType.Wind => .05f, WeatherType.Sandstorm => .35f, WeatherType.Smog => .105f,
-            WeatherType.Hail => .16f, WeatherType.Blizzard => .32f,
-            _ => snow >= 0 ? .09f + .052f*snow : .06f + .036f*rain
-        };
-        Texture bank = dust ? _dustBank ??= Cloud(232,182,111) : _vapour ??= Cloud(210,222,234);
-        Drift(r,bank,w,h,977,dust || type == WeatherType.Blizzard ? .38f : .64f,1.37f,mist*power*sun);
-    }
 }
 #endif
 

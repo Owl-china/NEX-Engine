@@ -11,6 +11,8 @@ internal readonly struct OpsCanvas
     public static readonly Ink Snow=(235,244,248), Mist=(146,167,182), Amber=(255,191,101),
         Ice=(97,219,250), Red=(255,107,89), Night=(6,13,20), Steel=(21,37,49);
     public readonly float S,W,H,X,Y;
+    public bool FineText { get; init; }
+    public bool Passive { get; init; }
     private readonly SpriteRenderer? _renderer;
     public SpriteRenderer R => _renderer!;
     public OpsCanvas(InputState input,int width,int height,SpriteRenderer? renderer=null,float scale=0)
@@ -18,7 +20,7 @@ internal readonly struct OpsCanvas
         S=scale>0 ? scale : Math.Max(.01f,Math.Min(width/1440f,height/810f));
         W=width/S; H=height/S; X=input.MouseX/S; Y=input.MouseY/S; _renderer=renderer;
     }
-    public bool Hit(float x,float y,float w,float h)=>X>=x && X<x+w && Y>=y && Y<y+h;
+    public bool Hit(float x,float y,float w,float h)=>!Passive && X>=x && X<x+w && Y>=y && Y<y+h;
     public void Box(float x,float y,float w,float h,Ink c,float a=1)
         =>R.Fill(x*S,y*S,w*S,h*S,c.R/255f,c.G/255f,c.B/255f,a);
     public void Line(float x,float y,float u,float v,Ink c,float a=1,float t=1)
@@ -31,17 +33,17 @@ internal readonly struct OpsCanvas
     {
         if(string.IsNullOrEmpty(label))return;
         float px=size*S;
-        if(max>0 && UiText.Measure(label,px).Width>max*S)
+        if(max>0 && UiText.Measure(label,px,FineText).Width>max*S)
         {
             int lo=0,hi=label.Length;
             while(hi-lo>1)
             {
                 int mid=(lo+hi)/2;
-                if(UiText.Measure(label[..mid]+"…",px).Width<=max*S)lo=mid;else hi=mid;
+                if(UiText.Measure(label[..mid]+"…",px,FineText).Width<=max*S)lo=mid;else hi=mid;
             }
             label=label[..lo]+"…";
         }
-        UiText.Draw(R,label,x*S-(anchor==0?0:UiText.Measure(label,px).Width*anchor),y*S,px,c,a);
+        UiText.Draw(R,label,x*S-(anchor==0?0:UiText.Measure(label,px,FineText).Width*anchor),y*S,px,c,a,FineText);
     }
     public void Corners(float x,float y,float w,float h,Ink c,float len=12,float a=.75f)
     {

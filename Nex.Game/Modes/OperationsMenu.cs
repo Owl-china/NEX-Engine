@@ -12,22 +12,25 @@ internal sealed class MainMenuScene
     private Page page;
     private readonly OpsKeys keys=new();
     // 图钉和文字共用一套入口。首页保留实验室原来的北部山口图钉。
-    private readonly record struct Entry(string Label,string Subtitle,int Pin,MenuAction Action=MenuAction.None);
+    private readonly record struct Entry(string Label,string Subtitle,int Pin,MenuAction Action=MenuAction.None,char Shortcut=default);
     private static readonly Entry[] Home=[
         new("直接作战","SKIRMISH",0,MenuAction.OpenSkirmish),
         new("战役行动","CAMPAIGN ARCHIVE",1,MenuAction.OpenCampaign),
         new("实验室","LABORATORY",3)
     ];
     private static readonly Entry[] Lab=[
-        new(WeatherLabMap.DisplayName,"PROVING GROUND",0,MenuAction.OpenProvingGround),
+        new(WeatherLabMap.DisplayName,"PROVING GROUND",0,MenuAction.OpenProvingGround,'4'),
         new("性能测试","STRESS TEST",1,MenuAction.OpenPerfTest),
         new("世界征服","CONQUEST",2,MenuAction.OpenConquest),
+        new("超武试放","SUPERWEAPONS    /    A + B",4,MenuAction.OpenSuperPowers,'5'),
+        new(FrontierMap.DisplayName,"FIELD TEST    /    100 × 100",5,MenuAction.OpenFrontier,'6'),
+        new(FrontierVolcano.Name,"FRONTIER    /    VOLCANO",6,MenuAction.OpenFrontierVolcano,'7'),
         new("返回","COMMAND CENTER",3)
     ];
     private Entry[] Entries => LabPage ? Lab : Home;
     private static readonly string[] Bottom=["游戏设置","关于项目","退出游戏"];
-    private static readonly (float x,float y)[] Sites=[(.464f,.539f),(.708f,.393f),(.684f,.686f),(.34f,.283f)];
-    private static readonly string[] Locations=["西港码头","中央城区","南岸桥头","北部山口"];
+    private static readonly (float x,float y)[] Sites=[(.464f,.539f),(.708f,.393f),(.684f,.686f),(.34f,.283f),(.56f,.319f),(.535f,.746f),(.766f,.548f)];
+    private static readonly string[] Locations=["西港码头","中央城区","南岸桥头","北部山口","靶场",FrontierMap.DisplayName,FrontierVolcano.Name];
     private int selected,lastX=-1,lastY=-1;
     private float clock,highlight;
     private bool LabPage=>page==Page.Labs;
@@ -35,8 +38,9 @@ internal sealed class MainMenuScene
     public AiDifficulty SelectedDifficulty { get;set; }=AiDifficulty.Normal;
     public string? Status { get;set; }
     public void SuppressEscape(){ keys.Suppress(Key.Escape);keys.Suppress(13); }
-    internal static string DifficultyName(AiDifficulty d)=>d switch{AiDifficulty.Easy=>"简单",AiDifficulty.Hard=>"困难",_=>"普通"};
-    private static float ListTop(OpsCanvas g)=>g.H*.5f-119;
+    internal static string DifficultyName(AiDifficulty d)=>d switch{AiDifficulty.Easy=>"简单",AiDifficulty.Hard=>"困难",AiDifficulty.Nightmare=>"噩梦",_=>"中等"};
+    private float ListTop(OpsCanvas g)=>g.H*.5f-(LabPage?213:119);
+    private int RowStep=>LabPage?71:88;
     private readonly ReliefCamera camera=new();
     private (float x,float y) Site(OpsCanvas g,int i)=>camera.Pin(g,Sites[Entries[i].Pin]);
     private int Hit(OpsCanvas g)
@@ -44,7 +48,7 @@ internal sealed class MainMenuScene
         for(int i=0;i<Entries.Length;i++)
         {
             var (x,y)=Site(g,i);
-            if(g.Hit(74,ListTop(g)+i*88,338,88)||g.Hit(x-26,y-58,52,83))return i;
+            if(g.Hit(74,ListTop(g)+i*RowStep,338,RowStep)||g.Hit(x-26,y-58,52,83))return i;
         }
         for(int i=0;i<Bottom.Length;i++)if(g.Hit(70+136*i,g.H-83,124,47))return Entries.Length+i;
         return -1;
@@ -82,7 +86,8 @@ internal sealed class MainMenuScene
         if(selected<Entries.Length)highlight+= (selected-highlight)*(CommandSettings.Motion?1-MathF.Exp(-delta*17):1);
         if(keys['1'])return MenuAction.OpenSkirmish;
         if(keys['2'])return MenuAction.OpenCampaign;
-        if(keys['4'])return MenuAction.OpenProvingGround;
+        foreach(var entry in Lab)
+            if(entry.Shortcut!=0 && keys[entry.Shortcut])return entry.Action;
         if(!enter&&!(click&&hit>=0))return MenuAction.None;
         CommandSettings.Signal();
         if(selected>=Entries.Length)
@@ -121,12 +126,15 @@ internal sealed class MainMenuScene
         g.Text(LabPage?"模拟推演":"作战行动",70,top-99,51,Snow);
         for(int i=0;i<Entries.Length;i++)
         {
-            float ty=top+i*88;
+            float ty=top+i*RowStep;
             bool on=i==selected;
             g.Line(76,ty,404,ty,Mist,.42f);
-            g.Text($"0{i+1}",86,ty+19,28,on?c:Mist);
+            if(!LabPage)g.Text($"0{i+1}",86,ty+19,28,on?c:Mist);
+            else if(Entries[i].Shortcut!=0)g.Text(Entries[i].Shortcut.ToString(),95,ty+18,28,on?c:Mist);
+            else if(Entries[i].Action==MenuAction.None)g.Text("ESC",86,ty+24,15,on?c:Mist);
+            else g.Line(93,ty+34,113,ty+34,on?c:Mist,.70f);
             g.Text(Entries[i].Label,154,ty+9,32,on?Snow:Mist);
-            g.Text(Entries[i].Subtitle,156,ty+56,12,on?c:Mist,.93f);
+            g.Text(Entries[i].Subtitle,156,ty+(LabPage?51:56),12,on?c:Mist,.93f);
             if(on)
             {
                 g.Glow(398,ty+43,17,c,.46f);g.Dot(398,ty+43,3,c);
@@ -135,8 +143,8 @@ internal sealed class MainMenuScene
                 g.Line(dest,ty+43,x-14,y,c,.56f);
             }
         }
-        g.Line(76,top+Entries.Length*88,404,top+Entries.Length*88,Mist,.42f);
-        if(selected<Entries.Length)g.Box(73,top+highlight*88+13,3,61,c);
+        g.Line(76,top+Entries.Length*RowStep,404,top+Entries.Length*RowStep,Mist,.42f);
+        if(selected<Entries.Length)g.Box(73,top+highlight*RowStep+13,3,LabPage?51:61,c);
         for(int i=0;i<Bottom.Length;i++)
         {
             float u=70+i*136;
@@ -145,7 +153,7 @@ internal sealed class MainMenuScene
         }
         if(CommandSettings.Motion)
             g.Text("右键拖动   转动沙盘       滚轮   缩放       T   地形扫描",g.W-60,g.H-96,13,Mist,1,1);
-        g.Text("↑ ↓   选择       ENTER   确认       ESC   返回",g.W-60,g.H-69,14,Mist,1,1);
+        g.Text("5   超武试放     6   "+FrontierMap.DisplayName+"     7   "+FrontierVolcano.Name+"     ↑ ↓   选择     ENTER   确认     ESC   返回",g.W-60,g.H-69,14,Mist,1,1);
         if(!string.IsNullOrEmpty(Status))g.Text(Status,74,g.H-126,17,Red,max:g.W-150);
         if(page==Page.Preferences)CommandSettings.Draw(g);
         if(page is Page.Exit or Page.About)

@@ -14,12 +14,13 @@ public static partial class RainPools
         private int _side;
         public readonly float Seen => _seen;
         public bool Advance(float x, float y, float now, bool foot, out float ux, out float uy,
-            out int side, out float strength)
+            out int side, out float strength, float step=0, float fullSpeed=0,
+            float maxGap=.25f, float maxJump=26)
         {
             float dx = x-_x, dy = y-_y;
             float distance = MathF.Sqrt(dx*dx+dy*dy);
             ux = uy = strength = side = 0;
-            if (_side == 0 || now-_seen > .25f || distance > 26)
+            if (_side == 0 || now-_seen > maxGap || distance > maxJump)
             {
                 _side = 1;
                 _seen = _last = now;
@@ -27,9 +28,9 @@ public static partial class RainPools
                 return false;
             }
             _seen = now;
-            if (distance < (foot ? 7f : 5f)) return false;
+            if (distance < (step > 0 ? step : foot ? 7f : 5f)) return false;
             ux = dx/distance; uy = dy/distance;
-            strength = Math.Clamp(distance / Math.Max(.025f,now-_last) / (foot ? 65 : 135), .32f,1);
+            strength = Math.Clamp(distance / Math.Max(.025f,now-_last) / (fullSpeed > 0 ? fullSpeed : foot ? 65 : 135), .32f,1);
             side = foot ? _side : 0;
             _side = -_side;
             _last = now;

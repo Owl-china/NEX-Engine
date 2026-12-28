@@ -95,6 +95,7 @@ public sealed partial class Unit
         _motes=new(144);
         _debrisSeed=unchecked((uint)Id+3001);
         CrashRoll=-BankAngle;
+        if(_exitImpulse!=null)TrackBreakupSpin(_angularVelocity);
         EmitDeath(DeathEvent.OnFallStart);
         if (ActiveDeath.Vxl == VxlMode.Immediate) Scatter(false);
         ReleaseDue();

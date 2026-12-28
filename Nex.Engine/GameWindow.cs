@@ -100,6 +100,7 @@ public sealed class GameWindow : IDisposable
     private DxRenderer? _device;
     private bool _disposed;
     private bool _cursorVisible = true;
+    private bool _cursorOwned;
 
     // 进入游戏前的输入法状态，退出时恢复
     private IntPtr _previousKeyboardLayout;
@@ -215,25 +216,55 @@ public sealed class GameWindow : IDisposable
     public InputState Input { get; } = new();
 
     /// <summary>
-    /// 是否显示系统鼠标指针。游戏绘制自己的光标（例如原版扳手）时把系统箭头藏起来，
-    /// 否则箭头会和自制光标叠在一起。隐藏期间 WM_SETCURSOR 也会把指针设为空。
+    /// 客户区由游戏绘制指针时，仅替换本窗口指针，不修改 ShowCursor 计数。
     /// </summary>
     public bool CursorVisible
     {
         get => _cursorVisible;
         set
         {
-            if (_cursorVisible == value)
-                return;
-
             _cursorVisible = value;
-            if (_hwnd == IntPtr.Zero)
-                return;
-
-            Win32.SetCursor(value
-                ? Win32.LoadCursorW(IntPtr.Zero, Win32.IDC_ARROW)
-                : IntPtr.Zero);
+            if (value) ReleaseCursor();
+            else TryGameCursor(out _, out _);
         }
+    }
+
+    // WM_SETCURSOR 的 wParam 是命中窗口的句柄，lParam 低字才是命中码。
+    internal static bool OwnsClientHit(IntPtr window, IntPtr hitWindow, IntPtr hitInfo,
+        IntPtr foreground, bool visible) =>
+        !visible && foreground == window && hitWindow == window &&
+        (hitInfo.ToInt64() & 0xffff) == Win32.HTCLIENT;
+
+    private void HideCursor()
+    {
+        Win32.SetCursor(IntPtr.Zero);
+        _cursorOwned = true;
+    }
+
+    private void ReleaseCursor()
+    {
+        if (!_cursorOwned) return;
+        _cursorOwned = false;
+        Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, Win32.IDC_ARROW));
+    }
+
+    /// <summary>每帧确认鼠标确在前台客户区。拖出窗口、被遮挡和背景抓帧时不画残留指针。</summary>
+    public bool TryGameCursor(out int x, out int y)
+    {
+        x = y = 0;
+        _cursorVisible = false;
+        if (_hwnd == IntPtr.Zero || !IsRunning || _disposed ||
+            Win32.GetForegroundWindow() != _hwnd || !Win32.GetCursorPos(out var pos) ||
+            Win32.WindowFromPoint(pos) != _hwnd || !Win32.ScreenToClient(_hwnd, ref pos) ||
+            (uint)pos.X >= (uint)Width || (uint)pos.Y >= (uint)Height)
+        {
+            ReleaseCursor();
+            return false;
+        }
+
+        HideCursor();
+        (x, y) = (pos.X, pos.Y);
+        return true;
     }
 
     public int Width { get; private set; }
@@ -296,6 +327,7 @@ public sealed class GameWindow : IDisposable
         {
             case Win32.WM_CLOSE:
             case Win32.WM_DESTROY:
+                ReleaseCursor();
                 IsRunning = false;
                 Win32.PostQuitMessage(0);
                 return IntPtr.Zero;
@@ -316,27 +348,30 @@ public sealed class GameWindow : IDisposable
                 return IntPtr.Zero;
 
             case Win32.WM_SETCURSOR:
-                // 光标隐藏时连 WM_SETCURSOR 也要拦下来，否则窗口过程会把系统箭头重新设回来
-                if (!_cursorVisible && (wParam.ToInt32() & 0xFFFF) == Win32.HTCLIENT)
+                if (IsRunning && !_disposed &&
+                    OwnsClientHit(hWnd, wParam, lParam, Win32.GetForegroundWindow(), _cursorVisible))
                 {
-                    Win32.SetCursor(IntPtr.Zero);
+                    HideCursor();
                     return new IntPtr(1);
                 }
-
+                // 让系统决定边框缩放、标题栏及子窗口的光标。
+                ReleaseCursor();
                 break;
 
-#if NEX_BETA
             case 0x0008: // WM_KILLFOCUS
+                ReleaseCursor();
+#if NEX_BETA
+                Input.RecordButton(BattleButton.Cancel, Input.MouseX, Input.MouseY);
+#endif
+                break;
+#if NEX_BETA
             case 0x0215 when Input.LeftDown || Input.RightDown: // WM_CAPTURECHANGED
                 Input.RecordButton(BattleButton.Cancel, Input.MouseX, Input.MouseY);
                 break;
 #endif
             case Win32.WM_KEYDOWN:
 #if NEX_BETA
-                int vk = wParam.ToInt32();
-                if (vk is > 0 and < 256 && !Input.IsKeyDown(vk))
-                    Input.RecordButton(vk == Key.Space ? BattleButton.Stop : BattleButton.Hotkey,
-                        Input.MouseX, Input.MouseY, vk);
+                Input.RecordKey(wParam.ToInt32(), lParam.ToInt64(), true);
 #endif
                 Input.OnKeyDown(wParam.ToInt32());
                 return IntPtr.Zero;
@@ -344,16 +379,25 @@ public sealed class GameWindow : IDisposable
             // Alt 这类系统键走的是 WM_SYSKEYDOWN/UP，不处理的话 IsKeyDown(Key.Alt) 永远是 false。
             // 除 Alt 本身外，Alt+F4 等组合仍交给默认窗口过程，别把系统快捷键吞掉
             case Win32.WM_SYSKEYDOWN:
+#if NEX_BETA
+                Input.RecordKey(wParam.ToInt32(), lParam.ToInt64(), true);
+#endif
                 Input.OnKeyDown(wParam.ToInt32());
                 if (wParam.ToInt32() != Key.Alt)
                     break;
                 return IntPtr.Zero;
 
             case Win32.WM_KEYUP:
+#if NEX_BETA
+                Input.RecordKey(wParam.ToInt32(), lParam.ToInt64(), false);
+#endif
                 Input.OnKeyUp(wParam.ToInt32());
                 return IntPtr.Zero;
 
             case Win32.WM_SYSKEYUP:
+#if NEX_BETA
+                Input.RecordKey(wParam.ToInt32(), lParam.ToInt64(), false);
+#endif
                 Input.OnKeyUp(wParam.ToInt32());
                 if (wParam.ToInt32() != Key.Alt)
                     break;
@@ -372,6 +416,16 @@ public sealed class GameWindow : IDisposable
                 return IntPtr.Zero;
 
 #if NEX_BETA
+            case 0x0102: // WM_CHAR, text input including IME commitments
+                if (Input.BattleTextEnabled && wParam.ToInt64() >= 32)
+                    Input.RecordButton(BattleButton.Text, Input.MouseX, Input.MouseY, (int)wParam.ToInt64());
+                return IntPtr.Zero;
+            case 0x0208: // WM_MBUTTONUP
+                Input.RecordButton(BattleButton.MiddleUp, (short)lParam.ToInt64(), (short)(lParam.ToInt64() >> 16));
+                return IntPtr.Zero;
+            case 0x0207: // WM_MBUTTONDOWN
+                Input.RecordButton(BattleButton.MiddleDown, (short)lParam.ToInt64(), (short)(lParam.ToInt64() >> 16));
+                return IntPtr.Zero;
             case Win32.WM_LBUTTONDOWN:
             case Win32.WM_LBUTTONUP:
             case Win32.WM_RBUTTONDOWN:
@@ -421,6 +475,7 @@ public sealed class GameWindow : IDisposable
             return;
 
         _disposed = true;
+        ReleaseCursor();
 
         RestoreInputMethod();
 

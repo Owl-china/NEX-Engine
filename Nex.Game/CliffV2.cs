@@ -11,6 +11,7 @@ internal sealed partial class TemperateHd
         static readonly bool CliffV2 = Environment.GetEnvironmentVariable("NEX_CLIFF_V2") != "0";
         bool hasCliffs;
         float[]? cliffHeight;
+        internal SkirmishMountains? Mountains { get; set; }
 
         // 临水和可破坏崖使用 V4 调色板，保留水色、草皮和积雪。
         bool CliffSidePixel(int index)
@@ -45,6 +46,11 @@ internal sealed partial class TemperateHd
                 bed-=MathF.Floor(bed);
                 float strata=Smooth(0,.17f,bed)*(1-Smooth(.55f,1,bed));
                 field[k]=.48f+.74f*b+.24f*chips+(source.desert?.46f:.19f)*strata;
+                if(Mountains is {} mountains && (features==null || features[k]==Feature.None))
+                {
+                    float crest=mountains.Sample(x,y).W;
+                    field[k]+=mountains.Strength*crest*(crest-.5f);
+                }
             }
         }
 
@@ -59,6 +65,16 @@ internal sealed partial class TemperateHd
             float undercut=Clamp(H(p-2*w-1)-height);
             float shadow=!Face(k+w) && SoilAt(k+w) ? .22f*_castOpacity : 0;
             float tone=1.04f+light-.32f*cavity-.17f*undercut-shadow+.092f*grain.X;
+            // Restrict projected ranges to unoccluded cliff pixels. Preserve the shoreline,
+            // bridges, roads, ridge lips and every tile's original silhouette and Z buffer.
+            if(Mountains is {} mountains && Face(k) && (features==null || features[k]==Feature.None))
+            {
+                var ridge=mountains.Sample(left+p%w+.5f+fx,top+p/w+.5f+fy);
+                float amount=mountains.Strength*ridge.W;
+                color=Mix(color,new Vector3(ridge.X,ridge.Y,ridge.Z),amount);
+                // The mountain already has baked directional shading.
+                tone-=light*.58f*amount;
+            }
             var face=color*tone+new Vector3(5,8,12)*cavity;
             if(source.snow)
                 face=Mix(face,new Vector3(195,210,222)+grain*14,Smooth(.18f,.92f,dy)*.49f);

@@ -43,6 +43,19 @@ internal sealed partial class OceanMesh
         internal readonly PlainKind[] PlainWater = new PlainKind[Size*Size];
         internal bool Gpu { get; private set; }
         internal const int CornerStride = Stride;
+        // Field(u,v) <= -v-325, so at v>=-288 the outer shelf factor in
+        // Panorama is exactly 1. Require the whole diamond to be in the flat
+        // part of the exhibit mask too. Partial fades keep the full CPU path.
+        internal bool FullExhibit(int x, int y)
+        {
+            int u=x-y, v=x+y-2*WeatherLabMap.Center;
+            return v >= -288 && Math.Abs(u-Exhibit.U) <= 33 && Math.Abs(v+1-Exhibit.V) <= 33;
+        }
+        internal Vector4 ExhibitDepth(int x,int y)
+        {
+            int k=x+y*Stride;
+            return new(_sounding[k],_sounding[k+1],_sounding[k+Stride],_sounding[k+Stride+1]);
+        }
         internal void PrepareOcean(SpriteRenderer renderer)
         {
             if (Environment.GetEnvironmentVariable("NEX_GPU_OCEAN") == "0") return;
@@ -70,7 +83,8 @@ internal sealed partial class OceanMesh
     private readonly OceanTile[] _tilesGpu = new OceanTile[BatchSize];
     private OceanCarrier[] _carrier = [];
     private const int MaxBatches = MaxProjectionTiles / BatchSize;
-    private readonly LocalWater[][] _localWater = new LocalWater[MaxBatches][];
+    private readonly byte[][] _localWater = new byte[MaxBatches][];
+    private readonly int[] _specialBytes = new int[MaxBatches];
     private readonly int[] _specialCount = new int[MaxBatches], _specialSlot = new int[MaxProjectionTiles];
     private readonly bool[] _groundVisible = new bool[MaxProjectionTiles];
 
@@ -78,27 +92,28 @@ internal sealed partial class OceanMesh
     {
         if (_carrier.Length == 0) _carrier = new OceanCarrier[_light.Length];
         int points = BatchSize * _grid.VerticesPerTile;
+        int full = LocalWater.Size(points,true,true);
         for (int i = 0; i < MaxBatches && i < MaxPoints / points; i++)
-            if (_localWater[i] == null || _localWater[i].Length < points)
-                _localWater[i] = new LocalWater[points];
+            if (_localWater[i] == null || _localWater[i].Length < full)
+                _localWater[i] = new byte[full];
     }
 
     // 投影工作线程直接打包特效格，主线程只上传每批实际使用的连续区间。
-    private void PackSpecial(int slot)
+    private void PackSpecial(int slot,bool noGround=false)
     {
         int batch = slot / BatchSize, points = _grid.VerticesPerTile;
-        int packed = System.Threading.Interlocked.Increment(ref _specialCount[batch]) - 1;
-        _specialSlot[slot] = packed;
         var lab = Laboratory!;
-        var buffer = _localWater[batch];
-        bool ground = false;
-        for (int j = 0; j < points; j++)
-        {
-            int p = slot * points + j;
-            var bed = lab.Ground[p];
-            ground |= bed.Z * (_vertices[p].Color >> 24) >= 1f;
-            buffer[packed * points + j] = new(_vertices[p], bed, lab.Layer[p]);
-        }
+        int first=slot*points;
+        bool ground=false, layer=lab.Id[slot]!=0;
+        for (int p=first;!noGround && p<first+points;p++)
+            if(lab.Ground[p].Z*(_vertices[p].Color>>24)>=1f) { ground=true; break; }
+        int length=LocalWater.Size(points,ground,layer);
+        int start=System.Threading.Interlocked.Add(ref _specialBytes[batch],length)-length;
+        System.Threading.Interlocked.Increment(ref _specialCount[batch]);
+        _specialSlot[slot]=start;
+        LocalWater.Pack(_localWater[batch].AsSpan(start,length),_vertices.AsSpan(first,points),
+            ground ? lab.Ground.AsSpan(first,points) : default,
+            layer ? lab.Layer.AsSpan(first,points) : default);
         _groundVisible[slot] = ground;
     }
     private float[] _cloudBuffer = [];
@@ -132,6 +147,15 @@ internal sealed partial class OceanMesh
             int cpu = _offshore[slot] ? -1 : _specialSlot[slot];
             bool ground = cpu < 0 ? lab.PlainWater[patch.Y*WeatherLabMap.WorldSize+patch.X] == LabFloor.PlainKind.WithGround
                 : _groundVisible[slot];
+            var depth4=new Vector4(tile.Top,tile.Right,tile.Left,tile.Bottom);
+            if(cpu<0 && lab.Atlas)
+            {
+                // -2 sends the four local soundings in the existing corner payload.
+                // At shore depth >=15 every depth ramp of ProjectOcean is saturated.
+                cpu=-2;
+                depth4=lab.ExhibitDepth(patch.X,patch.Y);
+                ground=Math.Min(Math.Min(depth4.X,depth4.Y),Math.Min(depth4.Z,depth4.W))<.451f;
+            }
             Vector2 site = default;
             if (stage >= 8 && stage < LabFloor.Plain)
             {
@@ -141,7 +165,7 @@ internal sealed partial class OceanMesh
             if (ground) _layerCount[LabFloor.Plain]++;
             if (stage != 0) _layerCount[stage]++;
             _tilesGpu[k] = new(new(patch.X,patch.Y,patch.Left,patch.Top),
-                new(tile.Top,tile.Right,tile.Left,tile.Bottom), new(cpu,ground ? 0 : -1,-1,stage),site);
+                depth4, new(cpu,ground ? 0 : -1,-1,stage),site);
         }
         int offset = 0;
         for (int stage = 8; stage < _layerCount.Length; stage++)
@@ -156,7 +180,7 @@ internal sealed partial class OceanMesh
             if (slots.W != 0) slots.Z = _cursor[(int)slots.W]++;
             _tilesGpu[k] = _tilesGpu[k] with { Slots = slots };
         }
-        renderer.DrawOcean(_grid,_tilesGpu,count,_localWater[batch],_specialCount[batch],_shortWaves!,_spindrift!);
+        renderer.DrawOcean(_grid,_tilesGpu,count,_localWater[batch],_specialBytes[batch],_shortWaves!,_spindrift!);
     }
 }
 #endif
