@@ -128,6 +128,7 @@ internal static class GraphicsQualityTests
 
     public static void Run(TestRunner t)
     {
+        VirtualGroundTests.Run(t);
         {
             var palette=new int[256];palette[1]=2;
             var shore=new Shoreline(6,new byte[36],palette);

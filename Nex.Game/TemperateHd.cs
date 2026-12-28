@@ -30,6 +30,7 @@ internal sealed partial class TemperateHd
         return dst;
     }
     readonly bool snow, desert;
+    internal string Climate => snow ? "sno" : desert ? "des" : "tem";
     public TemperateHd(string directory,string climate)
     {
         snow=climate=="sno"; desert=climate=="des";
@@ -513,7 +514,8 @@ internal sealed partial class TemperateHd
                 +new Vector3(1,4,8)*MathF.Max(0,-light);
         }
 
-        public byte[] Render(out int hdPixels, bool sandbox,Transition? zones,WeatherLabSurface? lab, byte[]? output = null)
+        public byte[] Render(out int hdPixels, bool sandbox,Transition? zones,WeatherLabSurface? lab, byte[]? output = null,
+            byte[]? control=null)
         {
             
             for(int j=0;j<detail.Length;j++){
@@ -647,9 +649,31 @@ internal sealed partial class TemperateHd
                             rgba[dest+2]=Byte(shaded.Z);rgba[dest+3]=src.Pixels[4*k+3];
                             continue;
                         }
+                        // With full seabed coverage the land, road and cliff-light
+                        // terms disappear. Keep the original bank function and phase.
+                        if(lab!=null && shore==null && d.Z>=0 && r.Z>=1.1f &&
+                            (features==null || features[k]==Feature.None))
+                        {
+                            var floor=Intertidal(default,r.Z/Math.Max(.01f,r.W),n,zone,
+                                Tex(3,t),Tex(5,t),(float)X/factor,2f*Y/factor);
+                            rgba[dest]=Byte(floor.X);rgba[dest+1]=Byte(floor.Y);
+                            rgba[dest+2]=Byte(floor.Z);rgba[dest+3]=255;
+                            continue;
+                        }
                         wobble+=.08f*zone.Z+.045f*n.X;
                     }
                     Vector3 color=Tex(0,t);
+                    // Capture the same projected weights as the resident 1x page.
+                    // Raw TMP pixels, roads and cliffs have no soil contribution.
+                    if(control!=null && (i&3)==2 && (j&3)==2 && rock[k]==0 &&
+                        (features==null || features[k]==Feature.None))
+                    {
+                        int q=((j>>2)*(width>>2)+(i>>2))*4;
+                        control[q]=Byte(a.X*255);
+                        control[q+1]=Byte(a.Y*255);
+                        control[q+2]=Byte(a.Z*255);
+                        control[q+3]=Byte(255*(1-Clamp(lab==null ? 0 : a.W)));
+                    }
                     if (lab!=null)
                     {
                         float drift=wobble*.70f+zone.X*.12f+zone.Z*.075f;

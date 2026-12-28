@@ -2091,6 +2091,14 @@ public sealed partial class Ra2Game : GameHost
 
     protected override void Load()
     {
+#if NEX_BETA
+        try { LoadInitialScene(); }
+        catch (OperationCanceledException) when (!Window.IsRunning) { }
+    }
+
+    private void LoadInitialScene()
+    {
+#endif
         // 启动先显示主菜单；测试模式需要的原版素材在真正进入时再加载，
         // 这样没有 RA2_DIR 也能先看到菜单、进入征服模式。
 #if NEX_BETA
@@ -2271,6 +2279,18 @@ public sealed partial class Ra2Game : GameHost
             return;
 #if NEX_BETA
         GraphicsQuality.BeginScene(Width, Height);
+        string mapTitle = _worldMap ? "世界地图" :
+            _weatherLab && _labStartSite>=0 ? WeatherLabMap.DisplayName :
+            _pendingMap?.Label ?? (_launchMode switch
+            {
+                "lunar" => "月面试验场",
+                "volcanic" or "volcanicdrill" => "熔火断岸",
+                "citygallery" => "城市展区",
+                "superpowers" => "超武试放",
+                _ => _flatPerf ? "性能测试" : "战术沙盘"
+            });
+        var loading=new MapLoading(Window,Renderer,mapTitle);
+        loading.Show(MapLoadStep.Archives);
         if (weatherOcean) Renderer.StartSeafloor();
 #endif
 
@@ -2289,8 +2309,8 @@ public sealed partial class Ra2Game : GameHost
 
             // 美术规则决定每个类型实际用哪份 VXL/HVA（例如矿车是 cmin.vxl）
             LoadArtRules(library);
-
 #if NEX_BETA
+            loading.Show(MapLoadStep.Audio);
             // 音效库自己打开 language.mix 里的 audio.bag，句柄不随这个 using 释放；
             // 没有音效素材时返回 null，后面所有播放调用都静默跳过
             StopBattleAudio();
@@ -2305,6 +2325,7 @@ public sealed partial class Ra2Game : GameHost
 #endif
 
 #if NEX_BETA
+            loading.Show(MapLoadStep.Map);
             if (_launchMode=="citygallery")
                 _map=GalleryMap(GroundCatalog(TheaterProfile.Urban,library)
                     ?? throw new InvalidDataException("缺少城市剧场"));
@@ -2431,6 +2452,9 @@ public sealed partial class Ra2Game : GameHost
                 }
             }
 
+#if NEX_BETA
+            loading.Show(MapLoadStep.Materials);
+#endif
             var terrainPalette = library.LoadPalette(_theater.IsoPalette)
                 ?? library.LoadPalette("isotem.pal")
                 ?? throw new InvalidDataException($"ra2.mix 中找不到 {_theater.IsoPalette}");
@@ -2472,6 +2496,9 @@ public sealed partial class Ra2Game : GameHost
 
             // 炮口、命中与爆炸全是原版动画 SHP，用动画调色板（anim.pal）上色
             LoadCombatAnimations(library);
+#if NEX_BETA
+            loading.Show(MapLoadStep.Projection);
+#endif
 
             // 整张地形按原版瓦片拼贴烘成一张大纹理：沙盘逐格取变体，
             // 原版地图直接按 [IsoMapPack5] 的瓦片与层级拼贴；运行时地形只需贴一次
@@ -2480,6 +2507,7 @@ public sealed partial class Ra2Game : GameHost
                 : BuildMapTerrainTexture(library, terrainPalette);
 
 #if NEX_BETA
+            loading.Show(MapLoadStep.Coast);
             if (_waterCells.Length > 0) _oceanMesh.PreparePatterns();
             LoadPresetMarks();
             PlantGroundCover();
@@ -2493,6 +2521,9 @@ public sealed partial class Ra2Game : GameHost
                 trenchDistance: provingGround ? WeatherLabMap.TrenchDistance : null,
                 sites: provingGround ? WeatherLabMap.DeepSites : null);
             _oceanMesh.Floor = _waterDepth;
+            // All static scenery and shore masks must be registered before pinning VT roots.
+            TemperateView.PreloadVirtualGround(_map is null || _weatherLab ? _groundViews : [_temperateView],loading.Pages);
+            loading.Show(MapLoadStep.Water);
             if(weatherOcean && provingGround && !TerrainPreview && !lunarLab && _map is not null)StartWeatherOcean();
 #else
             // 水面：water09~water13 是单格大小的 5 帧循环水纹，逐格覆盖不会有接缝。
@@ -2518,6 +2549,9 @@ public sealed partial class Ra2Game : GameHost
             }
 #endif
 
+#if NEX_BETA
+            loading.Show(MapLoadStep.Buildings);
+#endif
             var unitPalette = library.LoadPalette(_theater.UnitPalette)
                 ?? library.LoadPalette("unittem.pal")
                 ?? throw new InvalidDataException($"ra2.mix 中找不到 {_theater.UnitPalette}");
@@ -2702,6 +2736,9 @@ public sealed partial class Ra2Game : GameHost
 
             // 载具在原版是体素模型：超时空矿车、灰熊与 IFV（玩家）、犀牛与天启（敌方）。
             // 每份体素只按一种阵营色烘焙，因此这里的调色板要和布景里各载具的归属保持一致
+#if NEX_BETA
+            loading.Show(MapLoadStep.Models);
+#endif
             _voxelVpl = LoadVoxelVpl(library, gameDirectory);
             var enemyVehiclePalette = unitPalette.Remap(PlayerColorStart, EnemyColors);
 
@@ -2824,6 +2861,9 @@ public sealed partial class Ra2Game : GameHost
             // 就按动作图集绘制（站立 / 行走 / 开火 / 倒地）。没有清单的类型继续走原有素材。
             LoadSequenceUnits();
         }
+#if NEX_BETA
+        loading.Show(MapLoadStep.Deployment);
+#endif
 
         // 美术已经全部就位：把地图 [Units] / [Infantry] 里引擎能画的单位补进世界，
         // 没有模型或贴图的类型直接跳过，避免出现看不见却会开火的单位
@@ -2852,6 +2892,7 @@ public sealed partial class Ra2Game : GameHost
         _testAssetsLoaded = true;
         _loadedWeatherLab = _weatherLab;
 #if NEX_BETA
+        loading.Show(MapLoadStep.Camera);
         // 大图从观测站开场，动作演示沿用测试湖的镜头。
         if (_weatherLab)
         {
@@ -2876,6 +2917,7 @@ public sealed partial class Ra2Game : GameHost
                     }
                 }
                 if (Environment.GetEnvironmentVariable("NEX_WILDLIFE_FOCUS")=="1") ObserveWildlife();
+                loading.Show(MapLoadStep.Ready);
                 return;
             }
             SetupMotionLab();
@@ -2887,6 +2929,9 @@ public sealed partial class Ra2Game : GameHost
 #endif
 
         FocusPlayerCamera();
+#if NEX_BETA
+        loading.Show(MapLoadStep.Ready);
+#endif
     }
 
 #if NEX_BETA
@@ -6856,6 +6901,9 @@ public sealed partial class Ra2Game : GameHost
 
             _mode = GameMode.Test;
         }
+#if NEX_BETA
+        catch (OperationCanceledException) when (!Window.IsRunning) { }
+#endif
         catch (Exception exception)
         {
             _menu ??= new MainMenuScene();

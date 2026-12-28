@@ -17,6 +17,13 @@ public sealed partial class Ra2Game
     private void HandleBattleButton(BattleButton button)
     {
         _orders.SampleInput(Input.EventTime);
+        // Invalidate velocity before any radar skin can consume the click.
+        // A subsequent drag establishes a new direction at the destination.
+        if(button is BattleButton.LeftDown or BattleButton.Hotkey)
+        {
+            foreach(var view in _groundViews)view?.ResetGroundPrediction();
+            if(_groundViews[ZoneTemperate]==null)_temperateView?.ResetGroundPrediction();
+        }
         switch (button)
         {
             case BattleButton.LeftDown:

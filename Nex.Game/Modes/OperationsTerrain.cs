@@ -127,6 +127,14 @@ internal sealed class OperationsTerrain
         static uint Channel(float v)=>(uint)Math.Clamp(v+.5f,0,255);
         return Channel(r)|Channel(g)<<8|Channel(b)<<16|Channel(a)<<24;
     }
+    internal void DrawLoadingMap(OpsCanvas g)
+    {
+        if(surface==null)return;
+        float scale=Max(g.W/surface.Width,g.H/surface.Height)*g.S;
+        float w=surface.Width*scale,h=surface.Height*scale;
+        g.R.Draw(surface,(g.W*g.S-w)/2,(g.H*g.S-h)/2,w,h);
+    }
+
     public void Render(OpsCanvas g,ReliefCamera camera,float time)
     {
         if(surface==null)return;

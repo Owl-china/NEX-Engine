@@ -64,8 +64,9 @@ internal sealed unsafe partial class DxRenderer
         try
         {
             int index = (int)pass;
-            _vs[index] = DxShaders.Compile(name+"VS","vs_5_1",program,pass==Pass.Ground);
-            _ps[index] = DxShaders.Compile(name+"PS","ps_5_1",program,pass==Pass.Ground);
+            bool bindless = pass is Pass.Ground or Pass.VirtualGround;
+            _vs[index] = DxShaders.Compile(name+"VS","vs_5_1",program,bindless);
+            _ps[index] = DxShaders.Compile(name+"PS","ps_5_1",program,bindless);
             var key = new Key(pass,0,0,CullMode.None);
             _states.Add(key,Own(CreateState(key)));
             return true;

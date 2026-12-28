@@ -11,7 +11,7 @@ internal sealed unsafe partial class DxRenderer
     private ID3D12RootSignature _root = null!;
     private enum Pass { Solid, Surface, Screen, Voxel, Silhouette, Sunlight, CliffLight, Glow, Fog, Ground, Snow,
 #if NEX_BETA
-        LabSeabed,
+        LabSeabed, VirtualGround,
 #endif
         Count }
     private readonly record struct Key(Pass Pass, int Blend, int Depth, CullMode Cull, bool Foam = false);
@@ -77,6 +77,8 @@ internal sealed unsafe partial class DxRenderer
 
 #if NEX_BETA
         _groundBatch = _groundBatch && PrepareGroundPass(Pass.Ground,"Ground",GroundProgram);
+        SupportsVirtualGround = _groundBatch && Environment.GetEnvironmentVariable("NEX_GROUND_VT") != "0" &&
+            PrepareGroundPass(Pass.VirtualGround,"VirtualGround",VirtualGroundProgram);
         PackedSnow = Environment.GetEnvironmentVariable("NEX_GPU_SNOW") != "0" &&
             PrepareGroundPass(Pass.Snow,"Snow",SnowProgram);
 #endif
@@ -120,7 +122,11 @@ internal sealed unsafe partial class DxRenderer
         return _device.CreateGraphicsPipelineState(new GraphicsPipelineStateDescription
         {
             RootSignature = _root,
-            VertexShader = _vs[key.Pass is Pass.Ground or Pass.Snow ? (int)key.Pass : model ? 1 : key.Pass == Pass.Glow ? 2 : key.Pass == Pass.Fog ? 3 : 0],
+            VertexShader = _vs[key.Pass is Pass.Ground or Pass.Snow
+#if NEX_BETA
+                or Pass.VirtualGround
+#endif
+                ? (int)key.Pass : model ? 1 : key.Pass == Pass.Glow ? 2 : key.Pass == Pass.Fog ? 3 : 0],
             PixelShader = _ps[key.Pass is Pass.Glow or Pass.Fog ? 0 : (int)key.Pass],
             InputLayout = model ? _voxel : key.Foam ? _foam : _sprite,
             PrimitiveTopologyType = PrimitiveTopologyType.Triangle,

@@ -13,7 +13,7 @@ namespace Nex.App;
 internal sealed partial class TemperateView : IDisposable
 {
     private const int W = 256, H = 256;
-    // Beta 临时重绘：画质决定上限，缩放决定停稳后的目标倍率。
+    // The virtual base is fixed for the match. Only supplemental pages may stream.
     private readonly GraphicsQuality _quality = GraphicsQuality.Active;
     private sealed class Cached(Texture image,int factor,long frame)
     {
@@ -179,7 +179,7 @@ internal sealed partial class TemperateView : IDisposable
         return new Sprite(rgba,sw,sh,-5,bottom-6);
     }
 
-    private byte[] Bake(int left, int top,int factor,byte[]? output = null)
+    private byte[] Bake(int left, int top,int factor,byte[]? output = null,byte[]? control=null)
     {
         byte[] pixels;
         if(_city!=null)
@@ -191,11 +191,11 @@ internal sealed partial class TemperateView : IDisposable
                     t.Col+t.Row,t.Level,_urbanMasks[t.Art]);
             pixels=_city.Render(mask,left,top,factor,_quality,output);
         }
-        else pixels=BakeClimate(left,top,factor,output);
+        else pixels=BakeClimate(left,top,factor,output,control);
         return AddSprites(left,top,factor,pixels);
     }
 
-    private byte[] BakeClimate(int left,int top,int factor,byte[]? output)
+    private byte[] BakeClimate(int left,int top,int factor,byte[]? output,byte[]? control=null)
     {
         bool wide=_wideCliffs.Contains((left/W,top/H));
         var pool=wide?_cliffScratch:_scratch;
@@ -222,7 +222,7 @@ internal sealed partial class TemperateView : IDisposable
             chunk.Draw(family,tmp,t.Sub,t.X,t.Y,t.Col+t.Row-(LabSurface!.IsEarth ? 2*EarthMap.Center : 0),
                 t.Level,null,null,null);
         }
-        var pixels = chunk.Render(out _,_shore is null,transition,LabSurface,output);
+        var pixels = chunk.Render(out _,_shore is null,transition,LabSurface,output,control);
         pool.Add(chunk);
         return pixels;
     }
@@ -283,6 +283,7 @@ internal sealed partial class TemperateView : IDisposable
     // 地块与静态景物登记完毕后，趁窗口线程加载单位时准备首屏像素。后台不接触显卡资源。
     public void PrepareFirstView(float x,float y,float zoom,int width,int height)
     {
+        if (CanUseVirtualGround) return;
         if(frame!=0 || _initial!=null)return;
         var (x0,y0,x1,y1,factor)=Bounds(x,y,zoom,width,height);
         if((long)(x1-x0+1)*(y1-y0+1)*W*H*factor*factor*4>Math.Min(96,_quality.CacheMiB)*MiB)return;
@@ -336,6 +337,11 @@ internal sealed partial class TemperateView : IDisposable
         var (x0,y0,x1,y1,factor)=Bounds(x,y,zoom,width,height);
         try
         {
+            if (_virtual != null)
+            {
+                DrawVirtual(renderer,x,y,zoom,width,height);
+                return;
+            }
             if (frame==1) FirstView(x0,y0,x1,y1,factor);
             else if(_city!=null) CompleteUrbanView(x0,y0,x1,y1,factor);
             StreamGround(renderer,x,y,zoom,x0,y0,x1,y1,factor);
@@ -384,6 +390,8 @@ internal sealed partial class TemperateView : IDisposable
     }
     public void Dispose()
     {
+        _virtual?.Dispose();
+        _virtual=null;
         foreach(var c in cache.Values)c.Image.Dispose();
         cache.Clear();
         foreach (var (factor,task) in jobs.Values)

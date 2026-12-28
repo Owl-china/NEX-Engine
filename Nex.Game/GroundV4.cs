@@ -159,6 +159,8 @@ internal sealed partial class TemperateHd
         {
             float drift=.46f*n.X+.37f*n.Y+.17f*n.Z;
             float d=distance+.088f*drift+.044f*z.Z;
+            var floor=Mix(gravel,sand,.3f+.28f*z.Y)*.57f+new Vector3(8,24,29);
+            if(d>=.55f && d+.068f*drift>=-.51f)return floor;
             var style=GroundV4Layout.Bank(z.Y+.24f*z.X+.16f*drift,
                 .71f*z.X+.19f*n.X-.30f*arid-.21f*ice,z.Z+.4f*z.Y);
             float scour=Smooth(-.69f,-.08f,d);
@@ -175,7 +177,6 @@ internal sealed partial class TemperateHd
             beach+=new Vector3(0,5,8)*scour;
             if(ice>0)beach=Mix(beach,new Vector3(154,175,191)+n*10,
                 ice*Smooth(-.32f,.19f,d)*Smooth(.41f,.14f,d)*Clamp(.64f+.72f*drift+.43f*z.X));
-            var floor=Mix(gravel,sand,.3f+.28f*z.Y)*.57f+new Vector3(8,24,29);
             beach=Mix(beach,floor,Smooth(.02f,.55f,d));
             return Mix(c,beach,Smooth(-.94f,-.51f,d+.068f*drift));
         }
