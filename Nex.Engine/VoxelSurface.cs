@@ -234,6 +234,10 @@ public sealed partial class VoxelSurface
 public sealed partial class SpriteRenderer
 {
     public void BeginWaterMask() => DrawList.WaterPass = 1;
+#if NEX_BETA
+    // Non-depth sprite mesh. SpriteDepth(0) selects the read-only water stencil (3 * 3).
+    public void BeginWaterOverlay() => DrawList.WaterPass = 3;
+#endif
     public void BeginUnderwater(float originX, float originY, float tileHeight, float time, bool wreck=false)
     {
         DrawList.Ocean = new Vector4(originX, originY, tileHeight, time);

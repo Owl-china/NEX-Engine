@@ -213,6 +213,7 @@ public sealed partial class Ra2Game
         FocusPosition((int)MathF.Round((float)sumX/count),(int)MathF.Round((float)sumY/count),SidebarLeft*.5f);
     }
 
+    private const float AbyssSounding=.78f;
     private void DrawDepthHint()
     {
         var p=SurfacePointAt(Input.MouseX,Input.MouseY);
@@ -245,9 +246,9 @@ public sealed partial class Ra2Game
         }
         else if(_oceanMesh.Laboratory is {} floor && tile.Kind!=WaterKind.Beach){
             float d=floor.Sounding(x,y,p.X-x,p.Y-y,tile.Depth(p.X-x,p.Y-y));
-            band=d switch {<.104f=>"近海",<.29f=>"中海",<.78f=>"海悬崖",_=>"深海"};
+            band=d switch {<.104f=>"近海",<.29f=>"中海",<AbyssSounding=>"海悬崖",_=>"深海"};
             if(floor.Inland(x,y)){band="内陆湖";if(tile.Bed==Seabed.Sand)bed="湖底沙砾";}
-            else if(d>=.78f)bed="深渊";
+            else if(d>=AbyssSounding)bed="深渊";
             else if(d>=.29f)bed="陆架陡坡";
             else if(d>=.104f && tile.Bed==Seabed.Sand)bed="隐约海床";
         }
@@ -257,6 +258,7 @@ public sealed partial class Ra2Game
             if(tile.Kind==WaterKind.Ocean)band="深海";
             if(tile.Kind!=WaterKind.Beach)band+=$"  {tile.Depth(p.X-x,p.Y-y):F1} 格";
         }
+        if (_waterDepth.Gyre is {} eye && eye.TouchesCell(x,y)) bed="漩涡";
         string text=band+"  ·  "+bed;
         if(!tile.Pond && freshwater.W<=.05f && tile.Kind is (WaterKind.Beach or WaterKind.Shallow))
         {
@@ -268,6 +270,11 @@ public sealed partial class Ra2Game
         {
             float s=_waterDepth.Speed(x,y,GameWorld.AccessOf(u));
             text+=s<=0?"    无法通行":$"    地形速度 {s:P0}";
+            if (u.Ship.Class!=ShipClass.None)
+            {
+                text+=$"    {ClassName(u.Ship.Class)}舰船  重量 {u.Ship.Weight:0.##}";
+                if (u.GyreStrength>0) text+="  ·  "+ShipStatus(u);
+            }
         }
         float w=UiText.Measure(text,16).Width+24;
         float left=Math.Max(6,Math.Min(Input.MouseX+18,SidebarLeft-w-6));

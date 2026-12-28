@@ -11,12 +11,10 @@ public sealed partial class Ra2Game
     private sealed partial class SubmarineTrail
     {
         private bool _flooding;
-        private float _nextVent, _tailEnd;
+        private float _nextVent;
         private int _ventStep;
         private readonly record struct Surge(Vector2 Origin,Vector2 Forward,float Born,float Power);
         private Surge _entry, _collapse;
-
-        public bool Finished(float time) => time>=_tailEnd;
 
         // 波源只在压水和甲板没入的瞬间定位，波峰及已经脱离的气泡不随舰体继续翻滚。
         public void AdvanceFlood(Ra2Game game,Voyage track,FloodCue stage=FloodCue.None)
@@ -27,7 +25,7 @@ public sealed partial class Ra2Game
             var hull=track.Shape;
             Vector2 forward=new(pose.Cos,pose.Sin);
             Vector2 side=new(-forward.Y,forward.X);
-            var center=track.Position+new Vector2(.5f)+pose.Surge*forward+pose.Sway*side;
+            var center=game.LossCenter(track)+pose.Surge*forward+pose.Sway*side;
             float scale=Math.Clamp(.46f+.36f*hull.Length+.32f*hull.Beam,.62f,1.62f);
             if(!_flooding)
             {
@@ -39,7 +37,6 @@ public sealed partial class Ra2Game
             if((stage&FloodCue.Keel)!=0)Play(FloodCue.Keel);
             if(progress<1)
             {
-                _tailEnd=time+4.15f;
                 if((stage&FloodCue.Strain)!=0)
                 {
                     _entry=Pulse(-MathF.Sign(pose.Pitch)*.54f,.81f);

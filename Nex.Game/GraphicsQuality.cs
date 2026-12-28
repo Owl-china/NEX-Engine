@@ -49,6 +49,7 @@ public sealed record GraphicsQuality
     public int AshArcBranches => !VolcanicAshDetail?0:VolcanicScatter?3:2;
     // 每舷的压水采样上限。只影响局部水纹，不改变舰体浮力的取样。
     public int HullWashSamples => (int)Level + 1;
+    public int BreakupParticles => 16 + ParticleCount(80);
     public bool Allows(QualityLevel minimum) => minimum >= QualityLevel.VeryLow && Level >= minimum;
     public int ParticleCount(int full) => (int)((long)Math.Max(0, full) * ParticlePercent / 100);
 

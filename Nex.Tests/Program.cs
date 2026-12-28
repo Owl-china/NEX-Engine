@@ -13,6 +13,11 @@ internal static class Program
             RunSuite(runner,"调试台配置重读",t=>FlightTuningTests.ReadPanel(t,args[1]));
             return runner.Report();
         }
+        if (Array.IndexOf(args,"--naval")>=0)
+        {
+            NavalTrials.Run(runner);
+            return runner.Report();
+        }
         if (Array.IndexOf(args,"--frontier-ai")>=0)
             return FrontierAiTrials.Run(args);
         if (Array.IndexOf(args,"--power-fx")>=0)
@@ -144,6 +149,7 @@ internal static class Program
         RunSuite(runner, "夜莺无限机炮与运兵", NightHawkTests.Run);
         RunSuite(runner, "调试台飞行参数", FlightTuningTests.Run);
         RunSuite(runner, "运动效果集成", MotionIntegrationTests.Run);
+        RunSuite(runner, "五境前哨舰艇与漩涡", NavalTrials.Run);
 #endif
 
         return runner.Report();

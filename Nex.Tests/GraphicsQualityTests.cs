@@ -537,6 +537,7 @@ internal static class GraphicsQualityTests
             t.Equal((QualityLevel)i,q.Level,"手动配置优先 "+i);
             t.Equal(factors[i-1],q.TerrainFactor,"地表倍率上限 "+i);
             t.Equal(i+1,q.HullWashSamples,"舰船每舷采样上限 "+i);
+            t.Equal(16+q.ParticleCount(80),q.BreakupParticles,"触底爆炸保底气泡与附加微粒 "+i);
             CheckWashPan(t,q);
             t.Check(q.CacheMiB>previous && q.WeatherCount(100)>=25,"缓存分级与天气提示 "+i);
             previous=q.CacheMiB;

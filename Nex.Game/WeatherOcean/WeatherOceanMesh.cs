@@ -85,6 +85,7 @@ internal sealed partial class OceanMesh
             }
             InitOuterShelf(sea);
             var whirl=WeatherOceanSite.Sites[29-8];
+            sea.SetGyre(whirl.At(-4,-2)-new Vector2(.5f),NavalRules.Active);
             for(int j=-23;j<=23;j++)for(int i=-23;i<=23;i++){
                 var at=whirl.At(i,j);
                 int id=(int)at.X+(int)at.Y*Size;

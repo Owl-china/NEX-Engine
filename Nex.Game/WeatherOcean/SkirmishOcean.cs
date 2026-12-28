@@ -137,6 +137,8 @@ internal sealed partial class OceanMesh
     private MatchSea? _matchSea;
     internal void ReleaseSkirmishOcean()
     {
+        _gyre?.Dispose();
+        _gyre=null;
         _matchSea?.Dispose();
         _matchSea=null;
     }

@@ -43,7 +43,9 @@ public sealed record ShipSinking
     public float MaxSeconds { get; init; }=14f;
     public float UnderwaterOpacity { get; init; }=.86f;
     public float BedDepthScale { get; init; }=.29f;
-    public int WreckLimit { get; init; }=48;
+    public bool DeepFade { get; init; }=true;
+    public float DeepFadeStart { get; init; }=.44f;
+    public float DeepDrop { get; init; }=5.2f;
     public float Bubbles { get; init; }=1;
     public float Ripples { get; init; }=1;
     public float Surge { get; init; }=1;
@@ -67,7 +69,12 @@ public sealed record ShipSinking
             MaxSeconds=MathF.Max(floor,ReadValue(nameof(MaxSeconds),MaxSeconds,.5f,60)),
             UnderwaterOpacity=ReadValue(nameof(UnderwaterOpacity),UnderwaterOpacity,0,1),
             BedDepthScale=ReadValue(nameof(BedDepthScale),BedDepthScale,0,1),
-            WreckLimit=(int)ReadValue(nameof(WreckLimit),WreckLimit,0,256),
+            DeepFade=row.GetValueOrDefault(nameof(DeepFade))?.Trim().ToLowerInvariant() switch
+            {
+                "yes" or "true" or "1"=>true, "no" or "false" or "0"=>false, _=>DeepFade
+            },
+            DeepFadeStart=ReadValue(nameof(DeepFadeStart),DeepFadeStart,0,.9f),
+            DeepDrop=ReadValue(nameof(DeepDrop),DeepDrop,3,12),
             Bubbles=ReadValue(nameof(Bubbles),Bubbles,0,2),
             Ripples=ReadValue(nameof(Ripples),Ripples,0,2),
             Surge=ReadValue(nameof(Surge),Surge,0,2)
@@ -101,12 +108,14 @@ public sealed class HullResponse
     private bool _ready;
     private float _heading, _damageFore, _damageSide;
     public ShipMotion Current { get; private set; }
+    public ShipLoss Loss { get; private set; }
+    public float Visibility => Loss.Deep ? 1-ShipLoss.Ease(_sinking.DeepFadeStart,1,Flooding) : 1;
     public float SinkingTime { get; private set; }
     public float SinkDuration { get; private set; }
     public float Flooding => SinkDuration>0 ? Math.Clamp(SinkingTime/SinkDuration,0,1) : 0;
 
     public ShipMotion Step(ShipMotion target, HullProfile shape, float dt, float hp, float damage,
-        float bearing, bool sinking, float speed)
+        float bearing, bool sinking, float speed, ShipLoss loss=default)
     {
         dt = Math.Clamp(dt, 0, .1f);
         var heading = MathF.Atan2(target.Sin, target.Cos);
@@ -130,7 +139,11 @@ public sealed class HullResponse
         }
         if (sinking)
         {
-            if (SinkDuration==0) SinkDuration=_sinking.Duration(shape);
+            if (SinkDuration==0)
+            {
+                SinkDuration=_sinking.Duration(shape);
+                Loss=loss;
+            }
             SinkingTime=MathF.Min(SinkDuration,SinkingTime+dt);
         }
         var list = Math.Clamp((.6f - hp) / .6f, 0, 1);
@@ -148,6 +161,9 @@ public sealed class HullResponse
         float t = Flooding, smooth = t * t * (3 - 2 * t);
         // 入水后逐渐脱离浪面，接近海床时放平龙骨并保持受击侧倾。
         float follow=1-smooth;
+        if (Loss.Class!=ShipClass.None)
+            return Current=Loss.Apply(new(_heave.Value,_surge.Value*follow,_sway.Value*follow,
+                _pitch.Value*follow,_roll.Value*follow,target.Cos,target.Sin),shape,t,_damageSide,_sinking.DeepDrop);
         float trim=Math.Clamp((t-.56f)/.44f,0,1);
         trim=trim*trim*(3-2*trim);
         Current = new(Descent(3.6f),_surge.Value*follow,_sway.Value*follow,
@@ -165,8 +181,12 @@ public sealed class HullResponse
     // 模型原点不一定在龙骨上。用当前姿态最低点支承，触底时垂向速度归零。
     public void RestOnBed(float bedDepth,float lowest)
     {
+        if (Loss.Deep) return;
         float distance=bedDepth+(float.IsFinite(lowest)?lowest:0);
-        Current=Current with {Heave=MathF.Max(-distance,Descent(distance))};
+        // Classified hulls already carry their own entry curve. Only change the depth of its end point.
+        float z=Loss.Class==ShipClass.None ? Descent(distance)
+            : Current.Heave+(ShipLoss.FreeDepth-distance)*ShipLoss.Dive(Flooding);
+        Current=Current with {Heave=Flooding>=1 ? -distance : MathF.Max(-distance,z)};
     }
 }
 #endif

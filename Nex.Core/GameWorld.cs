@@ -5595,12 +5595,18 @@ public sealed partial class GameWorld
             unit.AdvanceTransfer(dt);
 #endif
             if (unit.IsLoaded)
+            {
+#if NEX_BETA
+                unit.CurrentContact=null;
+#endif
                 unit.AdvanceDamageSmoke(dt);
+            }
             else
             {
 #if NEX_BETA
                 if (unit.MovementControlled || unit.IsMissileBody || unit.Suspended && !unit.IsDead)
                 {
+                    unit.CurrentContact=null;
                     unit.AdvanceDamageSmoke(dt);
                     if (unit.MovementControlled) unit.BeginWorldStep();
                     continue;
@@ -5619,6 +5625,11 @@ public sealed partial class GameWorld
 #endif
                 unit.Update(dt);
 #if NEX_BETA
+                if (unit.Ship.Class!=ShipClass.None)
+                {
+                    if (Sea?.Gyre is {} gyre) StepSeaGyre(unit,gyre,dt);
+                    else unit.CurrentContact=null;
+                }
                 TrackWater(unit);
                 if (!unit.IsVehicle && !wasIdle && unit.State == UnitState.Idle)
                     unit.NeedsInfantrySlot = true;

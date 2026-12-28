@@ -160,6 +160,9 @@ internal static class FrontierMap
         Station("浅海",WaterKind.Shallow,-2,3,red?"sapc":"lcrf");
         Station("中海",WaterKind.Coastal,30,6,red?"hyd":"dest");
         Station("深海",WaterKind.Ocean,-36,17,red?"dred":"aegis");
+        if (rules.Gyre && world.TerrainAt(rules.GyreX,rules.GyreY)==TerrainType.Water &&
+            sea.Speed(rules.GyreX,rules.GyreY,MarineAccess.LargeShip)>0 && inland?.Invoke(rules.GyreX,rules.GyreY)!=true)
+            sea.SetGyre(new(rules.GyreX+.5f,rules.GyreY+.5f),NavalRules.Active);
         if(rules.Fleet)world.Fog.Recompute(world,Scenario.PlayerOwner);
         return views.ToArray();
 

@@ -123,6 +123,7 @@ public sealed partial class Ra2Game
                 foreach (var ai in _ecoAi) ai.Update(BattleClock.Step);
             AdvanceShakes(BattleClock.Step);
             TrackFieldExits();
+            if (_navalStrikeAt>=0 && InFrontier) StepNavalTrial();
             _world.Update(BattleClock.Step);
             RecordFieldExits();
             StepWindScene(BattleClock.Step);

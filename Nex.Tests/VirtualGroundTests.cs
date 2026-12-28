@@ -55,6 +55,16 @@ internal static class VirtualGroundTests
     internal static void Run(TestRunner t)
     {
         CheckRootCache(t);
+        const long ample=16L*1024*1024*1024;
+        t.Check(TemperateView.GroundBakeWorkers(1,ample)==1 &&
+            TemperateView.GroundBakeWorkers(12,ample)==6 &&
+            TemperateView.GroundBakeWorkers(20,ample-1)==10 &&
+            TemperateView.GroundBakeWorkers(32,0)==10,
+            "地表预载在较少处理器或可用内存较小时维持原并发");
+        t.Check(TemperateView.GroundBakeWorkers(16,ample)==12 &&
+            TemperateView.GroundBakeWorkers(20,ample)==16 &&
+            TemperateView.GroundBakeWorkers(64,ample)==16,
+            "地表预载在资源充足时保留处理器余量并限制并发");
         t.Check(TemperateView.RetainDetail((-3,1),true,0,0,4,4,2) &&
             TemperateView.RetainDetail((6,1),true,0,0,4,4,2) &&
             !TemperateView.RetainDetail((7,1),true,0,0,4,4,2) &&

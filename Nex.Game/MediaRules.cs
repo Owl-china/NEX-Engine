@@ -58,6 +58,13 @@ public sealed partial class Ra2Game
         if(_map!=null)
             foreach(var placed in _map.Units) wanted.Add(MapScenario.EngineName(placed.Type));
         foreach(var u in _world.Units) wanted.Add(u.Type);
+        // Trial vessels can include non-purchasable civilian craft; request only the chosen three.
+        if (InFrontier && _frontierRules is {Gyre:true,Fleet:true,NavalTrials:true} cfg)
+        {
+            wanted.Add(cfg.SmallHull);
+            wanted.Add(cfg.MediumHull);
+            wanted.Add(cfg.LargeHull);
+        }
         // Purchasable units may first appear after the map has loaded.
         foreach(var item in ProductCatalog.All)
             if(UnitArtRules.Get(item.UnitType)==null)wanted.Add(item.UnitType);

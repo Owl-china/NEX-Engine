@@ -1635,6 +1635,9 @@ public sealed partial class Unit : IDamageable
     {
         CargoSize = Math.Max(1, size);
         Weight = Math.Max(0.1f, weight);
+#if NEX_BETA
+        if (IsNaval) Ship=NavalRules.Active.Classify(ProfileType,Weight);
+#endif
     }
 
     /// <summary>
@@ -1662,6 +1665,9 @@ public sealed partial class Unit : IDamageable
     public void ConfigureTransport(bool naval, int cargoCapacity)
     {
         IsNaval = naval;
+#if NEX_BETA
+        Ship = naval ? NavalRules.Active.Classify(ProfileType, Weight) : default;
+#endif
         CargoCapacity = Math.Max(0, cargoCapacity);
     }
 
@@ -2668,6 +2674,7 @@ public sealed partial class Unit : IDamageable
             {
 #if NEX_BETA
                 if(IsMissileBody){EndFlight();return;}
+                SankOnDeck=IsDockedOnCarrier && hit.Cause==DeathCause.TransportLoss;
                 RecordFatalHit(hit,killer,amount,Hp);
 #endif
                 Hp = 0f;

@@ -56,7 +56,17 @@ public sealed partial class Ra2Game
             roll = unit.IsCrashing && (unit.HasAirframeFailure || unit.CrashMode == CrashKind.Roll) ? unit.CrashRoll : -unit.BankAngle;
         }
         else if (unit.IsHovering)
+        {
             lift += (Unit.HoverHeight * TileHeight + 2f * MathF.Sin(_elapsed * 3.2f + unit.Id * 0.7f)) * Zoom * (1 - wind.Contact);
+            if (unit.GyreStrength>0 && _hoverTracks.TryGetValue(unit,out var skirt))
+            {
+                var (s,c)=MathF.SinCos(unit.BodyAngle);
+                var dip=GyreBuoyancy(unit,skirt.Position,skirt.Shape,new(0,0,0,0,0,c,s));
+                lift+=dip.Heave*TileHeight*Zoom;
+                pitch+=dip.Pitch;
+                roll+=dip.Roll;
+            }
+        }
         else
         {
             if (_maxTileLevel > 0)
@@ -218,11 +228,16 @@ public sealed partial class Ra2Game
     private void DrawVehicle(Unit unit, VoxelUnitArt art, Matrix4x4 model, Matrix4x4 projection, float alpha, bool underwater=false, int slot=0)
     {
         var frame = VoxelFrameIndex(unit);
+        if(unit.IsDead && _fleet.TryGetValue(unit,out var sinking))
+        {
+            alpha*=sinking.Motion.Visibility;
+            if(alpha<=.003f) return;
+        }
         var flash = underwater ? 0 : MathF.Max(_world.AttackFlashOf(unit),unit.LoadFlash);
         // 深潜艇身已经在水面层绘制，避免近岸投影越过水域边缘画到陆地上。
         if (!underwater && unit.IsSubmarine && unit.DiveDepth > .92f)
             return;
-        var light = _unitRows[slot].Prepared != null ? _framePoses[slot].Light : LightAtUnit(unit);
+        var light = !underwater && _unitRows[slot].Prepared != null ? _framePoses[slot].Light : LightAtUnit(unit);
         var pick = _unitPicks.For(unit);
         art.DrawSolid(Renderer, frame, model, projection, alpha, flash, light, pick);
         if (unit.IsAircraft) return;

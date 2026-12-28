@@ -120,6 +120,14 @@ internal sealed partial class TemperateView
         }
     }
 
+    // 常驻页只在载入期并行生成。给主线程、压缩及其他任务留出余量，低内存沿用原上限。
+    internal static int GroundBakeWorkers(int processors,long memoryBytes) =>
+        processors>=16 && memoryBytes>=16L*1024*MiB
+            ? Math.Min(16,processors-4)
+            : Math.Clamp(processors/2,1,10);
+
+    private static int DetailWorkers => Math.Clamp(Environment.ProcessorCount/4,1,4);
+
     private int PinGround(int side,int capacity,ref int completed,int total,Action<int,int>? progress,
         GroundRootCache? disk,HashSet<(int,int)>? native)
     {
@@ -138,7 +146,10 @@ internal sealed partial class TemperateView
         }
         // Only the loading thread owns D3D12. Bound staging memory independently
         // of map size. Reuse the original static projection, including depth and trees.
-        var options=new ParallelOptions { MaxDegreeOfParallelism=Math.Clamp(Environment.ProcessorCount/2,1,10) };
+        var options=new ParallelOptions {
+            MaxDegreeOfParallelism=GroundBakeWorkers(Environment.ProcessorCount,
+                GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
+        };
         var stamp=disk==null ? null : GroundStamp(disk.Stamp,side,soil);
         // A single writer can overlap CPU baking. No worker touches the renderer.
         Task pending=Task.CompletedTask;
@@ -185,6 +196,10 @@ internal sealed partial class TemperateView
             progress?.Invoke(completed,total);
         }
         pending.GetAwaiter().GetResult();
+        // 所有批次已经完成。只保留后续细节流送能同时借走的工作区，分气候独立回收。
+        int keep=DetailWorkers;
+        while (_scratch.Count>keep && _scratch.TryTake(out _)) { }
+        while (_cliffScratch.Count>keep && _cliffScratch.TryTake(out _)) { }
         vt.Directory=Texture.FromGround(table.Width,table.Height,table.Entries).Styled(SceneMaterial.Ground);
         vt.Keep(vt.Directory);
         Console.WriteLine($"VT {_atlas!.Climate}: {_tiles.Count} roots, BC7={soil}, prefetch={vt.Prefetch}, detail={vt.Details}");
@@ -327,7 +342,7 @@ internal sealed partial class TemperateView
             if(alpha==255)_finished.Add(key);
         }
         foreach(var k in _finished)vt.Fades.Remove(k);
-        int limit=Math.Clamp(Environment.ProcessorCount/4,1,4);
+        int limit=DetailWorkers;
         foreach(var r in _requests)
         {
             if(vt.DisableJobs || jobs.Count>=limit)break;

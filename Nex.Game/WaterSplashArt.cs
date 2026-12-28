@@ -17,6 +17,7 @@ public sealed partial class Ra2Game
 
     private void LoadWaterBursts()
     {
+        if (_breakupRules.Enabled && _breakupRules.Limit>0) _burstArt??=new();
         int native=0;
         for (int i=0; i<_waterBursts.Length; i++)
         {
@@ -42,6 +43,8 @@ public sealed partial class Ra2Game
     {
         foreach (var tex in _waterBursts) tex?.Dispose();
         Array.Clear(_waterBursts);
+        _burstArt?.Dispose();
+        _burstArt=null;
     }
 
     private static float BurstSpan(SplashTier tier) => tier switch
@@ -64,15 +67,21 @@ public sealed partial class Ra2Game
     private void DrawWaterBurst(Effect e)
     {
         if (!ImpactScreen(e,out float x,out float y,out float w)) return;
-        int start = 3*(int)e.Splash.Tier;
-        var atlas = _waterBursts[start+e.Splash.Variant] ?? _waterBursts[start]
+        DrawImpactFrame(e.Splash.Tier,e.Splash.Variant,e.Progress,x,y,w,1);
+    }
+
+    private bool DrawImpactFrame(SplashTier tier,int variant,float phase,float x,float y,float w,float alpha)
+    {
+        int start = 3*(int)tier;
+        var atlas = _waterBursts[start+variant] ?? _waterBursts[start]
             ?? _waterBursts[start+1] ?? _waterBursts[start+2];
-        if (atlas == null) return;
-        float frame = e.Progress*58;
-        if (frame >= 48) return;
+        if (atlas == null) return false;
+        float frame = phase*58;
+        if (frame<0 || frame >= 48) return true;
         int n = (int)frame;
         int cell = atlas.Width/8;
-        Renderer.DrawRegion(atlas,n%8*cell,n/8*cell,cell,cell,x-w*.5f,y-w*.72f,w,w);
+        Renderer.DrawRegion(atlas,n%8*cell,n/8*cell,cell,cell,x-w*.5f,y-w*.72f,w,w,alpha);
+        return true;
     }
 
     private void DrawImpactRipples()
@@ -87,7 +96,10 @@ public sealed partial class Ra2Game
         }
     }
 
-    private void DrawImpactRing(Effect e,float x,float y,float width,float t,float strength)
+    private void DrawImpactRing(Effect e,float x,float y,float width,float t,float strength)=>
+        DrawWaterRing(e.X,e.Y,e.Splash.Variant,x,y,width,t,strength);
+
+    private void DrawWaterRing(float wx,float wy,int variant,float x,float y,float width,float t,float strength)
     {
         float radius = width*(.044f+.53f*MathF.Sqrt(t));
         float thickness = MathF.Min(radius*.24f,MathF.Max(1f,width*.025f)*(1-.5f*t));
@@ -99,8 +111,8 @@ public sealed partial class Ra2Game
         {
             float a = MathF.Tau*i/segments;
             var (sn,cs) = MathF.SinCos(a);
-            float rough = Hash01(i+17,e.Splash.Variant+69);
-            float r = radius*(.985f+.04f*rough+.025f*MathF.Sin(5*a+e.Splash.Variant));
+            float rough = Hash01(i+17,variant+69);
+            float r = radius*(.985f+.04f*rough+.025f*MathF.Sin(5*a+variant));
             float opacity = alpha*(.10f+.76f*rough)*(.9f+.1f*MathF.Cos(a*7+t*9));
             for(int k=0;k<4;k++)
             {
@@ -109,8 +121,8 @@ public sealed partial class Ra2Game
                 float dx = cs*radial,dy = sn*radial*.5f;
                 _impactRingXY[2*p]=x+dx;
                 _impactRingXY[2*p+1]=y+dy;
-                int tx=(int)MathF.Floor(e.X+dx/(TileWidth*Zoom)+dy/(TileHeight*Zoom));
-                int ty=(int)MathF.Floor(e.Y-dx/(TileWidth*Zoom)+dy/(TileHeight*Zoom));
+                int tx=(int)MathF.Floor(wx+dx/(TileWidth*Zoom)+dy/(TileHeight*Zoom));
+                int ty=(int)MathF.Floor(wy-dx/(TileWidth*Zoom)+dy/(TileHeight*Zoom));
                 uint shade = k<2 ? 0x0036250bU : 0x00fff9dfU;
                 int amount = k==1 ? 112 : k==2 ? 201 : 0;
                 if (amount!=0 && _world.TerrainAt(tx,ty)!=TerrainType.Water) amount=0;

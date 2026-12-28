@@ -397,9 +397,9 @@ internal static class SeaWaveTests
             hull.Current.Surge==0 && hull.Current.Sway==0 && hull.Current.Pitch==0,
             "触底时以当前模型最低点支承，停止随浪漂移和纵倾");
         t.Check(timing.BedDepth(2)<bottom && bottom<timing.BedDepth(12),"浅中深海依次降低残骸落点");
-        var wreck=timing.Read(UnitRules.ParseSections("[ShipSinking]\nWreckLimit=0\nBedDepthScale=.4\nUnderwaterOpacity=0\n"));
-        t.Check(wreck.WreckLimit==0 && wreck.UnderwaterOpacity==0 && wreck.BedDepth(5)>bottom,
-            "沉船可见度、残骸上限、海床深度均可由规则层覆盖");
+        var wreck=timing.Read(UnitRules.ParseSections("[ShipSinking]\nBedDepthScale=.4\nUnderwaterOpacity=0\n"));
+        t.Check(wreck.UnderwaterOpacity==0 && wreck.BedDepth(5)>bottom,
+            "沉船可见度、海床深度均可由规则层覆盖");
         var effects=timing.Read(UnitRules.ParseSections("[ShipSinking]\nBubbles=4\nRipples=0\nSurge=.5\n"));
         t.Check(effects.Bubbles==2 && effects.Ripples==0 && effects.Surge==.5f,"沉船排气、细纹和浪涌可单独调节");
         var basin=new GameWorld(24,24);

@@ -321,6 +321,7 @@ try
             ReadOption(args, "--weather"));
 #if NEX_BETA
         shotGame.ConfigureFrontier(ReadOption(args,"--layout"));
+        shotGame.ConfigureNavalTrial(ReadOption(args,"--naval"));
         shotGame.ConfigurePowers(ReadOption(args,"--variant"),ReadOption(args,"--weapon"),null);
 #endif
         shotGame.Run();
@@ -336,6 +337,7 @@ try
         campaignMap: campaignMap, revealMap: revealMap, weather: ReadOption(args, "--weather"));
 #if NEX_BETA
     game.ConfigureFrontier(ReadOption(args,"--layout"));
+    game.ConfigureNavalTrial(ReadOption(args,"--naval"));
     game.ConfigurePowers(ReadOption(args,"--variant"),ReadOption(args,"--weapon"),ReadOption(args,"--power-movie"));
 #endif
     game.Run();

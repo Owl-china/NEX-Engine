@@ -359,6 +359,7 @@ internal sealed partial class OceanMesh
     {
         var (sea, tx, ty, _, _, _, tile, shore) = _patches[slot];
         _impactSites[slot]?.Clear();
+        if (_gyre is {} overlay) overlay.Visible[slot]=false;
         var patch = sea.Wakes.Tile(tx, ty);
         Span<int> nearby = stackalloc int[Math.Min(64, _submarines.Count)];
         int count = NearbySubmarines(tx, ty, nearby);
@@ -427,8 +428,14 @@ internal sealed partial class OceanMesh
         int cell = ty * WeatherLabMap.WorldSize + tx;
         bool storm = sea.DepthSwellActive;
         bool stormSea = storm && lab != null && !lab.Inland(tx,ty);
+        var gyre=_gyre;
         int basin=0;
         if(lab!=null)basin=lab.Id[slot]=lab.Tile(ty*WeatherLabMap.WorldSize+tx);
+        else if (gyre!=null && gyre.Site.TouchesCell(tx,ty) && shore==null && !fresh.Active)
+        {
+            gyre.Visible[slot]=true;
+            basin=LabFloor.Gyre;
+        }
         _offshore[slot] = false;
         if (!plain && _gpuFrame && !fresh.Active && shore == null && patch == null && count == 0 && !frozen &&
             !floor.Active && habitat.Flags == 0 && (basin < LabFloor.Plain || basin == LabFloor.Lip) && tile.ChannelEdges == 0 &&
@@ -551,12 +558,13 @@ internal sealed partial class OceanMesh
                 }
                 else sounding = 0;
                 cacheIndex++;
-                if(basin==LabFloor.Gyre){
-                    var site=WeatherOceanSite.Sites[29-8];
-                    var flow=CurrentField.Sample(point.X-point.Y-site.U+4,point.X+point.Y-2*WeatherLabMap.Center-site.V+2,
-                        sea.Time,CurrentField.BlackEye,_bed[p],height);
+                Vector4 whirl=default;
+                if(basin==LabFloor.Gyre && Floor?.Gyre is {} site){
+                    var local=site.Local(point);
+                    var flow=CurrentField.Sample(local.X,local.Y,sea.Time,CurrentField.BlackEye,_bed[p],height);
                     lift-=size*flow.Drop;u+=flow.Shear.X;v+=flow.Shear.Y;
-                    lab!.Layer[vertex]=new(flow.Local,(1-Saturate(sample.Cap))*Smooth((depth-1)*.56f),0);
+                    whirl=new(flow.Local,(1-Saturate(sample.Cap))*Smooth((depth-1)*.56f),0);
+                    if (lab!=null) lab.Layer[vertex]=whirl;
                 }
                 else if(basin==LabFloor.Lip)
                     lab!.EdgeSample(vertex,point.X,point.Y,fracX, fracY,tx,ty,depth,sample.Cap,
@@ -775,6 +783,8 @@ internal sealed partial class OceanMesh
                     if (MathF.Abs(delta) >= .5f)
                         color = Pack((color&255)+delta, ((color>>8)&255)+delta*.94f, (color>>16)+delta*.74f);
                 }
+                if (basin==LabFloor.Gyre && gyre!=null)
+                    gyre.Vertices[vertex]=new(screenX,screenY,screenZ,whirl.X,whirl.Y,Channel(whirl.Z*opacity)<<24);
                 if (!_gpuCaps) hasCaps |= alpha > 0;
                 _vertices[vertex++] = new WaterVertex(screenX, screenY, screenZ, u, v,
                     color | (uint)opacity << 24, foamU, foamV, 0x00fff8e4u | (alpha << 24));
@@ -833,6 +843,7 @@ internal sealed partial class OceanMesh
             DrawSeabed(renderer, first, count);
             if(Laboratory!=null)DrawLabFloor(renderer,first,count,_patches[first].Sea.Time);
             else if (_matchSea is { Sites.Count: >0 } sea) DrawSkirmishFloor(renderer,sea,first,count);
+            _gyre?.Draw(renderer,_grid,first,count,_patches[first].Sea.Time);
         }
         for(int i=0;i<_count;i++)
             if(_impactSites[i] is { Count:>0 } sites) _shoreSpray.AddRange(sites);

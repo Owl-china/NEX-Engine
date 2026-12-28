@@ -10,7 +10,7 @@ namespace Nex.Core;
 internal enum DeathCause { Direct, Shell, Splash, Defense, DeathExplosion, Crush, Flip,
     Nuclear, Lightning, AcidRain, Hail, TransportLoss,
 #if NEX_BETA
-    VortexImpact, FireWhirl, VortexCapture,
+    VortexImpact, FireWhirl, VortexCapture, Whirlpool,
 #endif
 }
 

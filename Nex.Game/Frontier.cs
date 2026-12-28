@@ -12,6 +12,23 @@ internal sealed record FrontierRules
 {
     internal bool Base {get;init;}=true;
     internal bool Fleet {get;init;}=true;
+    internal bool Gyre {get;init;}=true;
+    internal bool NavalTrials {get;init;}=true;
+    internal int GyreX {get;init;}=55;
+    internal int GyreY {get;init;}=68;
+    internal int TrialX {get;init;}=74;
+    internal int TrialY {get;init;}=53;
+    internal int DeepTrialX {get;init;}=67;
+    internal int DeepTrialY {get;init;}=43;
+    internal int SmallRadius {get;init;}=52;
+    internal int MediumRadius {get;init;}=78;
+    internal int LargeRadius {get;init;}=93;
+    internal int TrialSpacing {get;init;}=3;
+    internal int TrialDelayMs {get;init;}=1400;
+    internal bool TrialSurface {get;init;}=true;
+    internal string SmallHull {get;init;}="hyd";
+    internal string MediumHull {get;init;}="dest";
+    internal string LargeHull {get;init;}="dred";
     internal int Tanks {get;init;}=4;
     internal int Credits {get;init;}=50000;
     internal int Seed {get;init;}=2741;
@@ -31,8 +48,25 @@ internal sealed record FrontierRules
         {
             "yes" or "1" or "true"=>true, "no" or "0" or "false"=>false, _=>value
         };
+        string Hull(string key,string old) => v.TryGetValue(key,out var name) && !string.IsNullOrWhiteSpace(name)
+            ? name.Trim().ToLowerInvariant() : old;
         return this with
         {
+            Gyre=Flag(nameof(Gyre),Gyre), NavalTrials=Flag(nameof(NavalTrials),NavalTrials),
+            GyreX=Read(nameof(GyreX),GyreX,1,FrontierMap.Width-2),
+            GyreY=Read(nameof(GyreY),GyreY,1,FrontierMap.Width-2),
+            TrialX=Read(nameof(TrialX),TrialX,1,FrontierMap.Width-2),
+            TrialY=Read(nameof(TrialY),TrialY,1,FrontierMap.Width-2),
+            DeepTrialX=Read(nameof(DeepTrialX),DeepTrialX,1,FrontierMap.Width-2),
+            DeepTrialY=Read(nameof(DeepTrialY),DeepTrialY,1,FrontierMap.Width-2),
+            SmallRadius=Read(nameof(SmallRadius),SmallRadius,20,95),
+            MediumRadius=Read(nameof(MediumRadius),MediumRadius,20,95),
+            LargeRadius=Read(nameof(LargeRadius),LargeRadius,20,95),
+            TrialSpacing=Read(nameof(TrialSpacing),TrialSpacing,2,5),
+            TrialDelayMs=Read(nameof(TrialDelayMs),TrialDelayMs,100,10000),
+            TrialSurface=Flag(nameof(TrialSurface),TrialSurface),
+            SmallHull=Hull(nameof(SmallHull),SmallHull), MediumHull=Hull(nameof(MediumHull),MediumHull),
+            LargeHull=Hull(nameof(LargeHull),LargeHull),
             Base=Flag(nameof(Base),Base), Fleet=Flag(nameof(Fleet),Fleet), Reveal=Flag(nameof(Reveal),Reveal),
             Tanks=Read(nameof(Tanks),Tanks,0,8), Credits=Read(nameof(Credits),Credits,0,999999),
             Seed=Read(nameof(Seed),Seed,0,1000000), Trees=Read(nameof(Trees),Trees,0,200),
@@ -100,6 +134,7 @@ public sealed partial class Ra2Game
     private void FocusFrontier(int index)
     {
         _lavaView=0;
+        _navalView=-1;
         _frontierView=(uint)index<_frontierViews.Length?index:0;
         if(Ember is {} layout)
         {
@@ -126,7 +161,13 @@ public sealed partial class Ra2Game
     private float FrontierTop=>FrontierLeft<510?67:16;
     private int FrontierHit()
     {
-        if(!ShowFrontierBar || Input.MouseY<FrontierTop || Input.MouseY>=FrontierTop+35)return -1;
+        if (!ShowFrontierBar) return -1;
+        if (NavalButtons && Input.MouseY>=FrontierTop+39 && Input.MouseY<FrontierTop+72)
+        {
+            int index2=(int)MathF.Floor((Input.MouseX-NavalLeft)/NavalStep);
+            if ((uint)index2<NavalLabels.Length) return _frontierViews.Length+1+index2;
+        }
+        if(Input.MouseY<FrontierTop || Input.MouseY>=FrontierTop+35)return -1;
         int index=(int)MathF.Floor((Input.MouseX-FrontierLeft)/FrontierStep);
         return index==_frontierViews.Length || !_frontierFolded && (uint)index<_frontierViews.Length ? index:-1;
     }
@@ -134,7 +175,8 @@ public sealed partial class Ra2Game
     {
         int i=FrontierHit();
         if(i<0)return false;
-        if(i==_frontierViews.Length)_frontierFolded=!_frontierFolded;
+        if(i>_frontierViews.Length) BeginNavalTrial(i-_frontierViews.Length-1);
+        else if(i==_frontierViews.Length)_frontierFolded=!_frontierFolded;
         else if(i==4 && i==_frontierView && _frontierCaldera?.Settings.Cycle==true)NextLavaView();
         else FocusFrontier(i);
         return true;
@@ -142,6 +184,7 @@ public sealed partial class Ra2Game
     private void DrawFrontierBar()
     {
         int hit=FrontierHit(),count=_frontierViews.Length;
+        if (NavalButtons) DrawNavalButtons(hit-count-1);
         float step=FrontierStep,top=FrontierTop;
         for(int i=_frontierFolded?count:0;i<=count;i++)
         {

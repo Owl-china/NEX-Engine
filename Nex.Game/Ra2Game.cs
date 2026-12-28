@@ -2705,6 +2705,7 @@ public sealed partial class Ra2Game : GameHost
             if (InFrontier)
                 _frontierViews=layout!=null ? Array.ConvertAll(layout.Looks,v=>(v.Label,v.X,v.Y))
                     : FrontierMap.PrepareViews(_world,_frontierRules,(x,y)=>_oceanMesh.Fresh?.Get(x,y).Active==true);
+            if (InFrontier && _waterDepth.Gyre is {} gyre) _oceanMesh.PrepareGyre(Renderer,gyre);
             _weatherOverlay.ReliefBasins=_oceanMesh.Fresh;
 #else
             // 水面：water09~water13 是单格大小的 5 帧循环水纹，逐格覆盖不会有接缝。
@@ -3108,6 +3109,7 @@ public sealed partial class Ra2Game : GameHost
                 Console.WriteLine($"Frontier {FrontierVolcano.Name} peak={layout.Peak} camp={layout.Camp} views={layout.Looks.Length}");
             }
             FocusFrontier(view);
+            ResetNavalTrials();
             loading.Show(MapLoadStep.Ready);
             return;
         }
@@ -3361,6 +3363,7 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
         UnitRules.ResetTransportDoors();
         WeatherEvents.Reset();
+        NavalRules.Reset();
         MotionBindings.Reset();
 #endif
 #if NEX_BETA
@@ -3412,6 +3415,7 @@ public sealed partial class Ra2Game : GameHost
         OceanOptics.Config = OceanOptics.Default;
         _shipSinking=new();
         _navalAudio=new();
+        _breakupRules=new();
         InlandWater.Config = new();
         // 先组成同一份原版快照，再按键合并本地覆盖。无媒体包的回归和正式游戏走同一条路径。
         var betaPath = FindLocalRules("rulesmd.beta.ini");
@@ -3487,6 +3491,7 @@ public sealed partial class Ra2Game : GameHost
 #endif
 #if NEX_BETA
         WeatherEvents.Apply(sections);
+        NavalRules.Active.Apply(sections);
         MotionBindings.Apply(sections);
 #endif
 #if NEX_BETA
@@ -3516,6 +3521,7 @@ public sealed partial class Ra2Game : GameHost
         OceanOptics.Config = OceanOptics.Config.Read(sections);
         _shipSinking=_shipSinking.Read(sections);
         _navalAudio=_navalAudio.Read(sections);
+        _breakupRules.Apply(sections);
         InlandWater.Config = InlandWater.Config.Read(sections);
 #endif
         onLayer?.Invoke(sections);
@@ -6335,7 +6341,7 @@ public sealed partial class Ra2Game : GameHost
     {
         var feet = RawFeetPosition(unit);
 #if NEX_BETA
-        if (unit.IsNaval && !unit.IsHovering && (!unit.IsDead || _fleet.ContainsKey(unit)))
+        if (unit.IsNaval && (!unit.IsHovering || SinkingCraft(unit)) && (!unit.IsDead || _fleet.ContainsKey(unit)))
         {
             var offset = HullMotion(unit).Offset;
             var scale = TileHeight * Zoom;
@@ -7987,7 +7993,8 @@ public sealed partial class Ra2Game : GameHost
         DrawSidebar();
         DrawHud();
 #if NEX_BETA
-        if(!FlightUI && Input.IsKeyDown(Key.Alt) && !HasSelectedMirage() && !IsPointerOverInterface()) DrawDepthHint();
+        if(Input.IsKeyDown(Key.Alt) && (!FlightUI || !_avHidden && _world.SelectedUnits.Count==1 &&
+            _world.SelectedUnits[0].Ship.Class!=ShipClass.None) && !HasSelectedMirage() && !IsPointerOverInterface()) DrawDepthHint();
         // 综合试验场的按钮面板压在最上层，不会被雨雪粒子盖住
         if (_weatherLab && !(FlightUI && _labHidden))
         {
@@ -12415,7 +12422,7 @@ public sealed partial class Ra2Game : GameHost
                 continue;
 #if NEX_BETA
             if(unit.IsMissileBody)continue; // already drawn at the projectile's sampled pose
-            if(unit.IsAircraft && unit.IsDead && _lostOnDeck.Contains(unit))continue;
+            if(unit.IsDead && (unit.SankOnDeck || _sunkModels.Contains(unit)))continue;
 #endif
 
             var feet = FeetPosition(unit);
@@ -12423,7 +12430,7 @@ public sealed partial class Ra2Game : GameHost
                 continue;
 
 #if NEX_BETA
-            if (unit.IsNaval && !unit.IsHovering && unit.IsDead &&
+            if (unit.IsNaval && unit.IsDead && (!unit.IsHovering || SinkingCraft(unit)) &&
                 (!_fleet.TryGetValue(unit,out var sinking) || sinking.Motion.Flooding >= 1)) continue;
             _drawOrder.Add(UnitLayer(unit) with { DrawSlot = QueueUnitRow(unit, feet) });
 #else

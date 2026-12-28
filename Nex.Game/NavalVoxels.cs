@@ -33,7 +33,7 @@ public sealed partial class Ra2Game
         if ((unit.IsDead && !_fleet.ContainsKey(unit)) || (!unit.IsNaval && !unit.IsDockedOnCarrier))
             return false;
         var support = unit.IsDockedOnCarrier ? FindUnit(unit.HomeCarrierId) : unit;
-        if (support is not { IsNaval: true, IsHovering: false }
+        if (support is not { IsNaval: true } || support.IsHovering && !SinkingCraft(support)
             || !_unitArts.TryGetValue(artKey, out art!))
             return false;
         var motion = HullMotion(support);

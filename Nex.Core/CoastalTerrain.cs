@@ -65,7 +65,7 @@ public sealed partial class GameWorld
             speed*=1f+current*sin+wind*(access==MarineAccess.Ship?.14f:.065f)*(alignment-.45f);
         }
         // 原图预置单位可能落在新禁入区，允许它缓慢驶离，寻路仍禁止驶入。
-        return speed>0 ? speed : .35f;
+        return (speed>0 ? speed : .35f)*(unit.CurrentContact?.Thrust ?? 1);
     }
 }
 

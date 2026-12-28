@@ -136,6 +136,7 @@ internal sealed unsafe partial class DxRenderer
             new(Pass.Voxel,0,1,CullMode.Front,Wind:true), new(Pass.Voxel,0,1,CullMode.Back,Wind:true),
             new(Pass.WindDebris,0,0,CullMode.None), new(Pass.WindDebris,1,0,CullMode.None),
             new(Pass.Wake,0,0,CullMode.None), new(Pass.Canopy,0,0,CullMode.None),
+            new(Pass.Surface,0,9,CullMode.None), new(Pass.Solid,0,9,CullMode.None),
             new(Pass.WeatherColumn,0,0,CullMode.None), new(Pass.PolarSky,0,0,CullMode.None),
             new(Pass.Atmosphere,0,0,CullMode.None), new(Pass.Fall,0,0,CullMode.None),
             new(Pass.DropOptics,0,0,CullMode.None), new(Pass.Glass,0,0,CullMode.None),
@@ -179,6 +180,13 @@ internal sealed unsafe partial class DxRenderer
         var pixel = _ps[key.Pass is Pass.Glow or Pass.Fog ? 0 : (int)key.Pass];
         Format[] targets = [Rgba];
 #if NEX_BETA
+        if (d==9)
+        {
+            // Water-colour effects must not spend the stencil bit needed by a submerged VXL.
+            depth.StencilWriteMask=0;
+            depth.FrontFace=depth.BackFace=new DepthStencilOperationDescription(
+                StencilOperation.Keep,StencilOperation.Keep,StencilOperation.Keep,ComparisonFunction.Equal);
+        }
         if (key.Mask != LightMask.None)
         {
             bool test = key.Mask == LightMask.Test;
