@@ -44,6 +44,9 @@ public sealed record ShipSinking
     public float UnderwaterOpacity { get; init; }=.86f;
     public float BedDepthScale { get; init; }=.29f;
     public int WreckLimit { get; init; }=48;
+    public float Bubbles { get; init; }=1;
+    public float Ripples { get; init; }=1;
+    public float Surge { get; init; }=1;
 
     // 水深图的数值包含岸距和海沟。换算为与舰体升沉一致的投影格高。
     public float BedDepth(float sounding) => Math.Clamp(1.48f+BedDepthScale*sounding,1.48f,4.8f);
@@ -64,7 +67,10 @@ public sealed record ShipSinking
             MaxSeconds=MathF.Max(floor,ReadValue(nameof(MaxSeconds),MaxSeconds,.5f,60)),
             UnderwaterOpacity=ReadValue(nameof(UnderwaterOpacity),UnderwaterOpacity,0,1),
             BedDepthScale=ReadValue(nameof(BedDepthScale),BedDepthScale,0,1),
-            WreckLimit=(int)ReadValue(nameof(WreckLimit),WreckLimit,0,256)
+            WreckLimit=(int)ReadValue(nameof(WreckLimit),WreckLimit,0,256),
+            Bubbles=ReadValue(nameof(Bubbles),Bubbles,0,2),
+            Ripples=ReadValue(nameof(Ripples),Ripples,0,2),
+            Surge=ReadValue(nameof(Surge),Surge,0,2)
         };
     }
 

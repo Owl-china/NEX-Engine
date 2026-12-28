@@ -9,32 +9,67 @@ sealed class Field(Source src,string section,string key,string value,int offset,
 {
     public readonly Source File=src;
     public readonly string Section=section,Key=key,Original=value,Hint=hint;
-    public string Value=value;
+    string current=value;
+    public string Value
+    {
+        get=>current;
+        set
+        {
+            if(current==value)return;
+            current=value;
+            File.Edited?.Invoke(this);
+        }
+    }
     public readonly int Offset=offset,Size=size;
     public readonly JsonTokenType Token=token;
-    public bool Changed=>Value!=Original;
-    public string Module
+    // A missing INI key has a value inherited from its reader until the user edits it.
+    public WeatherLine? Weather;
+    public bool Virtual=offset<0;
+    public bool Tunable;
+    public bool Pending=>Virtual && Weather==null;
+    public bool Included=>Present;
+    public string Caption="",DefaultText="";
+    public string[]? Menu;
+    public double? Minimum,Maximum;
+    public bool Vector;
+    public bool? RestorePresence;
+    public bool Present=>RestorePresence??(!Virtual || Value!=Original);
+    public bool Changed=>Value!=Original || Virtual==Present;
+    string? module;
+    public string Module=>module??=Classify();
+    string Classify()
     {
-        get
-        {
             if(File.Name=="SkirmishAi.beta.ini")return "AI";
+            if(Section.StartsWith("Motion.") || Key.StartsWith("Motion."))return "Rules";
             if(File.Name is "artmd.ini" or "idle.json" or "layout.json" || Key is "Image" or "Sequence" or "Cameo" or "AltCameo" or "Voxel" or "Anim" or "Trailer" or "EliteImage" or "TurretAnim" ||
                 Visual.IsMatch(Section))return "Art";
             return "Rules";
-        }
     }
     static readonly Regex Visual=new(@"^(SkirmishArt\.|NexDamageSmoke|SmallGrey|WildlifeShadows|Allied(Drawer|Radar|PowerMeter|Avionics|Console|Presentation|Actors|WeaponMedia)|NexClouds|LunarDaylight|Weather\.View|OceanOptics|Weapon(Presentation|Rack|MissileArc|SuperSites|Actors|Art|SiteFallbacks|Aliases|Death|Defenses|Warheads|DefaultImpacts|Ports|ClipScale|Projectiles|ProjectileScale|IgnoreHva|Sprite|Contact|UnitClips|UnitRamps)|Motion\.|UnitHealthBar|UnitDetails|RankInsignia|AudioVisual|SuperPowerFX|NexHazardDisplay|InlandWater|WadingStyle|ScenePalette|CliffArt|Landscape)",RegexOptions.IgnoreCase);
 
     public string Address=>$"{File.Name}  [{Section}]  {Key}";
-    public bool Boolean=>Token is JsonTokenType.True or JsonTokenType.False ||
-        Token==JsonTokenType.None && Regex.IsMatch(Original,"^(yes|no|true|false|on|off)$",RegexOptions.IgnoreCase);
+    public readonly bool Boolean=token is JsonTokenType.True or JsonTokenType.False ||
+        token==JsonTokenType.None && Regex.IsMatch(value,"^(yes|no|true|false|on|off)$",RegexOptions.IgnoreCase);
     static bool Number(string v)=>double.TryParse(v,NumberStyles.Float,CultureInfo.InvariantCulture,out double n)&&double.IsFinite(n);
     public string Check(string input)
     {
         string s=Token==JsonTokenType.String?input:input.Trim();
         if(s==Original)return s;
+        if(Minimum is double min && (!double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out var numValue) ||
+            !double.IsFinite(numValue) || numValue<min || numValue>Maximum))
+            throw new ArgumentException($"请输入 {min} 到 {Maximum} 之间的数字。");
+        if(Vector)
+        {
+            var v=s.Split(',');
+            if(v.Length!=3 || v.Any(x=>!double.TryParse(x,NumberStyles.Float,CultureInfo.InvariantCulture,out double n) ||
+                 !double.IsFinite(n) || Math.Abs(n)>10000) || Key=="Motion.NormalVector" && v.All(x=>Math.Abs(double.Parse(x,CultureInfo.InvariantCulture))<.00001))
+                throw new ArgumentException("请输入前、左、高三个数字，使用英文逗号分隔。法向量不能为零。");
+        }
+        if((Key is "Strength" or "Ammo" or "AirAmmo" or "Passengers" or "Salvo" or "ScatterTargets" or "SpawnsNumber" or "EdgePixels" or "FootShadowIndex") && !int.TryParse(s,out _))throw new ArgumentException("此项要求整数。");
+        if(Key=="Motion.LandingSearch" && !int.TryParse(s,out _))throw new ArgumentException("落点搜索半径必须是整数。");
         if(s.IndexOfAny(['\r','\n','\0'])>=0 || Token==JsonTokenType.None && s.Contains(';'))
             throw new ArgumentException("值中不能含有换行、空字符或注释符。");
+        if(Weather!=null){Weather.Validate(s);return s;}
         if(Boolean && !Choices().Contains(s,StringComparer.OrdinalIgnoreCase))throw new ArgumentException("请选择开关值。");
         if(Token==JsonTokenType.String)return s;
         if(Token==JsonTokenType.Number || Token==JsonTokenType.None && Number(Original.TrimEnd('%')))
@@ -63,8 +98,9 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     public byte[] Render()=>File.Codec.GetBytes(Token==JsonTokenType.String?JsonSerializer.Serialize(Value):Value);
 }
 
-sealed class Source
+sealed partial class Source
 {
+    internal Action<Field>? Edited;
     public readonly string PathName,Name;
     public readonly byte[] Bytes;
     public readonly List<Field> Fields=[];
@@ -95,13 +131,13 @@ sealed class Source
             string line=Codec.GetString(Bytes,start,end-start).TrimEnd('\r');
             int at=start;start=end+1;
             string trim=line.Trim();
-            if(trim.StartsWith(';')){hint=trim.TrimStart(';',' ');continue;}
+            if(trim.StartsWith(';') || trim.StartsWith('#')){hint=trim.TrimStart(';','#',' ');continue;}
             if(trim.StartsWith('[') && trim.IndexOf(']') is int close && close>1)
-            {section=trim[1..close].Trim();hint="";continue;}
+            {section=trim[1..close].Trim();headers[section]=Math.Min(start,Bytes.Length);hint="";continue;}
             int eq=line.IndexOf('=');
             if(eq<=0){hint="";continue;}
             string key=line[..eq].Trim();
-            int c=line.IndexOf(';',eq);
+            int c=HashComments ? line.IndexOfAny([';','#'],eq) : line.IndexOf(';',eq);
             if(c>=0)hint=line[(c+1)..].Trim();
             string rest=line[(eq+1)..(c<0?line.Length:c)];
             string value=rest.Trim();
@@ -131,16 +167,7 @@ sealed class Source
     }
     public byte[] Build()
     {
-        using var result=new MemoryStream();
-        int last=0;
-        foreach(var f in Fields.Where(f=>f.Changed))
-        {
-            f.Check(f.Value);
-            result.Write(Bytes,last,f.Offset-last);
-            result.Write(f.Render());last=f.Offset+f.Size;
-        }
-        result.Write(Bytes,last,Bytes.Length-last);
-        var data=result.ToArray();
+        var data=BuildChanges();
         if(Json)using(JsonDocument.Parse(data)){}
         return data;
     }
@@ -148,7 +175,23 @@ sealed class Source
 
 sealed record Page(string Group,string Title,string Code,List<Field> Fields)
 {
-    public string Module=>Fields[0].Module;
+    public bool WeatherPage {get;init;}
+    public string Module=>WeatherPage?"Weather":Fields[0].Module;
+    public string Display
+    {
+        get
+        {
+            int i=Title.IndexOf("   ·   ",StringComparison.Ordinal);
+            int j=Title.IndexOf("  /  ",StringComparison.Ordinal);
+            int end=j<0?i:i<0?j:Math.Min(i,j);
+            return end<0?Title:Title[..end];
+        }
+    }
+    public string ListName=>Group=="共用规则"?Display+" · 共用":Display;
+    public string ShortCode=>Display!=Code && Code.Length<=10?Code:"";
+    public string SourceName=>WeatherPage?"天气参数":Fields[0].File.Name;
+    public string English=>Fields.FirstOrDefault(f=>f.Key=="Name")?.Value??"";
+    public string Detail=>Title+"\n"+SourceName+(English.Length>0?"   /   "+English:"");
     public override string ToString()=>Title;
 }
 
@@ -157,6 +200,9 @@ sealed class Store
     public readonly string Root;
     public readonly List<Source> Files=[];
     public readonly List<Page> Pages=[];
+    public readonly Catalog Index;
+    public readonly WeatherBook? Weather;
+    public readonly string? WeatherError;
     public IEnumerable<Field> Changes=>Files.SelectMany(f=>f.Fields).Where(f=>f.Changed);
     public static readonly StringComparer Eq=StringComparer.OrdinalIgnoreCase;
     public readonly Dictionary<string,Page> References=new(Eq);
@@ -169,7 +215,7 @@ sealed class Store
         ["NexEconomy"]="经济",["NexCombat"]="战斗",["NexVeterancy"]="晋升",["NexService"]="维修",
         ["NexIntel"]="情报",["NexDefense"]="防御",["NexSupport"]="支援",["NexMotion"]="单位运动",
         ["NexAbilities"]="特殊能力",["NexBuildingRepair"]="建筑维修",["BattlePointer"]="战场指令",
-        ["NexDamageSmoke"]="受损烟雾",["NexClouds"]="云层",["WildlifeShadows"]="动物阴影"
+        ["NexDamageSmoke"]="受损烟雾",["NavalAudio"]="舰船音效",["NexClouds"]="云层",["WildlifeShadows"]="动物阴影"
     };
     public Store(string root)
     {
@@ -183,6 +229,7 @@ sealed class Store
         }
         string keyboard=Path.Combine(Root,@"assets\YR\MixFiles\langmd\keyboardmd.ini");
         if(File.Exists(keyboard))Files.Add(new(keyboard));
+        Tuning.Extend(Files);
         var all=Files.SelectMany(s=>s.Fields).ToList();
         var lookup=all.ToLookup(f=>f.File.Name+"|"+f.Section,Eq);
         const string beta="rulesmd.beta.ini",units="OriginalUnits.beta.ini",sites="OriginalBuildings.beta.ini";
@@ -212,13 +259,15 @@ sealed class Store
             if(unit && rows.Any(r=>r.Key=="Naval"&&r.Value.Equals("yes",StringComparison.OrdinalIgnoreCase)))category="海军";
             string label=names.GetValueOrDefault(type)??rows.FirstOrDefault(r=>r.Key=="Name")?.Value??id;
             var page=new Page(category,label==id?id:$"{label}   ·   {id}",id,rows);
-            Pages.Add(page);indexed.UnionWith(rows);
+            page=Catalog.Translate(page);Pages.Add(page);indexed.UnionWith(rows);
             References.TryAdd(category+"|"+id,page);
         }
         foreach(var set in all.Where(f=>!indexed.Contains(f)).GroupBy(f=>(f.File,f.Section)))
         {
             var (file,section)=set.Key;
             string category=file.Name switch{
+                beta when section.StartsWith("Motion.") || set.Any(f=>f.Key.StartsWith("Motion."))=>"向量轨迹",
+                beta when Local("NexUnitVariants").Any(f=>Eq.Equals(f.Key,section)) && set.Any(f=>f.Key.StartsWith("Flight."))=>"飞机",
                 "SkirmishAi.beta.ini"=>"AI 指挥","Skills.ini"=>"技能","KeyCommands.ini" or "keyboardmd.ini"=>"操作与键位",
                 "DeathTypes.ini" or "DeathTypes.json" or "DeathEvents.ini" or "DeathConditions.ini" or "CrashSurfaces.ini" or "FlightCrash.json"=>"坠毁与死亡",
                 "species.json"=>"生态","layout.json" or "idle.json" or "artmd.ini"=>"美术与动画",
@@ -234,24 +283,45 @@ sealed class Store
         {
             if(page.Group=="美术与动画" && Eq.Equals(page.Fields[0].File.Name,"artmd.ini") &&
                names.TryGetValue(page.Code,out string? display))
-                Pages.Add(page with {Title=display+"   ·   "+page.Code});
-            else Pages.Add(page);
+                Pages.Add(Catalog.Translate(page with {Title=display+"   ·   "+page.Code}));
+            else Pages.Add(Catalog.Translate(page));
         }
         foreach(string key in new[]{"Armor","MovementZone","SpeedType","Category","ArmorType","Locomotor","LandTargeting","NavalTargeting","Targets","TechnoType","BuildCat","Country","Owner","SizeLimit","AIBasePlanningSide"})
             Lists[key]=all.Where(f=>f.Key==key && f.Value.Length>0).Select(f=>f.Value).Distinct(Eq).Order().ToArray();
         Lists["Sequence"]=all.Where(f=>f.Key=="Sequence").Select(f=>f.Value).Concat(
             all.Where(f=>f.Section.EndsWith("Sequence")).Select(f=>f.Section)).Distinct(Eq).Order().ToArray();
         Lists["Personality"]=["Balanced","Rush","Fortress","Economy","Tech"];
+        // The weather pages refer to the same physical fields as Rules and Art.
+        try
+        {
+            Weather=new WeatherBook(this);
+            Pages.AddRange(Weather.Pages);
+        }
+        catch(Exception e)
+        {
+            WeatherError=e.GetBaseException().Message;
+            foreach(var src in Files)
+            {
+                src.Fields.RemoveAll(f=>f.Virtual && !f.Tunable);
+                foreach(var f in src.Fields)f.Weather=null;
+            }
+        }
+        Index=new Catalog(Pages,Local("NexUnitTypes"),Local("NexSiteTypes"));
     }
 
     public static string? Link(string k)=>k switch{
-        "Primary" or "Secondary" or "ElitePrimary" or "EliteSecondary" or "DeathWeapon" or "Weapon1" or "Weapon2"=>"武器",
-        "Warhead"=>"弹头","Projectile"=>"弹体",_=>null};
-    public Page? Related(Field f)=>References.GetValueOrDefault(Link(f.Key)+"|"+f.Value);
+        "Primary" or "Secondary" or "ElitePrimary" or "EliteSecondary" or "DeathWeapon" or "ShrapnelWeapon" or "OccupyWeapon" or "EliteOccupyWeapon"=>"武器",
+        _ when (k.StartsWith("Weapon",StringComparison.Ordinal)||k.StartsWith("EliteWeapon",StringComparison.Ordinal)) && Regex.IsMatch(k,@"^(Elite)?Weapon[1-9]\d*$")=>"武器",
+        "SuperWeapon" or "SuperWeapon2"=>"超级武器",
+        "Warhead" or "DeathExplosionWarhead" or "C4Warhead" or "LightningWarhead" or "RadSiteWarhead" or "IvanWarhead"=>"弹头","Projectile"=>"弹体",_=>null};
+    public Page? Related(Field f)=>f.File.Name=="rulesmd.ini"?null:References.GetValueOrDefault(Link(f.Key)+"|"+f.Value);
     public string[] Options(Field f)
     {
+        if(f.Menu!=null)return f.Menu;
+        if(f.Key=="Sequence" && f.File.Name!="artmd.ini")return [];
+        if(f.Key=="Warhead" && f.Original.Contains(','))return [];
         if(f.Boolean)return f.Choices().Append(f.Original).Distinct().ToArray();
-        if(Link(f.Key) is {} group)return Pages.Where(p=>p.Group==group).Select(p=>p.Code).Append("none").Append(f.Original).Distinct().Order().ToArray();
+        if(Link(f.Key) is {} group && f.File.Name!="rulesmd.ini")return References.Values.Where(p=>p.Group==group).Select(p=>p.Code).Append("none").Append(f.Original).Distinct(Eq).Order().ToArray();
         return Lists.GetValueOrDefault(f.Key)??[];
     }
 
@@ -259,12 +329,17 @@ sealed class Store
     public static string Script(IEnumerable<Field> fields)
     {
         var text=new StringBuilder();
-        foreach(var group in fields.Distinct().GroupBy(f=>(f.File,f.Section)))
+        foreach(var group in fields.Where(f=>!f.Pending||f.Present).Distinct().GroupBy(f=>(f.File,f.Section)))
         {
             text.AppendLine("; "+group.Key.File.Name);
             text.AppendLine("["+group.Key.Section+"]");
             foreach(var f in group)
             {
+                if(!f.Present)
+                {
+                    text.AppendLine(f.Changed?"; 移除覆盖 "+f.Key:"; 继承 "+f.Key+"="+f.Value);
+                    continue;
+                }
                 if(f.Hint.Length>0)text.AppendLine("; "+f.Hint);
                 string value=f.Token==JsonTokenType.String ? JsonSerializer.Serialize(f.Value) : f.Value;
                 text.Append(f.Key).Append('=').AppendLine(value);
@@ -277,7 +352,7 @@ sealed class Store
     {
         string dest=Path.Combine(folder,"NEX-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")[..5]);
         Directory.CreateDirectory(dest);
-        var fields=Files.SelectMany(s=>s.Fields).Where(f=>!changesOnly||f.Changed).ToArray();
+        var fields=Files.SelectMany(s=>s.Fields).Where(f=>changesOnly?f.Changed:f.Present).ToArray();
         foreach(string module in Modules)
             File.WriteAllText(Path.Combine(dest,module+".ini"),"; NEX Studio / "+module+"   "+
                 (changesOnly?"本次输出的改动":"完整参数快照")+"\r\n; 同名段按注释中的来源区分，导入游戏请使用调试台的输出功能。\r\n\r\n"+
@@ -286,6 +361,8 @@ sealed class Store
     }
     public string Save(string backupRoot)
     {
+        foreach(var file in Files)Tuning.Validate(file);
+        Weather?.ValidateForSave();
         var sets=Changes.GroupBy(f=>f.File).Select(g=>(File:g.Key,New:g.Key.Build())).ToArray();
         if(sets.Length==0)throw new InvalidOperationException("没有改动。");
         string folder=Path.Combine(backupRoot,DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")[..6]);
@@ -318,22 +395,24 @@ sealed class Store
 
     public int RestorePreview(string folder)
     {
-        var edits=new List<(Field f,string value)>();
+        var restore=new List<RestoreSet>();
         foreach(var file in Files)
         {
             var original=Path.Combine(folder,Path.GetRelativePath(Root,file.PathName));
             if(!File.Exists(original+".saved"))continue;
             if(!File.ReadAllBytes(original+".saved").AsSpan().SequenceEqual(file.Bytes))
                 throw new IOException(file.Name+" 保存后另有变动，已阻止覆盖。");
-            var prior=new Source(original);
-            if(prior.Fields.Count!=file.Fields.Count)throw new InvalidDataException(file.Name);
-            foreach(var (a,b) in file.Fields.Zip(prior.Fields))
-            {
-                if(a.Key!=b.Key || a.Section!=b.Section)throw new InvalidDataException(file.Name);
-                if(a.Value!=b.Original)edits.Add((a,a.Check(b.Original)));
-            }
+            restore.Add(file.PlanRestore(new Source(original)));
         }
-        foreach(var edit in edits)edit.f.Value=edit.value;
+        // Check the complete batch before touching any pending value, including dependent limits.
+        var edits=restore.SelectMany(s=>s.Edits).ToList();
+        Weather?.Restore(edits);
+        foreach(var edit in edits)
+        {
+            edit.Field.Value=edit.Value;
+            edit.Field.RestorePresence=edit.Present;
+        }
+        foreach(var plan in restore)plan.Track();
         return edits.Count;
     }
 }

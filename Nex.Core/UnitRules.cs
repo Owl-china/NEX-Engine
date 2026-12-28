@@ -166,6 +166,7 @@ public sealed class UnitRule
 
     /// <summary>巡航高度（格）：只影响绘制与是否腾出地面格子，逻辑位置仍钉在地格上。</summary>
     public float FlightAltitude = 3f;
+    internal FlightTuning Flight = FlightTuning.Default;
 
     /// <summary>携带的对地弹药数（对应原版 Ammo=）：每投一枚扣一点。</summary>
     public int Ammo = 1;
@@ -997,7 +998,10 @@ public static class UnitRules
             rule.AirAmmo = Math.Max(0, airAmmoValue);
         if (section.TryGetValue("CanPromote", out var canPromote))
             rule.CanPromote = !canPromote.Trim().Equals("no", StringComparison.OrdinalIgnoreCase);
-        if (TryFloat(section, "FlightAltitude", out var flightAltitude))
+#if NEX_BETA
+        if (rule.Aircraft) rule.Flight = new FlightTuning(section);
+#endif
+        if (TryFloat(section, "FlightAltitude", out var flightAltitude) && float.IsFinite(flightAltitude))
             rule.FlightAltitude = Math.Max(0.5f, flightAltitude);
 
         if (section.TryGetValue("Primary", out var primary))

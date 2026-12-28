@@ -57,9 +57,9 @@ internal sealed partial class VolcanicTerrain
     internal byte[] LavaPixels()
         => LavaPixels(Ra2Game.BasaltSkin,Activity.CrustShare);
 
-    internal static byte[] ThermalPalette(ReadOnlySpan<byte> skin,float share)
+    internal static byte[] ThermalPalette(ReadOnlySpan<byte> skin,float share,int seed=LavaSeaAtlas.DefaultSeed)
     {
-        var data=LavaSeaAtlas.Create(skin);
+        var data=LavaSeaAtlas.Create(skin,seed);
         // Estimate the lake's area percentile once over the whole material,
         // independent of the camera, islands, clock, and output resolution.
         Span<int> histogram=stackalloc int[256];
@@ -80,7 +80,7 @@ internal sealed partial class VolcanicTerrain
 
     internal byte[] LavaPixels(ReadOnlySpan<byte> skin,float share)
     {
-        var data=ThermalPalette(skin,share);
+        var data=ThermalPalette(skin,share,SeaSeed);
         // R is cooling at the cliff foot. G marks the small, elevated pools.
         // The terrain depth mask, not this low-frequency map, defines the rim.
         const int side=LavaSeaAtlas.Width;
@@ -123,18 +123,24 @@ internal sealed partial class VolcanicTerrain
         var rgb=new byte[BaseWidth*BaseHeight*4];
         var colors=MemoryMarshal.Cast<byte,uint>(data[(Tones*LavaSeaAtlas.Width*4)..]);
         var pixels=MemoryMarshal.Cast<byte,uint>(rgb.AsSpan());
-        // Bend four periods together. The displacements are themselves
-        // periodic, so even the fallback can pan through the seam.
-        for(int j=0;j<BaseHeight;j++)
+        // Use the map's periodic current for the CPU material too. Integer
+        // turns on the torus keep the tiled fallback continuous on both axes.
+        var flow=data.Slice(Flow*LavaSeaAtlas.Width*4,256*256*4);
+        static float Field(ReadOnlySpan<byte> f,float x,float y,int c)
         {
-            float a=j*MathF.Tau/BaseHeight;
-            int u=SpanX+(int)(27*MathF.Sin(4*a)+8*MathF.Cos(17*a));
-            for(int i=0;i<BaseWidth;i++)
-            {
-                float b=(i+.5f*u)*MathF.Tau/BaseWidth;
-                int v=SpanY+(int)(39*MathF.Sin(3*b)+13*MathF.Cos(11*b));
-                pixels[j*BaseWidth+i]=colors[SampleHeat(data,2*i+u,2*j+v)];
-            }
+            int a=(int)x,b=(int)y;
+            int l=(a&255)*4+c,r=((a+1)&255)*4+c,m=(b&255)*1024,n=((b+1)&255)*1024;
+            return (float.Lerp(float.Lerp(f[m+l],f[m+r],x-a),float.Lerp(f[n+l],f[n+r],x-a),y-b)-128)/255f;
+        }
+        for(int j=0;j<BaseHeight;j++)
+        for(int i=0;i<BaseWidth;i++)
+        {
+            float u=i*(256f/BaseWidth),v=j*(256f/BaseHeight);
+            float x=2*u+v,y=256+2*v-u;
+            float a=Field(flow,u,v,2),b=Field(flow,v+71,256-u,2);
+            int dx=(int)(94*a+26*Field(flow,x,y,0)),dy=(int)(95*b+27*Field(flow,x,y,1));
+            int heat=SampleHeat(data,2*i+SpanX+dx,2*j+SpanY+dy);
+            pixels[j*BaseWidth+i]=colors[heat];
         }
         return rgb;
     }

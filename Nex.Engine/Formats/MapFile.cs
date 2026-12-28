@@ -124,9 +124,13 @@ public sealed class MapFile
 #if NEX_BETA
     /// <summary>由程序生成的地形与读入的场景共用同一套地图通路。</summary>
     public static MapFile CreateTerrain(string name, string theater, int width, int height,
-        IEnumerable<MapTileEntry> tiles)
+        IEnumerable<MapTileEntry> tiles, IEnumerable<MapWaypoint>? waypoints = null,
+        IEnumerable<MapOverlay>? overlays = null)
     {
         var map = new MapFile { Name = name, Theater = theater, Width = width, Height = height };
+        if (waypoints != null)
+            foreach (var start in waypoints) map._waypoints.Add(start.Index, start);
+        if (overlays != null) map._overlays.AddRange(overlays);
         map._tiles.AddRange(tiles);
         if (map.Tiles.Count != map.CellCount)
             throw new ArgumentException("地块数与地图尺寸不符", nameof(tiles));

@@ -111,12 +111,12 @@ public sealed class Pathfinder
     private bool _waterOnly;
 
     /// <summary>可通行判定：带上本次寻路的「能不能压平装饰障碍 / 能不能过水面 / 是不是只能走水面」。</summary>
-    private bool IsWalkable(int x, int y)
-    {
-        if (!IsInsideGrid(x, y))
-            return false;
+    private bool IsWalkable(int x, int y) =>
+        IsInsideGrid(x, y) && IsWalkableAt(x, y, y * _width + x);
 
-        var index = y * _width + x;
+    // 已知格坐标和下标有效的搜索边不再做第二次边检。
+    private bool IsWalkableAt(int x, int y, int index)
+    {
         var state = _walkable[index];
         if (state == _batch || state == -_batch)
             return state > 0;
@@ -134,7 +134,7 @@ public sealed class Pathfinder
     private float TravelCost(int x,int y)
     {
         if (_world.Sea is not {} sea) return 1f;
-        float speed=sea.Speed(x/_resolution,y/_resolution,Profile);
+        float speed=sea.Speed(MapCell(x),MapCell(y),Profile);
         return speed>0 ? 1f/speed : float.PositiveInfinity;
     }
 #endif
@@ -148,10 +148,21 @@ public sealed class Pathfinder
         return _world.IsPassable(x,y,_crushDecorations,_crossWater,_waterOnly);
     }
 
+    // 大格与步兵小格是常用分辨率，其他网格仍支持任意正整数倍率。
+    private int MapCell(int grid) => _resolution switch
+    {
+        1 => grid,
+        2 => grid / 2,
+        _ => grid / _resolution
+    };
+
+    private bool CanStepOnMap(int x, int y, int nx, int ny) =>
+        _world.TileLevels is null || _world.CanStep(MapCell(x), MapCell(y), MapCell(nx), MapCell(ny));
+
     private bool CheckWalkable(int x, int y)
     {
-        var bigX = x / _resolution;
-        var bigY = y / _resolution;
+        var bigX = MapCell(x);
+        var bigY = MapCell(y);
         if (!OpenCell(bigX,bigY))
             return false;
 
@@ -424,18 +435,18 @@ public sealed class Pathfinder
             var occupied = IsCellOccupied(cx, cy);
             if (_resolution > 1 && occupied && _hint[current] != 0f)
                 continue;
+#if NEX_BETA
+            var entryCost = TravelCost(cx, cy);
+#endif
 
             for (var direction = 0; direction < 8; direction++)
             {
-                if (!TryStep(cx, cy, direction, out var nx, out var ny, out var neighbour))
-                    continue;
-
-                if (_seen[neighbour] == -_search)
+                if (!TryStep(cx, cy, direction, out _, out _, out var neighbour, -_search))
                     continue;
 
                 var stepCost = direction >= 4 ? Diagonal : 1f;
 #if NEX_BETA
-                stepCost *= TravelCost(cx,cy);
+                stepCost *= entryCost;
 #endif
                 if (occupied)
                     stepCost += OccupiedCellPenalty;
@@ -626,7 +637,7 @@ public sealed class Pathfinder
                 if (!IsInsideGrid(x, y)) continue;
                 int cell = y * _width + x;
                 if (cell == start) return false;
-                if (_seen[cell] == _search || !IsWalkable(x, y)) continue;
+                if (_seen[cell] == _search || !IsWalkableAt(x, y, cell)) continue;
                 if (IsCellOccupied(x, y) && !IsExemptCell(exempt, x, y)) continue;
                 int reverse = d < 4 ? d ^ 1 : 11 - d;
                 if (!TryStep(x, y, reverse, out _, out _, out _)) continue;
@@ -647,7 +658,7 @@ public sealed class Pathfinder
         neighbour = ny * _width + nx;
 
         // 正向搜索已关闭的节点不会再次入队，不必重复校验拐角和坡度。
-        if (!IsInsideGrid(nx, ny) || (closed != 0 && _seen[neighbour] == closed) || !IsWalkable(nx, ny))
+        if (!IsInsideGrid(nx, ny) || (closed != 0 && _seen[neighbour] == closed) || !IsWalkableAt(nx, ny, neighbour))
             return false;
 
         // 对角线必须在两个正交方向都能走，避免贴着建筑角穿模
@@ -658,7 +669,7 @@ public sealed class Pathfinder
         }
 
         // 高度差：地面单位只能顺着坡道一级一级上下，崖壁跨不过去
-        if (!_world.CanStep(cx / _resolution, cy / _resolution, nx / _resolution, ny / _resolution))
+        if (!CanStepOnMap(cx, cy, nx, ny))
             return false;
 
         return true;
@@ -798,7 +809,7 @@ public sealed class Pathfinder
 #endif
             if (!IsWalkable(nx, ny)
                 || (nx != x && ny != y && (!IsWalkable(nx, y) || !IsWalkable(x, ny)))
-                || !_world.CanStep(x / _resolution, y / _resolution, nx / _resolution, ny / _resolution)
+                || !CanStepOnMap(x, y, nx, ny)
                 || (!_terrainOnly && (avoidUnits || _resolution > 1) && IsCellOccupied(nx, ny)
                     && !IsExemptCell(exempt, nx, ny)))
                 return false;

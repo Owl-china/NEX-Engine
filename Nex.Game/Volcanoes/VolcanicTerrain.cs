@@ -12,7 +12,7 @@ namespace Nex.App;
 
 internal sealed record VolcanicRules(int Relief=4,int Flow=100,int Seed=7351,int Glow=100,
     int Margin=24,string DrillUnits="gtnk,63,65|fv,62,66",int Sparks=5,string Contours="",
-    int Crags=0,string Alcoves="",string Title="熔火断岸",int DriftX=46,int DriftY=-19)
+    int Crags=0,string Alcoves="",string Title="熔火断岸",int DriftX=46,int DriftY=-19,int SeaSeed=0)
 {
     internal static VolcanicRules Loaded = new();
     internal Vector2 Drift=>new(DriftX/10f,DriftY/10f);
@@ -37,7 +37,7 @@ internal sealed record VolcanicRules(int Relief=4,int Flow=100,int Seed=7351,int
             Read(nameof(Margin),Margin,20,48),s.GetValueOrDefault(nameof(DrillUnits),DrillUnits),
             Read(nameof(Sparks),Sparks,0,16),s.GetValueOrDefault(nameof(Contours),Contours),
             Read(nameof(Crags),Crags,0,100),s.GetValueOrDefault(nameof(Alcoves),Alcoves),Title,
-            Read(nameof(DriftX),DriftX,-160,160),Read(nameof(DriftY),DriftY,-160,160));
+            Read(nameof(DriftX),DriftX,-160,160),Read(nameof(DriftY),DriftY,-160,160),Read(nameof(SeaSeed),SeaSeed,0,int.MaxValue));
     }
 }
 
@@ -61,6 +61,8 @@ internal sealed partial class VolcanicTerrain
     readonly int rise;
     internal readonly VolcanicRules Rules;
     internal readonly MapFile Map;
+    internal CalderaRules Geology=>geology;
+    internal readonly int SeaSeed;
 
     internal VolcanicTerrain(VolcanicRules rules, GraphicsQuality quality,
         FrontierVolcano? layout=null,FrontierRules? deployment=null)
@@ -76,6 +78,8 @@ internal sealed partial class VolcanicTerrain
         field=new float[N*N];
         tiles=new VolcanicTile[grid*grid];
         Rules=rules;
+        // Select once per scene, never consume the terrain or simulation RNG.
+        SeaSeed=rules.SeaSeed>0 ? rules.SeaSeed : new Random().Next(1,int.MaxValue);
         this.quality=quality;
         rise=rules.Relief*15;
         CreateField();
@@ -110,16 +114,45 @@ internal sealed partial class VolcanicTerrain
             cells.Add(new MapTileEntry { X=(short)x, Y=(short)y,
                 Level=(byte)(d>=0?rules.Relief:0), TileIndex=(int)kind });
         }
-        Map=MapFile.CreateTerrain(rules.Title,"TEMPERATE",side,side,cells);
+        if(layout!=null)
+        {
+            StampSummit(layout,deployment??new FrontierRules(),cells);
+            layout.Battle?.Validate(this);
+        }
+        Map=MapFile.CreateTerrain(rules.Title,"TEMPERATE",side,side,cells,
+            layout?.Battle?.Starts,layout?.Battle?.Minerals);
     }
 
     internal VolcanicTile At(int x,int y) => (uint)x<grid && (uint)y<grid
         ? tiles[y*grid+x] : VolcanicTile.Lava;
-    internal void MarkRange(int x,int y,bool molten)
+    // Bake the summit footprint before the scenario reads any cells. Rendering
+    // and menu surveys consume these types, including the elevated lava pools.
+    private void StampSummit(FrontierVolcano layout,FrontierRules rules,List<MapTileEntry> cells)
     {
-        if((uint)x<grid && (uint)y<grid)
-            tiles[y*grid+x]=molten?VolcanicTile.Lava:VolcanicTile.Cliff;
+        foreach(var (x,y) in FrontierVolcano.MountainCells(FrontierVolcano.MountainId,layout.Peak,rules.VolcanoScale*.01f))
+            if(FrontierVolcano.OnMap(x,y))tiles[y*grid+x]=VolcanicTile.Cliff;
+        using var peak=geology.Enabled && geology.Frontier
+            ? CalderaLandscape.ForFrontier(geology,quality,rules,Rules.Glow,layout.FixedLight) : null;
+        for(int i=0;i<cells.Count;i++)
+        {
+            var c=cells[i];
+            int k=c.Y*grid+c.X;
+            if(peak!=null)
+            {
+                var p=FrontierVolcano.Offset(c.X,c.Y)-layout.Summit;
+                p=peak.Local(p.X,p.Y);
+                if(peak.Blocks(p.X,p.Y))tiles[k]=peak.MoltenAt(p.X,p.Y)?VolcanicTile.Lava:VolcanicTile.Cliff;
+            }
+            if(c.TileIndex!=(int)tiles[k])cells[i]=c with { TileIndex=(int)tiles[k] };
+        }
     }
+
+    internal static (byte R,byte G,byte B) RadarColor(VolcanicTile tile)=>tile switch
+    {
+        VolcanicTile.Ash => (111,97,95),
+        VolcanicTile.Cliff => (54,43,47),
+        _ => (250,121,29)
+    };
     internal TerrainType TerrainAt(int x,int y) => At(x,y)==VolcanicTile.Ash ? TerrainType.Clear : TerrainType.Rock;
 
     // Optional map override: x,y pairs in native projection, | between islands.

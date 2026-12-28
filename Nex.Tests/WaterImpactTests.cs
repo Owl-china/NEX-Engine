@@ -9,6 +9,16 @@ internal static class WaterImpactTests
 {
     public static void Run(TestRunner t)
     {
+        var torpedo=new Shell(0,0,100,.1f,null){FiredWeapon="SubTorpedo"};
+        var charge=new Shell(0,0,90,.1f,null,projectile:new ProjectileRule {Name="DepthCharge"});
+        var round=new Shell(0,0,100,.1f,null);
+        t.Check(WaterImpact.Blast(torpedo,SplashTier.Heavy,true)==WaterImpact.DepthBlast &&
+            WaterImpact.Blast(charge,SplashTier.Bomb)==WaterImpact.DepthBlast,"鱼雷击中舰体和深水炸弹使用水下爆炸");
+        t.Check(WaterImpact.Blast(round,SplashTier.Bullet)==null && WaterImpact.Blast(round,SplashTier.Autocannon)==null &&
+            WaterImpact.Blast(round,SplashTier.Heavy,true)==null,"机枪、机炮和普通船壳命中不误播落水爆炸");
+        t.Check(WaterImpact.Blast(round,SplashTier.Shell)==WaterImpact.ShellBlast &&
+            WaterImpact.Blast(round,SplashTier.Heavy)==WaterImpact.HeavyBlast &&
+            WaterImpact.Blast(round,SplashTier.Bomb)==WaterImpact.BombBlast,"落水炮弹、重弹和炸弹分档");
         void Check(ProjectileKind kind,float damage,SplashTier tier,string name="")
         {
             var shot = new Shell(0,0,damage,.1f,null,projectile:new ProjectileRule {Kind=kind,Name=name});
@@ -51,6 +61,7 @@ internal static class WaterImpactTests
                     if(e.Kind!=EffectKind.WaterSplash || e.Id<=last) continue;
                     last=e.Id;
                     t.Equal(seen%3,e.Splash.Variant,"同点连射切换水花");
+                    t.Check(e.Splash.Tier<SplashTier.Shell ? e.Sound==null : e.Sound!=null,"炮弹落水音效随实际水花事件送出");
                     t.Check(e.X==7.5f && e.Y==5.5f && e.Duration==e.Splash.Duration,"水花锚定命中点");
                     seen++;
                 }

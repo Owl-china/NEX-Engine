@@ -35,8 +35,8 @@ internal sealed class MapSelectScene
     public int MapCount=>source.Count;
     public MapCatalog? Catalog { get;set; }
     private Ink Accent=>SelectedFaction==Faction.Allied?Ice:Red;
-    private static int Group(MapEntry m)=>m.Theater.ToUpperInvariant() switch{"TEMPERATE"=>1,"SNOW"=>2,"URBAN" or "NEWURBAN"=>3,_=>4};
-    private static string Terrain(MapEntry m)=>m.Theater.ToUpperInvariant() switch{"LUNAR"=>"月面","DESERT"=>"沙漠",_=>Filters[Group(m)]};
+    private static int Group(MapEntry m)=>m.Volcano!=null?4:m.Theater.ToUpperInvariant() switch{"TEMPERATE"=>1,"SNOW"=>2,"URBAN" or "NEWURBAN"=>3,_=>4};
+    private static string Terrain(MapEntry m)=>m.Volcano!=null?"火山":m.Theater.ToUpperInvariant() switch{"LUNAR"=>"月面","DESERT"=>"沙漠",_=>Filters[Group(m)]};
     public MapSelectScene(MapCatalog catalog,MapSelectMode mode,Faction faction,AiDifficulty difficulty)
     {
         Catalog=catalog;campaign=mode==MapSelectMode.Campaign;
@@ -46,7 +46,8 @@ internal sealed class MapSelectScene
         for(int i=0;i<source.Count;i++)
         {
             codes[i]=(campaign?"OP":"SK")+$"{i+1:D3}";
-            titles[i]=campaign&&i<Missions.Length?Missions[i]:Prefix[i%Prefix.Length]+Suffix[(i*5+i/Prefix.Length)%Suffix.Length];
+            titles[i]=source[i].Volcano!=null?FrontierVolcano.Name:
+                campaign&&i<Missions.Length?Missions[i]:Prefix[i%Prefix.Length]+Suffix[(i*5+i/Prefix.Length)%Suffix.Length];
         }
         Refilter();
     }
@@ -55,7 +56,15 @@ internal sealed class MapSelectScene
     {
         first=index=0;visible.Clear();
         for(int i=0;i<source.Count;i++)
-            if((filter==0||filter==Group(source[i]))&&(codes[i].Contains(search)||source[i].Theater.Contains(search,StringComparison.OrdinalIgnoreCase)))visible.Add(i);
+        {
+            var entry=source[i];
+            if(filter!=0 && filter!=Group(entry))continue;
+            bool matches=entry.Volcano!=null ? "VOLCANO".Contains(search) || "EMBER".Contains(search)
+                : entry.Theater.Contains(search,StringComparison.OrdinalIgnoreCase);
+            if(!matches && !codes[i].Contains(search))continue;
+            if(entry.Volcano!=null)visible.Insert(0,i);
+            else visible.Add(i);
+        }
     }
     private void Select(int next)
     {
@@ -181,7 +190,12 @@ internal sealed class MapSelectScene
             Preview(g,map,404,top+52,w,475,true);
             g.Dot(416,top+565,4,Accent);g.Text(map.Map.Waypoints.ContainsKey(0)?"我方参考点":"我方自动选址",428,top+552,16,Snow);
             g.Dot(567,top+565,4,Accent==Red?Ice:Red);g.Text(map.Map.Waypoints.ContainsKey(1)?"敌方参考点":"敌方自动选址",579,top+552,16,Snow);
-            g.Text("以预设基地和实际可部署位置为准",404,top+586,14,Mist);
+            if(map.Volcano!=null)
+            {
+                g.Dot(416,top+599,4,Amber);g.Text("金矿",428,top+586,15,Snow);
+                g.Dot(567,top+599,4,(193,133,255));g.Text("宝石",579,top+586,15,Snow);
+            }
+            else g.Text("以预设基地和实际可部署位置为准",404,top+586,14,Mist);
             g.Text("作战编组",x,top+2,23,Snow);
             g.Text("01   /   指挥官",x,top+54,17,Accent);
             g.Text(SelectedFaction==Faction.Allied?"盟军":"苏军",x+315,top+54,17,Snow,1,1);
@@ -191,7 +205,8 @@ internal sealed class MapSelectScene
         }
         g.Text(codes[selected]+"   /   "+Terrain(map),x,top+151,14,Accent);
         g.Text(titles[selected],x-2,top+175,32,Snow);
-        g.Text($"{map.Width} × {map.Height}     /     预设建筑 {map.Map.Structures.Count} 座",x,top+231,16,Mist);
+        string start=map.Volcano!=null ? "双方各 1 辆基地车" : $"预设建筑 {map.Map.Structures.Count} 座";
+        g.Text($"{map.Width} × {map.Height}     /     {start}",x,top+231,16,Mist);
         if(campaign)
         {
             g.Text(Group(map) switch
@@ -202,6 +217,11 @@ internal sealed class MapSelectScene
                 _=>map.Theater=="LUNAR"?"控制开阔地带，集火敌方前锋。":"保持机动，绕开敌方正面火力。"
             },x,top+259,16,Snow);
             g.Text("战役地图推演   ·   标准对战规则",x,top+285,13,Mist);
+        }
+        else if(map.Volcano!=null)
+        {
+            g.Text("争夺两翼矿区，经西峡或东门越过熔河。",x,top+260,15,Snow);
+            g.Text("陆战   ·   岩浆与崖壁无法通行",x,top+285,14,Mist);
         }
         else g.Text("遭遇战   ·   消灭敌方基地与作战力量",x,top+268,16,Snow);
         g.Line(x,top+311,x+317,top+311,Mist,.36f);

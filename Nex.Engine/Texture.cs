@@ -38,6 +38,25 @@ public sealed class Texture : IDisposable
         return FromPixels(image.Width, image.Height, image.Rgba);
     }
 
+    // 只有需要拾取的主体保存一位透明度。地表、阴影和特效不保留额外副本。
+#if NEX_BETA
+    public PixelCoverage? Coverage { get; private set; }
+#endif
+    public static Texture FromUnitPixels(int width, int height, byte[] rgba)
+    {
+        var texture = FromPixels(width, height, rgba);
+#if NEX_BETA
+        texture.Coverage = new PixelCoverage(width, height, rgba);
+#endif
+        return texture;
+    }
+
+    public static Texture FromUnitFile(string path)
+    {
+        var image = PngDecoder.Decode(path);
+        return FromUnitPixels(image.Width, image.Height, image.Rgba);
+    }
+
     private readonly DxRenderer _owner = DxRenderer.Current;
     public static Texture FromTiledPixels(int width, int height, byte[] rgba)
         => Upload(width, height, rgba, 1);

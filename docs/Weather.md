@@ -48,6 +48,8 @@ dotnet .\Nex.Game\bin\Beta\net10.0\Nex.dll --mode provingground --map 2 --weathe
 
 ## 自动天气与配置
 
+制作调试板时请从[天气参数目录与接入说明](WeatherCatalog/README.md)开始。目录包含全部天气、可写预设、联动范围、局内操作和代码参考，可用导出工具重新生成与核对。
+
 `rules/rulesmd.beta.ini` 中的天气节按键覆盖。读取顺序为原版规则 → 工程的 `rulesmd.ini` → `rulesmd.beta.ini`。保存后重新启动 Beta。无法解析的数字和非有限数保留上一层，越界数值限制在有效范围，上限不会低于下限。缺少整个新增节时使用下表的内建值。
 
 | 节名 | 剧场 | 权重 | 预警 | 持续秒数 | 强度 | 浪势 | 移速 | 高度 | 转速 | 单柱寿命 |

@@ -101,6 +101,7 @@ public sealed partial class Ra2Game
         public readonly V1Layout Layout;
         public readonly Texture Body, Shadow;
         private readonly V1PickArt _pick;
+        public PixelCoverage? BodyMask => _pick.BodyMask;
         private readonly string _path;
         private readonly bool _red;
         private bool _tried;

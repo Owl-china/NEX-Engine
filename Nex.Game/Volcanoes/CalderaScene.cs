@@ -53,19 +53,21 @@ public sealed partial class Ra2Game
 
     void PrepareCaldera()
     {
-        var settings=CalderaRules.Load();
+        var settings=_volcanic?.Geology??CalderaRules.Load();
         if(!settings.Enabled || !settings.Frontier)return;
-        var land=_frontierCaldera=new CalderaLandscape(settings,GraphicsQuality.Active,_frontierRules.Seed,
-            new(0,0,_frontierRules.VolcanoScale/60f),VolcanicRules.Loaded.Glow*.01f,Ember?.FixedLight==true);
+        var land=_frontierCaldera=CalderaLandscape.ForFrontier(settings,GraphicsQuality.Active,_frontierRules,
+            VolcanicRules.Loaded.Glow,Ember?.FixedLight==true);
         land.Prepare();
+        if(Ember?.Battle!=null)return;
         var (vx,vy)=FrontierPeak;
+        if(Ember==null)
         foreach(var cell in _map!.Tiles)
         {
             int x=cell.X,y=cell.Y;
             var q=land.Local((x-vx-y+vy)*30,(x-vx+y-vy)*15);
             if(land.InApron(q.X,q.Y))_volcanicApron.Add((x,y));
-            if((Ember!=null || !FrontierMap.KeepClear(x,y)) && land.Blocks(q.X,q.Y) && _world.TerrainAt(x,y)!=TerrainType.Water)
-                MarkFrontierRock(x,y,Ember!=null && land.MoltenAt(q.X,q.Y));
+            if(!FrontierMap.KeepClear(x,y) && land.Blocks(q.X,q.Y) && _world.TerrainAt(x,y)!=TerrainType.Water)
+                _world.FillTerrain(x,y,1,1,TerrainType.Rock);
         }
         // Reassign only existing tanks and only to dry, passable cells.
         // No extra units, credits, damage or changes to the simulation clock.
@@ -97,7 +99,7 @@ public sealed partial class Ra2Game
 
     UnitLight MagmaLight(UnitLight light,float x,float y)
     {
-        if(InFrontier && _frontierCaldera is {} a)
+        if(_frontierCaldera is {} a)
         {
             var peak=FrontierPeak;
             float dx=x-peak.X-.5f,dy=y-peak.Y-.5f;
@@ -111,6 +113,10 @@ public sealed partial class Ra2Game
 
 internal sealed partial class CalderaLandscape
 {
+    internal static CalderaLandscape ForFrontier(CalderaRules settings,GraphicsQuality quality,
+        FrontierRules rules,int glow,bool fixedLight)=>new(settings,quality,rules.Seed,
+            new(0,0,rules.VolcanoScale/60f),glow*.01f,fixedLight);
+
     internal float Glow=>glow;
     internal UnitLight Illuminate(UnitLight light,float x,float y,float time)
     {

@@ -71,25 +71,29 @@ public sealed partial class GameWorld
     private void PresentHeavyBlast(Shell shell)
     {
         // Keep the original explosion impulse even when the visible blast is a water plume.
-        bool splash=!HasSurfaceHit(shell)&&WaterTier(shell).HasValue;
-        PresentImpact(shell,heavy:true,hide:splash);
+        var water=WaterTier(shell);
+        bool splash=!HasSurfaceHit(shell)&&water.HasValue;
+        PresentImpact(shell,heavy:true,hide:splash,
+            sound:splash ? WaterImpact.Blast(shell,water!.Value) : null);
     }
 
     private void PresentLanding(Shell shell)
     {
         var water=WaterTier(shell);
+        bool heavy=shell.FiredWeapon=="GrandCannonWeapon";
         if(water is {} tier && !HasSurfaceHit(shell))
         {
-            EmitWaterImpact(shell.TargetX,shell.TargetY,tier);
+            // A grand cannon's explosion already owns the audio and impulse.
+            EmitWaterImpact(shell.TargetX,shell.TargetY,tier,heavy ? null : WaterImpact.Blast(shell,tier));
             return;
         }
         // The heavy blast already owns the animation. Retain the original non-water
         // hit event for subscribers. Hull graphics added over water carry no extra impulse.
-        bool heavy=shell.FiredWeapon=="GrandCannonWeapon";
-        if(!heavy||water==null)PresentImpact(shell,hide:heavy,visualOnly:water!=null);
+        if(!heavy||water==null)PresentImpact(shell,hide:heavy,visualOnly:water!=null,
+            sound:water is {} hit ? WaterImpact.Blast(shell,hit,hull:true) : null);
     }
 
-    private void PresentImpact(Shell shell,bool heavy=false,bool hide=false,bool visualOnly=false)
+    private void PresentImpact(Shell shell,bool heavy=false,bool hide=false,bool visualOnly=false,string? sound=null)
     {
         var visual=shell.Visual;
         var style=visual?.Style??Media.Weapon(shell.FiredWeapon);
@@ -101,7 +105,7 @@ public sealed partial class GameWorld
         // Preserve the original explosion event for overlays and audio. It owns the warhead
         // graphic too, so a grand cannon round no longer draws three fireballs plus a spark.
         _effects.Add(new Effect(heavy?EffectKind.Explosion:EffectKind.Impact,shell.TargetX,shell.TargetY,
-            heavy?1.55f:building?1.4f:.8f,seconds,anim)
+            heavy?1.55f:building?1.4f:.8f,seconds,anim,sound)
             { WeaponId=style.Id,Anchor=hit,NoSprite=hide||style.SilentHit,Altitude=altitude,VisualOnly=visualOnly });
     }
 

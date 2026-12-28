@@ -11,6 +11,7 @@ internal static class NavigationRegressionTests
     {
 #if NEX_BETA
         InfantryDirections(t);
+        CoverageChanges(t);
 #endif
         var world = new GameWorld(32, 18);
         world.FillTerrain(14, 0, 2, 18, TerrainType.Water);
@@ -179,6 +180,52 @@ internal static class NavigationRegressionTests
         tank.MoveTo(12, 5);
         tank.Update(.1f);
         t.Check(tank.X > tank.Y && tank.Y > 2, "载具可沿非八向直线行驶");
+    }
+#endif
+
+#if NEX_BETA
+    // 不借用粗格缓存，独立按旧旋转矩形逐格枚举。等量换人后位置相同，车长和编号不同。
+    private static void CoverageChanges(TestRunner t)
+    {
+        UnitCatalog.SetFootprint("nav_long", .6f, 3.6f);
+        var world = new GameWorld(16,16) { EnemyAi=null, TrackOutcome=false };
+        foreach (var type in new[] { "gi", "gtnk", "nav_long", "cons" })
+        {
+            world.ClearUnits(Scenario.PlayerOwner);
+            var u = world.Spawn(type, Scenario.PlayerOwner, 4.5f, 4.5f, 1);
+            bool match = true;
+            for (int k=0; k<48; k++)
+            {
+                float x=4 + (k%3)*.49f, y=4 + (k%5)*.25f;
+                u.SetPosition(x,y);
+                u.SetBodyAngle(k * MathF.PI / 12);
+                world.Update(1f/60);
+                var (sin,cos)=MathF.SinCos(u.BodyAngle);
+                float l=u.CollisionLength*.5f, w=u.CollisionWidth*.5f;
+                float ex=MathF.Abs(cos)*l+MathF.Abs(sin)*w, ey=MathF.Abs(sin)*l+MathF.Abs(cos)*w;
+                for (int j=0;j<16;j++)
+                for (int i=0;i<16;i++)
+                {
+                    float dx=i+.5f-u.X, dy=j+.5f-u.Y;
+                    bool marked = i==(int)u.X && j==(int)u.Y ||
+                        i>=MathF.Floor(u.X-ex) && i<=MathF.Floor(u.X+ex) &&
+                        j>=MathF.Floor(u.Y-ey) && j<=MathF.Floor(u.Y+ey) &&
+                        MathF.Abs(dx*cos+dy*sin)<=l+.0001f && MathF.Abs(-dx*sin+dy*cos)<=w+.0001f;
+                    match &= world.HasUnitAt(i,j)==marked && world.HasVehicleAt(i,j)==(marked && u.IsVehicle);
+                }
+            }
+            t.Check(match,type+" 连续转向及等量补员后大格占地符合原旋转矩形");
+        }
+
+        var cross = new GameWorld(16,16) { EnemyAi=null, TrackOutcome=false };
+        var longBody = cross.Spawn("nav_long",0,6.5f,7.25f,1);
+        var foot = cross.Spawn("gi",1,6.5f,8.5f,1);
+        longBody.SetBodyAngle(0);
+        cross.Update(.001f);
+        bool clear=!foot.IsDead;
+        longBody.SetBodyAngle(MathF.PI/2);
+        cross.Update(.001f);
+        t.Check(clear && foot.IsDead, "位置不动但长车转向后，跨粗格的碾压立即更新");
     }
 #endif
 

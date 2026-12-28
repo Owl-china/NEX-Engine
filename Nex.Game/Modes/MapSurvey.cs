@@ -23,10 +23,61 @@ internal sealed partial class MapCatalog
             return new(l,t,r-l+2,b-t+2);
         }
     }
+    // Same cell coordinates as the game radar and the lobby beacons.
+    // Rasterise the tactical survey once, without loading a theater for synthetic tile IDs.
+    private static Texture VolcanoSurvey(MapFile map,Bounds bounds,int seed)
+    {
+        const int sx=4,sy=2;
+        int w=bounds.Span*sx,h=bounds.Rows*sy;
+        var rgba=new byte[w*h*4];
+        var tint=new Dictionary<(int,int),(byte R,byte G,byte B)>();
+        foreach(var m in map.Overlays)
+            tint[(m.X,m.Y)]=m.Name.StartsWith("GEM",StringComparison.OrdinalIgnoreCase)
+                ? ((byte)198,(byte)137,(byte)253) : ((byte)255,(byte)212,(byte)80);
+        foreach(var c in map.Tiles)
+        {
+            int cx=(c.X-c.Y-bounds.West+1)*sx,cy=(c.X+c.Y-bounds.North+1)*sy;
+            var kind=(VolcanicTile)c.TileIndex;
+            var color=VolcanicTerrain.RadarColor(kind);
+            bool ore=tint.TryGetValue((c.X,c.Y),out var mineral);
+            if(ore)color=mineral;
+            for(int y=-sy;y<sy;y++)
+            {
+                int span=sx-1-Math.Max(y,-1-y)*2;
+                for(int x=-span;x<span;x++)
+                {
+                    int px=cx+x,py=cy+y,k=4*(py*w+px);
+                    float grain=TemperateHd.Chunk.Noise3(px,py,seed);
+                    float pools=TemperateHd.Chunk.Noise3(px*.041f,py*.078f,seed^9173);
+                    if(kind==VolcanicTile.Lava)
+                    {
+                        float crust=TemperateHd.Chunk.Noise3(px*.22f+pools,py*.37f,seed^1757);
+                        float heat=.5f*pools+.47f*crust+.27f*grain;
+                        float cool=Math.Clamp(-heat*2.9f-.86f,0,1);
+                        rgba[k]=(byte)Math.Clamp(color.R+66*heat-128*cool,0,255);
+                        rgba[k+1]=(byte)Math.Clamp(color.G+142*heat-12*cool,0,255);
+                        rgba[k+2]=(byte)Math.Clamp(color.B+48*heat+32*cool,0,255);
+                    }
+                    else
+                    {
+                        int shade=(int)(19*pools+14*grain)+(kind==VolcanicTile.Cliff ? (y<0?9:-8) : 0);
+                        if(ore)shade=(int)(47*grain);
+                        rgba[k]=(byte)Math.Clamp(color.R+shade,0,255);
+                        rgba[k+1]=(byte)Math.Clamp(color.G+shade+(kind==VolcanicTile.Ash&&!ore?9:0),0,255);
+                        rgba[k+2]=(byte)Math.Clamp(color.B+shade+(!ore?29:0),0,255);
+                    }
+                    rgba[k+3]=255;
+                }
+            }
+        }
+        return Texture.FromPixels(w,h,rgba);
+    }
+
     private Texture? Survey(MapEntry entry)
     {
         var map=entry.Map;
         var bounds=Bounds.From(map);
+        if(entry.Volcano!=null)return VolcanoSurvey(map,bounds,entry.Volcano.Material(new VolcanicRules()).Seed);
         if(bounds.Span<=0||bounds.Rows<=0||EnsureLibrary() is not {} lib ||
             TheaterAssets(lib,map.Theater) is not {} assets)return null;
         int scale=Math.Clamp(740/Math.Max(bounds.Span,bounds.Rows),1,6);

@@ -5,6 +5,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <NuGetAudit>false</NuGetAudit>
+    <!-- 只引用游戏程序集。导出器直接读取项目内的规则，无需复制地图、模型和贴图。 -->
+    <_GetChildProjectCopyToOutputDirectoryItems>false</_GetChildProjectCopyToOutputDirectoryItems>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Nex.Game/Nex.Game.csproj" />

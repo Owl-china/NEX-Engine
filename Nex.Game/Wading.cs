@@ -48,8 +48,10 @@ public sealed partial class Ra2Game
     {
         if(unit.ExternallyLifted)
         {
+            float pivotY = feetY-Zoom*Math.Clamp(bodyPixels*.42f,3f,13f);
             Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit),
-                unit.VortexTumble,feetX,feetY-Zoom*Math.Clamp(bodyPixels*.42f,3f,13f));
+                unit.VortexTumble,feetX,pivotY);
+            _unitPicks.Sprite(unit,tex.Coverage,left,top,width,height,sx,sy,sw,sh,unit.VortexTumble,feetX,pivotY);
             return;
         }
         if(unit.Swimming)
@@ -57,6 +59,7 @@ public sealed partial class Ra2Game
             float wave=MathF.Sin(_sea.Time*3.15f+unit.Id)*.65f;
             top+=wave*Zoom;
             Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit));
+            _unitPicks.Sprite(unit,tex.Coverage,left,top,width,height,sx,sy,sw,sh);
             if(!unit.IsDead)StepInWater(unit,feetX,feetY+(wave-BattleMedia.Number("SwimLift",4))*Zoom,1);
             return;
         }
@@ -80,6 +83,7 @@ public sealed partial class Ra2Game
             top=waterline-height;
         }
         Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit));
+        _unitPicks.Sprite(unit,tex.Coverage,left,top,width,height,sx,sy,sw,sh);
         if(!unit.IsVehicle && wet>.01f) StepInWater(unit,feetX,waterline,wet);
     }
 

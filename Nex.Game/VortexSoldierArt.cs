@@ -28,7 +28,10 @@ public sealed partial class Ra2Game
     }
 
     private void DrawAirborneSoldier(Unit unit, WindFigurePose pose, float x, float y)
-        => DrawAirborneSoldier(unit.Owner,pose,x,y,LightAtUnit(unit));
+    {
+        DrawAirborneSoldier(unit.Owner,pose,x,y,LightAtUnit(unit));
+        _airSoldier.Pick(_unitPicks, unit);
+    }
 
     private void DrawAirborneSoldier(int owner, WindFigurePose pose, float x, float y, UnitLight light)
     {
@@ -159,6 +162,8 @@ internal sealed class AirSoldier
 
     private static uint Channel(float v) => (uint)Math.Clamp(v*255f+.5f,0,255);
     private static uint Tint(Vector3 c) => Channel(c.X) | Channel(c.Y)<<8 | Channel(c.Z)<<16 | 0xff000000u;
+
+    internal void Pick(UnitPickFrame frame, Unit unit) => frame.Mesh(unit, _xy, _faces, _count);
 
     internal void Draw(SpriteRenderer r,float x,float y,float scale,UnitLight light)
     {

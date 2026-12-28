@@ -30,10 +30,11 @@ static class Readers
     public static Type ViewType(string name) => Game.Assembly.GetType("Nex.App."+name,true)!;
     public static string[] Keys(Type t) => t.GetProperties(BindingFlags.Public|BindingFlags.Instance)
         .Where(x=>x.SetMethod!=null).Select(x=>x.Name).ToArray();
-    public static readonly string[] Aux = ["NexClouds","AlliedRadar","AlliedAvionics","AlliedConsole","AlliedDrawer","OceanOptics","InlandWater"];
+    public static readonly string[] Aux = ["NexClouds","AlliedRadar","AlliedAvionics","AlliedConsole","AlliedDrawer","OceanOptics","InlandWater","Frontier"];
     public static object Component(string section,Table[] layers)
     {
         var cls=section switch{
+            "Frontier"=>ViewType("FrontierRules"),
             "NexClouds"=>ViewType("CloudSettings"), "AlliedRadar"=>ViewType("AlliedRadarRules"),
             "AlliedConsole"=>ViewType("AlliedConsoleRules"), "AlliedDrawer"=>typeof(DrawerRules),
             "AlliedAvionics"=>typeof(AvionicsRules), _=>ViewType(section)};

@@ -71,7 +71,7 @@ public sealed partial class VoxelUnitArt
             }
         }
 
-        hva = NormalizeHva(hva, vxl, out var syntheticRotorFrames);
+        hva = NormalizeHva(hva, vxl, vxlName, out var syntheticRotorFrames);
 
         return new VoxelUnitArt(vxl, hva, palette, vpl, facings, brightness, cellWidthFor, syntheticRotorFrames);
     }
@@ -91,7 +91,7 @@ public sealed partial class VoxelUnitArt
     private const float RotorMinSpan = 40f;
     private const float RotorMaxThickness = 8f;
 
-    private static HvaFile? NormalizeHva(HvaFile? hva, VxlFile vxl, out bool syntheticRotorFrames)
+    private static HvaFile? NormalizeHva(HvaFile? hva, VxlFile vxl, string name, out bool syntheticRotorFrames)
     {
         syntheticRotorFrames = false;
 
@@ -116,11 +116,13 @@ public sealed partial class VoxelUnitArt
             }
         }
 
-        if (maxTranslation <= extent * HvaTranslationTolerance)
-            return hva;
-
-        // 这类 HVA 只有两帧，直接播放会一跳一跳；标记为旋翼模型，后续按固定角度补出连续帧
-        syntheticRotorFrames = true;
+        // 已标定素材按文件单位换算。大型机身可能掩盖分离很远的旋翼，不能只靠最大边判断。
+        syntheticRotorFrames = maxTranslation > extent * HvaTranslationTolerance;
+        float scale = syntheticRotorFrames ? HvaTranslationUnitScale : 1f;
+#if NEX_BETA
+        if (UnitArtRules.HvaUnitsFor(name) is float units) scale = 1f / units;
+#endif
+        if (scale == 1f) return hva;
 
         var limbCount = hva.LimbNames.Count;
         return hva.WithTranslations(index =>
@@ -128,7 +130,7 @@ public sealed partial class VoxelUnitArt
             var frame = index / limbCount;
             var limb = index % limbCount;
             var (x, y, z) = hva.GetTranslation(frame, limb);
-            return (x * HvaTranslationUnitScale, y * HvaTranslationUnitScale, z * HvaTranslationUnitScale);
+            return (x * scale, y * scale, z * scale);
         });
     }
 
@@ -274,10 +276,11 @@ public sealed partial class VoxelUnitArt
         foreach (var part in SolidParts(0)) part.Surface.PrepareGeometry();
     }
 
-    internal void DrawSolid(SpriteRenderer renderer, int frame, Matrix4x4 model, Matrix4x4 projection, float alpha, float flash, UnitLight lighting = default)
+    internal void DrawSolid(SpriteRenderer renderer, int frame, Matrix4x4 model, Matrix4x4 projection, float alpha, float flash,
+        UnitLight lighting = default, UnitPickSink pick = default)
     {
         foreach (var part in SolidParts(frame))
-            renderer.DrawVoxels(part.Surface, part.Local * model, projection, alpha, flash, lighting);
+            pick.DrawVoxels(renderer, part.Surface, part.Local * model, projection, alpha, flash, lighting);
     }
 
     // 在 HVA 部件变换之后取支撑高度，翻转时不会绕模型原点钻进地面。

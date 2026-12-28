@@ -295,7 +295,7 @@ public sealed partial class Ra2Game
             target = PickUnitAtScreen(Input.MouseX,Input.MouseY);
             target ??= PickStructureAtScreen(Input.MouseX,Input.MouseY);
         }
-        if (!_world.IsInside(x,y) && target is not Structure) return;
+        if (target == null && !_world.IsInside(x,y)) return;
         if (_skillBuilding is {} s)
         {
             if (cmd == Rally) _world.SetRallyPoint(s,x,y);

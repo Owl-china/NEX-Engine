@@ -6,6 +6,38 @@ namespace Nex.Engine;
 
 public sealed partial class VoxelSurface
 {
+    // 仅在拖框切到模型外接框时检查。VXL 面按四个顶点存储，正交投影后是平行四边形。
+    // 在屏幕两轴和两条边的法向上检查分离轴，避免空翼角被选中或按放大后的像素面积逐点投射。
+    public bool IntersectsBox(in Matrix4x4 transform, float left, float top, float right, float bottom)
+    {
+        var center = new Vector2(left + right, top + bottom) * .5f;
+        var half = new Vector2(right - left, bottom - top) * .5f;
+        var m = transform;
+        Vector2 Project(int index)
+        {
+            var p = Vector3.Transform(_vertices[index], m);
+            return new Vector2(p.X, p.Y);
+        }
+        static bool Outside(Vector2 edge, Vector2 other, Vector2 d, Vector2 half)
+        {
+            var n = new Vector2(-edge.Y, edge.X);
+            return MathF.Abs(Vector2.Dot(d, n)) >= Vector2.Dot(half, Vector2.Abs(n)) +
+                MathF.Abs(Vector2.Dot(other, n));
+        }
+
+        for (int i = 0; i < _vertices.Length; i += 4)
+        {
+            var p = Project(i);
+            var a = (Project(i + 1) - p) * .5f;
+            var b = (Project(i + 3) - p) * .5f;
+            var d = p + a + b - center;
+            var span = half + Vector2.Abs(a) + Vector2.Abs(b);
+            if (MathF.Abs(d.X) >= span.X || MathF.Abs(d.Y) >= span.Y) continue;
+            if (!Outside(a, b, d, half) && !Outside(b, a, d, half)) return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// 把屏幕像素中心反投影成模型射线，沿射线检查实际占用的 VXL 格。
     /// 共用原始体素，避免为每个炮向烘焙贴图，或让远景简化、边缘平滑改变选取规则。

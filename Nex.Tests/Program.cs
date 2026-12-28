@@ -8,6 +8,11 @@ internal static class Program
     {
         var runner = new TestRunner();
 #if NEX_BETA
+        if (args.Length==2 && args[0]=="--studio")
+        {
+            RunSuite(runner,"调试台配置重读",t=>FlightTuningTests.ReadPanel(t,args[1]));
+            return runner.Report();
+        }
         if (Array.IndexOf(args,"--frontier-ai")>=0)
             return FrontierAiTrials.Run(args);
         if (Array.IndexOf(args,"--power-fx")>=0)
@@ -22,6 +27,7 @@ internal static class Program
         RunSuite(runner, "单位运动与落地", UnitMotionTests.Run);
         if (Array.IndexOf(args,"--motion")>=0)
         {
+            RunSuite(runner,"调试台飞行参数",FlightTuningTests.Run);
             RunSuite(runner,"运动效果集成", MotionIntegrationTests.Run);
             return runner.Report();
         }
@@ -61,6 +67,9 @@ internal static class Program
         RunSuite(runner, "矿场附送矿车", RefineryTests.Run);
         RunSuite(runner, "矿车采矿与交货", HarvesterTests.Run);
         RunSuite(runner, "建造预览与网格吸附", BuildPlacementTests.Run);
+#if NEX_BETA
+        RunSuite(runner, "单位模型选取与高度", UnitPickingTests.Run);
+#endif
         RunSuite(runner, "低电力雷达", RadarPowerTests.Run);
         RunSuite(runner, "载具碾压步兵", CrushTests.Run);
         RunSuite(runner, "悬浮单位越水", HoverTests.Run);
@@ -133,6 +142,7 @@ internal static class Program
         RunSuite(runner, "Beta 双阵营建造、经济、武器和行为", StockParityTests.Run);
         RunSuite(runner, "载具跨过半血线时的限时烟雾", DamageSmokeTests.Run);
         RunSuite(runner, "夜莺无限机炮与运兵", NightHawkTests.Run);
+        RunSuite(runner, "调试台飞行参数", FlightTuningTests.Run);
         RunSuite(runner, "运动效果集成", MotionIntegrationTests.Run);
 #endif
 

@@ -122,7 +122,7 @@ internal sealed class SequenceUnitArt
                 shadowCellWidth,
                 shadowCellHeight,
                 directions,
-                Texture.FromFile(atlasPath),
+                Texture.FromUnitFile(atlasPath),
                 shadow,
                 anchors);
         }

@@ -67,6 +67,62 @@ internal static class FrontierVolcanoTests
         t.Check(world.Units.Where(u=>u.IsVehicle && !u.IsAircraft).All(u=>
             world.TerrainAt((int)u.X,(int)u.Y)==TerrainType.Clear) &&
             world.EnemyAi==null && !world.TrackOutcome,"哨站单位只在可通行的火山灰地上部署");
+        CheckBattle(t,source,land);
+    }
+
+    private static void CheckBattle(TestRunner t,string source,VolcanicTerrain demo)
+    {
+        var layout=new FrontierVolcano(source,true);
+        var disabled=new FrontierVolcano(source.Replace("Enabled=yes","Enabled=no"),true);
+        var alternate=new FrontierVolcano(source.Replace("Player=123,123","Player=124,123")
+            .Replace("SeaSeed=0","SeaSeed=31415"),true);
+        t.Check(demo.Layout?.Battle==null && demo.Map.Waypoints.Count==0 && disabled.Battle==null &&
+            layout.Battle!=null && alternate.Battle?.Starts[0].X==124,
+            "遭遇战开关和出生点只作用于对战版，展示版不生成对战数据");
+        if(layout.Battle==null)return;
+        var settings=new FrontierRules().Apply(layout.Sections);
+        var rules=layout.Material(new VolcanicRules());
+        int seed=alternate.Material(new VolcanicRules()).SeaSeed;
+        using var a=new VolcanicTerrain(rules with {SeaSeed=seed},GraphicsQuality.Resolve(QualityLevel.VeryLow,0,1920,1080),layout,settings);
+        using var b=new VolcanicTerrain(rules with {SeaSeed=seed+1},GraphicsQuality.Resolve(QualityLevel.Ultra,0,1920,1080),layout,settings);
+        t.Check(rules.SeaSeed==0 && demo.SeaSeed>0 && a.SeaSeed==31415 && b.SeaSeed==31416 &&
+            a.Map.Tiles.SequenceEqual(b.Map.Tiles),"海面随局选种，指定种子与画质均不改变地形格");
+        const int row=Nex.Engine.LavaSeaAtlas.Width*4, flow=Nex.Engine.LavaSeaAtlas.Flow*row,
+            coast=Nex.Engine.LavaSeaAtlas.Coast*row;
+        byte[] first=a.LavaPixels(),second=b.LavaPixels();
+        t.Check(first.AsSpan().SequenceEqual(a.LavaPixels()) &&
+            !first.AsSpan(flow,coast-flow).SequenceEqual(second.AsSpan(flow,coast-flow)) &&
+            first.AsSpan(coast).SequenceEqual(second.AsSpan(coast)),
+            "同局重建材质可复现，跨种子只改变海面流场，岸线与热色表固定");
+        var map=a.Map;
+        var start=map.Waypoints[0];
+        var end=map.Waypoints[1];
+        t.Check(map.Width==100 && map.Height==100 && map.Waypoints.Count==2 &&
+            map.Overlays.Count==190 && map.Overlays.All(p=>a.TerrainAt(p.X,p.Y)==TerrainType.Clear),
+            "烬冠火山两座基地和六片可达矿区共用地图格");
+        var world=new GameWorld(FrontierMap.Width,FrontierMap.Width);
+        world.FillTerrain(0,0,world.Width,world.Height,TerrainType.Rock);
+        byte[] heights=new byte[world.Width*world.Height];
+        foreach(var c in map.Tiles)heights[c.Y*world.Width+c.X]=c.Level;
+        world.SetTileLevels(heights);
+        foreach(int blocked in new[]{-1,1,0})
+        {
+            foreach(var c in map.Tiles)
+            {
+                bool close=blocked*(c.X-c.Y)>0 && Math.Abs(c.X+c.Y-2*FrontierMap.Center)<=7;
+                world.FillTerrain(c.X,c.Y,1,1,close?TerrainType.Rock:a.TerrainAt(c.X,c.Y));
+            }
+            var finder=new Pathfinder(world);
+            t.Check(finder.FindPath(start.X,start.Y,end.X,end.Y) is {Count:>0},
+                $"东西陆桥均可独立到达另一方基地，封路侧 {blocked}");
+        }
+        MapScenario.Build(world,map,Faction.Soviet);
+        t.Check(world.PlayerFaction==Faction.Soviet && !world.Fog.FullVisibility && world.Structures.Count==0 &&
+            world.Units.Count==2 && world.Units.All(u=>(int)u.X==map.Waypoints[u.Owner].X &&
+                (int)u.Y==map.Waypoints[u.Owner].Y && u.Type==(u.Owner==0?"smcv":"amcv")),
+            "双方各自出生在配置点，保留战争迷雾，不混入展示部队");
+        t.Check(world.OreCells().Count()==190 && world.OreCells().Count(p=>world.IsGemCell(p.X,p.Y))==26 &&
+            map.Overlays.All(p=>world.OreAt(p.X,p.Y)>0),"四片金矿与两片宝石完整交给遭遇战经济系统");
     }
 }
 #endif

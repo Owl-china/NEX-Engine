@@ -10,12 +10,13 @@ namespace Nex.Engine
     public static class LavaSeaAtlas
     {
         public const int Width=256, Rows=2048, Overlap=32;
+        public const int DefaultSeed=0x5ac3;
         public const int SpanX=Width-Overlap, SpanY=Rows-Overlap;
         public const int Flow=Rows+Rows/2, Coast=Flow+Width+1, Tones=Coast+Width, Height=Tones+1;
 
         // Cross-fade two adjacent periods. The last sample in each direction
         // duplicates the first for bilinear filtering inside the atlas.
-        public static byte[] Create(ReadOnlySpan<byte> skin)
+        public static byte[] Create(ReadOnlySpan<byte> skin,int seed=DefaultSeed)
         {
             if(skin.Length!=Width*Rows*4)throw new ArgumentException(nameof(skin));
             var dst=new byte[Width*Height*4];
@@ -53,7 +54,7 @@ namespace Nex.Engine
             }
             Reduce(0,0,SpanX,SpanY,0);
             Reduce(0,Rows,SpanX/2,SpanY/2,Width/2);
-            var flow=SpriteRenderer.LavaNoise();
+            var flow=SpriteRenderer.LavaNoise(seed);
             flow.CopyTo(dst,Flow*Width*4);
             flow.AsSpan(0,Width*4).CopyTo(dst.AsSpan((Coast-1)*Width*4));
             return dst;
@@ -63,11 +64,11 @@ namespace Nex.Engine
     public sealed partial class SpriteRenderer
     {
         /// <summary>Periodic auxiliary field. RG stores curl, B stores broad heat variation, A stores folded detail.</summary>
-        public static byte[] LavaNoise()
+        public static byte[] LavaNoise(int seed=LavaSeaAtlas.DefaultSeed)
         {
             const int side = 256;
             var bytes = new byte[side * side * 4];
-            var rng = new Random(0x5ac3);
+            var rng = new Random(seed);
 
             // Wrap the gradient lattice itself, so the value and slope agree across the seam.
             float[] Field(int period)
@@ -289,9 +290,13 @@ namespace Nex.Engine.Native
             float h=.45*sin(dot(arc,float2(.069,.035))+t*1.43)
                    +.32*cos(arc.y*.105+t*1.99+swirl*.49)
                    +.47*sin(arc.x*.074+t*1.29);
-            float4 body=basaltField(stone*float2(1.49,1.89)+float2(63+swirl,237-.93*t+2.3*h),lod-.16);
+            // Give the three layers distinct axes. A single narrow strip
+            // repeated at one angle otherwise reads as rows at overview zoom.
+            float2 bodyUV=float2(.793*u.x+.609*u.y,.793*u.y-.609*u.x);
+            float2 poreUV=float2(.931*u.x-.365*u.y,.931*u.y+.365*u.x);
+            float4 body=basaltField(bodyUV*float2(1.49,1.89)+float2(63+swirl,237-.93*t+2.3*h),lod-.16);
             float4 crust=basaltField(stone*float2(2.19,1.97)+float2(40+swirl+6.6*h,988+3*h+1.95*fold.a),lod);
-            float4 pore=basaltField(stone*float2(4.58,4.49)+float2(109+10*body.a,1.25*t),lod+1.1);
+            float4 pore=basaltField(poreUV*float2(4.58,4.49)+float2(109+10*body.a,1.25*t),lod+1.1);
             // MoltenLake base heat and open fissure term. The 256 original
             // temperature tones already contain the configured crust threshold.
             float hot=smoothstep(0,1,(.55*crust.r+.27*pore.r+.32*body.r-.30)*2.46);
@@ -320,7 +325,7 @@ namespace Nex.Engine.Native
                 heat=lerp(heat,fall,mask.b);
             }
             heat+=mask.a*(.37+.12*pore.r);
-            float cell=.5+.5*sin(dot(arc,float2(.023,.017))-1.25*t+5*drift.b+3*fold.r);
+            float cell=.5+.5*sin(6.1*basin.b+4.5*drift.b+2.7*fold.r-1.25*t);
             heat+=roll*(cell-.5)*.083+surge*(.034+.043*cell)+retained*(.028+.051*mask.r);
             heat-=cooling*(.13+.14*(1-hot)+.038*mask.r);
             // Advect the shell with the slower lava. Cooling grows rough
@@ -328,13 +333,22 @@ namespace Nex.Engine.Native
             // plates at the joints of the original basalt texture.
             [branch] if(incident.x>0) {
                 float2 film=p-params0.xy*(t*.78);
-                float4 bed=currentField(film/476);
-                float4 skin=basaltField(film*float2(.94,.86)+8*bed.rg, lod-.5);
-                float4 vein=basaltField(film*float2(.52,.59)+9*bed.rg+float2(7,42), lod-1);
-                float stage=frac(t/max(4,incident.y)+.51*bed.b+.0025*film.x+.00083*film.y);
+                // Two independent, bent flow samples form a local clock.
+                // Their angle wraps smoothly. No projected world-coordinate
+                // ramp survives to synchronize broad diagonal freezing bands.
+                float2 region=float2(.854*film.x-.52*film.y,.52*film.x+.854*film.y);
+                float4 eddies=currentField(region/2179+float2(.21,.73));
+                float2 sheet=film+94*eddies.rg+31*basin.rg;
+                float4 bed=currentField(sheet/897+float2(.72,.18));
+                float2 cellsUV=float2(.61*sheet.x+.792*sheet.y,.61*sheet.y-.792*sheet.x);
+                float4 pools=currentField((cellsUV+47*bed.rg)/1153+float2(.49,.35));
+                float2 phase=float2(bed.b,pools.b)+.48*eddies.ba+.16*float2(pools.a,bed.a);
+                float stage=frac(t/max(4,incident.y)+atan2(phase.y,phase.x+.00001)*.159154943);
+                float4 skin=basaltField(sheet*float2(.94,.86)+12*bed.rg, lod-.5);
+                float4 vein=basaltField(cellsUV*float2(.52,.59)+13*pools.rg+float2(7,42), lod-1);
                 float growth=smoothstep(.02,.62,stage)*(1-smoothstep(.71,.99,stage));
                 float rupture=smoothstep(.57,.82,stage)*(1-smoothstep(.89,.99,stage));
-                float cells=smoothstep(.05,.36,growth*.66+.22*mask.r+.34*bed.a+.12*skin.b-.34);
+                float cells=smoothstep(.05,.36,growth*.66+.22*mask.r+.31*bed.a+.23*pools.a+.12*skin.b-.34);
                 float fracture=smoothstep(.13,.47,skin.g+vein.g*(.33+1.30*rupture));
                 float amount=saturate(incident.x*cells*(1-mask.b)*(1-.83*mask.a)*(1-.58*surge));
                 float coldFilm=.069+.17*skin.r+.053*bed.b+.099*vein.r;

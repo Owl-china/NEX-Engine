@@ -92,6 +92,8 @@ public sealed class BattleRules
     private static readonly StringComparer Names=StringComparer.OrdinalIgnoreCase;
     private static readonly RuleRow Empty = new(new Row(Names));
     private readonly Dictionary<string,RuleRow> rows=new(Names);
+    private readonly HashSet<string> disarmWeapons=new(Names);
+    internal bool CanDisarm(string? weapon) => weapon!=null && disarmWeapons.Contains(weapon);
     private readonly Dictionary<string,OriginalBuilding> sites=new(Names), byId=new(Names);
     private readonly Dictionary<string,string[]> groups=new(Names);
     private readonly Dictionary<(string Id,Faction Side),string[][]> requirements=new();
@@ -156,6 +158,11 @@ public sealed class BattleRules
         Support=Row("NexSupport");
         Radiation=Row("Radiation");
         Special=Row("NexSpecialWeapons");
+        // 预解析每步射击都要检查的拆弹能力。切枪时按当前武器查询，重载时与规则表一起重建。
+        if (Special.Has("TimedBombs",true))
+            foreach (var (name,weapon) in rows)
+                if (weapon["Warhead"] is {} head && Row(head).Has("BombDisarm"))
+                    disarmWeapons.Add(name);
         Training=Row("NexVeterancy");
         Service=Row("NexService");
         Field=Row("NexCombat");

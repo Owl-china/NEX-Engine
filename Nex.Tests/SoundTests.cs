@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using Nex.Core;
 using Nex.Engine.Formats;
+using Nex.App;
 
 namespace Nex.Tests;
 
@@ -23,6 +24,54 @@ internal static class SoundTests
         ProducesDeathCue(t);
         ChecksBattleSound(t);
         ChecksEngineState(t);
+        ChecksNavalAudio(t);
+    }
+
+    private static void ChecksNavalAudio(TestRunner t)
+    {
+        static string? Boom(float height,TerrainType terrain=TerrainType.Water,bool special=false) =>
+            NavalAudio.Explosion(new Effect(EffectKind.Explosion,3,3,1.9f,1)
+                {Altitude=height,PowerLayer=special},terrain);
+        t.Check(Boom(0)==WaterImpact.HeavyBlast && Boom(-.25f)==WaterImpact.DepthBlast,
+            "没有炮弹记录时也按爆点高度区分水面和水下");
+        t.Check(Boom(0,TerrainType.Clear)=="Explosion14" && Boom(1)=="Explosion14" &&
+            Boom(0,special:true)=="Explosion14","陆地、飞越海面和超级武器保留原本的爆炸声");
+        var config=new NavalAudio().Read(UnitRules.ParseSections(
+            "[NavalAudio]\nDepth=0\nAirProgress=.70\nLargeRate=.8\nFlood=8\nRepeatSeconds=.25\n"));
+        var clips=new System.Collections.Generic.Dictionary<string,(SoundClip[] Clips,float Gain,float Guard)>();
+        config.Register((id,set,gain,guard)=>clips.Add(id,(set,gain,guard)));
+        t.Check(clips.Count==12 && clips.Values.All(v=>v.Clips.Length==3 && v.Guard==.25f &&
+            v.Clips.All(c=>c.Samples.Length>16000 && c.Samples.Any(x=>Math.Abs((int)x)>4000)) &&
+            v.Clips.Select(c=>c.Samples).Distinct().Count()==3) &&
+            clips.Values.SelectMany(v=>v.Clips).Select(c=>c.Samples).Distinct().Count()==18,
+            "三套沉船与海爆音效共十八段有效采样，大小船和弹药档位共享数据");
+        var light=clips[NavalAudio.Name(FloodCue.Flood,false)];
+        var heavy=clips[NavalAudio.Name(FloodCue.Flood,true)];
+        t.Check(heavy.Clips.All(c=>c.SampleRate==17640) &&
+            heavy.Clips.Select(c=>c.Samples).SequenceEqual(light.Clips.Select(c=>c.Samples)) &&
+            light.Gain==1 && clips[WaterImpact.DepthBlast].Gain==0,"大船降调共用采样，各层可独立静音和限幅");
+        for(int i=1;i<=3;i++)
+        {
+            var locked=config.Read(UnitRules.ParseSections($"[NavalAudio]\nStyle={i}\n"));
+            int matches=0;
+            locked.Register((id,set,gain,guard)=>
+            {
+                if(set.Length==1 && set[0].Samples.SequenceEqual(clips[id].Clips[i-1].Samples))matches++;
+            });
+            t.Check(matches==12,$"固定第 {i} 款时仅装载对应的沉船与海爆采样");
+        }
+        var rotation=new NavalAudio.Rotation();
+        var sequence=Enumerable.Range(0,300).Select(_=>rotation.Take()).ToArray();
+        t.Check(sequence.Chunk(3).All(group=>group.Order().SequenceEqual(new[]{1,2,3})) &&
+            sequence.Zip(sequence.Skip(1)).All(p=>p.First!=p.Second),"沉船三款轮换不遗漏，换组时也不连播同一款");
+        var seen=FloodCue.None;
+        FloodCue Step(float t,float depth,bool submerged=false)=>config.Advance(ref seen,t,depth,.4f,submerged);
+        t.Check(Step(.12f,.02f)==FloodCue.Strain && Step(.25f,.04f)==0 &&
+            Step(.45f,.61f)==FloodCue.Flood && Step(.68f,1)==0 && Step(.71f,1.5f)==FloodCue.Air &&
+            Step(1,3)==FloodCue.Keel && Step(1,3)==0,"入水、没顶、排气、触底各触发一次，调节排气进度生效");
+        seen=0;
+        t.Check(Step(.45f,1,true)==0 && Step(1,3,true)==(FloodCue.Air|FloodCue.Keel),
+            "深潜艇不补播水面浪涌，跨过节点仍保留排气和触底");
     }
 
     private static void ChecksBattleSound(TestRunner t)

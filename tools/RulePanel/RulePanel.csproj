@@ -2,10 +2,21 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <DefineConstants>$(DefineConstants);NEX_BETA</DefineConstants>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>Nex.RulePanel</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Nex.Core\MotionPaths.cs" Link="MotionPaths.cs" />
+    <Compile Include="..\..\Nex.Core\FlightTuning.cs" Link="FlightTuning.cs" />
+    <EmbeddedResource Include="Chinese.tsv" LogicalName="Nex.Chinese.tsv"/>
+    <Compile Include="..\WeatherCatalog\WeatherPanelData.cs" Link="WeatherPanelData.cs" />
+    <EmbeddedResource Include="..\..\docs\WeatherCatalog\weather-catalog.json" LogicalName="Nex.weather-catalog.json"
+                      Condition="Exists('..\..\docs\WeatherCatalog\weather-catalog.json')" />
+    <EmbeddedResource Include="ObjectNames.tsv" LogicalName="Nex.ObjectNames.tsv" />
+    <EmbeddedResource Include="FieldNames.tsv" LogicalName="Nex.FieldNames.tsv" />
+  </ItemGroup>
 </Project>

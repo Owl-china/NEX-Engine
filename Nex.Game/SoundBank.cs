@@ -12,6 +12,7 @@ internal sealed class SoundEvent
     public List<string> Files { get; } = new();
     public int FirstBody;
     public int BodyCount;
+    public double? RepeatSeconds;
 
     /// <summary>事件自带的音量（ini 的 Volume= 按 0~100 给）。</summary>
     public float Volume { get; set; } = 0.8f;
@@ -34,6 +35,7 @@ internal sealed class SoundBank : IDisposable
     private readonly SoundBag _bag;
     private MediaCatalog? _media;
     private readonly Dictionary<string,SoundClip> _looseClips = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,SoundClip> _embedded = new(StringComparer.OrdinalIgnoreCase);
     private readonly SoundOutput? _output;
     private readonly Dictionary<string, SoundEvent> _events = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, double> _lastPlayed = new(StringComparer.OrdinalIgnoreCase);
@@ -109,6 +111,7 @@ internal sealed class SoundBank : IDisposable
     public SoundClip? ReadClip(string file)
     {
         if (string.IsNullOrWhiteSpace(file)) return null;
+        if (_embedded.TryGetValue(file,out var local)) return local;
         if (_looseClips.TryGetValue(file,out var cached)) return cached;
         var packed=_bag.Read(file);
         if (packed!=null || _media==null) return packed;
@@ -122,6 +125,18 @@ internal sealed class SoundBank : IDisposable
             return clip;
         }
         catch(System.IO.InvalidDataException) { return null; }
+    }
+
+    internal void RegisterClips(string name,SoundClip[] clips,float volume,float repeatSeconds)
+    {
+        var cue=new SoundEvent { BodyCount=clips.Length, Volume=volume, RepeatSeconds=repeatSeconds };
+        for(int i=0;i<clips.Length;i++)
+        {
+            string file=i==0 ? name : name+"#"+(i+1);
+            _embedded[file]=clips[i];
+            cue.Files.Add(file);
+        }
+        _events[name]=cue;
     }
 
     public void LoadAnnouncer(bool soviet)
@@ -202,10 +217,10 @@ internal sealed class SoundBank : IDisposable
     public bool Play(string? eventName, float volume = 1f)
         => !(QuietPanel && eventName is "MenuClick" or "MenuTab" or "EVA_Training" or "EVA_Building" or "EVA_NewConstructionOptions") && PlayOnce(eventName, volume, false, out _) != 0;
 
-    public int PlayLocal(string? name, float gain, bool starting, out float scale)
-        => PlayOnce(name, gain, starting, out scale);
+    public int PlayLocal(string? name, float gain, bool starting, out float scale, int variant=0)
+        => PlayOnce(name, gain, starting, out scale,variant);
 
-    private int PlayOnce(string? eventName, float gain, bool starting, out float scale)
+    private int PlayOnce(string? eventName, float gain, bool starting, out float scale,int variant=0)
     {
         scale = 1f;
         if (string.IsNullOrWhiteSpace(eventName) || !IsAudible || gain <= 0f) return 0;
@@ -214,12 +229,13 @@ internal sealed class SoundBank : IDisposable
         if (_events.TryGetValue(name, out var cue))
         {
             if (cue.BodyCount <= 0 || cue.Volume <= 0f ||
-                _lastPlayed.TryGetValue(name, out var last) && _clock - last < RepeatGuard) return 0;
+                _lastPlayed.TryGetValue(name, out var last) && _clock - last < (cue.RepeatSeconds??RepeatGuard)) return 0;
             bool intro = starting && cue.FirstBody > 0;
             int first = intro ? 0 : cue.FirstBody;
             int count = intro ? cue.FirstBody : cue.BodyCount;
-            int index = _random.Next(count);
-            if (count > 1 && _lastFile.TryGetValue(name, out var previous) && cue.Files[first + index] == previous)
+            bool pinned=variant>0 && variant<=count;
+            int index = pinned ? variant-1 : _random.Next(count);
+            if (!pinned && count > 1 && _lastFile.TryGetValue(name, out var previous) && cue.Files[first + index] == previous)
                 index = (index + 1) % count;
             file = cue.Files[first + index];
             scale = cue.Volume;

@@ -96,7 +96,11 @@ public sealed class UnitArt
 
         _baseInsets[index] = BaseInsetOf(rgba, _canvasWidth, _canvasHeight);
 
-        var texture = Texture.FromPixels(_canvasWidth, _canvasHeight, rgba);
+        var texture = Texture.FromUnitPixels(_canvasWidth, _canvasHeight, rgba);
+#if NEX_BETA
+        texture.Coverage?.ExcludeFootShadow(pixels, frame.Width, frame.X - _cropX, frame.Y - _cropY,
+            UnitPickRules.Active.FootShadowIndex);
+#endif
         _cache[index] = texture;
         return texture;
     }

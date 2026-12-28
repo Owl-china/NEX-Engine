@@ -148,6 +148,8 @@ public sealed partial class Unit : IDamageable
     private float _threatY;
 
     private float _bodyStepRate;
+    private readonly FlightTuning _flight;
+    private float BodyStepRate => IsAircraft ? _flight.AngularSpeed(Speed,_bodyStepRate) : _bodyStepRate;
 
     private readonly float _turretStepRate;
 
@@ -224,7 +226,7 @@ public sealed partial class Unit : IDamageable
     private bool _hoverTranslating;
 
     /// <summary>直升机前飞时机头下压的比例（相对最大俯仰角）。</summary>
-    private const float HelicopterMovePitchFactor = 0.7f;
+    private float HelicopterMovePitchFactor => _flight.HelicopterMovePitchFactor;
 
     /// <summary>
     /// 直升机转弯角速度：比固定翼快，对应较小的转弯半径（Speed / 角速度）。
@@ -236,25 +238,25 @@ public sealed partial class Unit : IDamageable
     public const float HelicopterRotorSlowSpeed = 0.22f;
 
     /// <summary>满速时旋翼每秒转多少圈；渲染层按 RotorPhase × 旋翼帧数取当前帧。</summary>
-    private const float HelicopterRotorFullRevolutionsPerSecond = 2f;
+    private float HelicopterRotorFullRevolutionsPerSecond => _flight.HelicopterRotorFullRevolutionsPerSecond;
 
     /// <summary>起飞前在地面把旋翼从静止加速到慢速所用的时间。</summary>
-    private const float HelicopterTakeoffSpinSeconds = 1f;
+    private float HelicopterTakeoffSpinSeconds => _flight.HelicopterTakeoffSpinSeconds;
 
     /// <summary>落地后保持慢速、再开始彻底停转的等待时间。</summary>
-    private const float HelicopterRotorStopDelaySeconds = 1f;
+    private float HelicopterRotorStopDelaySeconds => _flight.HelicopterRotorStopDelaySeconds;
 
     /// <summary>等待结束后旋翼从慢速降到静止的速率（每秒）。</summary>
-    private const float HelicopterRotorStopDecay = 0.15f;
+    private float HelicopterRotorStopDecay => _flight.HelicopterRotorStopDecay;
 
     /// <summary>固定翼飞机爬升/下降速度（格/秒）。</summary>
-    private const float AircraftClimbRate = 4f;
+    private float AircraftClimbRate => _flight.AircraftClimbRate;
 
     /// <summary>直升机升降速度：比固定翼慢得多，起降更平稳。</summary>
-    private const float HelicopterClimbRate = 1.2f;
+    private float HelicopterClimbRate => _flight.HelicopterClimbRate;
 
     /// <summary>手动原地降落的垂直下降速度，比机场进近更慢。</summary>
-    private const float HelicopterManualLandingRate = 0.5f;
+    private float HelicopterManualLandingRate => _flight.HelicopterManualLandingRate;
 
     /// <summary>旋翼当前转速：0 = 静止，1 = 全速。</summary>
     public float RotorSpeed { get; private set; }
@@ -516,6 +518,8 @@ public sealed partial class Unit : IDamageable
     internal float CollisionWidth { get; }
     internal float CollisionLength { get; }
     internal float BodyRadius { get; }
+    internal const float FootprintTolerance = .0001f;
+    internal float CellCenterMargin { get; }
 
     /// <summary>阵亡时炮塔是否被炸飞；没有炮塔的载具恒为 false。</summary>
     public bool TurretDetached { get; private set; }
@@ -995,8 +999,12 @@ public sealed partial class Unit : IDamageable
     {
 #if NEX_BETA
         if (IsWildlife || other.IsWildlife) return false;
-        if (CanDisarm && other.AttachedBomb) return !other.IsDead && !other.IsLoaded;
-        if (CanPlantBomb && other.AttachedBomb || ParasiteAttack && other.Infested) return false;
+        if (other.AttachedBomb)
+        {
+            if (CanDisarm) return !other.IsDead && !other.IsLoaded;
+            if (CanPlantBomb) return false;
+        }
+        if (other.Infested && ParasiteAttack) return false;
         if (!Allows(other)) return false;
 #endif
         // 警犬/狙击手只认步兵：载具、舰船、飞机一律不锁
@@ -1128,19 +1136,19 @@ public sealed partial class Unit : IDamageable
     public const float MaxPitchAngle = 0.35f;
 
     /// <summary>俯仰跟随目标姿态的速度（1/秒）。</summary>
-    private const float PitchResponse = 5f;
+    private float PitchResponse => _flight.PitchResponse;
 
     /// <summary>角速度换算成坡度角的增益：巡航/盘旋的转向角速度远大于真实飞机，需要压小。</summary>
-    private const float BankGain = 0.16f;
+    private float BankGain => _flight.BankGain;
 
     /// <summary>盘旋时坡度增益放大倍数：同样角速度下把机身压得更斜。</summary>
-    private const float OrbitBankBoost = 1.7f;
+    private float OrbitBankBoost => _flight.OrbitBankBoost;
 
     /// <summary>坡度回正/跟随的速度（1/秒）。</summary>
-    private const float BankResponse = 6f;
+    private float BankResponse => _flight.BankResponse;
 
     /// <summary>落地后调整机头到统一朝向的转速（度/秒）。</summary>
-    private const float ParkingTurnRate = 180f;
+    private float ParkingTurnRate => _flight.ParkingTurnRate;
 
     /// <summary>配置成飞机：飞行高度与两类载弹量来自 rules；飞机只能沿机头方向飞，靠转向划出转弯半径。</summary>
     public void ConfigureAircraft(float flightAltitude, int groundAmmo, int airAmmo)
@@ -1320,24 +1328,24 @@ public sealed partial class Unit : IDamageable
             _takeoffSpinUpLeft = MathF.Max(0f, _takeoffSpinUpLeft - dt);
             var t = 1f - _takeoffSpinUpLeft / HelicopterTakeoffSpinSeconds;
             RotorSpeed = _takeoffSpinStartSpeed
-                + (HelicopterRotorSlowSpeed - _takeoffSpinStartSpeed) * t;
+                + (_flight.HelicopterRotorSlowSpeed - _takeoffSpinStartSpeed) * t;
 
             if (_takeoffSpinUpLeft <= 0f)
             {
-                RotorSpeed = HelicopterRotorSlowSpeed;
+                RotorSpeed = _flight.HelicopterRotorSlowSpeed;
                 TakeOff();
             }
         }
         else if (IsLanding || IsAirborne)
         {
             var ratio = Math.Clamp(Altitude / _flightAltitude, 0f, 1f);
-            var target = HelicopterRotorSlowSpeed + (1f - HelicopterRotorSlowSpeed) * ratio;
+            var target = _flight.HelicopterRotorSlowSpeed + (1f - _flight.HelicopterRotorSlowSpeed) * ratio;
             RotorSpeed = MoveTowards(RotorSpeed, target, 2.5f * dt);
         }
         else if (_rotorStopDelay > 0f)
         {
             _rotorStopDelay = MathF.Max(0f, _rotorStopDelay - dt);
-            RotorSpeed = MoveTowards(RotorSpeed, HelicopterRotorSlowSpeed, 2f * dt);
+            RotorSpeed = MoveTowards(RotorSpeed, _flight.HelicopterRotorSlowSpeed, 2f * dt);
         }
         else
         {
@@ -1386,10 +1394,10 @@ public sealed partial class Unit : IDamageable
     private float _landingStartAltitude;
 
     /// <summary>进近阶段的转向速度（度/秒）：比巡航时快，才能对准跑道。</summary>
-    private const float LandingTurnRate = 360f;
+    private float LandingTurnRate => _flight.LandingTurnRate;
 
     /// <summary>进近阶段的减速系数。</summary>
-    private const float LandingSpeedFactor = 0.45f;
+    private float LandingSpeedFactor => _flight.LandingSpeedFactor;
 
     /// <summary>
     /// 中止降落进近：把占住的机位让出来，高度目标改回巡航高度，
@@ -1450,7 +1458,7 @@ public sealed partial class Unit : IDamageable
     public void ClearLandingReroute() => LandingRerouteCooldown = 0f;
 
     /// <summary>到达机场中心的判定半径（格）。</summary>
-    private const float LandingCompleteRadius = 0.3f;
+    private float LandingCompleteRadius => _flight.LandingCompleteRadius;
 
     /// <summary>记下自己的母机场（同时解除母舰归属）。机位索引属于旧母港，换归属时一并清掉。</summary>
     public void SetHomeAirfield(int structureId)
@@ -1566,10 +1574,10 @@ public sealed partial class Unit : IDamageable
     /// 否则飞机等于在做一个它根本转不过来的小圆圈，看上去就像原地打转。
     /// 同一目标点上有多架飞机时按各自的序号往外扩，形成同心圆。
     /// </summary>
-    public float OrbitRadius => MathF.Max(2f, TurnRadius * 1.1f) + _orbitRing * OrbitRingSpacing;
+    public float OrbitRadius => (_flight.OrbitRadius>0 ? MathF.Max(TurnRadius,_flight.OrbitRadius) : MathF.Max(2f, TurnRadius * 1.1f)) + _orbitRing * OrbitRingSpacing;
 
     /// <summary>同心圆之间的半径差（格）：两圈之间留出一架飞机的宽度，不会贴在一起。</summary>
-    private const float OrbitRingSpacing = 1.2f;
+    private float OrbitRingSpacing => _flight.OrbitRingSpacing;
 
     private int _orbitRing;
 
@@ -2085,6 +2093,7 @@ public sealed partial class Unit : IDamageable
         FootprintLength = footprint.Length;
         // 长宽默认按车体七成碰撞，步兵固定半格。
         var rule = UnitRules.Get(type);
+        _flight = rule?.Flight ?? FlightTuning.Default;
         ConfigureDamageSmoke(rule?.DamageSmokeTime ?? _smokeRules.DurationSeconds);
         _usesMotionRules = IsVehicle ? rule?.MotionHz > 0f : InfantryRules.Get(type)?.MotionHz > 0f;
         var scale = rule?.CollisionScale ?? 0.7f;
@@ -2093,6 +2102,9 @@ public sealed partial class Unit : IDamageable
         var width = MathF.Max(FootprintWidth, CollisionWidth);
         var length = MathF.Max(FootprintLength, CollisionLength);
         BodyRadius = 0.5f * MathF.Sqrt(width * width + length * length);
+        // 占格按碰撞框，碾压仍按真实车体。两个方向都放宽 Contains 容差后仍需包住四角。
+        CellCenterMargin = 1f - (0.5f * MathF.Sqrt(
+            CollisionWidth * CollisionWidth + CollisionLength * CollisionLength) + 2f * FootprintTolerance);
         _bodyStepRate = ((turnRateDegPerSecond > 0f) ? (turnRateDegPerSecond * (float)Math.PI / 180f) : float.MaxValue);
         _hasTurret = _usesMotionRules ? turretTurnRateDegPerSecond > 0f : turnRateDegPerSecond > 0f;
         _turretStepRate = ((turretTurnRateDegPerSecond > 0f) ? (turretTurnRateDegPerSecond * (float)Math.PI / 180f) : _bodyStepRate);
@@ -2949,14 +2961,14 @@ public sealed partial class Unit : IDamageable
                 // 原地悬停、垂直降落时不倾斜
                 var hoverTurnRate = dt > 0f ? NormalizeAngle(_bodyAngle - headingBefore) / dt : 0f;
                 var hoverBank = IsAirborne && _hoverTranslating
-                    ? Math.Clamp(hoverTurnRate * BankGain, -MaxBankAngle, MaxBankAngle)
+                    ? Math.Clamp(hoverTurnRate * BankGain, -_flight.BankLimit, _flight.BankLimit)
                     : 0f;
 
                 // 真正往前飞时整机向前倾，悬停时保持水平
-                var hoverPitch = _hoverTranslating ? -MaxPitchAngle * HelicopterMovePitchFactor : 0f;
+                var hoverPitch = _hoverTranslating ? -_flight.PitchLimit * HelicopterMovePitchFactor : 0f;
 
 #if NEX_BETA
-                hoverPitch = Math.Clamp(hoverPitch + terrainPitch * .6f, -MaxPitchAngle, MaxPitchAngle);
+                hoverPitch = Math.Clamp(hoverPitch + terrainPitch * .6f, -_flight.PitchLimit, _flight.PitchLimit);
 #endif
                 BankAngle += (hoverBank - BankAngle) * MathF.Min(1f, BankResponse * dt);
                 PitchAngle += (hoverPitch - PitchAngle) * MathF.Min(1f, PitchResponse * dt);
@@ -2970,7 +2982,7 @@ public sealed partial class Unit : IDamageable
                 // 盘旋时把坡度压得更斜：同样的转向角速度下机身明显往圆心一侧倒
                 var bankGain = IsOrbiting ? BankGain * OrbitBankBoost : BankGain;
                 var targetBank = IsAirborne
-                    ? Math.Clamp(turnRate * bankGain, -MaxBankAngle, MaxBankAngle)
+                    ? Math.Clamp(turnRate * bankGain, -_flight.BankLimit, _flight.BankLimit)
                     : 0f;
 
                 // 平滑跟随，避免转向刚起步/刚结束时坡度一跳
@@ -2979,9 +2991,9 @@ public sealed partial class Unit : IDamageable
                 // 俯仰：起飞/爬升抬头，降落进近压头，其它时候回正
                 var climbing = Altitude < _altitudeTarget - 0.001f;
                 var targetPitch = IsLanding
-                    ? -MaxPitchAngle * 0.5f
+                    ? -_flight.PitchLimit * _flight.LandingPitch
                     : climbing
-                        ? MaxPitchAngle
+                        ? _flight.PitchLimit
                         : 0f;
 
 #if NEX_BETA
@@ -3085,12 +3097,12 @@ public sealed partial class Unit : IDamageable
 
         // 径向修正：离圆越远修正越强，贴上圆后归零
         var radialError = (radius - distance) / radius;
-        var radialGain = Math.Clamp(radialError * 2f, -1.5f, 1.5f);
+        var radialGain = Math.Clamp(radialError * _flight.OrbitCorrection, -1.5f, 1.5f);
 
         var desiredX = direction * tangentX + normalX * radialGain;
         var desiredY = direction * tangentY + normalY * radialGain;
         if (MathF.Abs(desiredX) + MathF.Abs(desiredY) > 0.0001f)
-            _bodyAngle = RotateTowards(_bodyAngle, MathF.Atan2(desiredY, desiredX), _bodyStepRate * dt);
+            _bodyAngle = RotateTowards(_bodyAngle, MathF.Atan2(desiredY, desiredX), BodyStepRate * dt);
 
         var step = Speed * dt;
         X += MathF.Cos(_bodyAngle) * step;
@@ -3183,7 +3195,7 @@ public sealed partial class Unit : IDamageable
 
             // 落地后旋翼保持慢速一秒，再慢慢停转
             _rotorStopDelay = HelicopterRotorStopDelaySeconds;
-            RotorSpeed = MathF.Min(RotorSpeed, HelicopterRotorSlowSpeed);
+            RotorSpeed = MathF.Min(RotorSpeed, _flight.HelicopterRotorSlowSpeed);
         }
 
         AnimTime += dt;
@@ -3427,7 +3439,10 @@ public sealed partial class Unit : IDamageable
         var attackRange = HasC4 && target is Structure ? 1.2f : AttackRange;
 #endif
 #if NEX_BETA
-        var engagementDistance = _currentWeapon?.Suicide == true || HeadingForService(target) || UsesContactRange(target) ? ContactDistance(target) : num3;
+        // 非建筑的接触距离就是上面的中心距离。只有建筑需要检查是否改用占地边缘。
+        var engagementDistance = target is Structure &&
+            (_currentWeapon?.Suicide == true || HeadingForService(target) || UsesContactRange(target))
+            ? ContactDistance(target) : num3;
         if (ContinuousReload)
             _withinRange = KeepRange(engagementDistance, attackRange, dt);
         else
@@ -3471,7 +3486,7 @@ public sealed partial class Unit : IDamageable
             // 轨迹是一段贴得很紧的小圆弧；不受地面单位阻挡
             if (IsHelicopter)
             {
-                _bodyAngle = RotateTowards(_bodyAngle, num4, _bodyStepRate * dt);
+                _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
 
                 var hoverStep = Speed * dt;
                 X += MathF.Cos(_bodyAngle) * hoverStep;
@@ -3488,7 +3503,7 @@ public sealed partial class Unit : IDamageable
                 if (UpdateBombRunEscape(dt))
                     return;
 
-                _bodyAngle = RotateTowards(_bodyAngle, num4, _bodyStepRate * dt);
+                _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
                 var flightStep = Speed * dt;
                 X += MathF.Cos(_bodyAngle) * flightStep;
                 Y += MathF.Sin(_bodyAngle) * flightStep;
@@ -3514,7 +3529,7 @@ public sealed partial class Unit : IDamageable
                 float num7 = item2 - Y;
                 float num8 = MathF.Sqrt(num6 * num6 + num7 * num7);
                 float num9 = MathF.Atan2(num7, num6);
-                _bodyAngle = RotateTowards(_bodyAngle, num9, _bodyStepRate * dt);
+                _bodyAngle = RotateTowards(_bodyAngle, num9, BodyStepRate * dt);
                 if (!TurnsWhileMoving && !IsAligned(num9))
                 {
                     return;
@@ -3547,7 +3562,7 @@ public sealed partial class Unit : IDamageable
                 }
                 return;
             }
-            _bodyAngle = RotateTowards(_bodyAngle, num4, _bodyStepRate * dt);
+            _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
             if (!TurnsWhileMoving && !IsAligned(num4))
             {
                 return;
@@ -3581,7 +3596,7 @@ public sealed partial class Unit : IDamageable
             // 直升机悬停开火：机头转向目标，但位置钉在空中不动
             if (IsHelicopter)
             {
-                _bodyAngle = RotateTowards(_bodyAngle, num4, _bodyStepRate * dt);
+                _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
             }
             else if (IsAircraft)
             {
@@ -3592,7 +3607,7 @@ public sealed partial class Unit : IDamageable
             else if (!_hasTurret || MustFaceTarget)
             {
                 // 没有可转炮塔、或必须船头瞄准的单位（驱逐舰）：原地把船体/车体转向目标
-                _bodyAngle = RotateTowards(_bodyAngle, num4, _bodyStepRate * dt);
+                _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
             }
 
             // 当前武器打空：先自动换另一类弹药；两类都空了才停火，等世界层召回机场装填
@@ -3755,7 +3770,7 @@ public sealed partial class Unit : IDamageable
         if (UpdateBombRunEscape(dt))
             return false;
 
-        _bodyAngle = RotateTowards(_bodyAngle, targetBearing, _bodyStepRate * dt);
+        _bodyAngle = RotateTowards(_bodyAngle, targetBearing, BodyStepRate * dt);
 
         var step = Speed * dt;
         X += MathF.Cos(_bodyAngle) * step;
@@ -3806,7 +3821,7 @@ public sealed partial class Unit : IDamageable
 
     /// <summary>飞机当前速度下的最小转弯半径（格）。</summary>
     public float TurnRadius =>
-        _bodyStepRate > 0f && _bodyStepRate < float.MaxValue ? Speed / _bodyStepRate : 0f;
+        BodyStepRate > 0f && BodyStepRate < float.MaxValue ? Speed / BodyStepRate : 0f;
 
     /// <summary>
     /// 固定翼飞机的飞行：机身始终沿当前机头方向前进，只能按转向速度慢慢调整机头，
@@ -3820,7 +3835,7 @@ public sealed partial class Unit : IDamageable
 
         // 到达判定要明显大于最小转弯半径：飞机提前开始拐弯切入盘旋，
         // 否则目标点太近时只能在最后一刻急转，会向外甩出很大一圈
-        var arriveRadius = MathF.Max(_aircraftArriveRadius, TurnRadius * 1.8f);
+        var arriveRadius = MathF.Max(_aircraftArriveRadius, TurnRadius * _flight.ArrivalFactor);
 
         // 到达目标格附近就转入盘旋；同一帧直接接着盘旋，避免停顿一帧
         if (distance <= arriveRadius)
@@ -3832,7 +3847,7 @@ public sealed partial class Unit : IDamageable
         }
 
         var desired = MathF.Atan2(dy, dx);
-        _bodyAngle = RotateTowards(_bodyAngle, desired, _bodyStepRate * dt);
+        _bodyAngle = RotateTowards(_bodyAngle, desired, BodyStepRate * dt);
 
         var step = Speed * dt;
         X += MathF.Cos(_bodyAngle) * step;
@@ -3861,12 +3876,12 @@ public sealed partial class Unit : IDamageable
         var desired = MathF.Atan2(dy, dx);
 
         // 进入末段收敛圈：不再绕圆弧，直接对准落点缓慢平移，避免绕着目标点打转
-        var captureRadius = MathF.Max(HelicopterArriveRadius, TurnRadius * 0.5f);
+        var captureRadius = MathF.Max(HelicopterArriveRadius, TurnRadius * _flight.CaptureFactor);
         if (distance <= captureRadius)
         {
-            _bodyAngle = RotateTowards(_bodyAngle, desired, _bodyStepRate * dt);
+            _bodyAngle = RotateTowards(_bodyAngle, desired, BodyStepRate * dt);
 
-            var finalStep = MathF.Min(Speed * 0.5f * dt, distance);
+            var finalStep = MathF.Min(Speed * _flight.ApproachFactor * dt, distance);
             X += dx / distance * finalStep;
             Y += dy / distance * finalStep;
             _hoverTranslating = finalStep > 0.001f;
@@ -3883,7 +3898,7 @@ public sealed partial class Unit : IDamageable
         }
 
         // 远处：一边前进一边按小转弯半径修正机头，轨迹会自然形成一段小圆弧
-        _bodyAngle = RotateTowards(_bodyAngle, desired, _bodyStepRate * dt);
+        _bodyAngle = RotateTowards(_bodyAngle, desired, BodyStepRate * dt);
 
         var step = Speed * dt;
         X += MathF.Cos(_bodyAngle) * step;
@@ -3893,7 +3908,7 @@ public sealed partial class Unit : IDamageable
     }
 
     /// <summary>直升机到达目标点的判定半径（格）：进圈就直接停在原地。</summary>
-    private const float HelicopterArriveRadius = 0.05f;
+    private float HelicopterArriveRadius => _flight.HelicopterArriveRadius;
 
     private void CheckMoveProgress(float dt)
     {
@@ -4018,7 +4033,7 @@ public sealed partial class Unit : IDamageable
         if (float.IsNaN(heading)) return;
 #else
         float num4 = MathF.Atan2(num2, num);
-        _bodyAngle = RotateTowards(_bodyAngle, num4, _bodyStepRate * dt);
+        _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
         _turretAngle = RotateTowards(_turretAngle, _bodyAngle, _turretStepRate * dt);
 
         // 被同伴挡住时也是先转身再起步：让路的侧移同样要车头对准目标格之后才开始挪，

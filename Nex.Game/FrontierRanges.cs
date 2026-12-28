@@ -92,10 +92,10 @@ public sealed partial class Ra2Game
     private void PrepareFrontierRanges()
     {
         ReleaseFrontierRanges();
-        if (!InFrontier) return;
+        if (!InFrontier && Ember==null) return;
         try
         {
-            Place(0,16,FrontierPeak,_frontierRules.VolcanoScale);
+            Place(0,FrontierVolcano.MountainId,FrontierPeak,_frontierRules.VolcanoScale);
             if(Ember==null)Place(1,2,FrontierMap.Mountain,_frontierRules.MountainScale);
             PrepareCaldera();
         }
@@ -109,15 +109,11 @@ public sealed partial class Ra2Game
         {
             var range = _frontierRanges[index] = new FrontierRange(point,scale,id);
             var art = range.Art;
-            // 模板坐标是成对的有符号格偏移。与山体共享同一缩放，画质不参与占地。
-            var mask = File.ReadAllBytes(LabRanges.Asset($"{id}.mask"));
-            for (int n=0; n<mask.Length; n+=2)
-            {
-                int x = point.X + (int)Round(unchecked((sbyte)mask[n]) * range.Scale);
-                int y = point.Y + (int)Round(unchecked((sbyte)mask[n+1]) * range.Scale);
-                if (_world.IsInside(x,y) && _world.TerrainAt(x,y)!=TerrainType.Water)
-                    MarkFrontierRock(x,y);
-            }
+            // Generated volcanic maps already contain the same footprint in the lobby and in battle.
+            if(Ember==null)
+                foreach(var (x,y) in FrontierVolcano.MountainCells(id,point,range.Scale))
+                    if (_world.IsInside(x,y) && _world.TerrainAt(x,y)!=TerrainType.Water)
+                        _world.FillTerrain(x,y,1,1,TerrainType.Rock);
             if (index==0 && Ember is { FixedLight:true } layout)
             {
                 range.FixedLight=true;
@@ -160,7 +156,7 @@ public sealed partial class Ra2Game
 
     private void QueueFrontierRanges()
     {
-        if (!InFrontier) return;
+        if (_frontierRanges[0]==null) return;
         bool allowUpload = true;
         for (int i=0; i<_frontierRanges.Length; i++)
         {

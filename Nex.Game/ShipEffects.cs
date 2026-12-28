@@ -10,6 +10,8 @@ namespace Nex.App;
 public sealed partial class Ra2Game
 {
     private static ShipSinking _shipSinking=new();
+    private static NavalAudio _navalAudio=new();
+    private readonly NavalAudio.Rotation _wreckStyles=new();
     private sealed class Voyage
     {
         public HullProfile Shape;
@@ -20,6 +22,8 @@ public sealed partial class Ra2Game
         public float Speed, Health, Emission, WaterDepth, Heading, Turn;
         public float Surface = 1;
         public SubmarineTrail? Trail;
+        public FloodCue FloodStages;
+        public int SoundVariant;
         public List<(VoxelUnitArt Art, Matrix4x4 Local)>? DeckWrecks;
         public bool Present;
         public float IceTime,IceStrength,IceSide;
@@ -153,7 +157,13 @@ public sealed partial class Ra2Game
         // 舰船先共同写入本帧水面，再读取同一时刻的浮力，避免依赖单位遍历顺序。
         foreach (var (ship, track) in _fleet)
         {
-            if (track.Motion.Flooding >= 1) continue;
+            if (track.Motion.Flooding >= 1)
+            {
+                if(track.Trail is {} tail && (tail.Finished(_sea.Time) || IsHiddenFromPlayer(ship) || !IsUnitInView(ship)))
+                    track.Trail=null;
+                else track.Trail?.AdvanceFlood(this,track);
+                continue;
+            }
             var pos = track.Position;
             var target = _sea.SampleHull(pos + new Vector2(.5f), ship.BodyAngle, track.Shape, _waterDepth);
             if (ship.IsSubmarine)
@@ -186,10 +196,18 @@ public sealed partial class Ra2Game
                 track.Wash.Advance(_sea.Wakes, center, pose, track.Speed, track.Surface, _sea.Time, dt);
                 track.Spray.Advance(this, ship, track, center, pose, wind, optics, dt);
             }
-            if (!ship.IsSubmarine) continue;
-            if (ship.IsDead || ship.IsLoaded || IsHiddenFromPlayer(ship) || !IsUnitInView(ship))
+            if (!ship.IsSubmarine && !ship.IsDead) continue;
+            var stage=ship.IsDead ? _navalAudio.Advance(ref track.FloodStages,track.Motion.Flooding,
+                -track.Motion.Current.Heave,track.Shape.Beam,ship.IsSubmerged) : FloodCue.None;
+            if (ship.IsLoaded || IsHiddenFromPlayer(ship) || !IsUnitInView(ship))
             {
                 track.Trail = null;
+                continue;
+            }
+            if(ship.IsDead)
+            {
+                track.Trail??=new SubmarineTrail(ship.Id);
+                track.Trail.AdvanceFlood(this,track,stage);
                 continue;
             }
             bool crossed = track.Trail != null && ship.DiveProgress is > 0 and < 1 &&
@@ -223,18 +241,18 @@ public sealed partial class Ra2Game
         foreach (var unit in _prune) { _hitHealth.Remove(unit); _shock.Remove(unit); }
     }
 
-    private readonly List<Unit> _underwaterModels = new();
+    private readonly List<(Unit Ship,Voyage Track)> _underwaterModels = new();
 
     private void DrawSeaAndSubmarines()
     {
         _underwaterModels.Clear();
         foreach (var (ship, voyage) in _fleet)
-            if ((ship.IsDead ? _shipSinking.UnderwaterOpacity>0 : ship.IsSubmarine) && !ship.IsLoaded
+            if ((ship.IsDead ? _shipSinking.UnderwaterOpacity>0 || voyage.Trail!=null : ship.IsSubmarine) && !ship.IsLoaded
                 && !IsHiddenFromPlayer(ship) && IsUnitInView(ship))
-                _underwaterModels.Add(ship);
+                _underwaterModels.Add((ship,voyage));
         // 水下模板在第一次写入后清空。先画近水面的船，再画沉船和海床上的残骸。
         if(_underwaterModels.Count>1)
-            _underwaterModels.Sort((a,b)=>_fleet[b].Motion.Current.Heave.CompareTo(_fleet[a].Motion.Current.Heave));
+            _underwaterModels.Sort(static (a,b)=>b.Track.Motion.Current.Heave.CompareTo(a.Track.Motion.Current.Heave));
         bool mask = _underwaterModels.Count != 0;
         if (mask) Renderer.BeginWaterMask();
         try
@@ -255,15 +273,15 @@ public sealed partial class Ra2Game
             if (!mask) return;
             var origin = TileToScreen(0, 0);
             float size = TileHeight * Zoom;
-            foreach (var ship in _underwaterModels)
+            foreach (var (ship,track) in _underwaterModels)
             {
                 if (!TryNavalPose(ship, ArtKeyOf(ship), out var art, out var model, out var projection)) continue;
-                var track = _fleet[ship];
                 Renderer.BeginUnderwater(origin.X + size, origin.Y - GroundLift(track.Position.X, track.Position.Y),
                     size, _sea.Time,ship.IsDead);
                 if(ship.IsDead)
                 {
-                    DrawVehicle(ship,art,model,projection,_shipSinking.UnderwaterOpacity,true);
+                    if(_shipSinking.UnderwaterOpacity>0)
+                        DrawVehicle(ship,art,model,projection,_shipSinking.UnderwaterOpacity,true);
                     continue;
                 }
                 float opacity = float.Lerp(.46f, .67f - .16f * track.WaterDepth, ship.DiveDepth)
@@ -271,12 +289,16 @@ public sealed partial class Ra2Game
                 var light = LightAtUnit(ship);
                 float throughWater = 1f - .8f * ship.DiveDepth;
                 art.DrawSolid(Renderer, VoxelFrameIndex(ship), model, projection, opacity, _world.AttackFlashOf(ship) * .4f,
-                    light with { Direct = light.Direct * throughWater, Radiance = light.Radiance * throughWater });
+                    light with { Direct = light.Direct * throughWater, Radiance = light.Radiance * throughWater }, _unitPicks.For(ship));
             }
         }
         finally { if (mask) Renderer.EndWaterMask(); }
 
-        foreach (var ship in _underwaterModels) _fleet[ship].Trail?.DrawBubbles(this);
+        foreach (var (ship,track) in _underwaterModels)
+        {
+            track.Trail?.DrawBubbles(this);
+            if(ship.IsDead)track.Trail?.DrawSpray(this);
+        }
     }
 
     private bool WaterPoint(Vector2 p, out Vector2 screen, out float wave)

@@ -115,7 +115,7 @@ public sealed partial class WaterDepthMap
     }
 
     public WaterKind KindAt(int x,int y) =>
-        (uint)x<_width && (uint)y<_tiles.Length/_width ? this[x,y].Kind : WaterKind.None;
+        (uint)x<_width && (uint)y<_height ? this[x,y].Kind : WaterKind.None;
 
     public float Speed(int x,int y,MarineAccess access)
     {

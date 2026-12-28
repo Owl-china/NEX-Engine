@@ -2803,8 +2803,8 @@ public sealed partial class GameWorld
         {
             var dx = pointX - CenterX;
             var dy = pointY - CenterY;
-            return MathF.Abs(dx * LengthX + dy * LengthY) <= HalfLength + 0.0001f
-                && MathF.Abs(dx * WidthX + dy * WidthY) <= HalfWidth + 0.0001f;
+            return MathF.Abs(dx * LengthX + dy * LengthY) <= HalfLength + Unit.FootprintTolerance
+                && MathF.Abs(dx * WidthX + dy * WidthY) <= HalfWidth + Unit.FootprintTolerance;
         }
 
         /// <summary>沿轴 (nx, ny) 投影的半径（半边长度）。</summary>
@@ -3094,8 +3094,9 @@ public sealed partial class GameWorld
         RebuildUnitBuckets(forCrush: true);
 
         bool reusable = true;
-        foreach (var crusher in _units)
+        for (int i = 0; i < _units.Count; i++)
         {
+            var crusher = _units[i];
 #if NEX_BETA
             if (crusher.ExternallyLifted) continue;
 #endif
@@ -3104,13 +3105,10 @@ public sealed partial class GameWorld
                 continue;
 
             // 碾压按真实车体占地判定：车体碰到步兵就压死，不会让步兵留在车体里穿模
-            var box = FootprintBox.RealBody(crusher, crusher.X, crusher.Y);
-            GetBucketRange(crusher.X, crusher.Y, box.ExtentX, box.ExtentY,
-                out var minBucketX, out var maxBucketX, out var minBucketY, out var maxBucketY);
-
-            for (var by = minBucketY; by <= maxBucketY; by++)
+            ref readonly var row = ref CoverageAt(i, crusher);
+            for (var by = row.Top; by <= row.Bottom; by++)
             {
-                for (var bx = minBucketX; bx <= maxBucketX; bx++)
+                for (var bx = row.Left; bx <= row.Right; bx++)
                 {
                     int cell = by * _bucketColumns + bx;
                     var candidates = _unitBuckets[cell];
@@ -3138,7 +3136,7 @@ public sealed partial class GameWorld
                         if (victim.IsVehicle && !crusher.RamsTargets) continue;
 #endif
 
-                        if (!FootprintsOverlap(in box, FootprintBox.At(victim, victim.X, victim.Y)))
+                        if (!FootprintsOverlap(row.Box, FootprintBox.At(victim, victim.X, victim.Y)))
                             continue;
 
                         reusable = false;
@@ -3184,8 +3182,9 @@ public sealed partial class GameWorld
             // 仅清除装饰不改变站位。发生碾压、没有建桶或已经推挤过则重新登记。
             if (pass != 0 || !bucketsCurrent) RebuildUnitBuckets();
 
-            foreach (var a in _units)
+            for (int i = 0; i < _units.Count; i++)
             {
+                var a = _units[i];
 #if NEX_BETA
                 if (a.IsDead || a.IsLoaded || a.IsAirTarget || a.ExternallyLifted)
 #else
@@ -3200,14 +3199,10 @@ public sealed partial class GameWorld
 #endif
 
                 var moving = a.IsTrafficMoving;
-                var probe = a.IsVehicle ? FootprintBox.RealBody(a, a.X, a.Y)
-                    : FootprintBox.At(a, a.X, a.Y);
-                GetBucketRange(a.X, a.Y, probe.ExtentX, probe.ExtentY,
-                    out var minBucketX, out var maxBucketX, out var minBucketY, out var maxBucketY);
-
-                for (var by = minBucketY; by <= maxBucketY; by++)
+                ref readonly var row = ref CoverageAt(i, a);
+                for (var by = row.Top; by <= row.Bottom; by++)
                 {
-                    for (var bx = minBucketX; bx <= maxBucketX; bx++)
+                    for (var bx = row.Left; bx <= row.Right; bx++)
                     {
                         foreach (var b in _unitBuckets[by * _bucketColumns + bx])
                         {
@@ -4020,6 +4015,11 @@ public sealed partial class GameWorld
             _unitCells[(subY >> 1) * Width + (subX >> 1)] |= InfantryBit(subX, subY);
         }
 
+        // 本格已经写入。其他格心至少相距 1 - 最大轴向偏移，外接圆碰不到便无需旋转矩形。
+        float margin = unit.CellCenterMargin;
+        if (margin > .5f || MathF.Max(MathF.Abs(unit.X - (cellX + .5f)),
+                MathF.Abs(unit.Y - (cellY + .5f))) < margin) return;
+
         var box = FootprintBox.At(unit, unit.X, unit.Y);
         var minX = Math.Max(0, (int)MathF.Floor(unit.X - box.ExtentX));
         var maxX = Math.Min(Width - 1, (int)MathF.Floor(unit.X + box.ExtentX));
@@ -4066,27 +4066,52 @@ public sealed partial class GameWorld
         }
     }
 
-    /// <summary>把一个单位的占地包围盒登记到它覆盖到的每个桶里。</summary>
-    private void AddUnitToBuckets(Unit unit, bool forCrush = false)
-    {
-        if (unit.IsDead || unit.IsLoaded || unit.IsDockedOnCarrier)
-            return;
+    // 与当前单位次序对齐，仅缓存几何。死亡、装载、阵营、桶成员与次序每次照常重建。
+    private readonly record struct BucketCoverage(int Id, float Angle, FootprintBox Box,
+        int Left, int Right, int Top, int Bottom);
+    private BucketCoverage[] _coverage = [];
 
-        // 桶必须覆盖最大的判定范围，否则跨桶的车头可能漏掉步兵。
+    private BucketCoverage MeasureCoverage(Unit unit)
+    {
         var box = unit.IsVehicle ? FootprintBox.RealBody(unit, unit.X, unit.Y)
             : FootprintBox.At(unit, unit.X, unit.Y);
         GetBucketRange(unit.X, unit.Y, box.ExtentX, box.ExtentY,
-            out var minX, out var maxX, out var minY, out var maxY);
+            out int left, out int right, out int top, out int bottom);
+        return new(unit.Id, unit.BodyAngle, box, left, right, top, bottom);
+    }
 
-        for (var by = minY; by <= maxY; by++)
-            for (var bx = minX; bx <= maxX; bx++)
+    private ref readonly BucketCoverage CoverageAt(int index, Unit unit)
+    {
+        ref var row = ref _coverage[index];
+        // 新槽可能正好对应 0 号单位在原点。有效的碰撞框始终有正半长。
+        if (row.Box.HalfLength == 0 || row.Id != unit.Id || row.Angle != unit.BodyAngle ||
+            row.Box.CenterX != unit.X || row.Box.CenterY != unit.Y)
+            row = MeasureCoverage(unit);
+        return ref row;
+    }
+
+    // 生成、抛落和脱离强制运动时，单位表可能刚刚改变，不依赖上一次重建的槽位。
+    private void AddUnitToBuckets(Unit unit)
+    {
+        if (!unit.IsDead && !unit.IsLoaded && !unit.IsDockedOnCarrier)
+            RegisterBuckets(unit, MeasureCoverage(unit), false);
+    }
+
+    private void RegisterBuckets(Unit unit, in BucketCoverage row, bool forCrush)
+    {
+        int left = row.Left, right = row.Right, bottom = row.Bottom;
+#if NEX_BETA
+        bool foot = forCrush && !unit.IsVehicle;
+#endif
+        for (int by = row.Top; by <= bottom; by++)
+            for (int bx = left; bx <= right; bx++)
             {
                 int index = by * _bucketColumns + bx;
                 var bucket = _unitBuckets[index];
                 if (bucket.Count == 0) _occupiedBuckets.Add(index);
                 bucket.Add(unit);
 #if NEX_BETA
-                if (forCrush && !unit.IsVehicle)
+                if (foot)
                     (_footBuckets[index] ??= new List<Unit>()).Add(unit);
 #endif
             }
@@ -4114,8 +4139,14 @@ public sealed partial class GameWorld
         }
         _occupiedBuckets.Clear();
 
-        foreach (var unit in _units)
-            AddUnitToBuckets(unit, forCrush);
+        if (_coverage.Length < _units.Count)
+            Array.Resize(ref _coverage, Math.Max(_units.Count, _coverage.Length * 2));
+        for (int i = 0; i < _units.Count; i++)
+        {
+            var unit = _units[i];
+            if (unit.IsDead || unit.IsLoaded || unit.IsDockedOnCarrier) continue;
+            RegisterBuckets(unit, CoverageAt(i, unit), forCrush);
+        }
     }
 
     /// <summary>
@@ -5743,7 +5774,8 @@ public sealed partial class GameWorld
         {
             // 被战斗要塞碾死的单位只播死亡动画，不留尸体或残骸，动画一结束就从战场抹掉
 #if NEX_BETA
-            if(unit.IsMissileBody)return unit.IsDead;
+            if (!unit.IsDead) return false;
+            if (unit.IsMissileBody) return true;
             // 没抽中留残骸的载具同样当帧清掉：大片交火时残骸会堆满地面，既挡视线又拖渲染
             if (unit.IsCrashing) return false;
             var stay = unit.CrushKilled || unit.SkipGroundBody || (unit.IsVehicle && !unit.LeavesWreck)
@@ -6233,7 +6265,13 @@ public sealed partial class GameWorld
             // 时长按原版爆炸动画（S_BANG48 / S_TUMU60）的整段长度留足，否则动画会被中途截断
             if (target is Unit wreckedUnit && wreckedUnit.IsVehicle && wreckedUnit.IsDead
                 && !wreckedUnit.IsCrashing && wreckedUnit.ActiveDeath == null)
-                _effects.Add(new Effect(EffectKind.Explosion, wreckedUnit.X, wreckedUnit.Y, 1.9f, 2.4f));
+            {
+                string? blast=null;
+#if NEX_BETA
+                if (wreckedUnit.IsSubmerged) blast=WaterImpact.DepthBlast;
+#endif
+                _effects.Add(new Effect(EffectKind.Explosion, wreckedUnit.X, wreckedUnit.Y, 1.9f, 2.4f, sound:blast));
+            }
 
             // 建筑被击毁时补一团更大的爆炸，原地留下的焦痕由表现层补给
             if (hitsStructure && target!.IsDead)

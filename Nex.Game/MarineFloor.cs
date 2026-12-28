@@ -58,7 +58,7 @@ internal sealed partial class OceanMesh
         var g=Tint(x-1,y+1);var h=Tint(x,y+1);var i=Tint(x+1,y+1);
         return new((a+b+d+e)*.25f,(b+c+e+f)*.25f,(d+e+g+h)*.25f,(e+f+h+i)*.25f);
     }
-    private static uint BedColor(in Bottom bed,float u,float v,uint color,float depth,float grain,float ripple,ref float foam)
+    private static uint BedColor(in Bottom bed,bool active,float u,float v,uint color,float depth,float grain,float ripple,ref float foam)
     {
         var r=(float)(color&255);
         var g=(float)((color>>8)&255);
@@ -68,7 +68,7 @@ internal sealed partial class OceanMesh
             float t=Saturate((depth-4f)/10f);
             r*=1f-.27f*t;g*=1f-.35f*t;b*=1f-.21f*t;
         }
-        if(bed.Active)
+        if(active)
         {
             var f=Vector4.Lerp(Vector4.Lerp(bed.A,bed.B,u),Vector4.Lerp(bed.C,bed.D,u),v);
             float weight=Math.Clamp((g+48f)/165f,.32f,1.1f);

@@ -48,7 +48,7 @@ internal sealed class SkirmishArtRules
 
     internal SkirmishArtProfile Resolve(MapEntry? entry)
     {
-        if (entry == null || entry.Campaign) return new();
+        if (entry == null || entry.Campaign || entry.Volcano!=null) return new();
         string climate=entry.Theater.ToUpperInvariant() switch
         {
             "TEMPERATE" => "tem", "DESERT" => "des", "SNOW" => "sno", _ => ""

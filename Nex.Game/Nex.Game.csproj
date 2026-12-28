@@ -46,6 +46,7 @@
     <!-- 天气鸟叫的真实录音（仅 β）：编译进 Nex.Game.dll，运行期由 AmbientBirdSounds 直接读取 -->
     <EmbeddedResource Include="Assets\WorldGrid.gz" LogicalName="WorldGrid.gz" Condition="'$(Configuration)' == 'Beta'" />
     <EmbeddedResource Include="Assets\Birds\*.wav" Condition="'$(Configuration)' == 'Beta'" />
+    <EmbeddedResource Include="Assets\Naval\*.wav" LogicalName="Naval.%(Filename).wav" Condition="'$(Configuration)' == 'Beta'" />
   </ItemGroup>
 </Project>
 

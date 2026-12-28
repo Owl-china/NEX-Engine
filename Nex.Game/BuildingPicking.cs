@@ -27,37 +27,9 @@ internal sealed record BuildingPickRules(bool FootprintFallback = true, int Alph
     }
 }
 
-// 每个逻辑像素只保留一个位。任一个子像素越过阈值即算命中，透明像素永不命中。
-internal sealed class BuildingPickMask
+internal sealed class BuildingPickMask(int width, int height, byte[] rgba, int scale, int threshold)
+    : PixelCoverage(width, height, rgba, scale, threshold)
 {
-    private readonly int _width, _height;
-    private readonly uint[] _bits;
-
-    internal BuildingPickMask(int width, int height, byte[] rgba, int scale, int threshold)
-    {
-        if (scale is not (1 or 2) || width < 1 || height < 1 || width % scale != 0 || height % scale != 0 ||
-            (long)width * height * 4 != rgba.Length) throw new InvalidDataException("建筑轮廓图集尺寸无效");
-        _width = width / scale;
-        _height = height / scale;
-        _bits = new uint[(_width * _height + 31) / 32];
-        for (int y=0; y<_height; y++)
-        for (int x=0; x<_width; x++)
-        {
-            int p = (y * scale * width + x * scale) * 4 + 3;
-            if (rgba[p] <= threshold && (scale == 1 || (rgba[p+4] <= threshold &&
-                rgba[p+width*4] <= threshold && rgba[p+width*4+4] <= threshold))) continue;
-            int i = y * _width + x;
-            _bits[i >> 5] |= 1u << (i & 31);
-        }
-    }
-
-    internal bool Hit(int x, int y)
-    {
-        if ((uint)x >= _width || (uint)y >= _height) return false;
-        int i = y * _width + x;
-        return (_bits[i >> 5] & (1u << (i & 31))) != 0;
-    }
-
     internal bool Frame(int x, int y, int width, int height, int columns, int frame)
         => (uint)x < width && (uint)y < height &&
            Hit(x + frame % columns * width, y + frame / columns * height);
@@ -138,6 +110,8 @@ public sealed partial class Ra2Game
                 _layers[suffix] = new BuildingPickMask(image.Width,image.Height,image.Rgba,scale,
                     BuildingPickRules.Active.AlphaThreshold);
         }
+
+        internal PixelCoverage? BodyMask => _layers.GetValueOrDefault(".png");
 
         private BuildingPickMask? Layer(string suffix, int w, int h, int scale=2)
         {

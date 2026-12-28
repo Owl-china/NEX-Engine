@@ -16,6 +16,17 @@ internal sealed class FrontierVolcano
 {
     internal const string Name="烬冠火山";
     internal const int SummitView=4;
+    internal const int MountainId=16;
+    internal readonly VolcanoBattle? Battle;
+    internal static bool OnMap(int x,int y)=>(uint)x<FrontierMap.Width && (uint)y<FrontierMap.Width &&
+        Abs(x-y)<=FrontierMap.Center && (uint)(x+y-FrontierMap.Center)<=FrontierMap.Width;
+    internal static IEnumerable<(int X,int Y)> MountainCells(int id,(int X,int Y) point,float scale)
+    {
+        var mask=File.ReadAllBytes(LabRanges.Asset($"{id}.mask"));
+        for(int i=0;i+1<mask.Length;i+=2)
+            yield return(point.X+(int)Round(unchecked((sbyte)mask[i])*scale),
+                         point.Y+(int)Round(unchecked((sbyte)mask[i+1])*scale));
+    }
     internal const int Radius=FrontierMap.Size*30;
     internal readonly record struct Look(string Label,int X,int Y,int Span);
     internal readonly (int X,int Y) Peak,Camp;
@@ -55,20 +66,21 @@ internal sealed class FrontierVolcano
         return west;
     }
 
-    internal static FrontierVolcano? Load()
+    internal static FrontierVolcano? Load(bool skirmish=false)
     {
         try
         {
-            return new FrontierVolcano(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Volcanic","frontier-volcano.ini")));
+            var layout=new FrontierVolcano(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Volcanic","frontier-volcano.ini")),skirmish);
+            return skirmish && layout.Battle==null ? null : layout;
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or FormatException)
         {
-            Console.Error.WriteLine($"Frontier volcano layout unavailable, using the mixed map: {e.Message}");
+            Console.Error.WriteLine($"Frontier volcano layout unavailable: {e.Message}");
             return null;
         }
     }
 
-    internal FrontierVolcano(string text)
+    internal FrontierVolcano(string text,bool skirmish=false)
     {
         Sections=UnitRules.ParseSections(text);
         Dictionary<string,string> Section(string key)=>Sections.GetValueOrDefault(key)
@@ -85,8 +97,7 @@ internal sealed class FrontierVolcano
         (int X,int Y) Cell(string key)
         {
             var p=Pair(data.GetValueOrDefault(key,""));
-            if((uint)p.X>=FrontierMap.Width || (uint)p.Y>=FrontierMap.Width ||
-                Abs(p.X-p.Y)>FrontierMap.Center || Abs(p.X+p.Y-2*FrontierMap.Center)>FrontierMap.Center)
+            if(!OnMap(p.X,p.Y))
                 throw new FormatException(key+" is outside the map");
             return p;
         }
@@ -101,6 +112,13 @@ internal sealed class FrontierVolcano
         Outcrops=Number("Outcrops",0,4000);
         CampRadius=Number("CampRadius",6,14);
         Clearance=Number("RoadClearance",0,180);
+        if(skirmish && Sections.TryGetValue("Skirmish",out var battle) &&
+            battle.GetValueOrDefault("Enabled")?.ToLowerInvariant() is "yes" or "true" or "1")
+        {
+            Battle=new VolcanoBattle(battle);
+            if(Sections.TryGetValue("SkirmishCoast",out var coast))
+                foreach(var (key,polygon) in coast)Section("Coast")["Skirmish."+key]=polygon;
+        }
         Coast=VolcanicTerrain.ReadContours(string.Join('|',Section("Coast").Values),Radius)
             ?? throw new FormatException("Invalid volcanic coast");
         V[] Route(string key)
@@ -139,7 +157,7 @@ internal sealed class FrontierVolcano
         float dx=Abs(x-Summit.X),dy=y-Summit.Y;
         float f=scale/60f;
         if(dx<720*f+pad && dy> -370*f-pad && dy<440*f+pad)return true;
-        if(Abs(x-Base.X)+2*Abs(y-Base.Y)<CampRadius*60+pad)return true;
+        if(Battle?.Reserved(x,y,pad) ?? (Abs(x-Base.X)+2*Abs(y-Base.Y)<CampRadius*60+pad))return true;
         if(Clearance==0)return false;
         var pos=new V(x,y*2);
         foreach(var route in Roads)
@@ -159,7 +177,7 @@ public sealed partial class Ra2Game
     private bool _startFrontierVolcano;
     internal void ConfigureFrontier(string? layout)=>_startFrontierVolcano=
         string.Equals(layout,"volcano",StringComparison.OrdinalIgnoreCase);
-    private FrontierVolcano? Ember=>InFrontier?_volcanic?.Layout:null;
+    private FrontierVolcano? Ember=>_volcanic?.Layout;
     private (int X,int Y) FrontierPeak=>Ember?.Peak??FrontierMap.Volcano;
 
     private void PositionEmber(FrontierVolcano.Look look)
@@ -170,12 +188,6 @@ public sealed partial class Ra2Game
         _cameraX=_viewOriginX+look.X*Zoom-width*.50f;
         _cameraY=_viewOriginY+(_volcanic!.Origin+15+look.Y-_volcanic.Rules.Relief*15)*Zoom-Height*.50f;
         ClampCamera();
-    }
-
-    void MarkFrontierRock(int x,int y,bool molten=false)
-    {
-        _world.FillTerrain(x,y,1,1,TerrainType.Rock);
-        _volcanic?.MarkRange(x,y,molten);
     }
 }
 #endif

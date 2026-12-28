@@ -27,8 +27,7 @@ public sealed partial class Unit
 
     public bool CanPlantBomb => BattleRules.Active?.Special.Has("TimedBombs",true)==true &&
         WeaponFlag(WeaponName,"IvanBomb");
-    public bool CanDisarm => BattleRules.Active?.Special.Has("TimedBombs",true)==true &&
-        WeaponFlag(WeaponName,"BombDisarm");
+    public bool CanDisarm => BattleRules.Active?.CanDisarm(WeaponName)==true;
 }
 
 public sealed partial class GameWorld

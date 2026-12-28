@@ -9,7 +9,7 @@ namespace Nex.App;
 public sealed partial class Ra2Game
 {
     // 粒子留在世界坐标中。每艘艇独立计时和采样，避免帧率或绘制次数改变排气量。
-    private sealed class SubmarineTrail(int id)
+    private sealed partial class SubmarineTrail(int id)
     {
         private readonly Random _plume = new(349 ^ id);
         private readonly List<(Vector2 Point, float Alpha)> _glints = new();
@@ -106,7 +106,8 @@ public sealed partial class Ra2Game
                 float age = now - b.Born;
                 float z = b.Depth - age * b.Lift;
                 var p = b.Pos + b.Drift * age + new Vector2(MathF.Sin(8 * age + b.Phase), MathF.Cos(11 * age - b.Phase)) * .021f;
-                if (age >= 1.48f || !game.WaterPoint(p, out var q, out float wave))
+                float lifetime=_flooding ? MathF.Min(3.5f,b.Depth/b.Lift+.42f) : 1.48f;
+                if (age >= lifetime || !game.WaterPoint(p, out var q, out float wave))
                 {
                     Discard(_gas, i);
                     continue;
@@ -118,7 +119,7 @@ public sealed partial class Ra2Game
                     Discard(_gas, i); continue;
                 }
                 q.Y += k * (z + wave);
-                float a = .7f * b.Alpha * Math.Clamp(age * 7, 0, 1) * Math.Clamp((1.48f - age) * 2, 0, 1) * MathF.Exp(-.91f * z);
+                float a = .7f * b.Alpha * Math.Clamp(age * 7, 0, 1) * Math.Clamp((lifetime - age) * 2, 0, 1) * MathF.Exp(-(_flooding?.55f:.91f) * z);
                 float radius = game.Zoom * b.Size * (1.12f + .61f * age) * 1.62f;
                 game.Renderer.FillGlow(q.X, q.Y, radius * 2.1f, radius * 2.1f, .41f, .71f, .83f, a * .17f, 8);
                 game.Renderer.AddCircle(q.X, q.Y, radius, radius * .91f, .47f, .68f, .76f, .38f * a, 7);

@@ -73,7 +73,7 @@ public sealed partial class Unit
             Altitude = MathF.Max(_flightAltitude, before - MathF.Max(travel * .8f, HelicopterClimbRate * dt));
         Altitude = MathF.Max(Altitude, minimum);
         if (MathF.Max(before, Altitude) <= _flightAltitude) return 0;
-        return Math.Clamp((Altitude - before) / MathF.Max(.001f, travel), -.75f, .85f) * MaxPitchAngle;
+        return Math.Clamp((Altitude - before) / MathF.Max(.001f, travel), -.75f, .85f) * _flight.PitchLimit;
     }
 }
 #endif

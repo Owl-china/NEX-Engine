@@ -183,6 +183,9 @@ public static class UnitArtRules
     /// <summary>恢复内置默认值，主要给单元测试隔离静态状态用。</summary>
     public static void Reset()
     {
+#if NEX_BETA
+        ResetPresentationOverrides();
+#endif
         Rules.Clear();
         foreach (var pair in CreateDefaults())
             Rules[pair.Key] = pair.Value;
@@ -223,6 +226,19 @@ public static class UnitArtRules
     /// <summary>某类型的模型大小（世界体素缩放），默认 0.6。</summary>
     public static float ModelScaleFor(string type) => Get(type)?.ModelScale ?? DefaultModelScale;
 
+#if NEX_BETA
+    // 名称指向实际文件，同一模型在不同阵营、配色和逻辑型号下共用一次标定。
+    private static readonly Dictionary<string, float> TranslationUnits = new(StringComparer.OrdinalIgnoreCase);
+    public static bool EmptyFireUsesReady { get; private set; } = true;
+    public static void ResetPresentationOverrides()
+    {
+        TranslationUnits.Clear();
+        EmptyFireUsesReady = true;
+    }
+    public static float? HvaUnitsFor(string name) =>
+        TranslationUnits.TryGetValue(System.IO.Path.GetFileNameWithoutExtension(name), out float units) ? units : null;
+#endif
+
     /// <summary>车体的 VXL 文件名。</summary>
     public static string VoxelNameFor(string type) => ImageFor(type) + ".vxl";
 
@@ -242,6 +258,15 @@ public static class UnitArtRules
     public static void LoadFromIni(string iniText)
     {
         var sections = Parse(iniText);
+#if NEX_BETA
+        if (sections.TryGetValue("InfantryFrames", out var infantry) &&
+            infantry.TryGetValue("EmptyFireUsesReady", out var fallback))
+            EmptyFireUsesReady = ReadBool(fallback, EmptyFireUsesReady);
+        if (sections.TryGetValue("HvaUnitsPerVoxel", out var translations))
+            foreach (var (file, text) in translations)
+                if (float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
+                    && value >= 1 && value <= 256) TranslationUnits[file] = value;
+#endif
 
         foreach (var pair in SectionNames)
         {

@@ -223,7 +223,8 @@ public sealed partial class Ra2Game
         if (!underwater && unit.IsSubmarine && unit.DiveDepth > .92f)
             return;
         var light = _unitRows[slot].Prepared != null ? _framePoses[slot].Light : LightAtUnit(unit);
-        art.DrawSolid(Renderer, frame, model, projection, alpha, flash, light);
+        var pick = _unitPicks.For(unit);
+        art.DrawSolid(Renderer, frame, model, projection, alpha, flash, light, pick);
         if (unit.IsAircraft) return;
         if(unit.IsDead && _fleet.TryGetValue(unit,out var voyage) && voyage.DeckWrecks is {} deck)
             foreach(var (plane,local) in deck)
@@ -237,7 +238,7 @@ public sealed partial class Ra2Game
             mount = Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(actual, level, .8f)) * Matrix4x4.CreateScale(Zoom);
         }
         var turret = TurretModel(unit);
-        turret?.DrawSolid(Renderer, frame, mount, projection, alpha, flash, light);
+        turret?.DrawSolid(Renderer, frame, mount, projection, alpha, flash, light, pick);
         var barrelKey = PartArtKeyOf(unit, _barrelSprites);
         if (_barrelArts.TryGetValue(barrelKey, out var barrel))
         {
@@ -249,10 +250,10 @@ public sealed partial class Ra2Game
             }
             if (_splitModels.TryGetValue(barrelKey, out var split))
             {
-                Renderer.DrawVoxels(split.Low, split.Local * Recoil(unit.SalvoFirst == 0 ? 0 : SalvoRecoilDelay), projection, alpha, flash, light);
-                Renderer.DrawVoxels(split.High, split.Local * Recoil(unit.SalvoFirst == 0 ? SalvoRecoilDelay : 0), projection, alpha, flash, light);
+                pick.DrawVoxels(Renderer, split.Low, split.Local * Recoil(unit.SalvoFirst == 0 ? 0 : SalvoRecoilDelay), projection, alpha, flash, light);
+                pick.DrawVoxels(Renderer, split.High, split.Local * Recoil(unit.SalvoFirst == 0 ? SalvoRecoilDelay : 0), projection, alpha, flash, light);
             }
-            else barrel.DrawSolid(Renderer, frame, Recoil(0), projection, alpha, flash, light);
+            else barrel.DrawSolid(Renderer, frame, Recoil(0), projection, alpha, flash, light, pick);
         }
     }
 }

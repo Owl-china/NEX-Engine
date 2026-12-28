@@ -49,3 +49,4 @@ node_modules/
 /tools/Journal/local/
 /docs/Journal/inbox/
 /docs/Journal/frames/
+!/tools/RulePanel/Editor.xaml

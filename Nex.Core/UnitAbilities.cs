@@ -227,7 +227,7 @@ public sealed partial class Unit
         if (Ability==null) return true;
         if (target is GroundTarget || HeadingForService(target)) return true;
         if (target is Structure site && (IsCharging(site) || Designator(site)!=null)) return true;
-        if (CanDisarm && target is Unit {AttachedBomb:true,IsLoaded:false}) return true;
+        if (target is Unit {AttachedBomb:true,IsLoaded:false} && CanDisarm) return true;
         if (IsIfv && AttackDamage<=0) return target is Unit ally && CanRepair(ally);
         if (target is Unit other)
         {

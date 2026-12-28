@@ -44,8 +44,27 @@ internal static class SeaWaveTests
                 continuous &= MathF.Abs(Gain(i+.9999f,28.5f)-Gain(i+1,28.5f))<1e-5f;
             }
             t.Check(shallow && mid && continuous, weather+" 普通地图浅海保留原浪，中海增幅，跨格连续");
+            bool exact=true, mixed=false;
+            for (int x=1;x<=28;x++)
+            {
+                var tile=water[x,28];
+                float? fixedGain=sea.UniformStormGain(water,x,28,tile);
+                if (!fixedGain.HasValue) { mixed=true; continue; }
+                for (int n=4;n<=16;n*=2)
+                for (int j=0;j<=n;j++)
+                for (int i=0;i<=n;i++)
+                {
+                    float u=i/(float)n,v=j/(float)n;
+                    exact &= fixedGain.Value==sea.StormGain(water,x,28,u,v,tile.Depth(u,v));
+                }
+            }
+            var deepTile=water[27,28];
+            t.Check(exact && mixed && sea.UniformStormGain(water,27,28,deepTile)==1.6f &&
+                sea.UniformStormGain(water,27,28,deepTile with { Left=0 })==null &&
+                sea.UniformStormGain(water,-1,28,deepTile)==1,weather+" 整格增幅与三档网格一致，干角和混合海区回退");
             float sounding=0;
             sea.StormSounding=(_,_,_,_,_)=>sounding;
+            t.Check(sea.UniformStormGain(water,27,28,deepTile)==null,weather+" 自定义测深仍逐点调用");
             float last=1;
             for(int i=0;i<=1000;i++)
             {
@@ -381,6 +400,19 @@ internal static class SeaWaveTests
         var wreck=timing.Read(UnitRules.ParseSections("[ShipSinking]\nWreckLimit=0\nBedDepthScale=.4\nUnderwaterOpacity=0\n"));
         t.Check(wreck.WreckLimit==0 && wreck.UnderwaterOpacity==0 && wreck.BedDepth(5)>bottom,
             "沉船可见度、残骸上限、海床深度均可由规则层覆盖");
+        var effects=timing.Read(UnitRules.ParseSections("[ShipSinking]\nBubbles=4\nRipples=0\nSurge=.5\n"));
+        t.Check(effects.Bubbles==2 && effects.Ripples==0 && effects.Surge==.5f,"沉船排气、细纹和浪涌可单独调节");
+        var basin=new GameWorld(24,24);
+        basin.FillTerrain(0,0,24,24,TerrainType.Water);
+        var depthMap=new WaterDepthMap(basin);
+        var rippleField=new WakeField();
+        rippleField.Begin(0,depthMap);
+        rippleField.FloodRipple(new(10,10),Vector2.UnitX,.8f,1,0);
+        rippleField.Begin(.5f,depthMap);
+        var crest=rippleField.At(10.415f,10);
+        t.Check(crest.Ripple>0 && crest.Foam>0 && crest.Height==0,"沉船余波脱离船体向外传递，不影响其他舰船浮力");
+        rippleField.Begin(2,depthMap);
+        t.Check(rippleField.TileCount==0,"停止排水后余纹消散");
     }
 
     private static void WakeRows(TestRunner t)

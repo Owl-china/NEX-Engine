@@ -174,12 +174,6 @@ public sealed partial class Ra2Game
     }
 
     private bool EligibleForKey(Unit u)=>SkillCatalog.Eligible(u,PlayerOwner)&&!u.IsDockedOnCarrier;
-    private bool OnTacticalScreen(Unit u)
-    {
-        var pt=TileToScreen(u.X,u.Y);
-        float x=pt.X+TileWidth*Zoom/2,y=pt.Y+TileHeight*Zoom/2;
-        return x>=0 && y>=0 && x<Width && y<Height && (x<SidebarLeft || y>=SidebarUiBottom);
-    }
     private void SelectByCommand(string id)
     {
         bool all=_selectKind==id && _elapsed-_selectAt<=Bindings.TapTime;
@@ -205,7 +199,8 @@ public sealed partial class Ra2Game
         else
         {
             var types=selected.Select(u=>u.Type).ToHashSet();
-            pool.RemoveAll(u=>!all&&!OnTacticalScreen(u) || (id=="TypeSelect"?!types.Contains(u.Type):
+            var visible = all ? null : UnitsOnTacticalScreen(PlayerOwner);
+            pool.RemoveAll(u=>visible != null && !visible.Contains(u) || (id=="TypeSelect"?!types.Contains(u.Type):
                 !u.IsSelectableCombatant(SkillCatalog.Supports(u,SkillCommand.Attack))));
         }
         if(pool.Count>0)_world.SelectMany(pool);
@@ -231,16 +226,18 @@ public sealed partial class Ra2Game
         if(!_planning && !alt && !(ctrl && Input.IsKeyDown(Key.Shift)))return false;
         var units=OwnSelectedUnits();
         var (x,y)=SurfacePointAt(Input.MouseX,Input.MouseY);
-        if(units.Count==0 || !_world.IsInside(x,y))return false;
+        if (units.Count == 0) return false;
+        if (!_planning && ctrl && alt)
+        {
+            if (PickUnitAtScreen(Input.MouseX, Input.MouseY) is {} target && target.Owner == PlayerOwner)
+                foreach (var u in units) if (u != target) _world.OrderGuard(u, target, Bindings.EscortCells);
+            return true;
+        }
+        if (!_world.IsInside(x,y)) return false;
         if(_planning)
         {
             if(_route.Count<Bindings.RouteLimit)_route.Add((x,y));
             Notice("路径规划  ·  "+_route.Count+" / "+Bindings.RouteLimit);
-        }
-        else if(ctrl && alt)
-        {
-            if(PickWorldUnit(x,y,.9f) is {} target && target.Owner==PlayerOwner)
-                foreach(var u in units) if(u!=target)_world.OrderGuard(u,target,Bindings.EscortCells);
         }
         else if(ctrl) _world.OrderRoute(units,new[]{(x,y)},true);
         else _world.OrderMoveGroup(units,x,y);

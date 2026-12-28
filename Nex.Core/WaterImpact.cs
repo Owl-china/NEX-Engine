@@ -9,6 +9,30 @@ public enum SplashTier { Bullet, Autocannon, Shell, Heavy, Bomb }
 /// <summary>落水的视觉参数与伤害解耦。弹药用发射时的属性，水陆判断用最后一次修正的落点。</summary>
 public readonly record struct WaterImpact(SplashTier Tier, int Variant)
 {
+    public const string DepthBlast="NexDepthBlast", ShellBlast="NexShellSplash",
+        HeavyBlast="NexHeavySplash", BombBlast="NexBombSplash";
+
+    private static bool DepthCharge(string weapon,string projectile) =>
+        projectile.Equals("DepthCharge",StringComparison.OrdinalIgnoreCase) ||
+        weapon.Equals("ASWBomb",StringComparison.OrdinalIgnoreCase);
+
+    private static bool Torpedo(string weapon,string projectile) =>
+        projectile.Contains("torpedo",StringComparison.OrdinalIgnoreCase) ||
+        weapon.Contains("torpedo",StringComparison.OrdinalIgnoreCase);
+
+    // The hull sprite can replace the plume. A torpedo still detonates below it.
+    public static string? Blast(Shell shot,SplashTier tier,bool hull=false)
+    {
+        if(tier<SplashTier.Shell || shot.Visual is {Air:true} or {Style.Beam:not WeaponBeam.None}
+            or {Style.SilentHit:true}) return null;
+        var weapon=shot.FiredWeapon??"";
+        var projectile=shot.Projectile?.Name??"";
+        if(DepthCharge(weapon,projectile) || Torpedo(weapon,projectile) ||
+            shot.Target is Unit {IsSubmerged:true})return DepthBlast;
+        if(hull)return null;
+        return tier switch { SplashTier.Bomb=>BombBlast, SplashTier.Heavy=>HeavyBlast, _=>ShellBlast };
+    }
+
     // 部分电击、光束和近战武器也会借用 Shell 传递命中。
     private static readonly HashSet<string> NonBallistic = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -36,10 +60,8 @@ public readonly record struct WaterImpact(SplashTier Tier, int Variant)
             && ProjectileRules.Get(WeaponRules.Get(weapon)?.Projectile)?.Kind == ProjectileKind.Bomb)
             return SplashTier.Bomb;
         float damage = shot.Damage;
-        if (kind == ProjectileKind.Bomb || projectile.Equals("DepthCharge",StringComparison.OrdinalIgnoreCase)
-            || weapon.Equals("ASWBomb",StringComparison.OrdinalIgnoreCase)) return SplashTier.Bomb;
-        if (kind == ProjectileKind.Missile || projectile.Contains("torpedo",StringComparison.OrdinalIgnoreCase)
-            || weapon.Contains("torpedo",StringComparison.OrdinalIgnoreCase))
+        if (kind == ProjectileKind.Bomb || DepthCharge(weapon,projectile)) return SplashTier.Bomb;
+        if (kind == ProjectileKind.Missile || Torpedo(weapon,projectile))
             return damage >= 180f ? SplashTier.Bomb : SplashTier.Heavy;
         if (LightWeapons.Contains(weapon)) return SplashTier.Bullet;
         if (AutomaticGuns.Contains(weapon)) return SplashTier.Autocannon;
@@ -69,12 +91,12 @@ public sealed partial class GameWorld
         TerrainAt((int)MathF.Floor(shell.TargetX),(int)MathF.Floor(shell.TargetY))==TerrainType.Water
             ? WaterImpact.Classify(shell) : null;
 
-    private void EmitWaterImpact(float x,float y,SplashTier tier)
+    private void EmitWaterImpact(float x,float y,SplashTier tier,string? sound=null)
     {
         int variant = _splashSequence[(int)tier];
         _splashSequence[(int)tier] = (variant + 1) % 3;
         var splash = new WaterImpact(tier,variant);
-        _effects.Add(new Effect(EffectKind.WaterSplash,x,y,1f,splash.Duration)
+        _effects.Add(new Effect(EffectKind.WaterSplash,x,y,1f,splash.Duration,sound:sound)
             { Splash = splash });
     }
 }

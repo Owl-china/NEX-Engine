@@ -357,17 +357,8 @@ internal sealed partial class OceanMesh
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     private void Project(int slot)
     {
-        var (sea, tx, ty, topX, topY, size, tile, shore) = _patches[slot];
+        var (sea, tx, ty, _, _, _, tile, shore) = _patches[slot];
         _impactSites[slot]?.Clear();
-        var n = _resolution;
-        var step = Steps / n;
-        var px = size / n;
-        var vertex = slot * (n + 1) * (n + 1);
-        var warp = 6f / sea.Amplitude;
-        var foamWarp = 3.2f / sea.Amplitude;
-        var wind = _windActivity;
-        float shoreBreak=shore==null ? 0 : OceanOptics.Config.ShoreBreak;
-        bool hasCaps = false;
         var patch = sea.Wakes.Tile(tx, ty);
         Span<int> nearby = stackalloc int[Math.Min(64, _submarines.Count)];
         int count = NearbySubmarines(tx, ty, nearby);
@@ -377,7 +368,6 @@ internal sealed partial class OceanMesh
             ProjectFresh(slot,_patches[slot],fresh,nearby[..count],patch);
             return;
         }
-        var h = sea.MovingSurface;
         int cell = ty * WeatherLabMap.WorldSize + tx;
         Bottom floor;
         Habitat habitat;
@@ -393,19 +383,54 @@ internal sealed partial class OceanMesh
         float ia=ice?.Cover(tx,ty)??0,ib=ice?.Cover(tx+1,ty)??0,
             ic=ice?.Cover(tx,ty+1)??0,id=ice?.Cover(tx+1,ty+1)??0;
         bool snow=polar?.Cold(tx,ty)==true;
-        bool cold=ice!=null && snow;
-        bool iceBank=snow && shore!=null && !fresh.Active;
+        bool frozen=ia+ib+ic+id>0 && (shore!=null || tile.Kind!=WaterKind.None);
+        var cover = new IcePatch(new(ia,ib,ic,id), ice!=null && snow, snow && shore!=null && !fresh.Active, frozen);
+        _habitats[slot]=habitat.Flags|(frozen?16:0);
+        bool deep = MathF.Min(MathF.Min(tile.Top, tile.Bottom), MathF.Min(tile.Right, tile.Left)) >= 4f;
+        if (deep && Laboratory == null && shore == null && !fresh.Active && patch == null &&
+            count == 0 && !floor.Active && _habitats[slot] == 0)
+            ProjectGrid<OpenWater>(slot, default, null, fresh, floor, habitat, cover, deep);
+        else
+            ProjectGrid<MixedWater>(slot, nearby[..count], patch, fresh, floor, habitat, cover, deep);
+    }
+
+    private readonly record struct IcePatch(Vector4 Corners, bool Cold, bool Bank, bool Frozen);
+    private readonly struct OpenWater { }
+    private readonly struct MixedWater { }
+
+    // 两种值类型让 JIT 在同一套顶点公式中移除空水格不需要的岸滩和航迹分支。
+    // 每帧按本格实际输入判断。相邻格只要有冰、尾流或地貌影响，仍走完整计算。
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    private void ProjectGrid<T>(int slot, ReadOnlySpan<int> nearby, WakeField.Patch? patch,
+        in InlandField.Reach fresh, in Bottom floor, in Habitat habitat, in IcePatch ice, bool deep) where T : struct
+    {
+        bool plain = typeof(T) == typeof(OpenWater);
+        var (sea, tx, ty, topX, topY, size, tile, bank) = _patches[slot];
+        var shore = plain ? null : bank;
+        var lab = plain ? null : Laboratory;
+        int count = plain ? 0 : nearby.Length;
+        bool frozen = !plain && ice.Frozen;
+        bool cold = ice.Cold, iceBank = ice.Bank;
+        float ia=ice.Corners.X,ib=ice.Corners.Y,ic=ice.Corners.Z,id=ice.Corners.W;
         var dryShore=iceBank?SnowBank.DryShore:optics.DryShore;
         var dampShore=iceBank?SnowBank.Damp:optics.Damp;
-        bool frozen=ia+ib+ic+id>0 && (shore!=null || tile.Kind!=WaterKind.None);
-        _habitats[slot]=habitat.Flags|(frozen?16:0);
-        var lab=Laboratory;
+        var n = _resolution;
+        var step = Steps / n;
+        var px = size / n;
+        var vertex = slot * (n + 1) * (n + 1);
+        var warp = 6f / sea.Amplitude;
+        var foamWarp = 3.2f / sea.Amplitude;
+        var wind = _windActivity;
+        float shoreBreak=shore==null ? 0 : OceanOptics.Config.ShoreBreak;
+        bool hasCaps = false;
+        var h = sea.MovingSurface;
+        int cell = ty * WeatherLabMap.WorldSize + tx;
         bool storm = sea.DepthSwellActive;
         bool stormSea = storm && lab != null && !lab.Inland(tx,ty);
         int basin=0;
         if(lab!=null)basin=lab.Id[slot]=lab.Tile(ty*WeatherLabMap.WorldSize+tx);
         _offshore[slot] = false;
-        if (_gpuFrame && !fresh.Active && shore == null && patch == null && count == 0 && !frozen &&
+        if (!plain && _gpuFrame && !fresh.Active && shore == null && patch == null && count == 0 && !frozen &&
             !floor.Active && habitat.Flags == 0 && (basin < LabFloor.Plain || basin == LabFloor.Lip) && tile.ChannelEdges == 0 &&
             !lab!.Inland(tx,ty) && (!lab.Atlas || lab.FullExhibit(tx,ty)))
         {
@@ -426,10 +451,11 @@ internal sealed partial class OceanMesh
         bool reuse = cache?.Cell == bedKey;
         if (!reuse && cache != null) cache.Cell = -1;
         bool inland = lab != null && lab.Inland(tx,ty);
-        var pools=basinMap?.BasinCorners(tx,ty) ?? default;
+        var pools=plain ? default : basinMap?.BasinCorners(tx,ty) ?? default;
         int cacheIndex = 0;
-        bool bedActive = floor.Active;
-        var offshore = MathF.Min(MathF.Min(tile.Top, tile.Bottom), MathF.Min(tile.Right, tile.Left)) >= 4f;
+        bool bedActive = !plain && floor.Active;
+        float? tileGain = !storm ? 1f : lab == null ? sea.UniformStormGain(Floor, tx, ty, tile) : null;
+        bool offshore = plain || deep;
         for (var j = 0; j <= n; j++)
         {
             int y = ty * Steps + j * step;
@@ -444,8 +470,8 @@ internal sealed partial class OceanMesh
                 float rawDepth = depth;
                 float baseLevel = reuse ? stored.Sounding : stormSea || cache != null ? lab!.Sounding(tx,ty,fracX,fracY,depth) : 0;
                 float sounding = stormSea ? baseLevel : 0;
-                float gain = !storm ? 1f : lab != null ? sea.GainAtSounding(sounding)
-                    : sea.StormGain(Floor, tx, ty, fracX, fracY, depth);
+                float gain = tileGain ?? (lab != null ? sea.GainAtSounding(sounding)
+                    : sea.StormGain(Floor, tx, ty, fracX, fracY, depth));
                 // 只放缓宽滩浅水的色阶与浪高。格子共角权重保持陆海交界连续。
                 float shelf = reuse ? stored.Shelf : bedActive ? floor.Shelf(fracX,fracY) : 0;
                 var damp = (offshore ? 1f : Saturate(depth * 1.65f))*(1-.54f*shelf);
@@ -467,11 +493,11 @@ internal sealed partial class OceanMesh
                     float sx=tx+fracX,sy=ty+fracY;
                     _iceLayer[vertex]=new((sx-sy)/12,(sx+sy)/12,amount,143+110*Smooth((cover-.38f+.21f*_shoreIce)*2.1f));
                 }
-                depth=float.Lerp(depth,MathF.Min(depth,.49f+depth*.29f),shelf);
+                if (shelf != 0) depth=float.Lerp(depth,MathF.Min(depth,.49f+depth*.29f),shelf);
                 // 用世界坐标锁住纹理，跨格、跨缩放等级时保持同一采样位置。
                 ref readonly var sample = ref _light[p];
                 var layer = sea.LayerAt(x, y, h[p]);
-                var wake = patch?.SampleGrid(i, j, n) ?? default;
+                var wake = plain ? default : patch?.SampleGrid(i, j, n) ?? default;
                 var height = SeaWaves.CombineHeight(layer.Height, wake.Height, gain);
                 var swash = shore == null ? default : sea.ShoreAt(x / (float)Steps, y / (float)Steps,
                     edge.Distance, edge.Weight, edge.Exposure, height);
@@ -491,7 +517,7 @@ internal sealed partial class OceanMesh
                     depth=MathF.Max(depth,.45f*edge.Wall*edge.Water);
                 }
                 Vector2 point = new(x / (float)Steps, y / (float)Steps);
-                var disturbance = count > 0 ? Disturbance(point, nearby[..count], _bed[p]) : default;
+                var disturbance = count > 0 ? Disturbance(point, nearby, _bed[p]) : default;
                 float shortWave = Math.Clamp(wake.Ripple, -.95f, .95f);
                 height += disturbance.Lift + .050f * shortWave;
                 var bow = wake.Bow * damp;
@@ -549,7 +575,7 @@ internal sealed partial class OceanMesh
                 var cap = sample.Cap == 0f ? 0f : sample.Cap * Saturate((layer.Group - .52f) * 1.92f
                     + wind * (3.6f * (layer.Height - h[p]) + 1.9f * layer.Ripple));
                 var opacity = offshore ? 255f : float.Lerp(_edgeOpacity, 255f, Saturate(depth * 3f));
-                if (depth < 4f)
+                if (!plain && depth < 4f)
                 {
                     cap *= Saturate(depth * 1.6f);
                     var t = Saturate(1f - depth * 0.25f);
@@ -646,7 +672,7 @@ internal sealed partial class OceanMesh
                         float.Lerp(g, 223f - 11f * foam, wash), float.Lerp(b, 216f - foam, wash));
                 }
                 // 白色破浪与水下气泡的寿命不同。海床透光沿实际航迹改变，不重算船向。
-                var churn = patch is null ? 0f : Saturate(wake.Foam * damp);
+                var churn = plain || patch is null ? 0f : Saturate(wake.Foam * damp);
                 float air = Saturate(wake.Bubbles * damp);
                 if (air > .001f || churn > .001f)
                 {
@@ -668,7 +694,7 @@ internal sealed partial class OceanMesh
                 color = Pack((color & 255) + shine + 47f * churn,
                     ((color >> 8) & 255) + shine + 76f * churn, (color >> 16) + shine + 78f * churn);
                 if(bedActive || depth>4f)
-                    color = BedColor(floor, fracX, fracY, color, depth, _bed[p], offset, ref cap);
+                    color = BedColor(floor, bedActive, fracX, fracY, color, depth, _bed[p], offset, ref cap);
                 if (_matchSea != null) color=_matchSea.Surface(color,depth,cap,sea.Strength);
                 if (count > 0)
                 {
@@ -718,7 +744,7 @@ internal sealed partial class OceanMesh
                     cap = MathF.Max(cap,.32f * MathF.Max(0,crest-.10f));
                 }
                 var alpha = Channel(cap * opacity);
-                if(habitat.Flags!=0)
+                if(!plain && habitat.Flags!=0)
                     ApplyHabitat(habitat,vertex,x,y,fracX, fracY,depth,_bed[p],height,offset,
                         sea.Time,cap,sea.Strength,ref color);
                 if (exposed > 0)
@@ -755,8 +781,8 @@ internal sealed partial class OceanMesh
             }
         }
         if (!reuse && cache != null) cache.Cell = bedKey;
-        if (fresh.Active) MixEstuary(slot,_patches[slot],fresh,patch,nearby[..count]);
-        if (_gpuFrame) PackSpecial(slot);
+        if (!plain && fresh.Active) MixEstuary(slot,_patches[slot],fresh,patch,nearby);
+        if (!plain && _gpuFrame) PackSpecial(slot);
         if (!_gpuCaps) _capLengths[slot] = hasCaps ? CollectCaps(slot, n) : 0;
     }
 
@@ -771,7 +797,9 @@ internal sealed partial class OceanMesh
     public void Flush(SpriteRenderer renderer)
     {
         if (_count == 0) return;
-        _gpuCaps = CombinedWater || _resolution >= 8 && renderer.PrepareGpuFoam();
+        // 远景强风浪的大批次也交给已有计算着色器。平静海面只需上传少量白沫三角形。
+        bool denseFoam = _resolution >= 8 || _count >= BatchSize && _patches[0].Sea.DepthSwellActive;
+        _gpuCaps = CombinedWater || denseFoam && renderer.PrepareGpuFoam();
         if (_gpuFrame)
         {
             _gpuCaps = true;

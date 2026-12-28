@@ -29,12 +29,13 @@ public sealed partial class Ra2Game
     private void PlayUnit(string? name, Unit unit, float volume, bool starting = false)
         => PlayAt(name, unit.X, unit.Y, volume, unit, starting);
 
-    private void PlayAt(string? name, float x, float y, float volume, Unit? source = null, bool starting = false)
+    private void PlayAt(string? name, float x, float y, float volume, Unit? source = null, bool starting = false,
+        int variant=0)
     {
         if (name == null || _sound is not { IsAudible: true }) return;
         float gain = LocalGain(x, y);
         if (gain <= 0) return;
-        int handle = _sound.PlayLocal(name, gain * volume, starting, out float scale);
+        int handle = _sound.PlayLocal(name, gain * volume, starting, out float scale,variant);
         if (handle != 0) _localSounds.Add(new(handle, scale * volume, x, y, source));
     }
 

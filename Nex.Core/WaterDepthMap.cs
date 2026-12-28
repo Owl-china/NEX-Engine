@@ -34,7 +34,7 @@ public readonly record struct WaterTile(WaterKind Kind, bool Pond, float Top, fl
 /// <summary>载入时从实际岸线推算水深。地形和通行共用此层，保留原版地图的格子数据。</summary>
 public sealed partial class WaterDepthMap
 {
-    private readonly int _width;
+    private readonly int _width, _height;
     private readonly WaterTile[] _tiles;
     public WaterTile this[int x, int y] => _tiles[y * _width + x];
 
@@ -66,6 +66,15 @@ public sealed partial class WaterDepthMap
         return corners;
     }
 
+    // 同一共角表用于逐点插值和整格判断。调用方已通过 KindAt 确认水格在图内。
+    internal byte? UniformStormBand(int x, int y)
+    {
+        int stride = _width + 1, p = y * stride + x;
+        byte band = _stormCorners[p];
+        return band == _stormCorners[p+1] && band == _stormCorners[p+stride] &&
+            band == _stormCorners[p+stride+1] ? band : null;
+    }
+
     internal float StormBand(int x, int y, float u, float v)
     {
         int stride = _width + 1, p = y * stride + x;
@@ -78,7 +87,7 @@ public sealed partial class WaterDepthMap
     public float DepthAt(float x, float y)
     {
         int i=(int)MathF.Floor(x), j=(int)MathF.Floor(y);
-        if ((uint)i >= _width || (uint)j >= _tiles.Length/_width) return 0f;
+        if ((uint)i >= _width || (uint)j >= _height) return 0f;
         return this[i,j].Depth(x-i,y-j);
     }
 
@@ -87,7 +96,7 @@ public sealed partial class WaterDepthMap
     {
         _trenchDistance = trenchDistance;
         _width = world.Width;
-        var height = world.Height;
+        var height = _height = world.Height;
         var stride = _width + 1;
         _tiles = new WaterTile[_width * height];
         var depth = new float[stride * (height + 1)];

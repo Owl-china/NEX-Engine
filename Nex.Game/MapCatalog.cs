@@ -24,6 +24,21 @@ internal sealed class MapEntry
         _map = new Lazy<MapFile>(() => MapFile.TryParse(data) ?? throw new InvalidDataException(source));
     }
 
+    // Keep only the CPU survey and parsed layout. Fresh gameplay terrain is
+    // built for each match with the selected quality, clock and sea seed.
+    internal FrontierVolcano? Volcano { get; }
+    internal MapEntry(FrontierVolcano layout,int ordinal)
+    {
+        Source="frontier-volcano.ini";
+        Ordinal=ordinal;
+        Volcano=layout;
+        var settings=new FrontierRules().Apply(layout.Sections);
+        using var survey=new VolcanicTerrain(layout.Material(new VolcanicRules()),GraphicsQuality.Active,layout,settings);
+        var map=survey.Map;
+        _map=new Lazy<MapFile>(()=>map);
+        _summary=new(map.Width,map.Height,map.Theater,map.Tiles.Count,map.Tiles[0].TileIndex,map.Tiles[^1].TileIndex);
+    }
+
     private MapFile.Summary Info => _summary;
     internal string Theater => Info.Theater;
     internal int Width => Info.Width;
@@ -61,6 +76,9 @@ internal sealed class MapEntry
     {
         get
         {
+#if NEX_BETA
+            if (Volcano!=null) return FrontierVolcano.Name;
+#endif
             var kind = Campaign ? "战役地图" : "遭遇战地图";
             return $"{kind} {Ordinal:D3}  {Info.Width}×{Info.Height}  {Info.Theater}";
         }
@@ -123,7 +141,17 @@ internal sealed partial class MapCatalog : IDisposable
     {
         var catalog = new MapCatalog(gameDirectory);
         catalog.Scan(SkirmishPackages, campaign: false, catalog._skirmish);
-#if !NEX_BETA
+#if NEX_BETA
+        // Append after package scanning so existing numeric map IDs never move.
+        if(FrontierVolcano.Load(skirmish:true) is {} volcano)
+        {
+            try { catalog._skirmish.Add(new MapEntry(volcano,catalog._skirmish.Count+1)); }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or FormatException)
+            {
+                Console.Error.WriteLine($"Volcanic skirmish unavailable: {e.Message}");
+            }
+        }
+#else
         catalog.Scan(CampaignPackages, campaign: true, catalog._campaign);
 #endif
         return catalog;

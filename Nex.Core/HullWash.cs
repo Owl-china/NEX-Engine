@@ -102,6 +102,15 @@ public sealed partial class WakeField
     private readonly List<ShortWave> _shortWaves = new();
     private const float ShortLifetime = 1.75f;
 
+    // 船舷入水时沿外法线推开短浪。离开船体后仅保存释放点和方向。
+    public void FloodRipple(Vector2 origin,Vector2 normal,float span,float power,float time)
+    {
+        if(power<=.015f || _water==null || _water.Ice?.Blocked((int)origin.X,(int)origin.Y)==true)return;
+        float wet=power*_water.WaveFactor(origin.X,origin.Y);
+        if(wet<=.01f)return;
+        _shortWaves.Add(new(origin,normal,span,.60f*wet,time,.83f,.89f*wet));
+    }
+
     internal void EmitShortWave(Vector2 origin, Vector2 normal, float span, float power, float time)
     {
         if (MathF.Abs(power) < .025f || _water?.WaveFactor(origin.X, origin.Y) <= 0) return;

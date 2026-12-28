@@ -320,6 +320,11 @@ internal static partial class StockParityTests
         string path=Path.Combine(AppContext.BaseDirectory,"rules");
         string Read(string file)=>File.ReadAllText(Path.Combine(path,file+".beta.ini"));
         var original=Read("OriginalUnits")+"\n"+Read("OriginalBuildings");
+        var probe = new Unit(0,"engineer",0,1,1,1);
+        probe.ConfigureWeaponName(null);
+        bool changed = !probe.CanDisarm;
+        probe.ConfigureWeaponName("defusekit");
+        t.Check(changed && probe.CanDisarm, "换枪后按当前武器名查询拆弹标志，忽略大小写");
         try
         {
             var data=OriginalUnits.Compose(original,Read("rulesmd")+
@@ -393,8 +398,11 @@ internal static partial class StockParityTests
             t.EqualFloat(damaged.MaxHp-75,damaged.Hp,"修改 URepairRate 和 RepairStep 改变维修厂计费节拍和步进");
             var pad=Put(w,"gaairc",32,17);
             t.Check(w.EnqueueProduction(pad,"orca")&&w.EnqueueProduction(pad,"orca")&&!w.EnqueueProduction(pad,"orca"),"机场数值限制排队");
+            OriginalUnits.Compose(original,Read("rulesmd")+"\n[NexSpecialWeapons]\nTimedBombs=no\n").Install();
+            t.Check(!probe.CanDisarm, "关闭定时炸弹后已存在的单位不能拆弹");
         }
         finally { Ra2Game.LoadRules(assets); }
+        t.Check(probe.CanDisarm, "重新载入原规则后恢复现有单位的拆弹权限");
         t.Equal(800,BuildingCatalog.Get("power").Cost,"重载还原实际建筑造价");
         t.EqualFloat(5.5f,GameWorld.DefenseRadius("gapill"),"重载还原实际武器射程");
     }

@@ -57,6 +57,15 @@ public sealed partial class SeaWaves
             : GainForBand(water.StormBand(x,y,u,v));
     }
 
+    // 仅供整格投影。自定义测深、跨海区或有干角的非零增幅仍逐点取样。
+    public float? UniformStormGain(WaterDepthMap? water, int x, int y, in WaterTile tile)
+    {
+        if (_storm == 0 || water == null || water.KindAt(x,y) == WaterKind.None) return 1f;
+        if (StormSounding != null || water.UniformStormBand(x,y) is not byte band) return null;
+        if (band != 0 && (tile.Top <= 0 || tile.Left <= 0 || tile.Right <= 0 || tile.Bottom <= 0)) return null;
+        return GainForBand(band);
+    }
+
     public float GainAtSounding(float depth) => GainForBand(SoundingBand(depth));
     private float GainForBand(float band) => 1f + .30f * band * (_storm * _storm * (3f - 2f * _storm));
 

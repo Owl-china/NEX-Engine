@@ -147,6 +147,15 @@ internal sealed class BuildingArt
 
     /// <summary>本体帧索引数据，索引 0/1/2 对应未损、受损、重损。</summary>
     public List<ShpFrame> Frames { get; private set; } = new();
+#if NEX_BETA
+    private PixelCoverage? _disguiseMask;
+    internal PixelCoverage DisguiseMask(Palette palette)
+    {
+        var f = Frames[0];
+        return _disguiseMask ??= new(CanvasWidth, CanvasHeight, palette.Blit(
+            f.Pixels, f.Width, f.Height, CanvasWidth, CanvasHeight, f.X, f.Y));
+    }
+#endif
 
     /// <summary>Bib 混凝土基座帧（art.ini 的 BibShape），原版只有精炼厂与战车工厂有。</summary>
     public List<ShpFrame>? BibFrames { get; private set; }

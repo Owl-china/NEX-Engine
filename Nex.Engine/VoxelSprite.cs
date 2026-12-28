@@ -51,7 +51,7 @@ public sealed partial class VoxelSprite
     // 侧面剪影与车体共用颜色纹理，不改变顶视软阴影、朝向和锚点。
     private static VoxelSprite FromComposed(VoxelRaster raster)
     {
-        var body = Texture.FromPixels(raster.Width, raster.Height, raster.Pixels);
+        var body = Texture.FromUnitPixels(raster.Width, raster.Height, raster.Pixels);
         return new VoxelSprite(body, body.Silhouette(raster.Pixels), raster.AnchorX, raster.AnchorY);
     }
 #endif
@@ -171,7 +171,7 @@ public sealed partial class VoxelSprite
         {
             var raster = rasters[i];
             target[start + i] = new VoxelSprite(
-                Texture.FromPixels(raster.Width, raster.Height, raster.Pixels),
+                Texture.FromUnitPixels(raster.Width, raster.Height, raster.Pixels),
                 Texture.FromPixels(raster.Width, raster.Height, ShadowPixels(raster.Pixels)),
                 raster.AnchorX,
                 raster.AnchorY);
@@ -351,7 +351,7 @@ public sealed partial class VoxelSprite
             sprites[direction] = FromComposed(raster);
 #else
             sprites[direction] = new VoxelSprite(
-                Texture.FromPixels(raster.Width, raster.Height, raster.Pixels),
+                Texture.FromUnitPixels(raster.Width, raster.Height, raster.Pixels),
                 Texture.FromPixels(raster.Width, raster.Height, ShadowPixels(raster.Pixels)),
                 raster.AnchorX,
                 raster.AnchorY);
@@ -592,7 +592,7 @@ public sealed partial class VoxelSprite
             ScaleBrightness(raster.Pixels, brightness);
 
         return new VoxelSprite(
-            Texture.FromPixels(raster.Width, raster.Height, raster.Pixels),
+            Texture.FromUnitPixels(raster.Width, raster.Height, raster.Pixels),
             Texture.FromPixels(raster.Width, raster.Height, ShadowPixels(raster.Pixels)),
             raster.AnchorX,
             raster.AnchorY);
