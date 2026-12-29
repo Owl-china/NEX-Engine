@@ -29,8 +29,8 @@ def setup(scene):
     bg=s.world.node_tree.nodes['Background']
     bg.inputs[0].default_value=(.639,.761,1.,1.)
     bg.inputs[1].default_value=.425
-    cam=bpy.data.cameras.new('Grizzly / Camera')
-    ob=bpy.data.objects.new('Grizzly / Camera',cam);s.collection.objects.link(ob)
+    cam=bpy.data.cameras.new('Workshop / Camera')
+    ob=bpy.data.objects.new('Workshop / Camera',cam);s.collection.objects.link(ob)
     ob.data.clip_start=.12;ob.data.clip_end=3000
     s.camera=ob
 def light(key,p,target,w,size,rgb,y=0,kind='AREA'):

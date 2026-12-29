@@ -18,7 +18,7 @@ def invoke(spec, module, *args, blender=False):
 
 def main():
     p=argparse.ArgumentParser(description='NEX | VXL visual reconstruction')
-    p.add_argument('unit', choices=['grizzly'])
+    p.add_argument('unit', choices=['grizzly','ifv'])
     p.add_argument('--ra2',type=Path,default=ROOT.parents[1]/'assets/YR/MixFiles/ra2')
     p.add_argument('--build',required=True,type=Path,help='dedicated build cache')
     p.add_argument('--output',required=True,type=Path,help='dedicated project output')
@@ -39,7 +39,7 @@ def main():
     cfg=a.build/'config.json'
     if cfg.exists() and json.loads(cfg.read_text('utf8')).get('unit')!=a.unit:
         p.error('This build cache belongs to another task')
-    if (a.output/'Grizzly_V6.blend').exists():p.error('Select a fresh output directory')
+    if any((a.output/n).exists() for n in ['Grizzly_V6.blend','IFV_01.blend','IFV_00_Missile.glb']) or (a.images/'Textures').exists():p.error('Select a fresh output directory')
     cfg.write_text(json.dumps(spec,ensure_ascii=False,indent=2),'utf8')
     sys.path.insert(0,str(ROOT/a.unit))
     from recipe import produce
