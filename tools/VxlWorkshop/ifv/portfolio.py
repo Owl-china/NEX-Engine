@@ -6,7 +6,7 @@ sys.path.insert(0, str(ROOT))
 from forge import invoke
 
 VIEWS = ('Hull', 'Missile', 'Cannon', 'Recovery', 'Special', 'FV0', 'FV1', 'FV2', 'FV3')
-CHOICES = ('source','angles','draft','photos','boards','framing','film')
+CHOICES = ('source','angles','draft','photos','swatches','boards','framing','film')
 
 def angles(job, jobs):
     pwsh = shutil.which('pwsh')
@@ -47,6 +47,13 @@ def produce(job, steps, jobs):
                     '!wheels:Study/Wheels', '!tail:Study/Engine', 'yaw-18_7_-6', '!low:IFV_00_Low',
                     'yaw0_0', 'mode2', '!claw:Study/Claw', '!hinge:Study/Arm',
                     'mode3', '!iris:Study/Tech', 'mode1', '!mg:Study/Gun')
+        elif step == 'swatches':
+            for light in ('soft', 'day'):
+                opts=[]
+                for k in range(4):
+                    opts.extend([f'mode{k}', 'black', f'!front:Lighting/{k}_{light}_Charcoal',
+                                 'blue', f'!front:Lighting/{k}_{light}_Blue'])
+                blender('stage', light, '1680', '42', *opts)
         elif step == 'boards':
             for phase in ('main', 'ortho'):
                 invoke(job, 'boards', 'check', phase)

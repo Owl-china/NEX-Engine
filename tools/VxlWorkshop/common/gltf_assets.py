@@ -3,13 +3,8 @@ from config import *
 tex=out/"Textures"; O=pkg; w=build
 import numpy as np, struct as st,json,hashlib,io,copy
 from PIL import Image
-def read(f):
-    magic,version,size,jlen,tag=st.unpack('<4sIII4s',f.read(20))
-    assert magic==b'glTF' and version==2 and tag==b'JSON'
-    data=json.loads(f.read(jlen))
-    blen,tag=st.unpack('<I4s',f.read(8))
-    assert tag==b'BIN\0' and blen+f.tell()==size and 'uri' not in data['buffers'][0]
-    return data,f.tell()
+from glb_io import read
+
 def expand(data,unit,remaps):
     name='KHR_materials_variants'
     names=['Charcoal','Blue']

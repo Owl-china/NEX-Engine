@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
+<title>车辆检视台 · NEX / VXL</title>
+<style>/*review.css*/</style>
+</head>
+<body>
+<header>
+ <div class="brand"><i aria-hidden="true"></i><span>NEX<small>VXL WORKSHOP</small></span></div>
+ <nav id="models" aria-label="选择构型"></nav>
+ <button id="reset" title="恢复视角与姿态 (R)">重置 <kbd>R</kbd></button>
+</header>
+<main>
+ <section id="stage">
+   <canvas id="view" aria-label="三维车辆，可拖动和缩放" tabindex="0"></canvas>
+   <div class="overlay head"><div id="code"></div><h1 id="name">车辆检视台</h1></div>
+   <div class="overlay status" id="viewLabel"></div>
+   <div id="busy"><div class="loader"></div><span id="progress">正在打开离线工程</span></div>
+   <div id="divider" hidden><span>VXL</span><i>↔</i><span>3D</span></div>
+   <output id="pick" hidden></output>
+   <div class="bottom">
+     <div class="cameras" id="cameras" aria-label="视角"></div>
+     <div class="tip" id="tip">左键旋转　·　滚轮缩放　·　右键平移　·　单击查看部件</div>
+   </div>
+ </section>
+ <aside>
+   <div id="spec"><span>当前装配</span><strong id="stats"></strong></div>
+   <div class="section">
+     <h2>显示模式</h2>
+     <div class="grid two" id="modes"></div>
+     <div id="difference" hidden>
+       <div id="diffModes" class="grid two"></div>
+       <div id="splitBox" hidden>
+         <label class="range"><div><span>体素占比</span><output id="cutValue">50%</output></div><input type="range" aria-label="体素占比" id="cut" min="0" max="100" value="50"></label>
+         <div id="sourcePaint" class="grid"></div>
+         <p>拖动竖线比较同一姿态。原色用 unittem 色盘，映射仅改所属色。</p>
+       </div>
+       <div id="metric">
+       <div id="legend"><span>重合</span><span>原件</span><span>模型</span></div>
+       <div id="percent" aria-live="polite"></div>
+       <p>固定初始装配姿态，以当前屏幕的正交投影估计轮廓交并比。精确数据见三视图。</p>
+       </div>
+     </div>
+     <div id="swatches">
+       <h2>所属色</h2>
+       <div class="grid two" id="paints"></div>
+     </div>
+   </div>
+   <div class="section">
+     <h2>部件范围</h2>
+     <div class="grid" id="focus"></div>
+     <label class="switch"><input type="checkbox" id="details" checked><b></b>显示精细配件</label>
+   </div>
+   <div class="section" id="joints">
+    <div class="row"><h2>姿态调整</h2><button id="zero" class="text">关节归零</button></div>
+    <div id="sliders"></div>
+   </div>
+   <div class="section info"><p id="remark"></p><div class="stamp">LOCAL &nbsp; / &nbsp; WEBGL 2 &nbsp; / &nbsp; PBR 1K</div></div>
+ </aside>
+</main>
+<script type="application/json" id="assets"><!--assets--></script>
+<script>
+'use strict'
+/*matrix.js*/
+/*render.js*/
+/*controls.js*/
+</script>
+</body>
+</html>
