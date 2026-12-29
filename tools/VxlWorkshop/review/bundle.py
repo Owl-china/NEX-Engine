@@ -10,14 +10,15 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import sweep
 sys.path.insert(0,str(HERE.parent/'common'))
 from glb_io import read
 from voxels import readsections
 
 PROJECTS = {
-    'ifv': dict(variants=['IFV_00_Missile','IFV_01_Gun','IFV_02_Repair','IFV_03_Tech'],
-                parts=dict(Hull='body', Missile='launcher', Cannon='gun', Recovery='repair', Special='tech')),
-    'grizzly': dict(variants=['Grizzly_V6'],parts=dict(Hull='body', Turret='tur', Barrel='gun'))
+    'ifv': dict(variants=['IFV_00_Missile','IFV_01_Gun','IFV_02_Repair','IFV_03_Tech']),
+    'grizzly': dict(variants=['Grizzly_V6'])
 }
 
 def binary(data):
@@ -70,8 +71,8 @@ def project(build, unit):
     root=Path(config['O'])
     result=dict(meshes={},tex={},mat={},joints={},reference={})
     records,palette=inventory(build,unit)
-    assert len(records)==len(m['parts'])
-    for (key,part),meta in zip(m['parts'].items(),records):
+    assert len(records)==len(sweep.PROFILES[unit]['parts'])
+    for (key,part),meta in zip(sweep.PROFILES[unit]['parts'].items(),records):
         original=Path(meta['vxl'])
         if hashlib.sha256(original.read_bytes()).hexdigest()!=meta['vxl_sha256']:
             raise ValueError('The voxel file differs from the audited build.')
@@ -165,6 +166,58 @@ def project(build, unit):
     assert sum(r['ix']//3 for r in result['meshes'].values())==model['tris']
     return result
 
+def covered(points, reference):
+    """Any vertex within 1e-5 on each axis shares a 2e-5 cell in one of 8 shifted grids."""
+    def keys(vertices, shift):
+        cells = np.floor(vertices * 50000. + shift).astype('<i4')
+        return np.ascontiguousarray(cells).view('V12').ravel()
+    for corner in range(8):
+        offset = [(corner >> axis & 1) * .5 for axis in range(3)]
+        points = points[~np.isin(keys(points, offset), keys(reference, offset))]
+        if not len(points):
+            return True
+    return False
+
+
+def check_audit(model, build, unit):
+    """Match part identity, layer, face counts and rest positions before combining two exports.
+
+    Welding seams and splitting a planar quad on its other diagonal may change the order
+    and multiplicity of vertices. Check the position sets in both directions.
+    """
+    spec = sweep.PROFILES[unit]
+    for layer in sweep.LAYERS:
+        folder = build / layer
+        inventory = json.loads((folder / 'stats.json').read_text('utf8'))
+        pending = {name for name, mesh in model['meshes'].items() if layer == 'full' or not mesh['detail']}
+        for role, part in spec['parts'].items():
+            source = np.fromfile(folder / (spec['mesh'] + '_' + part + '.bin'), '<f4').reshape(-1, 3)
+            offset = 0
+            for name, count, *_ in inventory[role]['mesh']:
+                pending.remove(name)
+                row = model['meshes'][name]
+                if row['role'] != role or row['ix'] != count * 3:
+                    raise ValueError('Mismatched sweep assembly for ' + name)
+                raw = gzip.decompress(base64.b64decode(row['data']))
+                pos = np.frombuffer(raw, '<f4', count=3*row['n']).reshape(-1, 3)
+                indices = np.frombuffer(raw, '<u4', offset=48*row['n'])
+                world = pos[np.unique(indices)].astype(float)
+                parent = row['parent']
+                while parent:
+                    joint = model['joints'][parent]
+                    world += joint['t']
+                    parent = joint['parent']
+                xyz = world[:, [0, 2, 1]] * [1, -1, 1]
+                audit = source[offset:offset+3*count].astype(float)
+                offset += 3 * count
+                if not covered(xyz, audit) or not covered(audit, xyz):
+                    raise ValueError('Mismatched audited positions for ' + name)
+            if offset != len(source):
+                raise ValueError('Unmatched triangles in ' + part)
+        if pending:
+            raise ValueError('Unaudited meshes: ' + ', '.join(sorted(pending)))
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for unit in PROJECTS:
@@ -182,10 +235,12 @@ def main():
             if b'NEX / VXL' not in prior.read(1250):
                 p.error('The selected HTML does not belong to the Workshop.')
     data={}
+    sweeps={}
     for unit in PROJECTS:
         build=getattr(args,unit)
         if not build:
             continue
+        sweeps[unit]=sweep.data(build, unit)
         path=None
         if args.cache:
             args.cache.mkdir(parents=True,exist_ok=True)
@@ -205,10 +260,14 @@ def main():
             payload=json.dumps(project(build,unit),ensure_ascii=False,separators=(',',':')).replace('<',r'\u003c')
             if path:
                 path.write_text(payload,'utf8')
+        if sweeps[unit]:
+            check_audit(json.loads(payload), build, unit)
         data[unit]=payload
     html=(HERE/'page.html').read_text('utf8')
-    for name in ('review.css','matrix.js','render.js','controls.js'):
+    for name in ('review.css','matrix.js','render.js','angles.js','controls.js'):
         html=html.replace('/*'+name+'*/',(HERE/name).read_text('utf8'))
+    assert html.count('<!--angles-->')==1
+    html=html.replace('<!--angles-->',json.dumps(sweeps, separators=(',',':')))
     assert html.count('<!--assets-->')==1
     html=html.replace('<!--assets-->','{'+','.join(json.dumps(k)+':'+v for k,v in data.items())+'}')
     args.out.parent.mkdir(exist_ok=True,parents=True)

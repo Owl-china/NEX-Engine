@@ -87,3 +87,23 @@ p{font-size:13px;color:var(--muted);line-height:1.7;margin:0 0 10px;overflow-wra
 #sourcePaint button{padding:5px;font-size:13px}
 @media(max-width:430px){.brand{display:none}header{padding:0 6px;gap:4px}nav{justify-content:space-between}nav button{padding:0 5px;font-size:12px}#reset{font-size:12px;padding:3px 6px}}
 @media(max-width:355px){nav button{padding:0 3px}}
+
+.sampleLabel,.sweepScore,.coords{color:var(--muted);font-size:12px}
+#metric #legend{margin-bottom:0}
+#metric #percent{font-size:19px;margin:6px 0 0}
+#sweep .row h2{margin:0}
+.sweepScore{margin:9px 0;gap:4px;flex-wrap:wrap}
+.sweepScore b{font:600 15px var(--mono);color:var(--ink)}
+.sweepScore #sweepPoint{color:var(--mint)}
+#plot{position:relative}
+#directions{height:auto;width:100%;aspect-ratio:360/91;cursor:crosshair;outline:1px solid #84949c4f}
+#directions:focus-visible{outline:2px solid var(--mint)}
+#plotPin{position:absolute;transform:translate(-50%,-50%);border-radius:50%;border:2px solid white;width:10px;height:10px;box-shadow:0 0 0 1px #000c,inset 0 0 0 1px #000a;pointer-events:none}
+#sweep .tick,#sweep .keyLine{font:11px var(--mono);color:var(--muted);margin-top:5px}
+#sweep .keyLine{margin:8px 0 12px;gap:8px;color:var(--ink)}
+#sweep .keyLine i{background:linear-gradient(90deg,#fcac50,#35414e,#6ddac9);flex:1;height:5px}
+#sweep .coords label{white-space:nowrap}
+#sweep input{width:63px;background:#0e171c;border:1px solid var(--line);border-radius:4px;padding:6px 1px 6px 6px;margin:0 1px;font:14px var(--mono);color:var(--ink)}
+#goLowest{margin-top:10px;width:100%;font-size:13px;color:var(--warm);min-height:32px}
+#sweepHelp{font-size:12px;line-height:1.55;margin:9px 0 0}
+@media(max-width:750px){#sweep{padding-block:13px}#sweepHelp{font-size:12px}#sweep .coords{justify-content:flex-start;gap:22px}}

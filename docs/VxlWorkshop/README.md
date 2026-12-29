@@ -1,6 +1,6 @@
 # VXL 离线建模
 
-[灰熊坦克 GTNK](grizzly.md)　·　[多功能步兵车 FV](ifv.md)　·　[离线车辆检视台](review.md)
+[灰熊坦克 GTNK](grizzly.md)　·　[多功能步兵车 FV](ifv.md)　·　[离线车辆检视台](review.md)　·　[角度采样](../../tools/VxlWorkshop/sweep.py)
 
 1. 先还原 VXL、HVA、色盘与姿态。区分车体、炮塔、武器、可替换模块，记录每个接口及局部轴心。
 2. 方体表达位置、尺寸、开口和色区。先判断零件是什么，再选择截面。炮管、镜筒、轮毂用圆形截面，履带按轮缘相切，装甲沿承力面折转。识别不明确的解释须单列。
@@ -18,3 +18,9 @@
 ~~~powershell
 python tools/VxlWorkshop/runner.py -- $work grizzly check_maps
 ~~~
+
+## 轮廓记录与版本对应
+
+完成几何和装配后执行 `python tools/VxlWorkshop/sweep.py "$work"`。两个型号用同一个投影器。灰熊把车体、炮塔和炮管合成整车。多功能步兵车以同一底盘逐个装上候选上装。每个分件都保留独立列。需要 Python 3.12、NumPy 和 PowerShell 7。可选 `--threads 8` 指定工作线程数。
+
+工具分别在 master 与 full 中保存 CSV，再把参考几何、两层模型、采样规格与结果的校验值写入 sweep.json。变更轴心、截面、父级变换或配件归属后重新生成相关网格，再运行采样和[检视台打包](review.md)。只更新整车汇总会漏掉单个部件的变化。

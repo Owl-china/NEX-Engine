@@ -30,18 +30,28 @@ public static class SilhouetteSweep{
  }
  }
 
- // Offline inspection only. Index 0 is a shared base. Each subsequent section can be mounted independently.
+ // Offline inspection only. Keep the original shared-base entry point for existing jobs.
  public static void Compare(string root, string output, string[] parts, int step, int pp, int jobs)
  {
+     Measure(root,output,parts,"Mesh",false,Array.Empty<double>(),step,pp,jobs);
+ }
+
+ // A stack joins all sections. For replaceable modules compare each with the same base.
+ public static void Measure(string root, string output, string[] parts, string meshTag,
+                            bool stack, double[] anchor, int step, int pp, int jobs)
+ {
+     if (anchor.Length!=0 && (anchor.Length!=3 || anchor.Any(x=>!double.IsFinite(x))))
+         throw new ArgumentException("Expected an empty anchor or an XYZ point");
+     if (new[]{meshTag,output}.Concat(parts).Any(s=>string.IsNullOrEmpty(s)||s.Any(ch=>!char.IsLetterOrDigit(ch))))
+         throw new ArgumentException("Invalid input or output tag");
      if (pp<4||pp>64||pp%4!=0||step<=0||90%step!=0||jobs<1||jobs>32||parts.Length<2)
          throw new ArgumentException("Invalid sweep specification");
      var data=new float[2*parts.Length][];
      int next=0;
      var mean=new double[3];var maxRadius=0.0;
      foreach(var part in parts)
-     foreach(var tag in new[]{"VXL", "Mesh"})
+     foreach(var tag in new[]{"VXL",meshTag})
      {
-         if (part.Any(ch=>!char.IsLetterOrDigit(ch))) throw new ArgumentException("Invalid part name");
          var bytes=File.ReadAllBytes(Path.Combine(root,tag+"_"+part+".bin"));
          if(bytes.Length==0 || bytes.Length%36!=0) throw new FormatException("Expected triangles");
          var values=new float[bytes.Length/4];Buffer.BlockCopy(bytes,0,values,0,bytes.Length);
@@ -56,7 +66,7 @@ public static class SilhouetteSweep{
              if(!float.IsFinite(values[i]))throw new FormatException("Non-finite coordinate");
              lo=Math.Min(lo,values[i]);hi=Math.Max(hi,values[i]);
          }
-         mean[axis]=(lo+hi)*.5;
+         mean[axis]=anchor.Length==0 ? (lo+hi)*.5 : anchor[axis];
      }
      foreach(var values in data)
      for(int i=0;i<values.Length;i+=3)
@@ -84,25 +94,32 @@ public static class SilhouetteSweep{
                  Array.Clear(dst);
                  Raster(data[t*2+m],dst,pp*5/4,pp,az,el,mean);
              }
+             bool combine=t>0&&(!stack||t==parts.Length-1);
              int inter=0,union=0,combI=0,combU=0;
              for(int j=0;j<size;j++)
              {
-                 ulong p=a[j],q=b[j];
-                 if(t>0)
+                 ulong p=t==0?a[j]:c[j], q=t==0?b[j]:d[j];
+                 if(combine)
                  {
-                     combI+=BitOperations.PopCount((p|c[j])&(q|d[j]));
-                     combU+=BitOperations.PopCount(p|q|c[j]|d[j]);
-                     p=c[j];q=d[j];
+                     ulong left=a[j]|p,right=b[j]|q;
+                     combI+=BitOperations.PopCount(left&right);
+                     combU+=BitOperations.PopCount(left|right);
+                 }
+                 else if(stack&&t>0)
+                 {
+                     a[j]|=p;
+                     b[j]|=q;
                  }
                  inter+=BitOperations.PopCount(p&q);union+=BitOperations.PopCount(p|q);
              }
              row.Append(',').Append(Percent(inter,union));
-             if(t>0)row.Append(',').Append(Percent(combI,combU));
+             if(combine)row.Append(',').Append(Percent(combI,combU));
          }
          rows[idx]=row.ToString();
          return buf;
        },buffer=>{});
-     var head="az,el,"+parts[0]+","+string.Join(",",parts.Skip(1).Select(p=>p+",with_"+p));
+     var fields=stack?parts.Append("all"):parts.Take(1).Concat(parts.Skip(1).SelectMany(p=>new[]{p,"with_"+p}));
+     var head="az,el,"+string.Join(",",fields);
      File.WriteAllLines(Path.Combine(root,output+".csv"),new[]{head}.Concat(rows));
      Console.WriteLine("{0}: {1} views, {2} parts, {3}px/u; radius {4:F3}",
                        output,angles.Count,parts.Length,pp,maxRadius);

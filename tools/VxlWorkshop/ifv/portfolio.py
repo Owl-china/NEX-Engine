@@ -1,30 +1,13 @@
 """Optional orthographic audit, close-ups and film frames for a completed IFV build."""
 from pathlib import Path
-import argparse, json, os, shutil, subprocess, sys
+import argparse, json, sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from forge import invoke
+from sweep import angles
 
 VIEWS = ('Hull', 'Missile', 'Cannon', 'Recovery', 'Special', 'FV0', 'FV1', 'FV2', 'FV3')
 CHOICES = ('source','angles','draft','photos','swatches','boards','framing','film')
-
-def angles(job, jobs):
-    pwsh = shutil.which('pwsh')
-    if not pwsh:
-        raise RuntimeError('PowerShell 7 required for the angle audit')
-    env = os.environ.copy()
-    env.update(TEMP=job['T'], TMP=job['T'], FV_BUILD=job['build'], FV_THREADS=str(jobs),
-               FV_CODE=str(ROOT / 'common/SilhouetteSweep.cs'))
-    code = """
-    $ErrorActionPreference = 'Stop'
-    Add-Type -Path $env:FV_CODE
-    $parts = [string[]]@('body','launcher','gun','repair','tech')
-    foreach ($folder in @('master','full')) {
-        $work = Join-Path -Path $env:FV_BUILD -ChildPath $folder
-        [SilhouetteSweep]::Compare($work, 'FV', $parts, 1, 32, [int]$env:FV_THREADS)
-    }
-    """
-    subprocess.run([pwsh, '-NoProfile', '-NonInteractive', '-Command', code], check=True, env=env)
 
 def produce(job, steps, jobs):
     if job.get('unit') != 'ifv':

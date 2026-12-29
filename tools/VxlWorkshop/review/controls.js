@@ -104,6 +104,7 @@ function frame(t){
   }
   stepTime=t
   if(needShadow||!selectedParts.length)assemble()
+  updateSweep()
   camera=frameCamera(aspect)
   const measure=app.mode===3&&!app.split&&requestedScan&&!app.auto&&!drag&&Date.now()-(app.lastWheel||0)>110
   renderer.display(app.data,selectedParts,camera,app,needShadow,measure)
@@ -322,9 +323,10 @@ async function init(){
   group('modes',['材质','素模','所属色区','原件对比'],0,setMode)
   group('paints',['炭黑','盟军蓝'],0,setPaint)
   group('cameras',[...views.map(v=>v[1]),'环绕'],0,view)
-  $('details').onchange=e=>{app.detail=e.target.checked;clearPick();invalidate(true)}
+  $('details').onchange=e=>{app.detail=e.target.checked;clearPick();invalidate(true,app.mode===3)}
   $('zero').onclick=()=>{app.pose={};sliders();clearPick();invalidate(true)}
   $('reset').onclick=()=>choose(app.index,true)
+  initSweep()
   await choose(0,true)
 }
 init().catch(busyError)

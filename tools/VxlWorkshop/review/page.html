@@ -40,8 +40,7 @@
        </div>
        <div id="metric">
        <div id="legend"><span>重合</span><span>原件</span><span>模型</span></div>
-       <div id="percent" aria-live="polite"></div>
-       <p>固定初始装配姿态，以当前屏幕的正交投影估计轮廓交并比。精确数据见三视图。</p>
+       <div class="row"><span class="sampleLabel">屏幕轮廓估计</span><div id="percent" aria-live="polite"></div></div>
        </div>
      </div>
      <div id="swatches">
@@ -54,6 +53,22 @@
      <div class="grid" id="focus"></div>
      <label class="switch"><input type="checkbox" id="details" checked><b></b>显示精细配件</label>
    </div>
+   <section class="section" id="sweep" hidden aria-labelledby="sweepTitle">
+    <div class="row"><h2 id="sweepTitle">角度复查</h2><span id="sweepLayer" class="sampleLabel"></span></div>
+    <div class="row sweepScore"><span>当前采样 <b id="sweepPoint"></b></span><span>平均 <b id="sweepMean"></b></span></div>
+    <div id="plot">
+      <canvas id="directions" width="360" height="91" tabindex="0" role="group" aria-label="方向图，点选或用方向键逐度转动。横向为方位角，纵向为仰角。"></canvas>
+      <i id="plotPin"></i>
+    </div>
+    <div class="row tick"><span>0°</span><span>90°</span><span>180°</span><span>270°</span><span>360°</span></div>
+    <div class="row keyLine"><span id="plotLow"></span><i></i><span id="plotHigh"></span></div>
+    <div class="row coords">
+      <label>方位 <input id="sampleAz" type="number" min="0" max="359" step="1" value="0">°</label>
+      <label>仰角 <input id="sampleEl" type="number" min="-90" max="90" step="1" value="0">°</label>
+    </div>
+    <button id="goLowest">查看最低重合率</button>
+    <p id="sweepHelp">点击色图转到对应角度。横向为方位，纵向从水平升到俯视。采样值取最近整度的全幅轮廓，与屏幕估计会有小幅差异。</p>
+   </section>
    <div class="section" id="joints">
     <div class="row"><h2>姿态调整</h2><button id="zero" class="text">关节归零</button></div>
     <div id="sliders"></div>
@@ -61,11 +76,13 @@
    <div class="section info"><p id="remark"></p><div class="stamp">LOCAL &nbsp; / &nbsp; WEBGL 2 &nbsp; / &nbsp; PBR 1K</div></div>
  </aside>
 </main>
+<script type="application/json" id="sweepData"><!--angles--></script>
 <script type="application/json" id="assets"><!--assets--></script>
 <script>
 'use strict'
 /*matrix.js*/
 /*render.js*/
+/*angles.js*/
 /*controls.js*/
 </script>
 </body>
