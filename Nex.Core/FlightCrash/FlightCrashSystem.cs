@@ -103,7 +103,9 @@ public sealed partial class Unit
 
     private void AdvanceFailure(float dt)
     {
-        for(float left=dt;left>0;)
+        // 只有从空中坠毁的单位记录了起始高度。落地后飞散的部件沿用同一倍率。
+        float rate = _crashStartAltitude > 0 ? Motion.TimeScale : 1f;
+        for(float left=dt*rate;left>0;)
         {
             float step=MathF.Min(left,Motion.StepSeconds);
             // 高速时加密沿途采样，避免一步跨过整格建筑、甲板或树木。
@@ -111,7 +113,7 @@ public sealed partial class Unit
             if (IsCrashing && speed*step>Motion.MaxStepDistance)
                 step=MathF.Min(step,MathF.Max(.0001f,Motion.MaxStepDistance/speed));
             left-=step;
-            StepDebris(step);
+            StepDebris(step,step/rate);
             if (IsCrashing) StepAirframe(step);
         }
     }

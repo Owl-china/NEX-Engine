@@ -47,6 +47,53 @@ internal static class CrashMotionTests
     }
     private static Vector3 Position(Unit u) => new(u.X,u.Y,u.Altitude);
 
+    private static void CrashTimeScale(TestRunner t)
+    {
+        const float tick=1f/120;
+        var rules=Rules.Replace("$rotor=Test","$rotor=Test\ngtnk=Test");
+        DeathTypes.LoadIni(rules);
+        var normal=Plane();
+        normal.TakeDamage(100);
+        DeathTypes.LoadIni(rules.Replace("[Defaults]","[Defaults]\nFall.TimeScale=2"));
+        var fast=Plane();
+        t.Check(normal.ActiveDeath!.Fall.TimeScale==1 && Position(fast)==Position(normal),
+            "旧表保持原速，倍率不改变正常飞行");
+        fast.TakeDamage(100);
+        t.Check(fast.ActiveDeath!.Fall.TimeScale==2 && fast.FailureVelocity==normal.FailureVelocity,
+            "继承倍率不放大初始动量");
+        normal.Update(2*tick);
+        fast.Update(tick);
+        t.Check(Position(fast)==Position(normal) && fast.Fragments.Single().Position==normal.Fragments.Single().Position,
+            "相同坠机模拟时间下机身和断翼同步");
+        t.EqualFloat(tick,fast.CrashParticles[0].Age,"烟火粒子仍用对局秒");
+        for (int i=0;i<600 && fast.IsCrashing;i++)
+        {
+            fast.Update(tick);
+            normal.Update(2*tick);
+        }
+        t.Check(!fast.IsCrashing && !normal.IsCrashing && Position(fast)==Position(normal) &&
+            fast.CrashImpactEnergy==normal.CrashImpactEnergy && fast.CrashImpactEnergy>0,
+            "相同子步的撞击位置和能量一致");
+        fast.Update(tick);
+        normal.Update(2*tick);
+        t.Check(fast.Fragments.Select(p=>p.Position).SequenceEqual(normal.Fragments.Select(p=>p.Position)),
+            "主机触地后碎片继续以同一倍率运动");
+        t.EqualFloat(tick,fast.DeadTime,"残骸计时保持原速");
+        var tank=new Unit(75,"gtnk",Scenario.PlayerOwner,20,20,3,100);
+        tank.TakeDamage(100);
+        tank.Update(tick);
+        t.Check(tank.Fragments.Count==5 && tank.Fragments.All(p=>p.Age==tick),
+            "地面载具共用相同类型时碎片不提速");
+        foreach(var value in new[]{"0","-1","3.01"})
+        {
+            bool rejected=false;
+            try { DeathTypes.LoadIni(rules+"\nFall.TimeScale="+value); }
+            catch(InvalidDataException) { rejected=true; }
+            t.Check(rejected && DeathTypes.Named("Test").Item2.Fall.TimeScale==2,
+                $"拒绝无效的坠机倍率 {value} 并保留原表");
+        }
+    }
+
     private static void ContactAndRest(TestRunner t)
     {
         var f=DeathTypes.Named("Test").Item2.Fragments;
@@ -122,6 +169,7 @@ internal static class CrashMotionTests
         {
             DeathConditions.Load(null);
             DeathEvents.Load(null);
+            CrashTimeScale(t);
             DeathTypes.LoadIni(Rules);
             var hovering=Plane(true,65);
             var origin=Position(hovering);
