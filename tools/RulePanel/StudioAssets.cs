@@ -98,7 +98,6 @@ sealed partial class StudioAssets(string root)
                     var (a,b,c)=transform.Apply(bounds[0]+dx*(x+.5f),bounds[1]+dy*(y+.5f),bounds[2]+dz*(z+.5f));
                     int idx=l.GetColor(x,y,z);
                     var (r,g,blue)=pal.GetColor(idx);
-                    if(idx is >=16 and <=31){r=(byte)(245-9*(idx-16));g=(byte)(180-8*(idx-16));blue=(byte)(85-4*(idx-16));}
                     double light=VxlNormals.TryGet(l.NormalType,l.GetNormal(x,y,z),out var nx,out var ny,out var nz)?
                         Math.Clamp(.95-.23*nx+.15*ny+.43*nz,.55,1.5):1;
                     int Shade(byte ch)=>(int)Math.Clamp(ch*light+5,0,255);

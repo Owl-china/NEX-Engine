@@ -93,7 +93,7 @@ public sealed partial class WeatherTimetable
             else
             {
                 float min=layer.Number("MinSeconds",old.MinSeconds,1,600);
-                item=old with { Theaters=layer.Text("Theaters",old.Theaters),Weight=layer.Int("Weight",old.Weight,0,64),
+                item=old with { Theaters=layer.Text("Theaters",old.Theaters),Weight=layer.Int("Weight",old.Weight,0,100),
                     MinSeconds=min,MaxSeconds=MathF.Max(min,layer.Number("MaxSeconds",old.MaxSeconds,1,600)) };
                 if(t!=WeatherType.Clear)
                 {
@@ -106,9 +106,9 @@ public sealed partial class WeatherTimetable
             {
                 StartHour=t==WeatherType.Clear?0:layer.Int("StartHour",old.StartHour,0,23),
                 EndHour=t==WeatherType.Clear?24:layer.Int("EndHour",old.EndHour,1,24),
-                DesertWeight=layer.Int("Weight.DES",old.DesertWeight,-1,64),
-                SnowWeight=layer.Int("Weight.SNO",old.SnowWeight,-1,64),
-                VolcanicWeight=layer.Int("Weight.VOL",old.VolcanicWeight,-1,64),
+                DesertWeight=layer.Int("Weight.DES",old.DesertWeight,-1,100),
+                SnowWeight=layer.Int("Weight.SNO",old.SnowWeight,-1,100),
+                VolcanicWeight=layer.Int("Weight.VOL",old.VolcanicWeight,-1,100),
                 VolcanicAllDay=layer.Flag("AllDay.VOL",old.VolcanicAllDay)
             });
         }

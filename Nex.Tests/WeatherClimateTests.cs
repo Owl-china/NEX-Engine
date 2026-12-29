@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Nex.App;
+using V=System.Numerics.Vector2;
 using Nex.Core;
 using T=Nex.Core.WeatherType;
 using C=Nex.Core.WeatherClimate;
@@ -31,6 +32,8 @@ internal static class WeatherClimateTests
             t.Check(builtin.Pairs.SequenceEqual(beta.Pairs) && builtin.Settings==beta.Settings,"规则文件与缺省组合及时序一致");
             Eligibility(t,beta);
             Pairs(t,beta);
+            CliffMotion(t);
+            VolcanicCliffs(t);
             Mixed(t);
             Timers(t);
         }
@@ -141,6 +144,143 @@ internal static class WeatherClimateTests
         t.Equal(T.Clear,table.Accompany(T.Storm,C.Temperate,true,false,14,9),"没有开阔水域时不转赠海龙卷概率");
         t.Equal(T.Clear,table.Accompany(T.Heat,C.Desert,true,false,14,0,false),"已有风柱时不叠加第二根");
         t.Equal(T.Clear,Ra2Game.PreviewWeather("heat+snow").Companion,"无矛盾组合");
+    }
+    static void CliffMotion(TestRunner t)
+    {
+        // Exercise high/low approaches at a regular cadence, coarse ticks and long stalls.
+        foreach(var type in new[]{T.Tornado,T.DustDevil,T.FireWhirl,T.Waterspout})
+        {
+            var stock=WeatherEvents.Find(type)!;
+            t.Check(stock.LockToLevel && stock.CliffClearance==.85f,type+" 默认脚点留出离崖距离");
+            Apply($"[Weather.{type}]\nTravel=180\nLifetime=60");
+            var world=new GameWorld(32,32);
+            var levels=new byte[32*32];
+            for(int j=0;j<levels.Length;j++)levels[j]=(byte)(j%32<16?0:4);
+            world.SetTileLevels(levels);
+            world.FillTerrain(0,0,32,32,type==T.Waterspout?TerrainType.Water:TerrainType.Clear);
+            var v=world.Vortex;
+            t.Check(!v.RequestSite(world,type,new(15.6f,15.5f)) && !v.RequestSite(world,type,new(16.4f,15.5f)),
+                type+" 不允许手动放在崖沿");
+            foreach(bool below in new[]{true,false})
+            foreach(float dt in new[]{1f/60,.2f,1.2f})
+            {
+                v.Clear();
+                var start=new V(below?13.5f:18.5f,15.5f);
+                bool safe=v.RequestSite(world,type,start);
+                int generation=v.Generation+1;
+                float slide=0,nearest=10;
+                for(int i=0;i<Math.Ceiling(5/dt);i++)
+                {
+                    v.Step(world,type,1,below?3:7,dt);
+                    safe&=v.Active && v.Generation==generation && v.FloorLevel==(below?0:4);
+                    for(int j=0;j<=4;j++)
+                    {
+                        var q=v.InterpolatedCenter(world,.25f*j);
+                        float distance=below?16-q.X:q.X-16;
+                        nearest=Math.Min(nearest,distance);
+                        slide=Math.Max(slide,Math.Abs(q.Y-start.Y));
+                        safe&=distance>=stock.CliffClearance && world.LevelAt((int)q.X,(int)q.Y)==v.FloorLevel;
+                    }
+                }
+                t.Check(safe && nearest<1.30f && slide>2,$"{type} {(below?"下":"上")}层迎崖转向且插值不穿墙 dt={dt:F3}, 距崖 {nearest:F2}, 沿崖 {slide:F2}");
+            }
+            Apply($"[Weather.{type}]\nCliffClearance=0");
+            t.Check(v.RequestSite(world,type,new(15.8f,15.5f)),type+" 允许缩短离崖距离并重新选层");
+            v.Step(world,type,1,3,1);
+            t.Check(v.Active && v.Center.X<16 && v.FloorLevel==0,type+" 零间距仍不跨层");
+            Apply($"[Weather.{type}]\nLockToLevel=no");
+            v.Clear();
+            bool placed=v.RequestSite(world,type,new(15.8f,15.5f));
+            v.Step(world,type,1,3,1);
+            t.Check(placed && v.Active && v.Center.X>16,type+" 配置可恢复自由移动");
+        }
+        ReadBeta();
+        var flat=new GameWorld(16,16);
+        var slopes=new FoundationKind[256];
+        slopes[5*16+5]=FoundationKind.Slope;
+        flat.SetTileLevels(new byte[256],slopes);
+        flat.FillTerrain(8,8,1,1,TerrainType.Rock);
+        t.Check(!flat.Vortex.RequestSite(flat,T.Tornado,new(5.5f,5.5f)) &&
+            !flat.Vortex.RequestSite(flat,T.Tornado,new(8.5f,8.5f)),"同高的斜坡与裸露崖壁不作落点");
+        var isolated=new GameWorld(12,12);
+        isolated.FillTerrain(0,0,12,12,TerrainType.Rock);
+        isolated.Vortex.Step(isolated,T.Tornado,1,0,.05f);
+        t.Check(!isolated.Vortex.Active,"仅有岩壁的地图不强制生成风柱");
+        Apply("[Weather.Tornado]\nCliffClearance=0\nTravel=180");
+        var corner=new GameWorld(16,16);
+        corner.FillTerrain(0,0,16,16,TerrainType.Clear);
+        corner.FillTerrain(8,7,1,1,TerrainType.Rock);
+        corner.FillTerrain(7,8,1,1,TerrainType.Rock);
+        var field=corner.Vortex;
+        bool set=field.RequestSite(corner,T.Tornado,new(7.98f,7.98f));
+        field.Step(corner,T.Tornado,1,4,.055f);
+        t.Check(set && field.Active && !(field.Center.X>=8 && field.Center.Y>=8),"不能对角穿过紧贴的两块崖壁");
+        Apply("[Weather.Clear]\nWeight=100\nWeight.DES=99\nWeight.SNO=98\nWeight.VOL=97");
+        var row=WeatherEvents.Schedule[T.Clear];
+        t.Check(row.Tickets(C.Temperate)==100 && row.Tickets(C.Desert)==99 &&
+            row.Tickets(C.Snow)==98 && row.Tickets(C.Volcanic)==97,"表格四列的 65–100 票完整读入");
+        ReadBeta();
+    }
+
+    static void VolcanicCliffs(TestRunner t)
+    {
+        var layout=FrontierVolcano.Load();
+        t.Check(layout!=null,"五境前哨火山布局可用");
+        if(layout==null)return;
+        var rules=layout.Material(new VolcanicRules());
+        using var terrain=new VolcanicTerrain(rules,GraphicsQuality.Resolve(QualityLevel.VeryLow,0,1920,1080),
+            layout,new FrontierRules().Apply(layout.Sections));
+        var world=new GameWorld(FrontierMap.Width,FrontierMap.Width);
+        var levels=new byte[world.Width*world.Height];
+        var valid=new bool[levels.Length];
+        foreach(var cell in terrain.Map.Tiles)
+        {
+            int k=cell.Y*world.Width+cell.X;
+            levels[k]=cell.Level;
+            valid[k]=true;
+            world.FillTerrain(cell.X,cell.Y,1,1,terrain.TerrainAt(cell.X,cell.Y));
+        }
+        world.SetTileLevels(levels);
+        world.VortexWall=(x,y)=>terrain.At(x,y)==VolcanicTile.Cliff;
+        world.ConfigureClimates(C.Volcanic,valid);
+        var v=world.Vortex;
+        var p=WeatherEvents.Find(T.FireWhirl)!;
+        var wall=terrain.Map.Tiles.First(c=>world.VortexWall(c.X,c.Y));
+        t.Check(!v.RequestSite(world,p.Type,new(wall.X+.5f,wall.Y+.5f)),"熔河崖壁拒绝火龙卷落点");
+        foreach(var kind in new[]{VolcanicTile.Lava,VolcanicTile.Ash})
+        {
+            int samples=0;
+            bool legal=true;
+            foreach(var cell in terrain.Map.Tiles.OrderBy(c=>Math.Abs(c.X-FrontierMap.Center)+Math.Abs(c.Y-FrontierMap.Center)))
+            {
+                int x=cell.X,y=cell.Y;
+                if(terrain.At(x,y)!=kind || cell.Level!=(kind==VolcanicTile.Lava?0:rules.Relief))continue;
+                int dx=world.VortexWall(x+2,y)?1:world.VortexWall(x-2,y)?-1:0;
+                if(dx==0 || !v.CanStart(world,new(x+.5f,y+.5f),p))continue;
+                v.Clear();
+                legal&=v.RequestSite(world,p.Type,new(x+.5f,y+.5f));
+                int generation=v.Generation+1;
+                for(int step=0;step<240;step++)
+                {
+                    v.Step(world,p.Type,1,dx>0?3:7,.05f);
+                    legal&=v.Active && v.Generation==generation && v.FloorLevel==cell.Level;
+                    for(int j=1;j<=4;j++)
+                    {
+                        var q=v.InterpolatedCenter(world,.25f*j);
+                        int xx=(int)q.X,yy=(int)q.Y;
+                        legal&=v.OnMap(world,q) && world.LevelAt(xx,yy)==cell.Level && terrain.At(xx,yy)==kind;
+                    }
+                }
+                if(++samples==16)break;
+            }
+            t.Check(samples==16 && legal,$"五境前哨火龙卷 {kind} 迎崖行进 12 秒不爬崖，样本 {samples}");
+        }
+        for(int i=0;i<24;i++)
+        {
+            v.Clear();
+            v.Step(world,p.Type,1,i%8,.05f);
+            t.Check(v.Active && !world.VortexWall((int)v.Center.X,(int)v.Center.Y),"火山自动选址避开崖壁 "+i);
+        }
     }
     static void Mixed(TestRunner t)
     {

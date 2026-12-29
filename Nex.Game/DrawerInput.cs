@@ -28,16 +28,14 @@ public sealed partial class Ra2Game
     private readonly HashSet<string> _dxAlerts=new();
     private readonly List<string> _dxReady=new();
     private readonly Dictionary<int,(float X,float Y)> _dxPlaces=new();
-    private readonly Queue<(float T,long In,long Out)> _dxMoney=new();
-    private float _dxIn,_dxOut;
 
     private void ResetDrawer()
     {
         _dxPress=PressKind.None;_dxQuiet=false;_dxSite=null;_dxFollow=null;
         _dxPage=_dxOffset=_dxMax=_dxLayer=0;_dxBorn=_elapsed;_dxCompare=null;_dxPowered=true;
-        _dxNext=_dxTraceAt=_dxIn=_dxOut=0;_dxTabAt=_dxDim=_dxPulse=-100;
+        _dxNext=_dxTraceAt=0;_dxTabAt=_dxDim=_dxPulse=-100;
         _dxCatalog.Clear();_dxStars.Clear();_dxPlaces.Clear();_dxHistory.Clear();
-        _dxMoney.Clear();_dxAlerts.Clear();_dxReady.Clear();_dxFlash=_dxItem="";
+        _dxAlerts.Clear();_dxReady.Clear();_dxFlash=_dxItem="";
         if(_sound!=null)_sound.QuietPanel=false;
     }
     private void StartDrawer()
@@ -51,7 +49,6 @@ public sealed partial class Ra2Game
             _dxCatalog[id]=(i,i.StructureType!=null&&GameWorld.IsSuperWeaponStructure(id)?1:t);
             if(_dxItem==""&&i.ProductType!=null)_dxItem=id;
         }
-        _dxMoney.Enqueue((_world.MatchSeconds,_world.ConsoleIncome,_world.ConsoleExpenses));
     }
 
     private int DxCost(BuildItem item)=>item.ProductType is {} type&&ProductCatalog.Get(type) is {} product
@@ -144,13 +141,6 @@ public sealed partial class Ra2Game
             Notice(DeckTitle(birth.Unit.Type)+"   已出厂");
         }
         if(Dx.RadarLayers&&now>=_dxTraceAt)SampleDrawerRadar(now);
-        if(now-_dxMoney.Last().T>=Dx.RateSampleMs*.001f)
-        {
-            _dxMoney.Enqueue((now,_world.ConsoleIncome,_world.ConsoleExpenses));
-            while(_dxMoney.Count>1&&now-_dxMoney.Peek().T>Dx.HistorySeconds)_dxMoney.Dequeue();
-            var p=_dxMoney.Peek();float factor=60/Math.Max(1,now-p.T);
-            _dxIn=(_world.ConsoleIncome-p.In)*factor;_dxOut=(_world.ConsoleExpenses-p.Out)*factor;
-        }
         if(now<_dxNext)return;
         _dxNext=now+Dx.PollMs*.001f;
         bool low=_world.Credits<_dxWarning;

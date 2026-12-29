@@ -17,12 +17,47 @@ internal sealed partial class VolcanicTerrain
     }
     float Luminosity=>Rules.Glow*.01f;
     readonly uint[] meltTones=new uint[256];
-    const int Segments=28,Levels=9;
-    readonly float[] shellXY=new float[Segments*Levels*2];
-    readonly uint[] shellRGBA=new uint[Segments*Levels];
-    readonly int[] shellTriangles=new int[Segments*(Levels-1)*6];
+    readonly BubbleShape bubble;
 
-    readonly float[] shellUV=new float[Segments*Levels*2];
+    // 同一局气泡的分段、环带和三角形顺序固定。形变、热度、裂口和采样位置仍逐帧计算。
+    internal sealed class BubbleShape
+    {
+        internal const int Levels=9;
+        internal readonly record struct Sample(float Top,float Rim,float Light,float X,float Y,float Edge,float Fade);
+        internal readonly Sample[] Profile;
+        internal readonly float[] Angle,XY,UV;
+        internal readonly uint[] Rgba;
+        internal readonly int[] Triangles;
+
+        internal BubbleShape(QualityLevel level)
+        {
+            int sides=8+4*(int)level, count=0;
+            Angle=new float[sides];
+            Profile=new Sample[sides*Levels];
+            XY=new float[2*Profile.Length]; UV=new float[XY.Length];
+            Rgba=new uint[Profile.Length];
+            Triangles=new int[sides*(Levels-1)*6];
+            for(int i=0;i<sides;i++)
+            {
+                float a=Angle[i]=PI+i*Tau/sides;
+                (float sy,float cx)=SinCos(a);
+                for(int j=0;j<Levels;j++)
+                {
+                    float u=j switch {0=>0,1=>.28f,2=>.51f,3=>.72f,4=>.87f,5=>.96f,6=>1.02f,7=>1.16f,_=>1.35f};
+                    float top=Sqrt(Max(0,1-u*u)),w=Ease((u-.40f)*2.5f)*Ease((1.2f-u)*3);
+                    float light=Max(0,-.49f*cx*u-.51f*sy*u+.69f*top);
+                    Profile[i*Levels+j]=new(top,w,light,u*cx,u*sy,Ease((1-u)*3),j==8?0:j==7?.62f:1);
+                    if(j==0)continue;
+                    // 远侧环从外向内，近侧环从内向外，保留破裂时的遮挡关系。
+                    int ring=i<sides/2?Levels-j:j;
+                    int k=ring*sides+i, next=ring*sides+(i+1)%sides;
+                    Triangles[count++]=k-sides; Triangles[count++]=k; Triangles[count++]=next;
+                    Triangles[count++]=k-sides; Triangles[count++]=next; Triangles[count++]=next-sides;
+                }
+            }
+        }
+    }
+
     Texture? bubbleDetail;
 
     // A small linear mask from the actual basalt strip. It stretches with
@@ -47,6 +82,7 @@ internal sealed partial class VolcanicTerrain
 
     // A dome rising from below the surface and a raised, broken annulus
     // after rupture. All shell vertices sample the map's calibrated tone LUT.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     void Dome(GroundView g,V p,int key,float radius,float age,float rise,float alpha)
     {
         if(radius<.44f || alpha<.012f)return;
@@ -54,25 +90,24 @@ internal sealed partial class VolcanicTerrain
         if(quality.VolcanicScatter && bubbleDetail==null)
             bubbleDetail=Texture.FromLinearPixels(256,256,BubbleDetail(crust));
         float u0=.35f+.30f*Rand(key+31),v0=.36f+.28f*Rand(key+67);
-        int sides=8+4*(int)quality.Level,count=0;
+        const int Levels=BubbleShape.Levels;
+        int sides=bubble.Angle.Length;
+        float[] shellXY=bubble.XY,shellUV=bubble.UV;
+        var shellRGBA=bubble.Rgba;
         float phase=Rand(key)*Tau,opening=Ease((age-1)*5.1f),crown=Sin(PI*opening);
         for(int i=0;i<sides;i++)
         {
-            // Back to front. The rear of the contact ring must remain
-            // behind the swollen surface, including during rupture.
-            float a=PI+i*Tau/sides;
-            (float sy,float cx)=SinCos(a);
+            float a=bubble.Angle[i];
             float grain=Rand(key+i*137);
             float jag=.94f+.045f*Sin(3*a+phase)+.046f*Sin(7*a+age*2)+.065f*grain;
             float rim=opening*(.34f+.6f*grain);
             for(int j=0;j<Levels;j++)
             {
                 int k=j*sides+i;
-                float u=j switch {0=>0,1=>.28f,2=>.51f,3=>.72f,4=>.87f,5=>.96f,6=>1.02f,7=>1.16f,_=>1.35f};
-                float top=Sqrt(Max(0,1-u*u)),w=Ease((u-.40f)*2.5f)*Ease((1.2f-u)*3);
+                ref readonly var sample=ref bubble.Profile[i*Levels+j];
+                float top=sample.Top,w=sample.Rim,light=sample.Light;
                 float h=rise*top*(1-opening)+crown*w*(.26f+rim);
-                float light=Max(0,-.49f*cx*u-.51f*sy*u+.69f*top);
-                float dx=u*cx*jag,dy=u*sy*jag;
+                float dx=sample.X*jag,dy=sample.Y*jag;
                 int x=(int)(phase*79+dx*28),y=(int)(key%1737+dy*34+top*18+age*5);
                 int m=((x&255)+256*(y&2047))*4;
                 float rock=crust[m]/255f,crack=crust[m+1]/255f;
@@ -81,23 +116,17 @@ internal sealed partial class VolcanicTerrain
                 if(j==5)heat-=.14f;
                 if(j==6)heat=.74f+.32f*rock+.05f*Sin(phase+4*a);
                 if(j==7)heat=.30f+.25f*rock;
-                heat=float.Lerp(heat,.12f+.26f*rock,opening*(1-w)*Ease((1-u)*3));
+                heat=float.Lerp(heat,.12f+.26f*rock,opening*(1-w)*sample.Edge);
                 heat+=.32f*crown*w;
-                float fade=j==8?0:j==7?.62f:1;
+                float fade=sample.Fade;
                 shellXY[k*2]=p.X+radius*(dx+.059f*h);
                 shellXY[k*2+1]=p.Y+radius*(dy*.51f-h*.83f);
                 shellUV[k*2]=u0+.168f*dx+.017f*h;
                 shellUV[k*2+1]=v0+.157f*dy-.061f*h+.018f*age;
                 shellRGBA[k]=(meltTones[(int)(255*Sat(heat))]&0xffffffu)|((uint)(255*Sat(alpha*fade))<<24);
-                if(j==0)continue;
-                int ring=i<sides/2?Levels-j:j;
-                k=ring*sides+i;
-                int next=ring*sides+(i+1)%sides;
-                shellTriangles[count++]=k-sides;shellTriangles[count++]=k;shellTriangles[count++]=next;
-                shellTriangles[count++]=k-sides;shellTriangles[count++]=next;shellTriangles[count++]=next-sides;
             }
         }
-        g.R.DrawColoredMesh(shellXY,shellRGBA,shellTriangles,count,bubbleDetail,bubbleDetail==null?null:shellUV);
+        g.R.DrawColoredMesh(shellXY,shellRGBA,bubble.Triangles,bubble.Triangles.Length,bubbleDetail,bubbleDetail==null?null:shellUV);
     }
 
     static void Stroke(SpriteRenderer r,V a,V b,float width,float red,float green,float blue,float alpha)

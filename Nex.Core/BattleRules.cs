@@ -50,6 +50,7 @@ public sealed class OriginalBuilding
     public bool Naval { get; }
     public bool Powered { get; }
     public bool Capturable { get; }
+    internal int MineralStorage { get; }
     public bool Spyable { get; }
     public bool Repairable { get; }
     public float BuildMultiplier { get; }
@@ -79,6 +80,7 @@ public sealed class OriginalBuilding
         Wall=Data.Has("Wall");
         Naval=Data.Has("Naval");
         Powered=Data.Has("Powered");
+        MineralStorage=Data.Int("Storage",0,0,1000000);
         Spyable=Data.Has("Spyable");
         Capturable=Data.Has("Capturable");
         Repairable=Data.Has("Repairable",true);
@@ -117,10 +119,14 @@ public sealed class BattleRules
     public RuleRow General { get; }
     public RuleRow Combat { get; }
     public RuleRow Economy { get; }
+    internal MineralCycleRules MineralCycle { get; }
+    internal RefiningRules Refining { get; }
     public RuleRow Support { get; }
     public RuleRow Radiation { get; }
     public RuleRow Special { get; }
     public RuleRow Training { get; }
+    internal RankSteps Promotions { get; }
+    internal bool InfantryGuardLeash { get; }
     public RuleRow Service { get; }
     public RuleRow Field { get; }
     internal float GuardThreshold {get;}
@@ -155,6 +161,8 @@ public sealed class BattleRules
         General=Row("General");
         Combat=Row("CombatDamage");
         Economy=Row("NexEconomy");
+        MineralCycle=new(this);
+        Refining=new(Economy);
         Defense=Row("NexDefense");
         Support=Row("NexSupport");
         Radiation=Row("Radiation");
@@ -165,8 +173,10 @@ public sealed class BattleRules
                 if (weapon["Warhead"] is {} head && Row(head).Has("BombDisarm"))
                     disarmWeapons.Add(name);
         Training=Row("NexVeterancy");
+        Promotions=RankSteps.Read(Training);
         Service=Row("NexService");
         Field=Row("NexCombat");
+        InfantryGuardLeash=Field.Has("InfantryGuardLeash",true);
         GuardThreshold=Field.Value("GuardMinimumRatio",.02f,0,100);
         ReturnFireThreshold=Field.Value("RetaliateMinimumRatio",.01f,0,100);
         Intel=Row("NexIntel");

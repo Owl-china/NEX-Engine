@@ -14,7 +14,7 @@ internal static partial class StockParityTests
         Radiation(t,rules);
         Parasites(t,rules);
         NavalOrders(t);
-        Veterans(t,rules);
+        CounterAndGuard(t);
     }
 
     static partial void Veterans(TestRunner t,BattleRules rules);

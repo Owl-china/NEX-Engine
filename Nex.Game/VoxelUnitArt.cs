@@ -254,23 +254,52 @@ public sealed partial class VoxelUnitArt
     }
 
     private readonly Dictionary<VxlLimb, VoxelSurface> _surfaces = new();
-    private readonly Dictionary<int, (VoxelSurface Surface, Matrix4x4 Local)[]> _solidFrames = new();
+    private readonly Dictionary<int,SolidPart[]> _solidFrames = new();
+    // Keys refer to the VXL file order, even when the drawing order moves
+    // the rotors behind the fuselage. Cache rest transforms, never live edits.
+    private readonly record struct SolidPart(VoxelSurface Surface,Matrix4x4 Local,Matrix4x4 Rest,
+        int Index,string? BodyKey,string? TowerKey,string? TubeKey)
+    {
+        internal Matrix4x4 Placed(ModelLayout? layout,string group)
+        {
+            if(BodyKey==null||layout is not {Poses.Count:>0})return Local;
+            var key=group switch {ModelLayout.Tower=>TowerKey,ModelLayout.Tube=>TubeKey,_=>BodyKey};
+            if(key==null||!layout.Poses.TryGetValue(key,out var pose))return Local;
+            return ModelLayout.Pixels(pose.Animate(ModelLayout.Cells(Rest),ModelLayout.Cells(Local)));
+        }
+    }
 
-    // 相同 VXL 的各 HVA 帧只缓存部件姿态，不复制体素也不产生新纹理。
-    private (VoxelSurface Surface, Matrix4x4 Local)[] SolidParts(int frame)
+    private int FileIndex(int frame,VxlLimb limb)
+    {
+        var raw=LimbsAt(frame);
+        for(int j=0;j<raw.Count;j++)if(ReferenceEquals(raw[j],limb))return j;
+        throw new InvalidDataException("无法识别体素肢体。");
+    }
+    private SolidPart[] SolidParts(int frame)
     {
         frame = Math.Clamp(frame, 0, FrameCount - 1);
         if (_solidFrames.TryGetValue(frame, out var cached)) return cached;
         var parts = BuildParts(frame);
-        var result = new (VoxelSurface, Matrix4x4)[parts.Count];
+        var result = new SolidPart[parts.Count];
         for (var i = 0; i < parts.Count; ++i)
         {
             var (limb, transform, width) = parts[i];
             if (!_surfaces.TryGetValue(limb, out var surface))
                 _surfaces[limb] = surface = new VoxelSurface(limb, _palette, _vpl, _brightness);
-            result[i] = (surface, VoxelSurface.LimbMatrix(transform ?? HvaTransform.Identity, width));
+            var local=VoxelSurface.LimbMatrix(transform??HvaTransform.Identity,width);
+            int index=FileIndex(frame,limb);
+            var rest=local;
+            if(parts.Count>1&&frame!=0)
+                foreach(var prior in SolidParts(0))if(prior.Index==index){rest=prior.Local;break;}
+            string? Key(string root)=>parts.Count>1?ModelLayout.LimbKey(root,index):null;
+            result[i]=new(surface,local,rest,index,Key(ModelLayout.Body),Key(ModelLayout.Tower),Key(ModelLayout.Tube));
         }
         return _solidFrames[frame] = result;
+    }
+    internal Matrix4x4 LimbPlacement(int frame,int index,ModelLayout? layout,string group=ModelLayout.Body)
+    {
+        foreach(var part in SolidParts(frame))if(part.Index==index)return part.Placed(layout,group);
+        throw new ArgumentOutOfRangeException(nameof(index));
     }
 
     // 棋盘和资源浏览器共享 VXL 的朝向约定，沿用各自的帧数和取景范围。
@@ -283,32 +312,32 @@ public sealed partial class VoxelUnitArt
     }
 
     internal void DrawSolid(SpriteRenderer renderer, int frame, Matrix4x4 model, Matrix4x4 projection, float alpha, float flash,
-        UnitLight lighting = default, UnitPickSink pick = default)
+        UnitLight lighting = default, UnitPickSink pick = default, ModelLayout? layout=null, string group=ModelLayout.Body)
     {
         foreach (var part in SolidParts(frame))
-            pick.DrawVoxels(renderer, part.Surface, part.Local * model, projection, alpha, flash, lighting);
+            pick.DrawVoxels(renderer, part.Surface, part.Placed(layout,group) * model, projection, alpha, flash, lighting);
     }
 
     // 在 HVA 部件变换之后取支撑高度，翻转时不会绕模型原点钻进地面。
-    internal float LowestZ(int frame, Matrix4x4 orientation)
+    internal float LowestZ(int frame, Matrix4x4 orientation, ModelLayout? layout=null, string group=ModelLayout.Body)
     {
         float z = float.PositiveInfinity;
         foreach (var part in SolidParts(frame))
         {
-            var m = part.Local * orientation;
+            var m = part.Placed(layout,group) * orientation;
             foreach (var point in part.Surface.Extents)
                 z = MathF.Min(z, point.X*m.M13 + point.Y*m.M23 + point.Z*m.M33 + m.M43);
         }
         return z;
     }
 
-    internal (float Left, float Top, float Right, float Bottom) SolidBounds(int frame, Matrix4x4 transform)
+    internal (float Left, float Top, float Right, float Bottom) SolidBounds(int frame, Matrix4x4 transform, ModelLayout? layout=null)
     {
         var min = new Vector2(float.MaxValue);
         var max = new Vector2(float.MinValue);
         foreach (var part in SolidParts(frame))
         {
-            var matrix = part.Local * transform;
+            var matrix = part.Placed(layout,ModelLayout.Body) * transform;
             foreach (var point in part.Surface.Extents)
             {
                 var p = Vector3.Transform(point, matrix);

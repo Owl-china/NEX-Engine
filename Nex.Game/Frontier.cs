@@ -33,6 +33,25 @@ internal sealed record FrontierRules
     internal string LargeHull {get;init;}="dred";
     internal int Tanks {get;init;}=4;
     internal int Credits {get;init;}=50000;
+    internal int Opponent {get;init;}
+    internal int OpponentSide {get;init;}
+    internal int OpponentCredits {get;init;}=-1;
+    internal int OpponentDistance {get;init;}=19;
+    internal bool ShortGame {get;init;}
+    internal int GameSpeed {get;init;}=100;
+    internal int BuildSpeed {get;init;}=100;
+    internal bool AllowSuperWeapons {get;init;}=true;
+    internal bool AllowMcvRedeploy {get;init;}=true;
+    internal bool AllowStolenTech {get;init;}=true;
+    internal bool AllowNavalCombat {get;init;}=true;
+    internal bool MultiEngineer {get;init;}
+    internal bool ExploreMap {get;init;}
+    internal bool Blackout {get;init;}
+    internal int CaptureTeamSize {get;init;}=3;
+    internal int TechLevel {get;init;}
+    internal int StartView {get;init;}
+    internal Faction StartFaction {get;init;}=Faction.Allied;
+    internal WeatherType? StartWeather {get;init;}
     internal int Seed {get;init;}=2741;
     internal int VolcanoScale {get;init;}=60;
     internal int MountainScale {get;init;}=62;
@@ -54,6 +73,28 @@ internal sealed record FrontierRules
             ? name.Trim().ToLowerInvariant() : old;
         return this with
         {
+            Opponent=Read(nameof(Opponent),Opponent,0,4),
+            OpponentSide=Read(nameof(OpponentSide),OpponentSide,0,2),
+            OpponentCredits=Read(nameof(OpponentCredits),OpponentCredits,-1,999999),
+            OpponentDistance=Read(nameof(OpponentDistance),OpponentDistance,12,28),
+            ShortGame=Flag(nameof(ShortGame),ShortGame),
+            GameSpeed=Read(nameof(GameSpeed),GameSpeed,25,200),
+            BuildSpeed=Read(nameof(BuildSpeed),BuildSpeed,25,500),
+            AllowSuperWeapons=Flag(nameof(AllowSuperWeapons),AllowSuperWeapons),
+            AllowMcvRedeploy=Flag(nameof(AllowMcvRedeploy),AllowMcvRedeploy),
+            AllowStolenTech=Flag(nameof(AllowStolenTech),AllowStolenTech),
+            AllowNavalCombat=Flag(nameof(AllowNavalCombat),AllowNavalCombat),
+            MultiEngineer=Flag(nameof(MultiEngineer),MultiEngineer),
+            ExploreMap=Flag(nameof(ExploreMap),ExploreMap),
+            Blackout=Flag(nameof(Blackout),Blackout),
+            CaptureTeamSize=Read(nameof(CaptureTeamSize),CaptureTeamSize,2,10),
+            TechLevel=Read(nameof(TechLevel),TechLevel,0,10),
+            StartView=Read(nameof(StartView),StartView,0,8),
+            StartFaction=Enum.TryParse<Faction>(v.GetValueOrDefault(nameof(StartFaction)),true,out var side) &&
+                Enum.IsDefined(side) ? side : StartFaction,
+            StartWeather=string.Equals(v.GetValueOrDefault(nameof(StartWeather)),"Auto",StringComparison.OrdinalIgnoreCase)
+                ? null : Enum.TryParse<WeatherType>(v.GetValueOrDefault(nameof(StartWeather)),true,out var sky) &&
+                    Enum.IsDefined(sky) ? sky : StartWeather,
             StudioLive=Flag(nameof(StudioLive),StudioLive),
             StudioOpponentDistance=Read(nameof(StudioOpponentDistance),StudioOpponentDistance,12,28),
             Gyre=Flag(nameof(Gyre),Gyre), NavalTrials=Flag(nameof(NavalTrials),NavalTrials),
@@ -72,7 +113,7 @@ internal sealed record FrontierRules
             SmallHull=Hull(nameof(SmallHull),SmallHull), MediumHull=Hull(nameof(MediumHull),MediumHull),
             LargeHull=Hull(nameof(LargeHull),LargeHull),
             Base=Flag(nameof(Base),Base), Fleet=Flag(nameof(Fleet),Fleet), Reveal=Flag(nameof(Reveal),Reveal),
-            Tanks=Read(nameof(Tanks),Tanks,0,8), Credits=Read(nameof(Credits),Credits,0,999999),
+            Tanks=Read(nameof(Tanks),Tanks,0,10), Credits=Read(nameof(Credits),Credits,0,999999),
             Seed=Read(nameof(Seed),Seed,0,1000000), Trees=Read(nameof(Trees),Trees,0,200),
             VolcanoScale=Read(nameof(VolcanoScale),VolcanoScale,35,70),
             MountainScale=Read(nameof(MountainScale),MountainScale,35,70),

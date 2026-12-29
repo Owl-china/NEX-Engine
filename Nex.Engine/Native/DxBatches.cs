@@ -55,8 +55,19 @@ internal sealed unsafe partial class DxRenderer
         _faces[_indices++] = p; _faces[_indices++] = p + 1; _faces[_indices++] = p + 2;
         _faces[_indices++] = p; _faces[_indices++] = p + 2; _faces[_indices++] = p + 3;
     }
-    private static readonly (float Sin, float Cos)[] GlowRing = Ring(28);
-    private static readonly (float Sin, float Cos)[] CircleRing = Ring(10);
+    // 小粒子与光晕反复使用同一组分段角。保留末点在 2π 处的原始浮点舍入。
+    private static readonly (float Sin, float Cos)[][] FanRings = BuildFanRings();
+    private static readonly (float Sin, float Cos)[] GlowRing = FanRings[28];
+
+    private static (float, float)[][] BuildFanRings()
+    {
+        var rings = new (float, float)[33][];
+        for (int i = 1; i < rings.Length; i++) rings[i] = Ring(i);
+        return rings;
+    }
+
+    internal static ReadOnlySpan<(float Sin, float Cos)> CachedFan(int segments) =>
+        (uint)segments < (uint)FanRings.Length ? FanRings[segments] : default;
 
     private static (float, float)[] Ring(int segments)
     {
@@ -67,6 +78,7 @@ internal sealed unsafe partial class DxRenderer
     }
 
     // 共享圆心与相邻边缘点。最后一点仍按原角度求值，保留浮点舍入与三角形顺序。
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     internal void Fan(float x, float y, float rx, float ry, uint center, uint rim, int segments)
     {
         if (x + MathF.Abs(rx) < 0 || x - MathF.Abs(rx) > _width ||
@@ -76,14 +88,14 @@ internal sealed unsafe partial class DxRenderer
             QueueGlow(new Glow(x, y, rx, ry, center, rim));
             return;
         }
-        var ring = segments switch { 28 => GlowRing, 10 => CircleRing, _ => null };
+        var ring = CachedFan(segments);
         Reserve(0, checked(segments + 2), checked(3 * segments));
         int origin = _vertices;
         _points[_vertices++] = new Vertex(x, y, 0, 0, 0, center);
         _points[_vertices++] = new Vertex(x + rx, y, 0, 0, 0, rim);
         for (int i = 1; i <= segments; i++)
         {
-            var (sin, cos) = ring == null ? MathF.SinCos(i * MathF.Tau / segments) : ring[i - 1];
+            var (sin, cos) = ring.IsEmpty ? MathF.SinCos(i * MathF.Tau / segments) : ring[i - 1];
             _faces[_indices++] = origin;
             _faces[_indices++] = _vertices - 1;
             _faces[_indices++] = _vertices;
@@ -111,34 +123,44 @@ internal sealed unsafe partial class DxRenderer
             for (int lane = 0; lane < Vector<int>.Count; lane++) max = Math.Max(max, peaks[lane]);
         }
         for (; cursor < count; cursor++) max = Math.Max(max, indices[cursor]);
-        int n = max + 1, stride = depth ? 3 : 2;
+        int n = max + 1;
         Reserve(texture, n, count, depth ? (equal ? 2 : 1) : 0);
-        int first = _vertices, start = _indices;
-        // 顶点和索引只在提交前存活，海面下一批可立即重用源数组。
-        void Pack(int part, int parts)
-        {
-            int end = n * (part + 1) / parts;
-            for (int i = n * part / parts; i < end; i++)
-                _points[first + i] = new Vertex(xyz[stride * i], xyz[stride * i + 1], depth ? xyz[stride * i + 2] : surfaceZ,
-                    uv == null ? 0 : uv[i * 2], uv == null ? 0 : uv[i * 2 + 1], colors[i]);
-            int limit = count * (part + 1) / parts;
-            int index = count * part / parts;
-            if (first == 0)
-            {
-                Array.Copy(indices, index, _faces, start + index, limit - index);
-                return;
-            }
-            if (Vector.IsHardwareAccelerated)
-            {
-                var offset = new Vector<int>(first);
-                for (; index <= limit - Vector<int>.Count; index += Vector<int>.Count)
-                    (new Vector<int>(indices, index) + offset).CopyTo(_faces, start + index);
-            }
-            for (; index < limit; index++) _faces[start + index] = first + indices[index];
-        }
-        if (n >= 16384 && Workers > 1) Parallel.For(0, Workers, k => Pack(k, Workers));
-        else Pack(0, 1);
+        var batch = new MeshCopy(_points, _faces, xyz, colors, indices, uv, n, count, _vertices, _indices, depth, surfaceZ);
+        if (n >= 16384 && Workers > 1) Parallel.For(0, Workers, batch.Part);
+        else batch.Pack(0, 1);
         _vertices += n; _indices += count;
+    }
+
+    // 普通小网格直接在当前线程打包。只有大网格才需要为 Parallel.For 创建委托。
+    // 两条路径在返回前都完成复制，调用者下一批可以立即复用输入数组。
+    internal readonly struct MeshCopy(Vertex[] _points, int[] _faces, float[] xyz, uint[] colors, int[] indices,
+        float[]? uv, int n, int count, int first, int start, bool depth, float surfaceZ)
+    {
+        internal void Part(int part) => Pack(part, Workers);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+        internal void Pack(int part, int parts)
+        {
+            int stride = depth ? 3 : 2;
+                int end = n * (part + 1) / parts;
+                for (int i = n * part / parts; i < end; i++)
+                    _points[first + i] = new Vertex(xyz[stride * i], xyz[stride * i + 1], depth ? xyz[stride * i + 2] : surfaceZ,
+                        uv == null ? 0 : uv[i * 2], uv == null ? 0 : uv[i * 2 + 1], colors[i]);
+                int limit = count * (part + 1) / parts;
+                int index = count * part / parts;
+                if (first == 0)
+                {
+                    Array.Copy(indices, index, _faces, start + index, limit - index);
+                    return;
+                }
+                if (Vector.IsHardwareAccelerated)
+                {
+                    var offset = new Vector<int>(first);
+                    for (; index <= limit - Vector<int>.Count; index += Vector<int>.Count)
+                        (new Vector<int>(indices, index) + offset).CopyTo(_faces, start + index);
+                }
+                for (; index < limit; index++) _faces[start + index] = first + indices[index];
+            }
     }
 
     private Page Stream<T>(T[] values, int count, out int offset, out uint length) where T : unmanaged

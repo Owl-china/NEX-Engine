@@ -81,6 +81,7 @@ internal sealed partial class VolcanicTerrain
         // Select once per scene, never consume the terrain or simulation RNG.
         SeaSeed=rules.SeaSeed>0 ? rules.SeaSeed : new Random().Next(1,int.MaxValue);
         this.quality=quality;
+        bubble=new BubbleShape(quality.Level);
         rise=rules.Relief*15;
         CreateField();
         FindAlcoves();

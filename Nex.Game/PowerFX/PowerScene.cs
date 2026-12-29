@@ -120,6 +120,9 @@ public sealed partial class Ra2Game
     private Texture? _powerNoise,_powerCopy;
     private bool _powerCopied;
     private float _powerNotice;
+    private bool? _powerLook;
+    internal void ConfigurePowerStyle(string? style) =>
+        _powerLook=style?.ToUpperInvariant() switch {"A"=>false,"B"=>true,_=>null};
     private bool PowerOn => _power is {Enabled:true};
     private bool ClassicPower => _power is {B:true};
     private PowerSettings PowerOptions => _power!.Rules;
@@ -140,8 +143,6 @@ public sealed partial class Ra2Game
         _power?.Dispose();_power=null;
         _powerNoise?.Dispose();_powerNoise=null;
         _powerCopy?.Dispose();_powerCopy=null;
-        _trialLeft?.Dispose();_trialLeft=null;
-        _trialRight?.Dispose();_trialRight=null;
         _powerNotice=0;
     }
 

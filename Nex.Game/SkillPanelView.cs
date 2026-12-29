@@ -143,10 +143,14 @@ public sealed partial class Ra2Game
             string head=cell.Label, tip=cell.Button.Tip;
             if (cell.Button.Product is {} product && ProductCatalog.Get(product) is {} def)
                 head=cell.Button.Name+"   $"+_world.ProductionCostFor(PlayerOwner,def);
-            if (cell.Button.Command==Launch && s!=null && !s.IsSuperWeaponReady)
+            if (cell.Button.Command==Launch && _world.AllowSuperWeapons && s!=null && !s.IsSuperWeaponReady)
                 head+="   "+Math.Ceiling((1-s.SuperWeaponCharge)*GameWorld.SuperWeaponChargeSecondsFor(s.Type))+" 秒";
             if (cell.Button.Command==Deploy && unit?.IsHelicopter==true) tip="切换直升机的着陆与起飞状态";
             else if (cell.Button.Command==Deploy && unit?.DeployInto!=null) tip="原地展开基地车，四周需要留出空地";
+            else if (cell.Button.Command==Capture && _world.MultiEngineer)
+                tip=$"占领需 {_world.CaptureTeamSize} 名工程师同时到位，维修只需 1 名";
+            else if (cell.Button.Command==Infiltrate && !_world.AllowStolenTech)
+                tip="可渗透电厂等设施，本局禁止窃取科技";
             int hotkey=Bindings[SkillId(cell.Button)];
             if(hotkey!=0 && KeyIndex(hotkey)==hover) tip=KeyBindings.Format(hotkey)+"   "+tip;
             float tw=Math.Min(382,SidebarLeft/g.S-24), left=Math.Max(4,x+w-tw);

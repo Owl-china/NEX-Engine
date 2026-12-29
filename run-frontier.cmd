@@ -8,7 +8,7 @@ if not exist "%RA2_DIR%\ra2.mix" (
     echo [NEX] Missing assets\YR\ra2.mix
     exit /b 1
 )
-set "site=0"
+set "site="
 for %%i in (1 2 3 4 5 6 7 8) do if "%~1"=="%%i" set "site=%%i"
 if not exist "%game%\Nex.exe" goto build
 if not exist "%game%\Assets\WeatherOcean\StoneGardens.coverage" goto build
@@ -31,7 +31,11 @@ if /i "%~1"=="--check" (
     findstr /L /C:"[Frontier]" "rules\rulesmd.beta.ini" >nul || exit /b 1
     echo [NEX] Frontier Beta ready.
 ) else (
-    start "" "Nex.exe" --mode frontier --map %site%
+    if defined site (
+        start "" "Nex.exe" --mode frontier --map %site%
+    ) else (
+        start "" "Nex.exe" --mode frontiersetup
+    )
 )
 popd
 endlocal

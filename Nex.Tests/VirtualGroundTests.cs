@@ -1,6 +1,8 @@
 #if NEX_BETA
 using System;
 using System.Linq;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Security.Cryptography;
 using Nex.App;
@@ -90,8 +92,39 @@ internal static class VirtualGroundTests
         finally { folder.Delete(true); }
     }
 
+    private static void CheckFilterOrder(TestRunner t)
+    {
+        var random=new Random(2901);
+        foreach (int width in new[] { 17, 63, 280, 368 })
+        {
+            const int rows=19;
+            var input=new Vector4[width*rows];
+            for(int i=0;i<input.Length;i++)
+                input[i]=new Vector4(random.NextSingle(),random.NextSingle()-1,random.NextSingle()*255,-1.6f);
+            foreach(bool vertical in new[] { false, true })
+            {
+                int radius=vertical?4:7, stride=vertical?width:1;
+                int skip=vertical?radius:0, edge=vertical?0:radius;
+                var expected=input.ToArray();
+                var actual=input.ToArray();
+                for(int y=skip;y<rows-skip;y++)
+                for(int x=edge;x<width-edge;x++)
+                {
+                    int k=y*width+x;
+                    Vector4 sum=default;
+                    for(int j=-radius;j<=radius;j++)sum+=input[k+j*stride];
+                    expected[k]=sum/(2*radius+1);
+                }
+                TemperateHd.Chunk.FilterBand(input,actual,width,rows-2*skip,edge,stride,radius,skip*width);
+                t.Check(MemoryMarshal.AsBytes(actual.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(expected.AsSpan())),
+                    $"滤波保留加法顺序、边缘和行尾，宽 {width}，纵向 {vertical}");
+            }
+        }
+    }
+
     internal static void Run(TestRunner t)
     {
+        CheckFilterOrder(t);
         CheckRootCache(t);
         byte[] clearBank=[255,85,9,0,255,85,9,0,0,0,0,0,0,0,0,0];
         t.Check(TemperateView.EmptyBank(clearBank,8) && TemperateView.EmptyBank(clearBank.AsSpan(0,8),8),

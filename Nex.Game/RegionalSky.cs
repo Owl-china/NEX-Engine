@@ -13,6 +13,7 @@ public sealed partial class Ra2Game
         bool frontier=InFrontier && _volcanic==null;
         WeatherClimate primary=_volcanic!=null?WeatherClimate.Volcanic:
             frontier?WeatherClimate.Temperate:WeatherClimates.From(_theater.Extension);
+        _world.VortexWall=_volcanic is {} terrain ? (x,y)=>terrain.At(x,y)==VolcanicTile.Cliff : null;
         _world.ConfigureClimates(primary,_mapCells,frontier?FrontierMap.Climate:null);
         if(_weatherOption!=null)ApplyRequestedWeather();
     }
@@ -54,7 +55,7 @@ public sealed partial class Ra2Game
 
     void UpdateWeatherSchedule(float dt)
     {
-        if(_weatherOption!=null || _weatherLab || InPowerLab || FlightUI && _avManual)return;
+        if(_weatherOption!=null || _weatherLab || FlightUI && _avManual)return;
         float hour=WeatherTimetable.Wrap(12+LightingPhase*24);
         _world.Climates?.Advance(dt,hour,_fixedHour.HasValue?0:24f/DayNightCycle.DayLengthSeconds);
     }

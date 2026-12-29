@@ -6,11 +6,22 @@ namespace Nex.Core;
 public sealed partial class Unit
 {
     private bool _stayOnGuard;
+    // 表现时钟只在准备实际一发时重启，独立于目标锁定和弹头释放计时。
+    private float _firePoseAge=float.PositiveInfinity;
+    public float InfantryFireTime => State==UnitState.Attacking && !IsChasing &&
+        Target is {IsDead:false} ? _firePoseAge:float.PositiveInfinity;
+    internal bool GuardWithinWeapon => IsDeployed || !IsVehicle && BattleRules.Active?.InfantryGuardLeash==true;
+    internal bool InGuardReach(IDamageable target,float distanceSquared)
+    {
+        if(!GuardWithinWeapon)return true;
+        var reach=RangeAgainst(target);
+        return distanceSquared<=reach*reach && ContactDistance(target)>=MinimumAgainst(target);
+    }
     internal void PassiveAttack(IDamageable target)
     {
         Attack(target);
-        _stayOnGuard=Target==target && BattleRules.Active is {} rules &&
-            rules.Field.Has("PassiveApproach",true) && !rules.Actor(ProfileType).Has("CanApproachTarget",true);
+        _stayOnGuard=Target==target && (GuardWithinWeapon || BattleRules.Active is {} rules &&
+            rules.Field.Has("PassiveApproach",true) && !rules.Actor(ProfileType).Has("CanApproachTarget",true));
     }
 
     internal bool EffectiveAgainst(IDamageable target,bool retaliation=false)
@@ -45,7 +56,8 @@ public sealed partial class GameWorld
         else if(source is not Structure || u.AirTargetsOnly || u.TargetsInfantryOnly ||
             u.HasC4 || !u.Allows(source))return;
         if(!u.EffectiveAgainst(source,true) || u.ContactDistance(source)<u.MinimumAgainst(source))return;
-        u.PassiveAttack(source);
+        float dx=u.X-source.CenterX,dy=u.Y-source.CenterY;
+        if(u.InGuardReach(source,dx*dx+dy*dy))u.PassiveAttack(source);
     }
 }
 #endif

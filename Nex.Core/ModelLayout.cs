@@ -8,11 +8,25 @@ using System.Linq;
 
 namespace Nex.Core;
 
+// Ratios keep the marks aligned when the unit is rescaled. Width is measured
+// between the two outside edges. Band is the width of one tire / total width.
+public readonly record struct SnowTrackGauge(float Width, float Band)
+{
+    public const float MinWidth=.20f, MaxWidth=1.60f, MinBand=.05f, MaxBand=.45f;
+    public static readonly SnowTrackGauge Auto=new(.98f,.20f);
+    public (float Outer,float Tire,float HalfSpacing) Measure(float bodyWidth)
+    {
+        float outer=bodyWidth*Width, tire=outer*Band;
+        return (outer,tire,(outer-tire)*.5f);
+    }
+}
+
 // Axes are body forward, lateral and up in cells. Cut polygons use normalized
 // body X/Y after HVA frame zero. Last polygon wins, leaving other voxels intact.
-public sealed class ModelLayout
+public sealed partial class ModelLayout
 {
     public const string Section="ModelLayout";
+    public SnowTrackGauge? SnowTracks {get;set;}
     public const int MaxPoints=32, MaxCuts=48, MaxVertices=96;
     public readonly List<Vector3>[] Points={new(),new(),new(),new(),new(),new(),new()};
     public readonly List<(int Part,Vector2[] Vertices)> Cuts=new();
@@ -44,21 +58,32 @@ public sealed class ModelLayout
             if(Points[i].Count>0)sections.Add(Channels[i]+":"+string.Join("|",Points[i].Select(v=>N(v.X)+","+N(v.Y)+","+N(v.Z))));
         foreach(var (part,poly) in Cuts)
             sections.Add(part+":"+string.Join("|",poly.Select(v=>N(v.X)+","+N(v.Y))));
+        foreach(var (key,node) in Poses.OrderBy(x=>x.Key,StringComparer.Ordinal))sections.Add(EncodeNode(key,node));
+        if(SnowTracks is { } gauge)sections.Add("W:"+N(gauge.Width)+","+N(gauge.Band));
         return string.Join("/",sections);
     }
     public static ModelLayout Parse(string s)
     {
         var result=new ModelLayout();
         if(string.IsNullOrEmpty(s))return result;
-        static InvalidDataException Error()=>new("点位或切割轮廓无效，请检查数量和坐标范围。");
+        static InvalidDataException Error()=>new("点位、切割轮廓或车辙宽度无效，请检查数量和取值范围。");
         static float Read(string token,float lo,float hi)=>
             float.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out float n)&&n>=lo&&n<=hi?n:throw Error();
         if(s.Length>200000)throw Error();
         foreach(string entry in s.Split('/'))
         {
             if(entry.Length<3||entry[1]!=':')throw Error();
+            if(entry[0]=='W')
+            {
+                if(result.SnowTracks!=null||entry[2..].Split(',') is not [var width,var band])throw Error();
+                result.SnowTracks=new SnowTrackGauge(
+                    Read(width,SnowTrackGauge.MinWidth,SnowTrackGauge.MaxWidth),
+                    Read(band,SnowTrackGauge.MinBand,SnowTrackGauge.MaxBand));
+                continue;
+            }
             int kind=Channels.IndexOf(entry[0]);
             var parts=entry[2..].Split('|');
+            if(entry[0]=='N'){result.ReadNode(parts);continue;}
             if(kind>=0)
             {
                 var points=result.Points[kind];

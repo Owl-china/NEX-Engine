@@ -45,8 +45,7 @@ public sealed partial class Ra2Game
     private const float HourStep=(TimeWidth+8)/7;
     private bool OverTime => _weatherLab && !_labHidden &&
         IsInButton(LabPanelLeft,TimeTop,LabPanelLeft+LabPanelWidth,TimeTop+TimeHeight);
-    private float LightingPhase => InPowerLab ? DayNightCycle.PhaseOfHour(_fixedHour??13f) :
-        _weatherLab ? _labClock.Phase :
+    private float LightingPhase => _weatherLab ? _labClock.Phase :
         _fixedHour is float h ? DayNightCycle.PhaseOfHour(h) : DayNightCycle.Phase(_elapsed);
 
     private void ResetLabTime()

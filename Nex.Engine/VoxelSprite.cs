@@ -425,6 +425,13 @@ public sealed partial class VoxelSprite
 
 #if NEX_BETA
     // 用原始覆盖率形成紧贴履带的暗芯，再叠加低对比的漫射边。留透明边以免线性采样跨边。
+    public static VoxelSprite BakeContactShadow(VoxelRaster footprint)
+    {
+        var raster=SoftShadow(footprint);
+        var mask=Texture.FromShadow(raster.Width,raster.Height,raster.Pixels);
+        return new VoxelSprite(mask,mask,raster.AnchorX,raster.AnchorY);
+    }
+
     private static ShadowRaster SoftShadow(VoxelRaster raster)
     {
         const int pad = 4;

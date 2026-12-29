@@ -11,9 +11,11 @@ public sealed partial class Ra2Game
 {
     private readonly Dictionary<(string,int),VoxelUnitArt> _siteMounts=new();
 
+    private readonly Dictionary<(string,int),VoxelUnitArt> _siteBarrels=new();
+    private readonly HashSet<string> _editableSites=new(StringComparer.OrdinalIgnoreCase);
     private void LoadSiteMounts(Ra2AssetLibrary library)
     {
-        _siteMounts.Clear();
+        _siteMounts.Clear();_siteBarrels.Clear();_editableSites.Clear();
         if(!BattleMedia.WeaponEffects)return;
         foreach(string type in BattleMedia.MountTypes("WeaponSiteMounts"))
             LoadMount(type,type);
@@ -24,6 +26,17 @@ public sealed partial class Ra2Game
             if(BuildingArt.Defense(library,alt,_theater.ArtLetter,_theater.BuildupLetter) is not {} body)continue;
             _buildingArt[type]=body;
             LoadMount(type,alt);
+        }
+
+        // Some defenses declare a VXL turret but have no automatic mount.
+        // Keep those art resources ready for live editing. Without a placement
+        // override their rendering and fire ports retain the original behavior.
+        foreach(string type in BattleMedia.MountTypes("WeaponDefenses"))
+        {
+            if(BattleMedia.Field("WeaponSiteMounts",type)!=null||BattleMedia.Field("WeaponSiteFallbacks",type)!=null||
+                !BattleMedia.Flag(type,"TurretAnimIsVoxel"))continue;
+            _editableSites.Add(type);
+            LoadMount(type,type);
         }
 
         void LoadMount(string type,string section)
@@ -38,15 +51,23 @@ public sealed partial class Ra2Game
                     Unit.TurretFacings,UnitBrightness,CellWidthFor);
                 if(turret==null)continue;
                 _siteMounts[(type,owner)]=turret;
-                if(owner==PlayerOwner && BattleMedia.UseBarrel(type))
+                if(ModelLayout.SiteBarrelFile(file) is {} tube&&library.Contains(tube)&&
+                    VoxelUnitArt.Load(library,tube,HvaSidecar(tube),palette,_voxelVpl,
+                        Unit.TurretFacings,UnitBrightness,CellWidthFor) is {} barrel)
+                    _siteBarrels[(type,owner)]=barrel;
+                if(owner==PlayerOwner && !_editableSites.Contains(type) && BattleMedia.UseBarrel(type))
                     BattleMedia.RegisterBarrels(type,turret.MuzzleTips(false,TileWidth*.5f));
             }
         }
     }
     private void DrawSiteMount(Structure site)
     {
-        if (SiteMountPose(site, out var model, out var projection) is {} turret)
-            turret.DrawSolid(Renderer,0,model,projection,1f,_world.AttackFlashOf(site));
+        if(SiteMountPose(site,out var model,out var projection) is not {} turret)return;
+        var layout=ModelLayout.For(site.Type);
+        var flash=_world.AttackFlashOf(site);
+        turret.DrawSolid(Renderer,0,model,projection,1f,flash,layout:layout,group:ModelLayout.Tower);
+        if(SiteTube(site,model,layout,out var mount) is {} tube)
+            tube.DrawSolid(Renderer,0,mount,projection,1f,flash,layout:layout,group:ModelLayout.Tube);
     }
     private readonly Dictionary<string,string> _emptyRacks=new(StringComparer.OrdinalIgnoreCase);
     private float _rackReload;

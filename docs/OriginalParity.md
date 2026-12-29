@@ -67,9 +67,10 @@
 | --- | --- |
 | NexParity、NexPrerequisiteGroups、NexParityPrerequisites、NexFactories | 建造时长、工厂与科技限制、机位、通用前置及本地例外 |
 | NexEconomy、NexService | 矿石每份 25，宝石 50，精炼器加成 25%。累计收益保留小数。维修步长、费用、机场补给、船坞与维修厂服务 |
+| NexMineralMap、NexMineralGrowth、NexHarvest、NexLedger | [采矿与经济](Mining.md)涵盖图层丰度、矿物生长、矿车调度、交货与收支明细 |
 | NexDefense、NexSupport | 防御武器、建筑护甲、电力、磁暴充电与光棱支援，铁幕、超时空、核弹、闪电、力场护盾、伞兵、侦察机 |
 | NexSpecialWeapons、NexHazardDisplay | 伊文延时炸弹、拆弹、鲍里斯空袭、辐射、寄生和声波。提示开关只影响表现 |
-| NexVeterancy、NexCombat、NexIntel | 按造价获得经验，军衔与精英武器，自愈、驻军、运输射击、反击、警戒范围、建造支点、雷达、潜航和声呐 |
+| NexVeterancy、NexCombat、NexIntel | 按累计击毁晋升，可切回造价经验，军衔与精英武器，自愈、驻军、运输射击、反击、警戒范围、建造支点、雷达、潜航和声呐 |
 | NexSpawn | 子机和导弹出动、补充、拦截与空架。首次更新 20 帧，周期 10 帧，同一组相邻两次发射间隔 20 帧。V3 补充 400 帧，无畏舰 80 帧，另加准备时间 |
 | General、CombatDamage、Radiation | 直接覆盖原版核心计时、攻击倍率和效果参数。生产基础帧由造价、BuildSpeed 与 FramesPerCredit 计算，逐阶段截断，默认 54 个进度阶段 |
 

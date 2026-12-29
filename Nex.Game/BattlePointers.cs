@@ -66,9 +66,10 @@ internal static class PointerRules
         return BattlePointer.Disguise;
     }
 
-    public static BattlePointer Infiltrate(Structure? building, int owner)
+    public static BattlePointer Infiltrate(Structure? building, int owner, GameWorld? world = null)
     {
-        if (building == null || building.Owner == owner || !GameWorld.CanInfiltrate(building))
+        if (building == null || building.Owner == owner ||
+            !(world?.CanOrderInfiltration(building) ?? GameWorld.CanInfiltrate(building)))
             return BattlePointer.NoEnter;
         return building.Type is BuildingCatalog.PowerPlant or BuildingCatalog.SovietPowerPlant
             or BuildingCatalog.SovietNuclearReactor ? BattlePointer.SpyPower : BattlePointer.Spy;
@@ -212,11 +213,11 @@ public sealed partial class Ra2Game
         {
             case SkillCommand.Capture when building is {IsUnderConstruction:false} && building.Owner==PlayerOwner:
                 return building.Hp<building.MaxHp || _world.HasCharge(building) ? BattlePointer.Repair : BattlePointer.NoEnter;
-            case SkillCommand.Infiltrate: return PointerRules.Infiltrate(building,PlayerOwner);
-            case SkillCommand.Capture: return enemy && building is { IsUnderConstruction:false }
+            case SkillCommand.Infiltrate: return PointerRules.Infiltrate(building,PlayerOwner,_world);
+            case SkillCommand.Capture: return enemy && building != null && GameWorld.CanCapture(building)
                 ? BattlePointer.Enter : BattlePointer.NoEnter;
             case SkillCommand.Rally: return inside ? BattlePointer.Rally : BattlePointer.NoRally;
-            case SkillCommand.Pack: return inside && !selectable ? BattlePointer.Move : BattlePointer.NoMove;
+            case SkillCommand.Pack: return _world.AllowMcvRedeploy && inside && !selectable ? BattlePointer.Move : BattlePointer.NoMove;
             case SkillCommand.MotionSkill:
                 foreach (var u in selected)
                     if (_skills.CanExecute(u,PlayerOwner,SkillCommand.MotionSkill,_panel.Overlay) && _world.CanUseMotionSkill(u,x,y))
@@ -232,7 +233,8 @@ public sealed partial class Ra2Game
         {
             if (!selectable && _world.SelectedStructure is {} factory && factory.Owner == PlayerOwner)
             {
-                if (BuildingCatalog.IsConstructionYard(factory.Type)) return inside ? BattlePointer.Move : BattlePointer.NoMove;
+                if (BuildingCatalog.IsConstructionYard(factory.Type))
+                    return _world.AllowMcvRedeploy && inside ? BattlePointer.Move : BattlePointer.NoMove;
                 if (ProductCatalog.ForFactory(factory.Type).Length > 0) return inside ? BattlePointer.Rally : BattlePointer.NoRally;
             }
             return select;
@@ -262,7 +264,7 @@ public sealed partial class Ra2Game
                 if (!SkillCatalog.Eligible(u,PlayerOwner)) continue;
                 if (!force && _skillTarget == null && building != null)
                 {
-                    if (u.IsInfiltrator) return PointerRules.Infiltrate(building,PlayerOwner);
+                    if (u.IsInfiltrator) return PointerRules.Infiltrate(building,PlayerOwner,_world);
                     if (u.Type == ProductCatalog.EngineerType)
                         return GameWorld.CanCapture(building) ? BattlePointer.Enter : BattlePointer.NoEnter;
                     if (u.HasC4) return BattlePointer.Demolish;

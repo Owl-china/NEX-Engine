@@ -18,6 +18,7 @@ internal sealed partial class WeatherOverlay
     {
         public readonly RegionalWeather Region=region;
         public GroundWaterState Soil;
+        public SnowImprints? Tracks;
         public Vector2 Travel,Velocity;
         public float Left=float.PositiveInfinity,Right=float.NegativeInfinity;
         public float Top=float.PositiveInfinity,Bottom=float.NegativeInfinity;
@@ -53,7 +54,6 @@ internal sealed partial class WeatherOverlay
         ResetPoolContacts();
         ResetGlass();
         ResetLightning();
-        ResetTracks();
         _activeSplashes=_activeRipples=_activeHails=_activeDrops=_activeFlakes=0;
         _activeHeatPatches=_boltCount=_iceCount=0;
         _impactBudget=_waterBudget=0;
@@ -103,7 +103,6 @@ internal sealed partial class WeatherOverlay
 
     private void UpdateGround(float dt,WeatherType type)
     {
-        float deposit=0;
         GroundWaterState state;
         if(_areas!=null && _local!=null)
         {
@@ -111,19 +110,18 @@ internal sealed partial class WeatherOverlay
             {
                 var sky=area.Region.Sky;
                 float added=Accumulate(ref area.Soil,sky.Type,sky.Intensity,dt);
-                if(area==_local)deposit=added;
+                AdvanceTracks(ref area.Tracks,area.Region.Climate==WeatherClimate.Snow,area.Soil.Cover,dt,added);
             }
             state=_local.Soil;
         }
         else
         {
             state=new(){Wet=_wet,Cover=_cover,Pool=_poolLevel,Clock=_poolClock};
-            deposit=Accumulate(ref state,type,_intensity,dt);
+            float deposit=Accumulate(ref state,type,_intensity,dt);
+            AdvanceTracks(ref _plainTracks,SnowTerrain,state.Cover,dt,deposit);
         }
         _wet=state.Wet;_cover=state.Cover;
         _poolLevel=state.Pool;_poolClock=state.Clock;_rainPower=state.Power;
-        if(_cover<.04f)ResetTracks();
-        else _trackClock+=dt*(1f+32f*deposit);
     }
 }
 #endif

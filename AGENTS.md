@@ -38,7 +38,7 @@
 
 - 「综合试验场」是原「天气实验室」和「五境海岸」的统一名称。后续开发、界面、测试和文档使用「综合试验场」。旧称和代码里的 `WeatherLabMap` 指同一张 500×500 多生态地图。
 - 名称定义在 `Nex.Game/WeatherLabMaps.cs` 的 `WeatherLabMap.DisplayName`。主菜单按 4 进入，开发启动参数为 `--mode provingground`，`--mode weatherlab` 是兼容别名。
-- 世界地图暂时在客户端隐藏，保留地图资源和开发取景命令 `--mode worldmap`。世界征服和性能测试是独立模式。
+- 世界地图暂时在客户端隐藏，保留地图资源和开发取景命令 `--mode worldmap`。世界征服暂时封存，保留实现，客户端不提供入口。性能测试是独立模式。
 
 ## Beta 画质与素材分级
 

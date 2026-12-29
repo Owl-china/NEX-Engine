@@ -213,6 +213,13 @@ public sealed partial class GameWorld
             for(int k=0;k<count;k++)
             {
                 var pad=pads[k];
+#if NEX_BETA
+                if(ModelLayout.For(unit.Type) is {} layout&&layout.ChangesPlacement(ModelLayout.Body))
+                {
+                    var posed=layout.DeckGame(new(pad.Forward,pad.Lateral,pad.Height),scale)/scale;
+                    pad=(posed.X,posed.Y,posed.Z);
+                }
+#endif
                 minX=MathF.Min(minX,pad.Forward);
                 maxX=MathF.Max(maxX,pad.Forward);
                 minY=MathF.Min(minY,pad.Lateral);

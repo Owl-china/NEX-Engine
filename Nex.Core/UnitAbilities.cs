@@ -271,14 +271,10 @@ public sealed partial class Unit
     internal void GrantVeterancy()
     {
         if (Rank!=0 || !CanPromote) return;
-        if(OriginalTraining && BattleRules.Active is {} rules)
-        {
-            Experience=Math.Min(1,CombatRankLimit);
-            ApplyTraining((int)Experience,rules);
-            return;
-        }
-        Kills = VeteranKillCount-1;
-        RegisterKill();
+        if(CombatRankLimit<1)return;
+        if(UsesExperience)Experience=1;
+        RankCounter=RankSteps.Active[1].Count;
+        ApplyTraining(1,BattleRules.Active);
     }
 }
 #endif

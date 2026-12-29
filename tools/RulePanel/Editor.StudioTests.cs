@@ -18,7 +18,8 @@ internal partial class Editor
             var one=assets.Model(ArtId(heli),33);var two=assets.Model(ArtId(heli),110);
             Check(one!=null&&two!=null&&one!=two&&Cameo(heli)!=null,"夜鹰预览与旋转");
             var field=LayoutField(heli)!;
-            void TestLayout(Page page,Action<string?> save)
+            void TestLayout(Page page,Action<string?> save,Dictionary<Field,string>? pads=null,
+                StudioAssets.Plan? mount=null,string? baseline=null)
             {
                 var body=new DockPanel{Resources=Resources,Background=Deep};
                 System.Windows.Documents.TextElement.SetFontSize(body,14);
@@ -32,7 +33,7 @@ internal partial class Editor
                     var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
                     encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
                     using var stream=File.Create(Path.Combine(folder,name+".png"));encoder.Save(stream);
-                });
+                },pads,mount,baseline);
             }
             if(field.Value=="")
             {
@@ -40,15 +41,40 @@ internal partial class Editor
                 Check(data.Index.Owner(field)==heli,"操作图对象归属");
                 TestLayout(heli,s=>layout=s);
                 var shape=Nex.Core.ModelLayout.Parse(layout!);
-                Check(shape.Points[0].Count==0&&shape.Points[1].Count==3&&shape.Points[2].Count>=1&&shape.Cuts.Count==1,"舱门撤回、开火和分件");
+                Check(shape.Points[0].Count==0&&shape.Points[1].Count==3&&shape.Points[2].Count>=1&&shape.Cuts.Count==1&&shape.Pose("B0").Degrees.Z==15,"舱门撤回、开火、部件和分件");
                 SaveLayout(field,layout!);
                 Check(MakeFrame(1,out int live,out _).Tables["rulesmd.beta.ini"].Contains("shad="+layout)&&live==1,"操作图实时草稿");
                 Travel(false);Check(!field.Present,"撤回操作图");
             }
+            TestLayout(tank,_=>{});
+            var ship=data.Index.Get("海军","CARRIER")!;
+            var shipField=LayoutField(ship)!;
+            var pads=new Dictionary<Field,string>();
+            string? draft=null;
+            TestLayout(ship,value=>draft=value,pads);
+            Check(pads.Count==1&&draft!=null,"机位和格纳库同时应用");
+            SaveLayout(shipField,draft!,pads);
+            var frame=MakeFrame(2,out int changed,out _);
+            Check(changed==2&&frame.Tables["artmd.ini"].Contains("VoxelDeckPad0="+pads.Values.Single())&&
+                frame.Tables["rulesmd.beta.ini"].Contains("carrier="+draft),"跨表挂点热调试");
+            Travel(false);Check(!data.Changes.Any(),"一次撤销机位与格纳库");
+            TestLayout(data.Index.Get("海军","DEST")!,_=>{});
             foreach(var actor in new[]{"E1","GAPOWR"})
             {
                 var item=data.Index.Get(actor=="E1"?"步兵":"建筑",actor)!;
                 TestLayout(item,_=>{});
+            }
+            foreach(string code in new[]{"NAFLAK","NALASR","GAGUN","NASAM","GTGCAN"})
+            {
+                var site=data.Index.Get("建筑",code)!;
+                var body=LayoutAsset(site,LayoutField(site)!);
+                Check(body.Sprite!=null&&body.SiteTurret?.Voxel==true,code+" 建筑底图与炮塔识别");
+                const string sample="P:0.15,0.06,0.2/S:0,0.2,0.35";
+                string? result=null;
+                TestLayout(site,text=>result=text,mount:body.SiteTurret,baseline:sample);
+                Check(result!=null&&result.StartsWith(sample)&&Nex.Core.ModelLayout.Parse(result).Pose("T").Degrees.Z==23,
+                    code+" 建筑炮塔与发射点组合往返");
+                TestLayout(site,_=>{},baseline:result);
             }
             Check(assets.Model(ArtId(tank),33)!=null&&assets.Model(ArtId(heavy),33)!=null,"双坦克预览");
         }

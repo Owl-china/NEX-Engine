@@ -329,7 +329,7 @@ internal static partial class StockParityTests
         {
             var data=OriginalUnits.Compose(original,Read("rulesmd")+
                 "\n[GAPOWR]\nCost=777\nStrength=456\nPower=333\nSight=12\nPrerequisite=GAPILE\nArmor=steel\n"+
-                "[Vulcan2]\nDamage=77\nRange=9\n[Riparius]\nValue=83\n[General]\nRepairStep=25\nURepairRate=.002\nReloadRate=.1\nChronoTrigger=no\nBuildSpeed=.3\nVeteranRatio=1\nVeteranSpeed=1.5\nVeteranSight=1.5\nVeteranCap=1\n[NexVeterancy]\nHealPerPulse=5\n[NexSpecialWeapons]\nAirstrikes=no\n[CombatDamage]\nIvanTimedDelay=30\nIvanDamage=125\n"+
+                "[Vulcan2]\nDamage=77\nRange=9\n[Riparius]\nValue=83\n[General]\nRepairStep=25\nURepairRate=.002\nReloadRate=.1\nChronoTrigger=no\nBuildSpeed=.3\nVeteranRatio=1\nVeteranSpeed=1.5\nVeteranSight=1.5\nVeteranCap=1\n[NexVeterancy]\nCostExperience=yes\nHealPerPulse=5\n[NexSpecialWeapons]\nAirstrikes=no\n[CombatDamage]\nIvanTimedDelay=30\nIvanDamage=125\n"+
                 "[NAINDP]\nUnitsCostBonus=0.6\n[GAAIRC]\nNumberOfDocks=2\n[GTNK]\nOpportunityFire=no\nCanRetaliate=no\n[NexCombat]\nGuardMinimumRatio=.1\nNavalOpportunityFire=no\n[V3BODY]\nStrength=125\n[V3]\nSpawnRegenRate=180\n[General]\nV3RocketTiltFrames=20\nV3RocketDamage=231\n[CARRIER]\nSpawnsNumber=2\n[HORNET]\nStrength=111\nPrimary=HornetBombE\n[CLEG]\nPrerequisiteOverride=GAPOWR\n[NexIntel]\nRadar=no\nSonar=no\nBaseNormal=no\nAreaMultiplier=3\n[ChronoSphereSpecial]\nRange=2.4\n[SUB]\nNavalTargeting=6\nLandTargeting=0\n[DEST]\nNavalTargeting=0\n");
             data.Install();
             UnitRules.LoadFromSections(data.Sections);
@@ -400,6 +400,20 @@ internal static partial class StockParityTests
             t.Check(w.EnqueueProduction(pad,"orca")&&w.EnqueueProduction(pad,"orca")&&!w.EnqueueProduction(pad,"orca"),"机场数值限制排队");
             OriginalUnits.Compose(original,Read("rulesmd")+"\n[NexSpecialWeapons]\nTimedBombs=no\n").Install();
             t.Check(!probe.CanDisarm, "关闭定时炸弹后已存在的单位不能拆弹");
+            void InstallTraining(string training)
+            {
+                var data=OriginalUnits.Compose(original,Read("rulesmd")+"\n[NexVeterancy]\n"+training+"\n");
+                data.Install();
+                UnitRules.LoadFromSections(data.Sections);
+                InfantryRules.LoadFromSections(data.Sections);
+                WeaponRules.LoadFromSections(data.Sections);
+            }
+            InstallTraining("CostExperience=no\nRankSteps=初始:0:1:1,二级:1:1.1:1,三级:2:1.2:1,四级:3:1.3:1,五级:4:1.4:1,六级:6:1.6:0.8");
+            var six=World().Spawn("gi",0,8,8,1);
+            for(int i=0;i<7;i++)six.RegisterKill();
+            t.Check(six.Rank==5 && six.RankName=="六级" && six.Kills==7 && six.NextRankCount==0,"修改配置扩到六级，无固定四级索引封顶");
+            InstallTraining("CostExperience=yes");
+            Veterans(t,BattleRules.Active!);
         }
         finally { Ra2Game.LoadRules(assets); }
         t.Check(probe.CanDisarm, "重新载入原规则后恢复现有单位的拆弹权限");

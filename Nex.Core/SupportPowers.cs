@@ -22,6 +22,7 @@ public sealed partial class GameWorld
 
     public bool GrantsSupport(Structure s)
     {
+        if (!AllowSuperWeapons && IsSuperWeaponStructure(s.Type)) return false;
         if(s.IsDead || s.IsUnderConstruction || s.IsPacking || _erasing.ContainsKey(s)) return false;
         var action=SupportFor(s.Type)?["Type"];
         if(action=="AmerParaDrop" && BattleRules.Active is {} rules &&

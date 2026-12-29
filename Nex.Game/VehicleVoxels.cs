@@ -16,14 +16,14 @@ public sealed partial class Ra2Game
     private bool _airPass;
     private readonly UnitLighting _unitLighting = new();
 
-    private UnitLight LightAtUnit(Unit unit, (float X, float Y)? rawFeet = null)
+    private UnitLight LightAtUnit(Unit unit, int slot = 0)
     {
-        var (x, y) = unit.RenderPosition(_battleClock.Fraction);
+        var (x, y) = slot == 0 ? unit.RenderPosition(_battleClock.Fraction) : _unitRows[slot].Position;
         if (_lunarGround != null) return ArmorLight(unit,LunarUnitLight(unit));
         var light = _unitLighting.Sample(x, y, unit.IsAircraft ? MathF.Max(0, unit.Altitude) : 0);
         if (unit.IsVehicle && !unit.IsAircraft && light.Direct > 0 && _weatherOverlay.HasCloudMap)
         {
-            var feet = rawFeet ?? RawFeetPosition(unit);
+            var feet = slot != 0 && UsesRawAnchor(unit) ? _unitRows[slot].Feet : RawFeetPosition(unit);
             light = light with { Direct = light.Direct * _weatherOverlay.CloudTransmission(feet.X, feet.Y) };
         }
         if(unit.IsVehicle && !unit.IsAircraft && (_frontierCaldera!=null || _volcanic!=null))
@@ -34,14 +34,14 @@ public sealed partial class Ra2Game
     }
 
     private bool TryVehiclePose(Unit unit, string key, out VoxelUnitArt art,
-        out Matrix4x4 model, out Matrix4x4 projection, (float X, float Y)? rawFeet = null)
+        out Matrix4x4 model, out Matrix4x4 projection, int slot = 0)
     {
         if (TryNavalPose(unit, key, out art, out model, out projection)) return true;
         if (!unit.IsVehicle || (unit.IsDead && !unit.IsCrashing) || unit.IsNaval && !unit.IsHovering
             || !_unitArts.TryGetValue(key, out art!)) return false;
 
-        var feet = rawFeet ?? RawFeetPosition(unit);
-        var (x, y) = unit.RenderPosition(_battleClock.Fraction);
+        var feet = slot != 0 && UsesRawAnchor(unit) ? _unitRows[slot].Feet : RawFeetPosition(unit);
+        var (x, y) = slot == 0 ? unit.RenderPosition(_battleClock.Fraction) : _unitRows[slot].Position;
         var jolt = HullShake(unit, Zoom);
         var lift = AircraftHoverLift(unit) - 4.8f*Zoom*Immersion(unit);
 #if NEX_BETA
@@ -109,10 +109,12 @@ public sealed partial class Ra2Game
             feet.X += shift.X;
             feet.Y += shift.Y;
             var rest = VehiclePose.Rotation(unit.BodyAngle, pitch, roll);
-            var bottom = art.LowestZ(frame, rest);
-            var support = art.LowestZ(frame, orientation);
+            var layout=PartLayout(unit);
+            var body=BodyPose(layout);
+            var bottom = art.LowestZ(frame,body*rest,layout);
+            var support = art.LowestZ(frame,body*orientation,layout);
             if (TurretModel(unit) is { } turret)
-                support = MathF.Min(support, turret.LowestZ(frame, TurretMount(unit) * orientation));
+                support = MathF.Min(support,turret.LowestZ(frame,TurretMount(unit)*body*orientation,layout,ModelLayout.Tower));
             if (float.IsFinite(bottom) && float.IsFinite(support))
                 lift += wind.Contact * (bottom - support) * VoxelSurface.Vertical * scale * Zoom;
         }
@@ -137,10 +139,11 @@ public sealed partial class Ra2Game
                 seat.Z += lift / 3f;
                 anchor = Vector3.Lerp(anchor, seat, t);
                 orientation = Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(
-                    Quaternion.CreateFromRotationMatrix(orientation), Quaternion.CreateFromRotationMatrix(deck.Orientation), t));
+                    Quaternion.CreateFromRotationMatrix(orientation),
+                    Quaternion.CreateFromRotationMatrix(BodyPose(PartLayout(ship))*deck.Orientation),t));
             }
         }
-        model = orientation * Matrix4x4.CreateScale(Zoom * scale);
+        model = BodyPose(PartLayout(unit)) * orientation * Matrix4x4.CreateScale(Zoom * scale);
         projection = VoxelSurface.Projection(anchor.X, anchor.Y, anchor.Z - Height * .5f, Height * .5f + 2048f);
         return true;
     }
@@ -155,7 +158,8 @@ public sealed partial class Ra2Game
             float side = 1 - VortexField.Ease((a - MathF.PI/2) * (2/MathF.PI));
             return -MathF.CopySign(.5f * span * (1 - MathF.Cos(a)) * side, angle);
         }
-        var box = art.SolidBounds(VoxelFrameIndex(unit), Matrix4x4.Identity);
+        var layout=PartLayout(unit);
+        var box = art.SolidBounds(VoxelFrameIndex(unit),BodyPose(layout),layout);
         if (!float.IsFinite(box.Right - box.Left + box.Bottom - box.Top)) return default;
         float x = Edge(wind.Pitch, box.Right - box.Left), y = Edge(wind.Roll, box.Bottom - box.Top);
         var (s, c) = MathF.SinCos(unit.BodyAngle + wind.Yaw);
@@ -168,16 +172,23 @@ public sealed partial class Ra2Game
     {
         if (wind.Contact <= 0 || !_unitArts.TryGetValue(ArtKeyOf(unit), out var hull)) return default;
         var shift = WindTrackOffset(unit, hull, wind);
-        float bottom = hull.LowestZ(VoxelFrameIndex(unit), Matrix4x4.Identity);
+        var layout=PartLayout(unit);
+        float bottom = hull.LowestZ(VoxelFrameIndex(unit),BodyPose(layout),layout);
         if (float.IsFinite(bottom)) shift.Y -= bottom * VoxelSurface.Vertical * wind.Contact;
         return shift;
     }
 
-    private static Matrix4x4 TurretMount(Unit unit)
+    private static ModelLayout? PartLayout(Unit unit)=>ModelLayout.For(unit.ProfileType)??
+        (unit.ProfileType==unit.Type?null:ModelLayout.For(unit.Type));
+    internal static Matrix4x4 BodyPose(ModelLayout? layout)=>layout!=null&&layout.HasPose(ModelLayout.Body)
+        ?ModelLayout.Pixels(layout.BodyTransform()):Matrix4x4.Identity;
+    internal static Matrix4x4 GunPose(ModelLayout? layout,Vector3 pivot,float yaw)
     {
-        var pivot=BattleMedia.TurretPosition(unit.Type)*(TileWidth*.5f);
-        return Matrix4x4.CreateRotationZ(unit.TurretAngle-unit.BodyAngle)*Matrix4x4.CreateTranslation(pivot);
+        if(layout!=null)return ModelLayout.Pixels(layout.TurretTransform(pivot,yaw));
+        return Matrix4x4.CreateRotationZ(yaw)*Matrix4x4.CreateTranslation(pivot*(TileWidth*.5f));
     }
+    private static Matrix4x4 TurretMount(Unit unit)=>GunPose(PartLayout(unit),
+        new Vector3(BattleMedia.TurretPivot(unit.Type),0,0),unit.TurretAngle-unit.BodyAngle);
 
     private VoxelUnitArt? TurretModel(Unit unit)
     {
@@ -186,6 +197,21 @@ public sealed partial class Ra2Game
             && !(unit.IsIfv && _modeModels.TryGetValue((key,unit.IfvMode), out turret)))
             _turretArts.TryGetValue(key, out turret);
         return turret;
+    }
+
+    private Vector4 SpriteWaterShadow(Unit unit)
+    {
+        if(!unit.IsNaval || unit.IsDead || unit.IsLoaded || unit.IsHovering ||
+            !_spriteVehicles.TryGetValue(unit.Type,out var action))return default;
+        return SpriteWeaponPose(unit.Type,action.Walk,action.Fire,GetArt(unit).FrameCount).WaterShadow;
+    }
+
+    private void DrawNavalContact(VoxelSprite mask,(float X,float Y) anchor,float alpha,float squash=1)
+    {
+        float sy=Zoom*squash;
+        Renderer.Draw(mask.Shadow,anchor.X-mask.AnchorX*Zoom+ShadowOffsetX,
+            anchor.Y-mask.AnchorY*sy+ShadowOffsetY,mask.Shadow.Width*Zoom,mask.Shadow.Height*sy,
+            alpha*ObjectShadowAt(anchor.X,anchor.Y)*.36f);
     }
 
     private void DrawContactShadow(Unit unit, VoxelUnitArt art, float alpha, int slot)
@@ -200,7 +226,7 @@ public sealed partial class Ra2Game
             alpha *= wet;
         }
         if (unit.IsDockedOnCarrier || unit.IsDead && !unit.IsCrashing ||
-            art.GetGroundShadow(VoxelFrameIndex(unit), unit.Facing) is not { } shadow) return;
+            art.GetGroundShadow(FrameIndex(unit, slot), unit.Facing) is not { } shadow) return;
         var anchor = slot != 0 && !unit.ExternallyLifted && !unit.HasJetpack && !unit.IsDockedOnCarrier
             ? _unitRows[slot].Feet : SurfaceFeetPosition(unit);
         if (_maxTileLevel > 0 && _lunarGround == null && CliffTerrainRules.Active.ConformVehicleShadows &&
@@ -224,15 +250,20 @@ public sealed partial class Ra2Game
             return;
         }
         if (_lunarGround != null) dy -= 3.2f * Zoom;
+        if(unit.IsNaval)
+        {
+            DrawNavalContact(shadow,(anchor.X+dx,anchor.Y+dy),alpha);
+            return;
+        }
         Renderer.Draw(shadow.Shadow, anchor.X - shadow.AnchorX * scale + ShadowOffsetX + dx,
             anchor.Y - shadow.AnchorY * scale + ShadowOffsetY + dy, shadow.Shadow.Width * scale,
             shadow.Shadow.Height * scale, alpha * ObjectShadowAt(anchor.X + dx, anchor.Y + dy)
-                * (unit.IsNaval ? .36f : 1f - .35f * fraction));
+                * (1f - .35f * fraction));
     }
 
     private void DrawVehicle(Unit unit, VoxelUnitArt art, Matrix4x4 model, Matrix4x4 projection, float alpha, bool underwater=false, int slot=0)
     {
-        var frame = VoxelFrameIndex(unit);
+        var frame = FrameIndex(unit, slot);
         if(unit.IsDead && _fleet.TryGetValue(unit,out var sinking))
         {
             alpha*=sinking.Motion.Visibility;
@@ -242,9 +273,10 @@ public sealed partial class Ra2Game
         // 深潜艇身已经在水面层绘制，避免近岸投影越过水域边缘画到陆地上。
         if (!underwater && unit.IsSubmarine && unit.DiveDepth > .92f)
             return;
-        var light = !underwater && _unitRows[slot].Prepared != null ? _framePoses[slot].Light : LightAtUnit(unit);
+        var light = !underwater && _unitRows[slot].Prepared != null ? _framePoses[slot].Light : LightAtUnit(unit, slot);
         var pick = _unitPicks.For(unit);
-        art.DrawSolid(Renderer, frame, model, projection, alpha, flash, light, pick);
+        var layout=PartLayout(unit);
+        art.DrawSolid(Renderer, frame, model, projection, alpha, flash, light, pick,layout);
         if (unit.IsAircraft) return;
         if(unit.IsDead && _fleet.TryGetValue(unit,out var voyage) && voyage.DeckWrecks is {} deck)
             foreach(var (plane,local) in deck)
@@ -253,28 +285,32 @@ public sealed partial class Ra2Game
         if (unit.IsNaval && !unit.IsDead && !unit.IsHovering)
         {
             // 甲板基座与船身保持连接，独立舰炮部分抵消摇摆，保留自行瞄准的方位。
-            var level = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, unit.TurretAngle);
+            var anchor=mount.Translation;
+            var level = layout is {Poses.Count:>0}
+                ?Quaternion.CreateFromRotationMatrix(TurretMount(unit)*BodyPose(layout)*Matrix4x4.CreateRotationZ(unit.BodyAngle))
+                :Quaternion.CreateFromAxisAngle(Vector3.UnitZ, unit.TurretAngle);
             var actual = Quaternion.CreateFromRotationMatrix(mount * Matrix4x4.CreateScale(1f / Zoom));
             mount = Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(actual, level, .8f)) * Matrix4x4.CreateScale(Zoom);
+            mount.Translation=anchor;
         }
         var turret = TurretModel(unit);
-        turret?.DrawSolid(Renderer, frame, mount, projection, alpha, flash, light, pick);
+        turret?.DrawSolid(Renderer, frame, mount, projection, alpha, flash, light, pick,layout,ModelLayout.Tower);
         var barrelKey = PartArtKeyOf(unit, _barrelSprites);
         if (_barrelArts.TryGetValue(barrelKey, out var barrel))
         {
-            var barrelOffset=AlliedPresentation.BarrelPosition(unit.Type)*(TileWidth*.5f);
             Matrix4x4 Recoil(float delay)
             {
                 var r = BarrelRecoil(unit, delay);
                 var back = -MathF.Sqrt(.5f * r.X * r.X + 2f * r.Y * r.Y);
-                return Matrix4x4.CreateTranslation(barrelOffset+new Vector3(back,0,0)) * mount;
+                return (layout==null?Matrix4x4.CreateTranslation(back,0,0):
+                    ModelLayout.Pixels(layout.BarrelTransform(back/(TileWidth*.5f))))*mount;
             }
             if (_splitModels.TryGetValue(barrelKey, out var split))
             {
                 pick.DrawVoxels(Renderer, split.Low, split.Local * Recoil(unit.SalvoFirst == 0 ? 0 : SalvoRecoilDelay), projection, alpha, flash, light);
                 pick.DrawVoxels(Renderer, split.High, split.Local * Recoil(unit.SalvoFirst == 0 ? SalvoRecoilDelay : 0), projection, alpha, flash, light);
             }
-            else barrel.DrawSolid(Renderer, frame, Recoil(0), projection, alpha, flash, light, pick);
+            else barrel.DrawSolid(Renderer, frame, Recoil(0), projection, alpha, flash, light, pick,layout,ModelLayout.Tube);
         }
     }
 }

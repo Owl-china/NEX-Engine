@@ -14,7 +14,7 @@ public sealed partial class Ra2Game
     private static readonly string[] WindNames={"北","东北","东","东南","南","西南","西","西北"};
     private static readonly Ink Online=(132,225,182);
     private static string DeckTime(float seconds)=>$"{(int)seconds/60:00}:{(int)seconds%60:00}";
-    private static string DeckWeather(WeatherType type)
+    internal static string DeckWeather(WeatherType type)
     {
         foreach(var item in WeatherLabButtons)if(item.Type==type)return item.Label;
         return type==WeatherType.Clear?"晴":type.ToString();
@@ -71,8 +71,34 @@ public sealed partial class Ra2Game
         }
     }
 
+    private const string SuperWeaponsDisabled = "本局禁用超级武器";
+
+    private string? MatchRestriction(BuildItem item)
+    {
+        if (item.StructureType is {} site)
+        {
+            if (!_world.AllowSuperWeapons && GameWorld.IsSuperWeaponStructure(site)) return SuperWeaponsDisabled;
+            if (!_world.AllowNavalCombat && BuildingCatalog.FactoryKind(site)==BuildingCatalog.NavalYard)
+                return "本局禁止建造船厂";
+        }
+        if (item.ProductType is {} unit)
+        {
+            if (!_world.AllowNavalCombat && ProductCatalog.Get(unit)?.FactoryType==BuildingCatalog.NavalYard)
+                return "本局禁止生产舰船";
+            if (!_world.AllowStolenTech && _world.NeedsStolenTech(PlayerOwner,unit))
+                return "本局禁止窃取科技";
+        }
+        return null;
+    }
+
     private string Needs(BuildItem item)
     {
+        if (MatchRestriction(item) is {} reason) return reason;
+        if(_world.PlayerTechLevel>0 && (item.StructureType??item.ProductType) is {} type)
+        {
+            int level=_world.RequiredTechLevel(PlayerOwner,type,item.StructureType!=null);
+            if(level>_world.PlayerTechLevel)return $"需要科技 {level} 级，当前上限 {_world.PlayerTechLevel} 级";
+        }
         var list=TechChain(item).Where(id=>!_world.HasCompletedStructure(PlayerOwner,id)).Select(DeckTitle).ToList();
         if(item.ProductType is {} tech && _world.NeedsStolenTech(PlayerOwner,tech))
             list.Add("间谍渗透相应阵营的作战实验室");
@@ -248,12 +274,16 @@ public sealed partial class Ra2Game
         }
         else
         {
-            g.Text($"收入 +${_world.ConsoleIncome:N0}   支出 −${_world.ConsoleExpenses:N0}",x+14,y+46,13,Snow,max:w-24);
+            RefreshLedgerText();
+            g.Text(_miningRate,x+14,y+41,13,Online,max:w/2-16);
+            g.Text(_spendingRate,x+w-14,y+41,13,Amber,1,1,w/2-16);
+            g.Text(_ledgerTotals,x+14,y+62,12,Snow,max:w-28);
+            g.Text(_ledgerAdjustments,x+14,y+82,12,Mist,max:w-28);
             if(_balances.Count>0)
             {
                 int min=_balances.Min(),max=_balances.Max();
-                float Scale(int n)=>y+147-63*(n-min)/Math.Max(1,max-min);
-                for(int i=0;i<4;i++)g.Line(x+15,y+81+i*22,x+w-15,y+81+i*22,Mist,.18f);
+                float Scale(int n)=>y+152-44f*(n-min)/Math.Max(1,max-min);
+                for(int i=0;i<3;i++)g.Line(x+15,y+108+i*22,x+w-15,y+108+i*22,Mist,.18f);
                 float step=(w-30)/Math.Max(1,_balances.Count-1);
                 for(int i=1;i<_balances.Count;i++)
                     g.Line(x+15+step*(i-1),Scale(_balances[i-1]),x+15+step*i,Scale(_balances[i]),Ice,1,1.5f);

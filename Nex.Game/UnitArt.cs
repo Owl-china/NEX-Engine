@@ -67,6 +67,22 @@ public sealed class UnitArt
         return this;
     }
 #endif
+#if NEX_BETA
+    // 与本体同一帧，保留裁剪偏移。只为实际使用的投影帧分配紧包围框。
+    private VoxelSprite?[]? _shadows;
+    internal VoxelSprite? ContactShadow(int index)
+    {
+        if((uint)index>=FrameCount)return null;
+        _shadows??=new VoxelSprite?[FrameCount];
+        if(_shadows[index] is {} cached)return cached;
+        var frame=_shp.Frames[index];
+        if(frame.Width==0 || frame.Height==0)return null;
+        var rgba=_palette.Blit(frame.Pixels,frame.Width,frame.Height,frame.Width,frame.Height,0,0);
+        return _shadows[index]=VoxelSprite.BakeContactShadow(new VoxelRaster(frame.Width,frame.Height,rgba,
+            _canvasWidth*.5f+_cropX-frame.X,_canvasHeight-_canvasHeight/2+_cropY-frame.Y));
+    }
+#endif
+
     public Texture? GetFrame(int index)
     {
         if (index < 0 || index >= _cache.Length)

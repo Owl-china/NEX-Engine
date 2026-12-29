@@ -150,6 +150,7 @@ public sealed partial class Ra2Game
     private bool Owned(Structure s)=>!s.IsDead&&!s.IsPacking&&s.Owner==PlayerOwner&&_world.GetStructure(s.Id)==s;
     private void AvOpen(int page)
     {
+        if (page==WeaponPage && !_world.AllowSuperWeapons) { Notice(SuperWeaponsDisabled); return; }
         OpenDeckPage(page);_avScroll=0;_avKind=-1;
         if(_deckPage!=SalePage)_avSale=null;
     }
@@ -202,6 +203,7 @@ public sealed partial class Ra2Game
     }
     private void ArmWeapon(string type)
     {
+        if (!_world.AllowSuperWeapons) { Notice(SuperWeaponsDisabled); return; }
         var source=WeaponFor(type);
         if(source==null||!source.IsSuperWeaponReady||!_world.HasPower(PlayerOwner))
         { Notice(source==null?"尚未部署超级武器":!_world.HasPower(PlayerOwner)?"供电不足":"超级武器正在充能");return; }

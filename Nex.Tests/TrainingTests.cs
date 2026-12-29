@@ -6,6 +6,54 @@ namespace Nex.Tests;
 
 internal static partial class StockParityTests
 {
+    private static void CounterAndGuard(TestRunner t)
+    {
+        var w=World();
+        var gi=w.Spawn("gi",0,20,20,1);
+        gi.Deploy();
+        Advance(w,2);
+        t.Check(gi.IsDeployed && !gi.UsesExperience && gi.CombatRankLimit==4,"实战使用五级计数");
+        var victim=w.Spawn("smcv",1,22,20,1,5000);
+        w.OrderAttack([gi],victim);
+        t.Check(!float.IsFinite(gi.InfantryFireTime),"只接到命令尚未实际射击");
+        for(int i=0;i<100 && !float.IsFinite(gi.InfantryFireTime);i++)w.Update(1f/60);
+        t.Check(float.IsFinite(gi.InfantryFireTime),"部署攻击有实际射击周期");
+        victim.SetPosition(40,20);
+        Advance(w,1);
+        t.Check(gi.IsDeployed && gi.State==UnitState.Idle && gi.Target==null && !gi.IsChasing &&
+            !float.IsFinite(gi.InfantryFireTime),"部署中途丢失目标回到沙包待命");
+        var next=w.Spawn("smcv",1,22,21,1,5000);
+        Advance(w,2);
+        t.Check(gi.Target==next && next.Hp<next.MaxHp,"放弃旧目标后重新开火");
+        next.SetPosition(45,20);
+        Advance(w,1);
+        t.Check(gi.State==UnitState.Idle && gi.Target==null,"自动警戒也会脱战");
+        var foot=w.Spawn("gi",0,12,20,1);
+        w.OrderAttack([foot],victim);
+        Advance(w,.3f);
+        t.Check(foot.IsChasing && foot.Target==victim && !float.IsFinite(foot.InfantryFireTime),"手动追击不播放原地射击");
+        var ladder=World();
+        var soldier=ladder.Spawn("gi",0,8,8,1);
+        soldier.GrantVeterancy();
+        t.Check(soldier.Kills==0 && soldier.RankCounter==3 && soldier.NextRankCount==8,"授衔补计数但不伪造击杀");
+        var tank=ladder.Spawn("gtnk",0,15,15,1);
+        var enemy=ladder.Spawn("smcv",1,17,15,1);
+        enemy.TakeDamage(enemy.Hp-1);
+        ladder.OrderAttack([tank],enemy);
+        Advance(ladder,3);
+        t.Check(enemy.IsDead && tank.RankCounter==1 && tank.Kills==1,"实弹击毁计一次，与造价无关");
+        for(int n=2;n<=26;n++)
+        {
+            tank.RegisterKill();
+            t.Equal(n>=25?4:n>=15?3:n>=8?2:n>=3?1:0,tank.Rank,"实战累计 "+n+" 杀");
+        }
+        t.Check(tank.RankName=="英雄" && tank.Kills==26 && tank.NextRankCount==0 &&
+            tank.WeaponName=="105mmE","最高级继续计数并保留精英武器");
+        var dog=ladder.Spawn("adog",0,6,5,1);
+        dog.RegisterKill();
+        t.Check(!dog.CanPromote && dog.Kills==0,"无晋升资格不计数");
+    }
+
     static partial void Veterans(TestRunner t,BattleRules rules)
     {
         var w=World();

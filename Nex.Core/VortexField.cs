@@ -38,6 +38,7 @@ public sealed class VortexField
     public bool Active { get; private set; }
     public int Generation { get; private set; }
     public Vector2 Center { get; private set; }
+    public int FloorLevel { get; private set; }
     public Vector2 Previous { get; private set; }
     public Vector2 Wind { get; private set; }
     public Vector2 Heading { get; private set; }
@@ -65,12 +66,75 @@ public sealed class VortexField
     public bool Suitable(GameWorld w,Vector2 q,bool water) => OnMap(w,q) &&
         (w.TerrainAt((int)q.X,(int)q.Y)==TerrainType.Water)==water &&
         (w.Climates==null || w.Climates.CanPlace((int)q.X,(int)q.Y,water));
+    // A new column may form on either terrace. Its height is fixed only after placement.
+    public bool CanStart(GameWorld w,Vector2 at,WeatherEventProfile p) =>
+        Suitable(w,at,p.Water) && ClearPath(w,p,at,at,w.LevelAt((int)at.X,(int)at.Y));
+
+    private static bool ClipAxis(float pos,float delta,float min,float max,ref float enter,ref float leave)
+    {
+        if(delta==0)return pos>=min && pos<=max;
+        float t0=(min-pos)/delta,t1=(max-pos)/delta;
+        enter=Max(enter,Min(t0,t1));
+        leave=Min(leave,Max(t0,t1));
+        return enter<=leave;
+    }
+
+    // Sweep the foot against expanded cliff cells. Endpoints alone miss diagonal
+    // corners and narrow walls, both during long ticks and during frame interpolation.
+    private bool ClearPath(GameWorld w,WeatherEventProfile p,Vector2 a,Vector2 b,int level)
+    {
+        if(!p.LockToLevel)return true;
+        float r=p.CliffClearance;
+        int left=Math.Max(0,(int)Ceiling(Min(a.X,b.X)-r)-1);
+        int top=Math.Max(0,(int)Ceiling(Min(a.Y,b.Y)-r)-1);
+        int right=Math.Min(w.Width-1,(int)Floor(Max(a.X,b.X)+r));
+        int bottom=Math.Min(w.Height-1,(int)Floor(Max(a.Y,b.Y)+r));
+        var delta=b-a;
+        for(int y=top;y<=bottom;y++)
+        for(int x=left;x<=right;x++)
+        {
+            if(_cells!=null && !_cells[x+y*w.Width])continue;
+            if(w.LevelAt(x,y)==level && !w.BlocksVortex(x,y))continue;
+            if(a==b)return false;
+            float enter=0,leave=1;
+            if(ClipAxis(a.X,delta.X,x-r,x+1+r,ref enter,ref leave) &&
+               ClipAxis(a.Y,delta.Y,y-r,y+1+r,ref enter,ref leave))return false;
+        }
+        return true;
+    }
+
+    private bool CanMove(GameWorld w,WeatherEventProfile p,Vector2 to) =>
+        Suitable(w,to,p.Water) && ClearPath(w,p,Center,to,FloorLevel);
+
+    public Vector2 InterpolatedCenter(GameWorld w,float fraction)
+    {
+        if(!Active || Profile is not {} p || fraction>=1 || Previous==Center)return Center;
+        var q=Vector2.Lerp(Previous,Center,Math.Clamp(fraction,0,1));
+        return Suitable(w,q,p.Water) && ClearPath(w,p,Previous,q,FloorLevel)?q:Center;
+    }
+
+    // Keep the along-wall component. For a head-on approach choose the free tangent.
+    // Persist the new heading so the following tick does not push through the bank.
+    private bool Slide(GameWorld w,WeatherEventProfile p,ref Vector2 move)
+    {
+        float length=move.Length();
+        Vector2 tx=new(MathF.CopySign(length,move.X),0),ty=new(0,MathF.CopySign(length,move.Y));
+        if(Abs(move.Y)>Abs(move.X))(tx,ty)=(ty,tx);
+        if(CanMove(w,p,Center+tx))move=tx;
+        else if(CanMove(w,p,Center+ty))move=ty;
+        else if(CanMove(w,p,Center-ty))move=-ty;
+        else if(CanMove(w,p,Center-tx))move=-tx;
+        else return false;
+        Heading=Vector2.Normalize(new Vector2(move.X-move.Y,move.X+move.Y))*Heading.Length();
+        return true;
+    }
+
     public bool NeedsSite(WeatherEventProfile p) => _restart || Type!=p.Type || Age>=p.Lifetime;
     public bool Pending(WeatherType type) => _restart && type==_requestedType;
     public bool RequestSite(GameWorld w, WeatherType type, Vector2 point)
     {
         if (WeatherEvents.Find(type) is not { Enabled:true,Vortex:true } p ||
-            !Suitable(w,point,p.Water)) return false;
+            !CanStart(w,point,p)) return false;
         _requested=point;
         _requestedType=type;
         _restart=true;
@@ -101,7 +165,7 @@ public sealed class VortexField
         {
             int i=(offset+k)%total;
             at=new(i%w.Width+.5f,i/w.Width+.5f);
-            if (Suitable(w,at,p.Water)) return true;
+            if (CanStart(w,at,p)) return true;
         }
         at=default;
         return false;
@@ -134,18 +198,26 @@ public sealed class VortexField
             Type=type;
             Age=Spin=0;
             Vector2 point=_requested.GetValueOrDefault();
-            Active=(_requested.HasValue && type==_requestedType && Suitable(world,point,p.Water)) ||
+            Active=(_requested.HasValue && type==_requestedType && CanStart(world,point,p)) ||
                 AutomaticSite(world,p,out point);
             _restart=false;
             _requested=null;
             if(!Active){Strength=Growth=0;return;}
             Center=point;
+            FloorLevel=world.LevelAt((int)point.X,(int)point.Y);
             Wind=Heading=_air;
             Generation=++_sequence;
             float seed=Generation*.618034f+(int)type*.73f;
             Seed=(seed-Floor(seed))*47;
         }
         if (!Active) return;
+        // A live rules edit can make the old footprint invalid. Retire it in place.
+        if(!ClearPath(world,p,Center,Center,FloorLevel))
+        {
+            Active=false;
+            Strength=Growth=0;
+            return;
+        }
         Previous=Center;
         // Sample after any respawn. Interpolation must not link two vortices.
         _lastAge=Age;
@@ -169,11 +241,12 @@ public sealed class VortexField
         move/=steps;
         for (int i=0;i<steps;i++)
         {
-            Vector2 side=new(-move.Y,move.X);
-            if(Suitable(world,Center+move,p.Water))Center+=move;
-            else if(Suitable(world,Center+side,p.Water))Center+=side;
-            else if(Suitable(world,Center-side,p.Water))Center-=side;
-            else {Heading*=-.42f;break;}
+            if(!CanMove(world,p,Center+move) && !Slide(world,p,ref move))
+            {
+                Heading*=-.42f;
+                break;
+            }
+            Center+=move;
         }
     }
 
@@ -256,6 +329,11 @@ public sealed class VortexField
 public sealed partial class GameWorld
 {
     public VortexField Vortex { get; } = new();
+    // Volcanic maps classify both lava and cliff faces as impassable rock.
+    public Func<int,int,bool>? VortexWall { get; set; }
+    internal bool BlocksVortex(int x,int y) =>
+        (_foundations?[y*Width+x]==FoundationKind.Slope) ||
+        (VortexWall?.Invoke(x,y) ?? TerrainAt(x,y)==TerrainType.Rock);
     public bool HasWeatherSimulation { get; private set; }
     private void StepVortex(float dt)
     {

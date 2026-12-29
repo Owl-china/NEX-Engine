@@ -14,6 +14,8 @@ public sealed record WeatherEventProfile(
     float ResponseRadius = 260, float Response = 1, float GaleStrength = 1, float ArcStrength = 1)
 {
     public VortexTuning Impact { get; init; } = VortexTuning.For(Type);
+    public bool LockToLevel { get; init; } = true;
+    public float CliffClearance { get; init; } = .85f;
     // Optical multipliers only. They never enter the wind or contact solver.
     public float SkirtDensity { get; init; } = 1;
     public float FlowDetail { get; init; } = 1;
@@ -88,12 +90,14 @@ public static partial class WeatherEvents
             _profiles[i] = p with
             {
                 SkirtDensity = p.Vortex ? Read("SkirtDensity", p.SkirtDensity, 0, 2) : p.SkirtDensity,
+                LockToLevel = p.Vortex ? Flag("LockToLevel", p.LockToLevel) : p.LockToLevel,
+                CliffClearance = p.Vortex ? Read("CliffClearance", p.CliffClearance, 0, 3) : p.CliffClearance,
                 FlowDetail = p.Vortex ? Read("FlowDetail", p.FlowDetail, 0, 1.5f) : p.FlowDetail,
                 Impact = p.Vortex ? p.Impact.Apply(Flag,Read,section) : p.Impact,
                 Thunder = !p.Vortex ? p.Thunder.Apply(Flag,Read) : p.Thunder,
                 Enabled = Flag("Enabled", p.Enabled),
                 Theaters = section.GetValueOrDefault("Theaters", p.Theaters),
-                Weight = (int)Read("Weight", p.Weight, 0, 64),
+                Weight = (int)Read("Weight", p.Weight, 0, 100),
                 Warn = Flag("Warn", p.Warn),
                 FocusInLab = Flag("FocusInLab", p.FocusInLab),
                 ResponseRadius = Read("ResponseRadius", p.ResponseRadius, 0, 900),

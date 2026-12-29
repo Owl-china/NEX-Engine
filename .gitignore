@@ -50,3 +50,4 @@ node_modules/
 /docs/Journal/inbox/
 /docs/Journal/frames/
 !/tools/RulePanel/Editor.xaml
+*_wpftmp.csproj

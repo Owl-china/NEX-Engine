@@ -34,7 +34,14 @@ internal static class FogTests
         long revealed = fog.Revision;
         fog.RevealAll();
         t.Equal(revealed, fog.Revision, "重复揭开地图不重建缓存");
+#if NEX_BETA
         world.ClearUnits(Scenario.PlayerOwner);
+#else
+        // Alpha 没有场景清场命令，通过正常阵亡和尸体清理留下编号空洞。
+        unit.TakeDamage(unit.MaxHp);
+        for (int step = 0; step < 600 && world.GetUnit(unit.Id) != null; step++)
+            world.Update(1f / 60);
+#endif
         var replacement = world.Spawn("gi", Scenario.PlayerOwner, 1f, 1f, 2f);
         t.Check(world.GetUnit(unit.Id) is null && world.GetUnit(replacement.Id) == replacement,
             "删除单位留下编号空洞后仍可定位单位");

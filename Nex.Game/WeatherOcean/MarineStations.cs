@@ -130,7 +130,8 @@ public sealed partial class Ra2Game
             }
         }
         else if(id==138){
-            var point=WeatherOceanSite.Sites[29-8].At(-2,0);
+            if(_waterDepth.Gyre is not {} eye)return;
+            var point=eye.Center;
             _zoom=Math.Clamp(MathF.Min(SidebarLeft/1220f,Height/710f),.55f,1.9f);
             FocusPosition((int)point.X,(int)point.Y,SidebarLeft*.5f);
         }

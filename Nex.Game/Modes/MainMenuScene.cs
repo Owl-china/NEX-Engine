@@ -28,8 +28,6 @@ internal enum MenuAction
     OpenProvingGround,
     OpenFrontier,
     OpenFrontierVolcano,
-    OpenConquest,
-    OpenSuperPowers,
 #endif
     Quit,
 }

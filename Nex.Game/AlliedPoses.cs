@@ -17,14 +17,14 @@ internal static class AlliedPoses
         {
             if(u.IsDead||u.State==UnitState.Dying){age=u.DyingTime;loop=false;return u.DeathVariant==0?"WetDie1":"WetDie2";}
             if(move)return "Swim";
-            if(attack&&u.AttackAnimTime*fps<6){age=u.AttackAnimTime;loop=false;return "WetAttack";}
+            if(attack&&u.InfantryFireTime*fps<6){age=u.InfantryFireTime;loop=false;return "WetAttack";}
             if(u.State==UnitState.Idle&&u.IdleVariant!=0){age=u.IdleAnimTime;return u.IdleVariant==1?"WetIdle1":"WetIdle2";}
             age=now;return "Tread";
         }
         if(u.IsDead||u.State==UnitState.Dying)return null;
         if(u.HasJetpack && cfg.Has("FlightTypes",u.Type))
         {
-            if(attack&&u.AttackAnimTime*fps<6){age=u.AttackAnimTime;loop=false;return "FireFly";}
+            if(attack&&u.InfantryFireTime*fps<6){age=u.InfantryFireTime;loop=false;return "FireFly";}
             age=now;return move?"Fly":"Hover";
         }
         if(!cfg.Has("ProneTypes",u.Type))return null;
@@ -35,7 +35,7 @@ internal static class AlliedPoses
         {
             if((now-u.HitAt)*fps<2){age=now-u.HitAt;loop=false;return "Down";}
             if(move)return "Crawl";
-            if(attack&&u.AttackAnimTime*fps<6){age=u.AttackAnimTime;loop=false;return "FireProne";}
+            if(attack&&u.InfantryFireTime*fps<6){age=u.InfantryFireTime;loop=false;return "FireProne";}
             return "Prone";
         }
         if((now-u.SuppressedUntil)*fps<2){age=now-u.SuppressedUntil;loop=false;return "Up";}

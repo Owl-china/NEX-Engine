@@ -39,6 +39,18 @@ public sealed partial class VoxelSurface
     private readonly Vector3[] _extents = new Vector3[8];
     public ReadOnlySpan<Vector3> Extents => _extents;
 
+    // Cold-path dimensions for a posed model. Transform the actual surface
+    // corners so that empty corners of a rotated bounding box add no width.
+    public void IncludeSurfaceBounds(Matrix4x4 pose, ref Vector3 low, ref Vector3 high)
+    {
+        foreach(var vertex in _vertices)
+        {
+            var v=Vector3.Transform(vertex,pose);
+            low=Vector3.Min(low,v);
+            high=Vector3.Max(high,v);
+        }
+    }
+
     public VoxelSurface(VxlLimb limb, Palette palette, VplFile? vpl, float brightness)
         : this(limb, palette, vpl, brightness, 1) { }
 

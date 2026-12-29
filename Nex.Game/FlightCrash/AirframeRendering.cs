@@ -20,20 +20,22 @@ public sealed partial class VoxelUnitArt
             limb => 56f*VoxelSprite.VoxelsPerCell/limb.SizeX,false);
     }
 
-    private record Cut(AirPart Part, VoxelSurface Mesh, Matrix4x4 Local, Vector3 Pivot);
+    private record Cut(AirPart Part,VoxelSurface Mesh,Matrix4x4 Local,Matrix4x4 Detached,Vector3 Pivot);
     private Dictionary<CrashProfile,List<Cut>>? _cuts;
     private ModelLayout? _partition;
     private string _cutShape="";
     internal void PrepareFailure(CrashProfile profile,string type)
     {
         var layout=ModelLayout.For(type);
-        string key=layout is {Cuts.Count:>0}?layout.Encode():"";
+        string key=layout is {Cuts.Count:>0} or {Poses.Count:>0}?layout.Encode():"";
         if(key!=_cutShape){_cuts=null;_cutShape=key;_partition=layout;}
         var centers=new Vector3?[5];
         // 体素投影水平方向每格 30 像素。把所有肢体的共同质心转换到机体局部坐标。
         foreach (var cut in Sections(profile))
             centers[(int)cut.Part]=cut.Pivot/30f;
-        AirframeGeometry.Register(type,centers);
+        var root=layout?.Pose(ModelLayout.Body)??default;
+        var mass=root.Mass is {} at?Vector3.Transform(at,root.Local(default)):Vector3.Zero;
+        AirframeGeometry.Register(type,centers,mass);
     }
 
     // HVA 第零帧的可见肢体共用一个坐标系；同一分区所有肢体绕共同的体素质心旋转。
@@ -41,7 +43,7 @@ public sealed partial class VoxelUnitArt
     {
         _cuts ??= new();
         if(_cuts.TryGetValue(profile,out var cached)) return cached;
-        var limbs=new List<(VxlLimb Limb, Matrix4x4 Local, Vector3 Origin)>();
+        var limbs=new List<(VxlLimb Limb,Matrix4x4 Local,Vector3 Origin,PartPose Pose)>();
         var lo=new Vector3(float.PositiveInfinity);
         var hi=new Vector3(float.NegativeInfinity);
         foreach(var (limb,hva,width) in BuildParts(0))
@@ -49,7 +51,9 @@ public sealed partial class VoxelUnitArt
             var local=VoxelSurface.LimbMatrix(hva ?? HvaTransform.Identity,width);
             if(MathF.Abs(local.GetDeterminant())<1e-9f || limb.VoxelCount==0) continue;
             var origin=new Vector3(limb.Bounds[0],limb.Bounds[1],limb.Bounds[2]);
-            limbs.Add((limb,local,origin));
+            var pose=_partition!=null&&LimbCount(0)>1?
+                _partition.Pose(ModelLayout.LimbKey(ModelLayout.Body,FileIndex(0,limb))):default;
+            limbs.Add((limb,local,origin,pose));
             for(int i=0;i<8;i++)
             {
                 var point=Vector3.Transform(origin+new Vector3((i&1)*limb.SizeX,((i>>1)&1)*limb.SizeY,((i>>2)&1)*limb.SizeZ),local);
@@ -60,31 +64,46 @@ public sealed partial class VoxelUnitArt
         var span=Vector3.Max(hi-lo,new Vector3(.001f));
         var sum=new Vector3[5];
         var counts=new int[5];
+        var massOffsets=new Vector3[5];
         var list=new List<Cut>();
-        foreach(var (limb,local,origin) in limbs)
+        var body=Ra2Game.BodyPose(_partition);
+        foreach(var (limb,local,origin,pose) in limbs)
         {
+            // Determine membership in the original HVA frame. A moved blade
+            // keeps its cuts, even if it now overlaps a different region.
+            var placement=ModelLayout.Pixels(pose.Local(local.Translation/30f));
+            var centroid=Vector3.Zero;
             var sections=limb.Partition(5,(x,y,z)=>{
                 var p=Vector3.Transform(origin+new Vector3(x+.5f,y+.5f,z+.5f),local);
                 var uv=(p-lo)/span;
                 float seam=.013f*MathF.Sin(y*2.8f+z*1.7f+x*1.1f);
                 int n=ModelLayout.Classify(uv.X,uv.Y,seam,profile.Rear,profile.Front,profile.HalfWidth,profile.RootSweep,_partition);
-                sum[n]+=p;
+                centroid+=p;
+                sum[n]+=Vector3.Transform(p,placement);
                 counts[n]++;
                 return n;
             });
+            var bias=pose.Mass is {} mass?
+                Vector3.TransformNormal(mass*30f-centroid/limb.VoxelCount,placement):Vector3.Zero;
             int total=0;
             for(int n=0;n<sections.Length;n++)
             {
                 if(sections[n] is not {} section) continue;
                 total+=section.VoxelCount;
-                list.Add(new Cut((AirPart)n,new VoxelSurface(section,_palette,_vpl,_brightness),local,Vector3.Zero));
+                massOffsets[n]+=bias*section.VoxelCount;
+                var posed=local*placement;
+                list.Add(new Cut((AirPart)n,new VoxelSurface(section,_palette,_vpl,_brightness),posed*body,posed,Vector3.Zero));
             }
             if(total!=limb.VoxelCount) throw new InvalidDataException("分体前后体素数量不一致");
         }
         for(int i=0;i<list.Count;i++)
         {
             int n=(int)list[i].Part;
-            list[i]=list[i] with { Pivot=sum[n]/counts[n] };
+            var pose=_partition?.Pose(ModelLayout.DebrisKey(n))??default;
+            var center=sum[n]/counts[n];
+            var fragment=ModelLayout.Pixels(pose.Local(center/30f))*body;
+            var mass=pose.Mass is {} at?at*30f:center+massOffsets[n]/counts[n];
+            list[i]=list[i] with {Detached=list[i].Detached*fragment,Pivot=Vector3.Transform(mass,fragment)};
         }
         _cuts.Add(profile,list);
         return list;
@@ -96,7 +115,7 @@ public sealed partial class VoxelUnitArt
         foreach(var c in Sections(u.FailureProfile))
         {
             if(piece.HasValue ? c.Part!=piece : u.Detached(c.Part)) continue;
-            var local=piece.HasValue? c.Local*Matrix4x4.CreateTranslation(-c.Pivot):c.Local;
+            var local=piece.HasValue? c.Detached*Matrix4x4.CreateTranslation(-c.Pivot):c.Local;
             renderer.DrawVoxels(c.Mesh,local*model,projection,1,0,light);
         }
     }

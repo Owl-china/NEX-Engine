@@ -148,7 +148,11 @@ internal sealed partial class WeatherOverlay
         var world = _surfaceWorld;
         if (world is null) return;
         if (_formed) DrawVortexWake(r,world);
-        if (_wet < .005f && _cover < .005f && _poolLevel < .02f) return;
+        if (_wet < .005f && _cover < .005f && _poolLevel < .02f)
+        {
+            DrawTracks(r,width,height);
+            return;
+        }
         float w = SpanX * _zoom, h = SpanY * _zoom;
         float left = -_originX/w, top = -_originY/h, right = left+width/w, bottom = top+height/h+.5f*_maxLevel;
         int x0 = Math.Max(0,(int)MathF.Floor(top+left)-2), y0 = Math.Max(0,(int)MathF.Floor(top-right)-2);

@@ -8,6 +8,17 @@ internal static class Program
     {
         var runner = new TestRunner();
 #if NEX_BETA
+        if (Array.IndexOf(args, "--mining") >= 0)
+        {
+            RunSuite(runner, "地图矿层与丰度", MineralMapTests.Run);
+            RunSuite(runner, "矿仓成分", MixedOreTests.Run);
+            RunSuite(runner, "基础采集和交货", HarvesterTests.Run);
+            RunSuite(runner, "基础矿场", RefineryTests.Run);
+            RunSuite(runner, "侧栏分期", SidebarProductionTests.Run);
+            RunSuite(runner, "收支分类与统计窗口", MineralLedgerTests.Run);
+            RunSuite(runner, "五境前哨矿业", FrontierAiTrials.RunMining);
+            return runner.Report();
+        }
         if (Array.IndexOf(args, "--weather") >= 0)
         {
             RunSuite(runner, "环境天气与强度过渡", WeatherTests.Run);
@@ -41,7 +52,7 @@ internal static class Program
         if (Array.IndexOf(args,"--power-fx")>=0)
         {
             RunSuite(runner,"超武显示分档与回退",PowerPresentationTests.Quality);
-            RunSuite(runner,"超武试玩与双阵营规则",StockParityTests.Run);
+            RunSuite(runner,"正式对局超武与双阵营规则",StockParityTests.Run);
             return runner.Report();
         }
         RunSuite(runner, "密集编队与索敌", DenseOrderTests.Run);
@@ -67,6 +78,8 @@ internal static class Program
         RunSuite(runner, "选中单位乘员与矿仓", UnitDetailTests.Run);
         RunSuite(runner, "载具上下车优先顺序", TransportOrderTests.Run);
         RunSuite(runner, "矿仓成分", MixedOreTests.Run);
+        RunSuite(runner, "地图矿层与丰度", MineralMapTests.Run);
+        RunSuite(runner, "收支分类与统计窗口", MineralLedgerTests.Run);
         RunSuite(runner, "军衔与详情配置", RankInsigniaTests.Run);
         RunSuite(runner, "画质分级与配置迁移", GraphicsQualityTests.Run);
         RunSuite(runner, "五境前哨", FrontierTests.Run);
@@ -165,11 +178,16 @@ internal static class Program
         RunSuite(runner, "盟军实战规则与扩展兼容", AlliedAbilityTests.Run);
         RunSuite(runner, "Beta 原版单位数据、武器与自爆", OriginalUnitTests.Run);
         RunSuite(runner, "Beta 双阵营建造、经济、武器和行为", StockParityTests.Run);
+        RunSuite(runner, "五境前哨科技等级", FrontierTechTests.Run);
+        RunSuite(runner, "五境前哨开局设置", FrontierOptionsTests.Run);
+        RunSuite(runner, "五境前哨对手部署", FrontierOpponentTests.Run);
+        RunSuite(runner, "五境前哨作战规则", FrontierCombatTests.Run);
         RunSuite(runner, "载具跨过半血线时的限时烟雾", DamageSmokeTests.Run);
         RunSuite(runner, "夜莺无限机炮与运兵", NightHawkTests.Run);
         RunSuite(runner, "调试台飞行参数", FlightTuningTests.Run);
         RunSuite(runner, "运动效果集成", MotionIntegrationTests.Run);
         RunSuite(runner, "五境前哨舰艇与漩涡", NavalTrials.Run);
+        RunSuite(runner, "五境前哨矿业", FrontierAiTrials.RunMining);
 #endif
 
         return runner.Report();

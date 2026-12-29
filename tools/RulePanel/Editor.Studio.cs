@@ -13,7 +13,8 @@ internal partial class Editor
     readonly StudioAssets assets;
     sealed record Library(HashSet<string> Stars,HashSet<string> Pins,List<string> Recent);
     Library library=new([],[],[]);
-    static string PageId(Page p)=>string.Join("|",p.Module,p.Group,p.SourceName,p.Code);
+    // Preserve the existing favourites and history when moving naval rows out of the systems list.
+    static string PageId(Page p)=>string.Join("|",p.Module,p.Group==NavalTuning.Category?"世界与系统":p.Group,p.SourceName,p.Code);
     string FieldId(Field f)=>f.Address+"|"+f.File.Fields.Where(x=>x.Section==f.Section&&x.Key==f.Key).TakeWhile(x=>x!=f).Count();
     IEnumerable<Page> AllPages()=>data.Pages.Concat(data.Weather?.Pages??[]);
     static Button Tool(string name,Action? action=null)
@@ -113,6 +114,7 @@ internal partial class Editor
     {
         if(f.Layout)return "常用属性";
         if(f.Simple)return f.SimpleGroup+(f.Switch?" · 开关":" · 数值");
+        if(f.Naval is {} naval)return naval.Group;
         string k=f.Key;
         if(k is "BuildTimeSeconds" or "DeploySeconds" or "Strength" or "Cost" or "Speed" or "Armor" or "Primary" or "Secondary" or "Sight" or "Power" or "TechLevel" or "Damage" or "Range" or "ROF" or "BuildTimeMultiplier" or "Prerequisite")return "常用属性";
         if(k.Contains("Rotor"))return "旋翼";

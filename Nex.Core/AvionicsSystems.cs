@@ -40,7 +40,7 @@ public sealed partial class GameWorld
         s.TakeDamage(s.Hp);
         if (!s.IsDead) return false;
         _dismantled.Add(s.Id);
-        AddCredits(s.Owner, Withdrawal(s));
+        AddCredits(s.Owner, Withdrawal(s), LedgerEntry.Refund);
         RemoveDestroyedStructures();
         return true;
     }

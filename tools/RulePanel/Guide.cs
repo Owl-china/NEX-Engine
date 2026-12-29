@@ -144,9 +144,10 @@ internal partial class Editor
 
     (string,string) Usage(Field f)
     {
+        if(f.Naval is {} naval)return (naval.Help,NavalTuning.Range(f));
         var owner=data.Index.Owner(f);
         var label=Caption(f);
-        if(f.Layout)return ("在本地素材上设置进出舱门、主副武器发射点和飞行器碎片。未修改的类别继续使用原配置。","在夜鹰直升机的上车页点击添加舱门，拖动调整位置。应用后仍是草稿。");
+        if(f.Layout)return ("可按型号编辑部件、舱门、开火点、炮塔、炮管、车辙宽度、甲板机位、格纳库与坠毁分件。","选夜鹰的「部件」，按 Ctrl 单击旋翼，再选「旋转轴心」调整桨毂。拖金色圆环旋转部件，拖透视图改变视角。");
         if(f.Simple)return (f.SimpleHelp,f.Switch?"选择“沿用默认”可移除覆盖。正式输出并重新载入后生效。":
             (f.Whole?"整数":"数值")+"范围 "+f.Minimum+" 到 "+f.Maximum+"。清空输入可移除覆盖，重新载入后生效。");
         var weather=weatherHelp.GetValueOrDefault(f)??f.Weather?.Parts.FirstOrDefault();

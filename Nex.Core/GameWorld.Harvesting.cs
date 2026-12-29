@@ -1,0 +1,500 @@
+#if NEX_BETA
+using System;
+using System.Collections.Generic;
+
+namespace Nex.Core;
+
+public sealed partial class GameWorld
+{
+    // The snapshot changes on studio reload. Avoid parsing INI numbers in every simulation tick.
+    private sealed class MiningSettings(BattleRules? source, RuleRow row, RuleRow movement)
+    {
+        public readonly BattleRules? Source = source;
+        public readonly int Radius = row.Int("SearchRadius",24,1,512);
+        public readonly float Range = row.Value("MineRange",1.2f,.1f,8);
+        public readonly float Mine = row.Value("MineSeconds",.25f,.01f,60);
+        public readonly float Unload = row.Value("UnloadSeconds",.12f,.01f,60);
+        public readonly float Resume = row.Value("ResumeSeconds",5,0,600);
+        public readonly float Retry = row.Value("RetrySeconds",1,.05f,60);
+        public readonly float Blocked = row.Value("BlockedSeconds",5,.25f,600);
+        public readonly float TravelLimit = row.Value("TravelTimeFactor",3,1,100);
+        public readonly bool Reserve = row.Has("ReserveCells",true);
+        public readonly bool Partial = row.Has("ReturnPartial",true);
+        public readonly float RouteWeight = row.Value("RouteWeight",1,0,100);
+        public readonly float ValueWeight = row.Value("ValueWeight",1,0,100);
+        public readonly int ProbeLimit = row.Int("PathProbes",8,1,64);
+        public readonly float QueuePenalty = row.Value("QueuePenalty",6,0,512);
+        public readonly float DockRange = movement.Value("RefineryUnloadRange",1.5f,.5f,8);
+        public readonly float DockRetry = movement.Value("RefineryRetrySeconds",1,.05f,60);
+        private readonly Dictionary<string,int> _docks = new(StringComparer.OrdinalIgnoreCase);
+        public int Docks(Structure site)
+        {
+            if (!_docks.TryGetValue(site.Type,out int count))
+                _docks[site.Type] = count = Source?.Site(site.Type)?.Data.Int("NumberOfDocks",1,0,64) ?? 1;
+            return count;
+        }
+    }
+
+    private static readonly RuleRow MineDefaults = new(new Dictionary<string,string>());
+    private MiningSettings? _miningSettings;
+    private MiningSettings Mining
+    {
+        get
+        {
+            var rules = BattleRules.Active;
+            if (_miningSettings == null || _miningSettings.Source != rules)
+                _miningSettings = new(rules, rules?.Row("NexHarvest") ?? MineDefaults, rules?.Row("NexAbilities") ?? MineDefaults);
+            return _miningSettings!;
+        }
+    }
+
+    // Store claims on the job itself. A dead, captured, loaded or interrupted truck cannot
+    // leave a stale entry in a separate, global reservation table.
+    private sealed class MinerDispatch
+    {
+        public bool NewOrder, Claimed, Driving, Exiting;
+        public float RetryAt, Deadline, LastProgress, LastX, LastY;
+        public long Ticket;
+        public int Slot = -1;
+        public readonly Dictionary<int,float> BlockedMines = new(), BlockedSites = new();
+        public readonly List<(float Bound,int Key)> Choices = new();
+        public int Cursor;
+
+        public void Release()
+        {
+            Claimed = Driving = Exiting = NewOrder = false;
+            Slot = -1;
+            Ticket = 0;
+            RetryAt = 0;
+            Choices.Clear();
+            Cursor = 0;
+        }
+    }
+
+    private long _nextDockTicket;
+
+    private static void ResetMiner(HarvestJob job, bool manualCell)
+    {
+        var d = job.Dispatch;
+        d.Release();
+        d.NewOrder = manualCell || job.Phase == HarvestPhase.Hauling;
+        d.BlockedMines.Clear();
+        d.BlockedSites.Clear();
+    }
+
+    private void InterruptMiner(HarvestJob job)
+    {
+        job.Dispatch.Release();
+        job.ResumeTimer = Mining.Resume;
+    }
+
+    private void UpdateMiner(Unit truck, HarvestJob job, float dt)
+    {
+        var d = job.Dispatch;
+        if (truck.IsLoaded || truck.Suspended || truck.InMotion)
+        {
+            d.Release();
+            job.Timer = 0;
+            job.Phase = job.Phase is HarvestPhase.Unloading or HarvestPhase.Hauling
+                ? HarvestPhase.Hauling : HarvestPhase.Approach;
+            return;
+        }
+        var p = Mining;
+        if (job.Interrupted)
+        {
+            job.ResumeTimer -= dt;
+            if (job.ResumeTimer > 0 || truck.State != UnitState.Idle) return;
+            job.Interrupted = false;
+            job.Timer = 0;
+            job.Phase = job.Phase is HarvestPhase.Unloading or HarvestPhase.Hauling
+                ? HarvestPhase.Hauling : HarvestPhase.Approach;
+        }
+        if (d.NewOrder)
+        {
+            truck.Stop();
+            d.NewOrder = false;
+        }
+        if (d.Exiting)
+        {
+            if (truck.State == UnitState.Moving && MatchSeconds < d.Deadline) return;
+            if (truck.State == UnitState.Moving) truck.Stop();
+            d.Exiting = false;
+        }
+        if (job.Phase is HarvestPhase.Approach or HarvestPhase.Mining)
+        {
+            // The player may redirect a full truck or change its capacity in the studio.
+            if (job.Cargo >= HarvesterCapacity(truck)) BeginHaul(truck,job);
+            else
+            {
+                WorkMine(truck,job,p,dt);
+                return;
+            }
+        }
+        DeliverMinerals(truck,job,p,dt);
+    }
+
+    private static void BeginHaul(Unit truck,HarvestJob job)
+    {
+        truck.Stop();
+        job.Dispatch.Release();
+        job.CellX = job.CellY = -1;
+        job.Phase = HarvestPhase.Hauling;
+        job.Timer = 0;
+    }
+
+    private static float MineDistance(Unit truck,int x,int y)
+    {
+        float dx = x+.5f-truck.X, dy = y+.5f-truck.Y;
+        return MathF.Sqrt(dx*dx + dy*dy);
+    }
+
+    private bool MayExtractHere(Unit truck,int x,int y,MiningSettings p) =>
+        MineDistance(truck,x,y) <= p.Range && PathfinderFor(truck).CanSlide(truck,x+.5f,y+.5f,terrainOnly:true);
+
+    private bool StillDriving(Unit truck,MinerDispatch d,MiningSettings p)
+    {
+        if (!d.Driving || truck.State != UnitState.Moving || MatchSeconds >= d.Deadline) return false;
+        if ((int)truck.X != (int)d.LastX || (int)truck.Y != (int)d.LastY)
+        {
+            d.LastX = truck.X;
+            d.LastY = truck.Y;
+            d.LastProgress = MatchSeconds;
+        }
+        return MatchSeconds < d.LastProgress + p.Blocked;
+    }
+
+    private void WorkMine(Unit truck, HarvestJob job, MiningSettings p, float dt)
+    {
+        var d = job.Dispatch;
+        if (MatchSeconds < d.RetryAt) return;
+        if (d.Claimed)
+        {
+            int x = job.CellX, y = job.CellY;
+            bool existing = OreAt(x,y)>0 && AllowsMover(x,y,truck);
+            if (existing && MayExtractHere(truck,x,y,p))
+            {
+                if (d.Driving) truck.Stop();
+                d.Driving = false;
+                job.Phase = HarvestPhase.Mining;
+                job.Timer += dt;
+                if (job.Timer < p.Mine) return;
+                job.Timer = 0;
+                bool gems = IsGemCell(x,y);
+                if (ExtractOre(x,y,1)>0)
+                {
+                    job.OreMix.Load(gems);
+                    job.Cargo++;
+                }
+                if (job.Cargo >= HarvesterCapacity(truck)) BeginHaul(truck,job);
+                return;
+            }
+            if (existing && StillDriving(truck,d,p)) return;
+            if (existing) d.BlockedMines[CellKey(x,y)] = MatchSeconds + p.Blocked;
+            if (d.Driving) truck.Stop();
+            d.Release();
+            job.CellX = job.CellY = -1;
+            job.Phase = HarvestPhase.Approach;
+            job.Timer = 0;
+        }
+        if (truck.State == UnitState.Moving) return;
+        if (ChooseMine(truck,job,p)) return;
+        if (job.Cargo>0 && p.Partial) BeginHaul(truck,job);
+        else d.RetryAt = MatchSeconds + p.Retry;
+    }
+
+    private readonly HashSet<int> _claimedMines = new();
+
+    // Estimate by direct distance first, then rank the best candidates by actual A* length.
+    // Keep the untested tail when the whole batch is unreachable, so a wall of rich ore
+    // cannot permanently hide a reachable poor cell behind the path-probe budget.
+    private bool ChooseMine(Unit truck, HarvestJob job, MiningSettings p)
+    {
+        var d = job.Dispatch;
+        _claimedMines.Clear();
+        if (p.Reserve)
+            foreach (var other in _jobs.Values)
+                if (other != job && other.Dispatch.Claimed && !other.Interrupted &&
+                    FindUnit(other.UnitId) is {IsDead:false,IsLoaded:false,Suspended:false} u && u.Owner == truck.Owner)
+                    _claimedMines.Add(CellKey(other.CellX,other.CellY));
+
+        bool Available(int key) => !_claimedMines.Contains(key) &&
+            d.BlockedMines.GetValueOrDefault(key) <= MatchSeconds && _ore.GetValueOrDefault(key)>0 &&
+            AllowsMover(key%Width,key/Width,truck);
+
+        int ore = p.ValueWeight > 0 ? OreValuePerUnit(truck.Owner) : 0;
+        int gems = p.ValueWeight > 0 ? GemValuePerUnit(truck.Owner) : 0;
+        float Score(int key,float distance) =>
+            (1 + p.RouteWeight * distance)/(1 + p.ValueWeight * (_gemOreCells.Contains(key) ? gems : ore));
+        if (d.Choices.Count == 0)
+        {
+            // Explicit player orders may exceed the automatic radius. All other candidates
+            // are local to this truck. A group click claims the indicated cell only once.
+            int selected = IsInside(job.CellX,job.CellY) ? CellKey(job.CellX,job.CellY) : -1;
+            job.CellX = job.CellY = -1;
+            if (selected >= 0 && Available(selected)) d.Choices.Add((float.NegativeInfinity,selected));
+            int x0 = Math.Max(0,(int)truck.X-p.Radius), x1 = Math.Min(Width-1,(int)truck.X+p.Radius);
+            int y0 = Math.Max(0,(int)truck.Y-p.Radius), y1 = Math.Min(Height-1,(int)truck.Y+p.Radius);
+            void Offer(int key)
+            {
+                if (key == selected || !_ore.ContainsKey(key)) return;
+                float distance = MineDistance(truck,key%Width,key/Width);
+                if (distance <= p.Radius && Available(key)) d.Choices.Add((Score(key,distance),key));
+            }
+            if (_ore.Count < (x1-x0+1)*(y1-y0+1))
+                foreach (var key in _ore.Keys) Offer(key);
+            else
+                for (int y=y0; y<=y1; y++)
+                    for (int x=x0; x<=x1; x++) Offer(CellKey(x,y));
+            d.Choices.Sort();
+        }
+
+        int best = -1, probes = 0;
+        float merit = float.PositiveInfinity, length = 0;
+        List<(int X,int Y)>? path = null;
+        while (d.Cursor < d.Choices.Count && probes < p.ProbeLimit)
+        {
+            var (bound,key) = d.Choices[d.Cursor++];
+            if (bound >= merit) break;
+            if (!Available(key)) continue;
+            int x = key%Width, y = key/Width;
+            float distance = MineDistance(truck,x,y);
+            List<(int X,int Y)>? route = null;
+            if (!MayExtractHere(truck,x,y,p))
+            {
+                probes++;
+                route = MinerRoute(truck,x,y,out distance);
+                if (route == null)
+                {
+                    d.BlockedMines[key] = MatchSeconds + p.Blocked;
+                    continue;
+                }
+            }
+            float score = Score(key,distance);
+            if (score < merit) (best,merit,length,path) = (key,score,distance,route);
+            if (float.IsNegativeInfinity(bound)) break;
+        }
+        if (best<0 && d.Cursor < d.Choices.Count)
+        {
+            d.RetryAt = MatchSeconds + p.Retry;
+            return true;
+        }
+        d.Release();
+        if (best<0) return false;
+        job.CellX = best%Width;
+        job.CellY = best/Width;
+        d.Claimed = true;
+        if (path != null) FollowMinerRoute(truck,d,p,path,length);
+        return true;
+    }
+
+    private List<(int X,int Y)>? MinerRoute(Unit truck,int x,int y,out float length)
+    {
+        length = 0;
+        var path = PathfinderFor(truck).FindPath((int)truck.X,(int)truck.Y,x,y,
+            truck.CanCrushDecorations,truck.IsHovering,truck.IsNaval,truck.PathClearance);
+        // Normal move orders can fall back to a nearby passable tile. Never score that
+        // fallback as a route to a different ore cell or a valid unloading location.
+        if (path == null || (path.Count > 0 ? path[^1] : ((int)truck.X,(int)truck.Y)) != (x,y)) return null;
+        if (path.Count == 0) path.Add((x,y));
+        float px = truck.X, py = truck.Y;
+        foreach (var (cx,cy) in path)
+        {
+            float dx = cx+.5f-px, dy = cy+.5f-py;
+            length += MathF.Sqrt(dx*dx + dy*dy);
+            (px,py) = (cx+.5f,cy+.5f);
+        }
+        return path;
+    }
+
+    private void FollowMinerRoute(Unit truck,MinerDispatch d,MiningSettings p,List<(int X,int Y)> path,float length)
+    {
+        // Reuse the selected route instead of searching again in OrderMove.
+        _plans.Remove(truck);
+        truck.SetMovePriority(++_moveOrderSequence);
+        truck.MoveAlong(ToWaypoints(PathfinderFor(truck).SmoothPath(truck.X,truck.Y,path,
+            canCrushDecorations:truck.CanCrushDecorations,canCrossWater:truck.IsHovering,
+            waterOnly:truck.IsNaval,clearance:truck.PathClearance),1));
+        d.Driving = true;
+        d.LastX = truck.X;
+        d.LastY = truck.Y;
+        d.LastProgress = MatchSeconds;
+        d.Deadline = MatchSeconds + p.Blocked + (truck.Speed>0 ? p.TravelLimit*length/truck.Speed : 0);
+    }
+
+    private void DeliverMinerals(Unit truck, HarvestJob job, MiningSettings p, float dt)
+    {
+        var d = job.Dispatch;
+        bool road = truck.Ability is {RoadHaul:true};
+        var site = job.RefineryId >= 0 ? FindStructure(job.RefineryId) : null;
+        if (job.RefineryId >= 0 && (!RefineryOnline(site,truck.Owner) || p.Docks(site!) == 0))
+        {
+            BeginHaul(truck,job);
+            job.RefineryId = -1;
+            site = null;
+        }
+        if (job.Phase == HarvestPhase.Unloading && site != null)
+        {
+            // Recheck both ownership and physical presence before removing anything from
+            // the FIFO. Forced movement, a captured building or a changed dock count can
+            // interrupt an unload between two bales.
+            if (DistanceToStructure(truck.X,truck.Y,site) > p.DockRange ||
+                d.Slot < 0 || d.Slot >= p.Docks(site) || LostMinerSlot(job,truck.Owner))
+            {
+                BeginHaul(truck,job);
+                return;
+            }
+            if (job.Cargo>0)
+            {
+                if (MatchSeconds < d.RetryAt) return;
+                job.Timer += dt;
+                if (job.Timer < p.Unload) return;
+                if (!TryUnloadBale(truck,job,site))
+                {
+                    d.RetryAt = MatchSeconds + p.DockRetry;
+                    return;
+                }
+                job.Timer = 0;
+                if (job.Cargo>0) return;
+            }
+            job.RefineryId = job.CellX = job.CellY = -1;
+            job.Phase = HarvestPhase.Approach;
+            job.Timer = 0;
+            d.Release();
+            if (!road)
+            {
+                ExitRefinery(truck,site);
+                d.Exiting = truck.State == UnitState.Moving;
+                d.Deadline = MatchSeconds + p.Blocked;
+            }
+            return;
+        }
+
+        if (MatchSeconds < d.RetryAt) return;
+        if (site == null)
+        {
+            site = ChooseMinerRefinery(truck,job,p);
+            if (site == null)
+            {
+                d.RetryAt = MatchSeconds + p.DockRetry;
+                return;
+            }
+            job.RefineryId = site.Id;
+        }
+        if (road && DistanceToStructure(truck.X,truck.Y,site)>p.DockRange)
+        {
+            d.Ticket = 0;
+            if (StillDriving(truck,d,p)) return;
+            if (!d.Driving && DriveToDock(truck,d,p,site)) return;
+            // Avoid binding to a walled-off or indefinitely blocked site. Keep all cargo.
+            d.BlockedSites[site.Id] = MatchSeconds + p.Blocked;
+            job.RefineryId = -1;
+            BeginHaul(truck,job);
+            return;
+        }
+        if (d.Ticket == 0)
+        {
+            truck.Stop();
+            d.Driving = false;
+            d.Ticket = ++_nextDockTicket;
+        }
+        d.Slot = FreeMinerSlot(job,truck.Owner,p.Docks(site));
+        if (d.Slot < 0)
+        {
+            d.RetryAt = MatchSeconds + p.DockRetry;
+            return;
+        }
+        if (!road) WarpToRefinery(truck,site,d.Slot);
+        job.Timer = 0;
+        job.Phase = HarvestPhase.Unloading;
+    }
+
+    private Structure? ChooseMinerRefinery(Unit truck,HarvestJob job,MiningSettings p)
+    {
+        float best = float.PositiveInfinity;
+        Structure? result = null;
+        foreach (var site in _structures)
+        {
+            if (!RefineryOnline(site,truck.Owner) || job.Dispatch.BlockedSites.GetValueOrDefault(site.Id)>MatchSeconds) continue;
+            int docks = p.Docks(site);
+            if (docks == 0) continue;
+            float score = DistanceToStructure(truck.X,truck.Y,site);
+            if (score >= best) continue;
+            if (p.QueuePenalty > 0)
+            {
+                int busy = 0;
+                foreach (var other in _jobs.Values)
+                    if (other.RefineryId == site.Id && ActiveMiner(other,truck.Owner)) busy++;
+                score += p.QueuePenalty * (busy/docks);
+            }
+            if (score < best) (best,result) = (score,site);
+        }
+        return result;
+    }
+
+    private bool DriveToDock(Unit truck,MinerDispatch d,MiningSettings p,Structure site)
+    {
+        var edges = d.Choices;
+        edges.Clear();
+        for (int y=site.Y-1; y<=site.Y+site.Height; y++)
+        for (int x=site.X-1; x<=site.X+site.Width; x++)
+        {
+            if (!IsInside(x,y) || site.Contains(x,y) || !AllowsMover(x,y,truck) || HasUnitAt(x,y) ||
+                DistanceToStructure(x+.5f,y+.5f,site)>p.DockRange) continue;
+            edges.Add((MineDistance(truck,x,y),CellKey(x,y)));
+        }
+        edges.Sort();
+        foreach (var (_,key) in edges)
+        {
+            var route = MinerRoute(truck,key%Width,key/Width,out float length);
+            if (route == null) continue;
+            FollowMinerRoute(truck,d,p,route,length);
+            return true;
+        }
+        return false;
+    }
+
+    private bool ActiveMiner(HarvestJob job,int owner) =>
+        !job.Interrupted && FindUnit(job.UnitId) is {IsDead:false,IsLoaded:false,Suspended:false,InMotion:false} truck &&
+        truck.Owner == owner;
+
+    public int DockQueuePosition(Unit truck)
+    {
+        if (!_jobs.TryGetValue(truck.Id,out var job) || job.Phase != HarvestPhase.Hauling ||
+            job.Dispatch.Ticket == 0 || !ActiveMiner(job,truck.Owner)) return 0;
+        int rank=1;
+        foreach (var other in _jobs.Values)
+            if (other.RefineryId==job.RefineryId && other.Phase==HarvestPhase.Hauling &&
+                other.Dispatch.Ticket>0 && other.Dispatch.Ticket<job.Dispatch.Ticket &&
+                ActiveMiner(other,truck.Owner)) rank++;
+        return rank;
+    }
+
+    // A temporary suspension can leave a returning truck with a slot that was reassigned.
+    private bool LostMinerSlot(HarvestJob job,int owner)
+    {
+        foreach (var other in _jobs.Values)
+            if (other.RefineryId == job.RefineryId && other.Phase == HarvestPhase.Unloading &&
+                other.Dispatch.Slot == job.Dispatch.Slot && other.Dispatch.Ticket > job.Dispatch.Ticket &&
+                ActiveMiner(other,owner)) return true;
+        return false;
+    }
+
+    // Tickets are assigned at arrival, not on departure. A distant or trapped road truck
+    // never reserves the platform. Earlier arrivals are counted even between retry ticks.
+    private int FreeMinerSlot(HarvestJob job,int owner,int slots)
+    {
+        ulong used = 0;
+        int earlier = 0;
+        foreach (var other in _jobs.Values)
+        {
+            if (other == job || other.RefineryId != job.RefineryId || !ActiveMiner(other,owner)) continue;
+            var wait = other.Dispatch;
+            if (other.Phase == HarvestPhase.Unloading && wait.Slot >= 0) used |= 1UL << wait.Slot;
+            else if (wait.Ticket > 0 && wait.Ticket < job.Dispatch.Ticket) earlier++;
+        }
+        for (int slot=0; slot<slots; slot++)
+            if ((used & (1UL<<slot)) == 0 && earlier-- == 0) return slot;
+        return -1;
+    }
+}
+#endif

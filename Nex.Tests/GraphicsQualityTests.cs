@@ -229,6 +229,7 @@ internal static class GraphicsQualityTests
             t.Check(q.CoverPercent==covers[tier-1] && q.SceneryShadows==(tier>1),
                 "林下覆盖、树冠与沉积遵守地表预算 "+tier);
             t.Check(q.FieldDetail==(tier>=4),"自然对象从高档开始上传完整采样 "+tier);
+            t.Check(q.SnowRims==(tier>=2)&&q.SnowTread==(tier>=4),"雪地车辙低档起有雪边，高档起有胎纹 "+tier);
         }
         var tiles=new MapTileEntry[31*31];
         for(short y=0;y<31;y++) for(short x=0;x<31;x++)
@@ -335,6 +336,7 @@ internal static class GraphicsQualityTests
         MarineBreakTests.Run(t);
         VirtualGroundTests.Run(t);
         CheckScenePalette(t);
+        SnowTrackTests.Run(t);
         {
             var palette=new int[256];palette[1]=2;
             var shore=new Shoreline(6,new byte[36],palette);
@@ -374,6 +376,7 @@ internal static class GraphicsQualityTests
         CheckWater(t);
         CheckClimateTerrain(t);
         CheckVolcanicDetails(t);
+        VolcanicRenderTests.Run(t);
         VolcanicTerrainTests.Run(t);
         VolcanicTerrainTests.CheckRift(t);
         VolcanicActivityTests.Run(t);

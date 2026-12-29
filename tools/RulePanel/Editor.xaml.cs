@@ -52,13 +52,14 @@ internal partial class Editor:Window
         _=>f.Key.Split('.')[0] switch
     {"SquadCore"=>"核心成员","Weight"=>"生产权重","Cap"=>"数量上限","Target"=>"目标价值","Need"=>"需求条件","Plan"=>"战术权重",
      "SquadSupport"=>"支援成员","SquadSize"=>"编制人数",_=>""}});
-    static string[] Categories=["全部对象","载具","步兵","飞机","海军","建筑","武器","弹头","弹体","超级武器","向量轨迹","AI 指挥","技能",
+    static string[] Categories=["全部对象","载具","步兵","飞机","海军",NavalTuning.Category,"建筑","武器","弹头","弹体","超级武器","向量轨迹","AI 指挥","技能",
         "世界与系统","地形与火山","生态","坠毁与死亡","美术与动画","操作与键位","共用规则","基础索引"];
 
     IEnumerable<(Field F,string Tag)> Attributes(Page p)
     {
         int Order(Field field)
         {
+            if(p.Group==NavalTuning.Category)return 0;
             if(p.Module=="Rules")
             {
                 if(!movement && field.Layout)return 3;
@@ -197,6 +198,7 @@ internal partial class Editor:Window
             .OrderByDescending(p=>Store.Eq.Equals(p.Code,term)||Store.Eq.Equals(p.Display,term))
             .ThenByDescending(p=>Contains(p.Title,term)).ThenByDescending(p=>Contains(p.English,term)).ThenBy(p=>Array.IndexOf(Categories,p.Group))
             .ThenBy(p=>Array.IndexOf(new[]{"Skirmish","Easy","Normal","Hard","Nightmare"},p.Code) is int i && i>=0?i:10)
+            .ThenBy(p=>p.Group==NavalTuning.Category?NavalTuning.Order(p.Code):0)
             .ThenBy(p=>p.Title).ToArray();
         Total.Text=pages.Length.ToString();Objects.ItemsSource=pages;
         if(pages.Length>0){Objects.SelectedItem=target??pages.FirstOrDefault(p=>p.Code==keep)??pages[0];Objects.ScrollIntoView(Objects.SelectedItem);}
@@ -477,6 +479,7 @@ internal partial class Editor:Window
             using var stream=File.Create(Path.Combine(folder,id+".png"));encoder.Save(stream);
         }
         string Contents()=>string.Join("\n",CodeScroll.Items.Cast<PreviewLine>().Select(l=>l.Key+l.Text));
+        TestGyreUi(Shot);
         TestWeatherUi(Shot);
         TestStudio(Shot,folder);
         Shot("rules",1300,820);

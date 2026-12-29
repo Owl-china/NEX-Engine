@@ -86,14 +86,19 @@ internal static class VoxelFeatureTests
     {
         UnitArtRules.Reset();
 
-        const string art = """
+#if NEX_BETA
+        const string harvesterSection = "CMIN";
+#else
+        const string harvesterSection = "HARV";
+#endif
+        const string art = $"""
             [GTNK]
             Image=MYTANK
             Turret=no
             Barrel=no
             Remapable=no
 
-            [HARV]
+            [{harvesterSection}]
             Image=CARV
             ; 行内注释也要被裁掉
             Voxel=yes

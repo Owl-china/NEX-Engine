@@ -25,8 +25,8 @@ public sealed partial class GameWorld
             return CarrierPadPosition(mother,returning?0:slot%Math.Max(1,UnitArtRules.DeckPadCountFor(mother.Type)));
         var (sn,cs)=MathF.SinCos(mother.BodyAngle);
         float scale=UnitArtRules.ModelScaleFor(mother.Type)/UnitArtRules.DefaultModelScale;
-        return (slot,mother.X+(cs*bay.X-sn*bay.Y)*scale,mother.Y+(sn*bay.X+cs*bay.Y)*scale,
-            mother.Altitude+bay.Z*scale);
+        var p=ModelLayout.For(mother.Type)?.DeckGame(bay,scale)??bay*scale;
+        return (slot,mother.X+cs*p.X-sn*p.Y,mother.Y+sn*p.X+cs*p.Y,mother.Altitude+p.Z);
     }
     private sealed class HangarSlot
     {

@@ -106,11 +106,14 @@ public sealed partial class Ra2Game
 
     private bool OverUnitDetails => DetailHost is {} host && DetailLayout(host).Contains(Input.MouseX,Input.MouseY);
 
-    private static string CrewGrade(Unit p) => p.Rank switch
+    private static string CrewGrade(Unit p) => p.CanPromote || p.Rank>0 ? p.RankName : "无军衔";
+
+    private static string GradeProgress(Unit p)
     {
-        4 => "英雄", 3 => "王牌", 2 => "精英", 1 => "老兵",
-        _ => p.CanPromote ? "新兵" : "无军衔"
-    };
+        var name=CrewGrade(p);
+        if(!p.CanPromote || p.UsesExperience)return name;
+        return p.NextRankCount==0?$"{name}  满级":$"{name}  {p.RankCounter}/{p.NextRankCount}";
+    }
 
     private void DrawDetailPortrait(OpsCanvas g,Unit u,float x,float y,float w,float h)
     {
@@ -292,7 +295,7 @@ public sealed partial class Ra2Game
     private void DrawOreDetails(OpsCanvas g,Unit host,UnitDetailLayout d)
     {
         int amount=_world.HarvesterCargoOf(host),capacity=GameWorld.HarvesterCapacity(host);
-        int price=_world.OreValuePerUnit(host.Owner);
+        int value=_world.CargoValue(host);
         float x=d.X+145,y=d.Y,r=d.X+d.W-16,w=r-x;
         string phase=_world.HarvestStatusOf(host) switch
         {
@@ -300,7 +303,8 @@ public sealed partial class Ra2Game
             { Phase:GameWorld.HarvestPhase.Approach,HasTarget:true } => "前往矿区",
             { Phase:GameWorld.HarvestPhase.Approach } => "寻找矿区",
             { Phase:GameWorld.HarvestPhase.Mining } => "正在采矿",
-            { Phase:GameWorld.HarvestPhase.Hauling } => "等待交矿",
+            { Phase:GameWorld.HarvestPhase.Hauling } => _world.DockQueuePosition(host) is >0 and var rank
+                ? $"排队第 {rank} 辆" : "返厂交矿",
             { Phase:GameWorld.HarvestPhase.Unloading } => "正在卸矿",
             _ => "未分配任务"
         };
@@ -340,10 +344,10 @@ public sealed partial class Ra2Game
             g.Text($"宝石  {gems}",x+w/2+(g.FineText?17:11),y+74,13,Snow);
         }
         g.Text("预计卸矿收入",x,y+104,14,Mist);
-        g.Text($"$ {amount*price:N0}",r,y+99,20,metal,1,1);
+        g.Text($"$ {value:N0}",r,y+99,20,metal,1,1,154);
         g.Text($"剩余容量  {Math.Max(0,capacity-amount)}",d.X+65,y+140,12,Snow,1,.5f,115);
-        g.Text($"当前单价  $ {price} / 份",x,y+140,12,Snow);
-        g.Text($"满载  $ {capacity*price:N0}",r,y+140,12,metal,1,1);
+        g.Text($"满仓矿石  ${_world.CargoValue(host.Owner,capacity,0):N0}",x,y+140,12,Snow,max:w/2-2);
+        g.Text($"满仓宝石  ${_world.CargoValue(host.Owner,0,capacity):N0}",r,y+140,12,violet,1,1,w/2-2);
     }
 }
 #endif

@@ -108,6 +108,8 @@ public sealed partial class Ra2Game
             _clockWorld = _world;
             _world.Vortex.LimitTo(_mapCells);
         }
+        // 只改变模拟时钟，保留鼠标、镜头和界面的实际时间。
+        if (InFrontier && Ember == null) delta *= _frontierRules.GameSpeed * .01f;
         var steps = _battleClock.Advance(delta);
         for (var i = 0; i < steps && _world.Outcome == SkirmishOutcome.Ongoing; i++)
         {
@@ -125,6 +127,7 @@ public sealed partial class Ra2Game
             TrackFieldExits();
             if (_navalStrikeAt>=0 && InFrontier) StepNavalTrial();
             _world.Update(BattleClock.Step);
+            if (_focusGyreAfterStep && InFrontier) FinishGyreRefresh();
             RecordFieldExits();
             StepWindScene(BattleClock.Step);
             StepVolcano(BattleClock.Step);

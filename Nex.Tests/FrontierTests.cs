@@ -94,6 +94,7 @@ internal static class FrontierTests
         }
         foreach(var (x,y) in new[]{(73,121),(119,79),(cx,cy),(85,137),FrontierMap.Plateau})
             t.Check(pathfinder.FindPath(99,100,x,y) is {Count:>0},$"从中央空地可走到 {x},{y}");
+        FrontierMovementTests.Run(t,world);
         var empty=new GameWorld(n,n);
         FrontierMap.Deploy(empty,Faction.Soviet,tuned);
         t.Check(empty.Credits==12345 && empty.Structures.Count==0 && empty.Units.Count==0,"可通过配置留空测试图");

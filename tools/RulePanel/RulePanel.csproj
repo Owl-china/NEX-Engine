@@ -10,11 +10,15 @@
     <AssemblyName>Nex.RulePanel</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\Nex.Core\UnitArtRules.cs" Link="UnitArtRules.cs" />
     <Compile Include="..\..\Nex.Core\ModelLayout.cs" Link="ModelLayout.cs" />
+    <Compile Include="..\..\Nex.Core\ModelParts.cs" Link="ModelParts.cs" />
     <Compile Include="..\..\Nex.Core\ProductionClock.cs" Link="ProductionClock.cs" />
     <Compile Include="..\..\Nex.Core\ProductCatalog.cs" Link="ProductCatalog.cs" />
     <Compile Include="..\..\Nex.Core\BuildingCatalog.cs" Link="BuildingCatalog.cs" />
     <Compile Include="..\..\Nex.Game\StudioProtocol.cs" Link="StudioProtocol.cs"/>
+    <Compile Include="..\..\Nex.Core\GyreSpawnRules.cs" Link="GyreSpawnRules.cs"/>
+    <Compile Include="..\..\Nex.Core\NavalRules.cs" Link="NavalRules.cs"/>
     <Compile Include="..\..\Nex.Core\MotionPath.cs" Link="MotionPath.cs"/>
     <Compile Include="..\..\Nex.Engine\Formats\VxlFile.cs" Link="Formats\VxlFile.cs"/>
     <Compile Include="..\..\Nex.Engine\Formats\HvaFile.cs" Link="Formats\HvaFile.cs"/>

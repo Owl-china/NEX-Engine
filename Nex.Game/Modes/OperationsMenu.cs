@@ -16,21 +16,19 @@ internal sealed class MainMenuScene
     private static readonly Entry[] Home=[
         new("直接作战","SKIRMISH",0,MenuAction.OpenSkirmish),
         new("战役行动","CAMPAIGN ARCHIVE",1,MenuAction.OpenCampaign),
-        new("实验室","LABORATORY",3)
+        new("实验室","LABORATORY",2)
     ];
     private static readonly Entry[] Lab=[
         new(WeatherLabMap.DisplayName,"PROVING GROUND",0,MenuAction.OpenProvingGround,'4'),
         new("性能测试","STRESS TEST",1,MenuAction.OpenPerfTest),
-        new("世界征服","CONQUEST",2,MenuAction.OpenConquest),
-        new("超武试放","SUPERWEAPONS    /    A + B",4,MenuAction.OpenSuperPowers,'5'),
-        new(FrontierMap.DisplayName,"FIELD TEST    /    100 × 100",5,MenuAction.OpenFrontier,'6'),
-        new(FrontierVolcano.Name,"FRONTIER    /    VOLCANO",6,MenuAction.OpenFrontierVolcano,'7'),
-        new("返回","COMMAND CENTER",3)
+        new(FrontierMap.DisplayName,"FIELD TEST    /    100 × 100",3,MenuAction.OpenFrontier,'6'),
+        new(FrontierVolcano.Name,"FRONTIER    /    VOLCANO",4,MenuAction.OpenFrontierVolcano,'7'),
+        new("返回","COMMAND CENTER",2)
     ];
     private Entry[] Entries => LabPage ? Lab : Home;
     private static readonly string[] Bottom=["游戏设置","关于项目","退出游戏"];
-    private static readonly (float x,float y)[] Sites=[(.464f,.539f),(.708f,.393f),(.684f,.686f),(.34f,.283f),(.56f,.319f),(.535f,.746f),(.766f,.548f)];
-    private static readonly string[] Locations=["西港码头","中央城区","南岸桥头","北部山口","靶场",FrontierMap.DisplayName,FrontierVolcano.Name];
+    private static readonly (float x,float y)[] Sites=[(.464f,.539f),(.708f,.393f),(.34f,.283f),(.535f,.746f),(.766f,.548f)];
+    private static readonly string[] Locations=["西港码头","中央城区","北部山口",FrontierMap.DisplayName,FrontierVolcano.Name];
     private int selected,lastX=-1,lastY=-1;
     private float clock,highlight;
     private bool LabPage=>page==Page.Labs;
@@ -39,7 +37,7 @@ internal sealed class MainMenuScene
     public string? Status { get;set; }
     public void SuppressEscape(){ keys.Suppress(Key.Escape);keys.Suppress(13); }
     internal static string DifficultyName(AiDifficulty d)=>d switch{AiDifficulty.Easy=>"简单",AiDifficulty.Hard=>"困难",AiDifficulty.Nightmare=>"噩梦",_=>"中等"};
-    private float ListTop(OpsCanvas g)=>g.H*.5f-(LabPage?213:119);
+    private float ListTop(OpsCanvas g)=>g.H*.5f-(LabPage?(Lab.Length-1)*RowStep*.5f:119);
     private int RowStep=>LabPage?71:88;
     private readonly ReliefCamera camera=new();
     private (float x,float y) Site(OpsCanvas g,int i)=>camera.Pin(g,Sites[Entries[i].Pin]);
@@ -53,6 +51,23 @@ internal sealed class MainMenuScene
         for(int i=0;i<Bottom.Length;i++)if(g.Hit(70+136*i,g.H-83,124,47))return Entries.Length+i;
         return -1;
     }
+    private FrontierSetup? setup;
+    internal FrontierOptions? ReadyFrontier {get;private set;}
+    internal void OpenFrontierSetup(bool personal)
+    {
+        Status=null;
+        ReadyFrontier=null;
+        try {setup=new FrontierSetup(Ra2Game.ReadFrontierOptions(personal));}
+        catch(Exception e) when(e is System.IO.IOException or UnauthorizedAccessException)
+        {Status="无法读取五境前哨配置，"+e.Message;}
+    }
+    internal void ReleaseFrontierSetup()
+    {
+        setup?.Dispose();
+        setup=null;
+        ReadyFrontier=null;
+    }
+
     internal void OpenSettings() => Open(Page.Preferences);
     private void Open(Page p)
     {
@@ -64,6 +79,16 @@ internal sealed class MainMenuScene
         keys.Update(input);
         if(CommandSettings.Motion) clock+=delta;
         var g=new OpsCanvas(input,width,height);
+        if(setup!=null)
+        {
+            var result=setup.Update(g,input,keys);
+            if(result==FrontierSetup.Result.Editing)return MenuAction.None;
+            var draft=setup.Options;
+            ReleaseFrontierSetup();
+            if(result==FrontierSetup.Result.Back)return MenuAction.None;
+            ReadyFrontier=draft;
+            return MenuAction.OpenFrontier;
+        }
         camera.Update(g,input,delta,clock,page is Page.Home or Page.Labs,true);
         bool click=input.LeftPressed,esc=keys[Key.Escape],enter=keys[13];
         if(page==Page.Preferences)
@@ -103,7 +128,8 @@ internal sealed class MainMenuScene
     public void Draw(SpriteRenderer renderer,InputState input,int width,int height)
     {
         var g=new OpsCanvas(input,width,height,renderer);
-        OperationsArt.Background(g,camera,clock);
+        OperationsArt.Background(g,camera,clock,setup!=null);
+        if(setup!=null){setup.Draw(g);return;}
         var c=LabPage?Ice:CommandSettings.Accent;
         int focus=selected<Entries.Length?selected:0;
         var (x,y)=Site(g,focus);
@@ -111,7 +137,7 @@ internal sealed class MainMenuScene
         {
             var (u,v)=Site(g,i);
             if(i==focus)continue;
-            g.Arc(u,v,x,y,Math.Min(g.H*.17f,65+Math.Abs(x-u)*.26f),Entries[i].Pin is 1 or 3?Red:Ice,clock+i*1.1f);
+            g.Arc(u,v,x,y,Math.Min(g.H*.17f,65+Math.Abs(x-u)*.26f),Entries[i].Pin is 1 or 2?Red:Ice,clock+i*1.1f);
             g.Beacon(u,v,Entries[i].Pin==1?Red:Ice,clock+i);
         }
         g.Beacon(x,y,c,clock,true,49);
@@ -154,7 +180,7 @@ internal sealed class MainMenuScene
         }
         if(CommandSettings.Motion)
             g.Text("右键拖动   转动沙盘       滚轮   缩放       T   地形扫描",g.W-60,g.H-96,13,Mist,1,1);
-        g.Text("5   超武试放     6   "+FrontierMap.DisplayName+"     7   "+FrontierVolcano.Name+"     ↑ ↓   选择     ENTER   确认     ESC   返回",g.W-60,g.H-69,14,Mist,1,1);
+        g.Text("6   "+FrontierMap.DisplayName+"     7   "+FrontierVolcano.Name+"     ↑ ↓   选择     ENTER   确认     ESC   返回",g.W-60,g.H-69,14,Mist,1,1);
         if(!string.IsNullOrEmpty(Status))g.Text(Status,74,g.H-126,17,Red,max:g.W-150);
         if(page==Page.Preferences)CommandSettings.Draw(g);
         if(page is Page.Exit or Page.About)

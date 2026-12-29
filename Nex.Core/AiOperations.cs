@@ -272,8 +272,8 @@ public sealed partial class SkirmishAi
             {
                 if (!actor.CanTargetStructure(b)) continue;
                 if (specialist && UnderStrike(b.CenterX,b.CenterY)) continue;
-                if (actor.IsInfiltrator && (!GameWorld.CanInfiltrate(b) || _claimedSites.Contains(b))) continue;
-                if (actor.Type==ProductCatalog.EngineerType && (!GameWorld.CanCapture(b) || _claimedSites.Contains(b))) continue;
+                if (actor.IsInfiltrator && (!_world.CanOrderInfiltration(b) || _claimedSites.Contains(b))) continue;
+                if (actor.Type==ProductCatalog.EngineerType && (!GameWorld.CanCapture(b) || CaptureTeamFull(b))) continue;
             }
             float score=weight*OperationRank(ranking,SiteCode(b))-MathF.Sqrt(distanceSq);
             bool adjacent=contact>0 && distanceSq<=contact*contact;
@@ -283,6 +283,20 @@ public sealed partial class SkirmishAi
             result=b;
         }
         return result;
+    }
+
+    private bool CaptureTeamFull(Structure site)
+    {
+        if (!_claimedSites.Contains(site)) return false;
+        if (_world.EngineersRequired==1) return true;
+        int assigned=0;
+        foreach (var u in _world.Units)
+        {
+            if (u.Owner!=_owner || u.IsDead || u.IsLoaded || u.Target!=site) continue;
+            if (u.IsInfiltrator || u.Type==ProductCatalog.EngineerType && ++assigned>=_world.EngineersRequired)
+                return true;
+        }
+        return false;
     }
 
     private void AssignSpecialists()

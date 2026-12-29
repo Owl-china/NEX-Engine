@@ -131,7 +131,10 @@ public sealed partial class Ra2Game
                     }
                     else
                     {
-                        string hint=site.PreviousOwner>=0 && GameWorld.ProductionSite(site.Type)?"接管生产线    "+DeckTitle(BuildingCatalog.FactoryKind(site.Type)):
+                        string hint=!_world.AllowSuperWeapons && GameWorld.IsSuperWeaponStructure(site.Type)?SuperWeaponsDisabled:
+                            !_world.AllowMcvRedeploy && BuildingCatalog.IsConstructionYard(site.Type)?"本局禁止基地打包":
+                            !_world.AllowNavalCombat && BuildingCatalog.FactoryKind(site.Type)==BuildingCatalog.NavalYard?"本局禁止生产舰船":
+                            site.PreviousOwner>=0 && GameWorld.ProductionSite(site.Type)?"接管生产线    "+DeckTitle(BuildingCatalog.FactoryKind(site.Type)):
                             site.Hp<site.MaxHp?$"维修预算   ${_world.RepairCost(site)}":GameWorld.IsSuperWeaponStructure(site.Type)?
                             $"充能 {site.SuperWeaponCharge:0%}     {DeckTime(ChargeTime(site))}":"设备状态    "+(_hadPower?"正常":"备用电源");
                         g.Text(hint,x+14,y+118,12,AvPale,max:w-24);
@@ -144,7 +147,7 @@ public sealed partial class Ra2Game
             }
             else if(!transport&&first!=null)
             {
-                g.Text(mixed?$"{_avTypes.Count} 种单位":CrewGrade(first),x+14,y+44,13,AvPale);
+                g.Text(mixed?$"{_avTypes.Count} 种单位":total==1?GradeProgress(first):CrewGrade(first),x+14,y+44,13,AvPale,max:124);
                 g.Text($"击杀   {kills}",x+144,y+44,13,AvPale);
                 g.Text($"耐久   {hp/Math.Max(1,max):0%}",x+w-14,y+44,13,AvPale,1,1);
                 float health=hp/Math.Max(1,max);
@@ -177,7 +180,10 @@ public sealed partial class Ra2Game
                 }
                 else
                 {
-                    string state=first.ReloadLeft>.05f ? $"武器装填   {first.ReloadLeft:0.0}s" :
+                    string state=!mixed && _world.MultiEngineer && first.Type==ProductCatalog.EngineerType ?
+                        $"占领需 {_world.CaptureTeamSize} 人同时到位" :
+                        !mixed && !_world.AllowStolenTech && first.IsInfiltrator ? "本局禁止窃取科技" :
+                        first.ReloadLeft>.05f ? $"武器装填   {first.ReloadLeft:0.0}s" :
                         first.AttackDamage>0 ? "武器就绪" : "指令待命";
                     g.Text(state,x+21,v+6,12,AvPale,max:200);
                 }

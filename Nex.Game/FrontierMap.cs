@@ -133,7 +133,20 @@ internal static class FrontierMap
     {
         var (cx,cy)=camp??(Center,Center);
         world.PlayerFaction=faction;
-        world.AddCredits(Scenario.PlayerOwner,rules.Credits-world.Credits);
+        world.PlayerTechLevel=camp==null?rules.TechLevel:0;
+        if(camp==null)
+        {
+            world.AllowSuperWeapons=rules.AllowSuperWeapons;
+            world.AllowMcvRedeploy=rules.AllowMcvRedeploy;
+            world.AllowStolenTech=rules.AllowStolenTech;
+            world.AllowNavalCombat=rules.AllowNavalCombat;
+            world.MultiEngineer=rules.MultiEngineer;
+            world.CaptureTeamSize=rules.CaptureTeamSize;
+            world.BuildSpeedFactor=rules.BuildSpeed*.01f;
+            world.BlackoutDrill=rules.Blackout;
+            if(rules.ExploreMap)world.Fog.RevealAll();
+        }
+        world.AddCredits(Scenario.PlayerOwner,rules.Credits-world.Credits,GameWorld.LedgerEntry.Opening);
         bool red=faction==Faction.Soviet;
         void Building(string allied,string soviet,int x,int y)
         {
@@ -161,6 +174,26 @@ internal static class FrontierMap
         world.Fog.Recompute(world,Scenario.PlayerOwner);
     }
 
+    internal static void StartGyres(GameWorld world,FrontierRules rules,bool[]? cells,NavalRules naval,
+        Func<int,int,bool>? inland=null)
+    {
+        if(!rules.Gyre || world.Sea is not {} sea)return;
+        // Keep the six test berths clear in physical space. The normal fleet is checked
+        // at its actual position every time the scheduler tries to place an eye.
+        bool Reserved(int x,int y)
+        {
+            if(!rules.NavalTrials || !rules.Fleet)return false;
+            for(int j=-1;j<=1;j++)
+            {
+                int k=j*rules.TrialSpacing;
+                if(x==rules.TrialX+k && y==rules.TrialY-k ||
+                   x==rules.DeepTrialX+k && y==rules.DeepTrialY-k)return true;
+            }
+            return false;
+        }
+        sea.StartGyres(world,naval,cells,new(rules.GyreX+.5f,rules.GyreY+.5f),inland,Reserved);
+    }
+
     // 海滩定宽和内陆水判定均会改变水格类型。按本局最终通行层选择镜头和舰船的共同坐标。
     internal static (string Label,int X,int Y)[] PrepareViews(GameWorld world, FrontierRules rules,
         Func<int,int,bool>? inland=null)
@@ -171,9 +204,6 @@ internal static class FrontierMap
         Station("浅海",WaterKind.Shallow,-2,3,red?"sapc":"lcrf");
         Station("中海",WaterKind.Coastal,30,6,red?"hyd":"dest");
         Station("深海",WaterKind.Ocean,-36,17,red?"dred":"aegis");
-        if (rules.Gyre && world.TerrainAt(rules.GyreX,rules.GyreY)==TerrainType.Water &&
-            sea.Speed(rules.GyreX,rules.GyreY,MarineAccess.LargeShip)>0 && inland?.Invoke(rules.GyreX,rules.GyreY)!=true)
-            sea.SetGyre(new(rules.GyreX+.5f,rules.GyreY+.5f),NavalRules.Active);
         if(rules.Fleet)world.Fog.Recompute(world,Scenario.PlayerOwner);
         return views.ToArray();
 

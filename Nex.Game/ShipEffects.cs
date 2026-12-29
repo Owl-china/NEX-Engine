@@ -19,6 +19,8 @@ public sealed partial class Ra2Game
         public required HullWash Wash;
         public readonly BowSpray Spray = new();
         public Vector2 Position;
+        public SeaGyre? LossSite;
+        public Vector2 LossEye=>LossSite?.SurfaceCenter??default;
         public float Speed, Health, Emission, WaterDepth, Heading, Turn;
         public float Surface = 1;
         public SubmarineTrail? Trail;
@@ -210,6 +212,7 @@ public sealed partial class Ra2Game
             {
                 int index=InFrontier?Array.IndexOf(_lossBoats,ship):-1;
                 track.Sample=index>=0?index:ship.Id/3;
+                track.LossSite=ship.LossSite;
                 loss=ShipLoss.For(ship,NavalRules.Active,index>=0?index:null)
                     with {Deep=InDeepSea(pos)};
             }
@@ -223,7 +226,7 @@ public sealed partial class Ra2Game
                 {
                     bed=_shipSinking.BedDepth(_waterDepth.DepthAt(center.X,center.Y));
                     float keel=_unitArts.TryGetValue(ArtKeyOf(ship),out var hull)
-                        ? hull.LowestZ(VoxelFrameIndex(ship),motion.Orientation)*VoxelSurface.Vertical/TileHeight : 0;
+                        ? hull.LowestZ(VoxelFrameIndex(ship),BodyPose(PartLayout(ship))*motion.Orientation,PartLayout(ship))*VoxelSurface.Vertical/TileHeight : 0;
                     track.Motion.RestOnBed(bed,keel);
                 }
                 if(track.Motion.Flooding>=1)
@@ -281,7 +284,8 @@ public sealed partial class Ra2Game
                 seat.Docked==frame-1 && _fleet.TryGetValue(seat.Ship,out var carrierTrack) &&
                 _unitArts.TryGetValue(ArtKeyOf(u),out var plane))
             {
-                var local=Matrix4x4.CreateScale(seat.Scale)*Matrix4x4.CreateTranslation(seat.Pad);
+                var pad=Matrix4x4.Invert(BodyPose(PartLayout(seat.Ship)),out var inverse)?Vector3.Transform(seat.Pad,inverse):seat.Pad;
+                var local=BodyPose(PartLayout(u))*Matrix4x4.CreateScale(seat.Scale)*Matrix4x4.CreateTranslation(pad);
                 (carrierTrack.DeckWrecks??=new()).Add((plane,local));
                 _sunkModels.Add(u);
             }
@@ -360,7 +364,7 @@ public sealed partial class Ra2Game
                 var light = LightAtUnit(ship);
                 float throughWater = 1f - .8f * ship.DiveDepth;
                 art.DrawSolid(Renderer, VoxelFrameIndex(ship), model, projection, opacity, _world.AttackFlashOf(ship) * .4f,
-                    light with { Direct = light.Direct * throughWater, Radiance = light.Radiance * throughWater }, _unitPicks.For(ship));
+                    light with { Direct = light.Direct * throughWater, Radiance = light.Radiance * throughWater }, _unitPicks.For(ship),PartLayout(ship));
             }
             _unitPicks.FinishUnderwater(firstUnderwater);
         }

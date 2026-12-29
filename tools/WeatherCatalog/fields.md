@@ -34,6 +34,8 @@
 |Event|局部反馈|ResponseRadius|局部反馈半径|投影像素|按 1 倍视角计算。0 关闭范围反馈。|Enabled|
 |Vortex|风柱形态|FocusInLab|预览镜头跟随|开关|综合试验场天气预览时对准风柱。前哨手动选点会关闭自动跟随。|Enabled|
 |Vortex|风柱形态|Travel|风柱移动速度|投影像素/秒|沿风向移动，受阵风和海岸限制，0 固定中心。|Enabled|
+|Vortex|风柱形态|LockToLevel|锁定生成层|开关|每根风柱只沿生成时的台面运动，遇到断崖、坡道或高差沿边偏转。|Enabled|
+|Vortex|风柱形态|CliffClearance|离崖距离|格|风柱脚点距崖壁与异层地格的最小间距。设为 0 仍不可跨层。|Enabled,LockToLevel|
 |Vortex|风柱形态|Height|风柱基准高度|投影像素|影响柱顶位置、空中拦截高度和风眼曲线。|Enabled|
 |Vortex|风柱形态|Rotation|风柱转速|转/秒|正负值控制旋向，0 停止自转。|Enabled|
 |Vortex|风柱形态|RiseSeconds|生长与消散时长|秒|单侧渐变时长最多使用本次风柱寿命的 45%。|Enabled|

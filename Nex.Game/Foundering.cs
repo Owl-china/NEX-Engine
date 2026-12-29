@@ -12,8 +12,8 @@ public sealed partial class Ra2Game
     // hull spans the hole, so its centre of buoyancy descends less than the water at the keel.
     private ShipMotion GyreBuoyancy(Unit ship,Vector2 center,HullProfile hull,ShipMotion pose)
     {
-        if (_waterDepth.Gyre is not {} site) return pose;
-        var r=center-site.SurfaceCenter;
+        if (!ship.LostInGyre && _waterDepth.Gyre==null) return pose;
+        var r=center-(ship.LostInGyre?ship.LossEye:_waterDepth.Gyre!.SurfaceCenter);
         float distance=r.Length();
         float load=ship.LostInGyre?1:ship.GyreStrength;
         float span=1/(1+hull.Length*.39f);
@@ -32,9 +32,9 @@ public sealed partial class Ra2Game
     private Vector2 LossCenter(Voyage track)
     {
         var p=track.Position+new Vector2(.5f);
-        if (!track.Motion.Loss.Whirlpool || _waterDepth.Gyre is not {} eye) return p;
+        if (!track.Motion.Loss.Whirlpool) return p;
         float t=ShipLoss.Ease(0,.78f,track.Motion.Flooding);
-        return eye.SurfaceCenter+Vector2.Transform((1-t)*(p-eye.SurfaceCenter),Matrix3x2.CreateRotation(t*2.8f));
+        return track.LossEye+Vector2.Transform((1-t)*(p-track.LossEye),Matrix3x2.CreateRotation(t*2.8f));
     }
 
 }

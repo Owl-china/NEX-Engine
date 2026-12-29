@@ -162,25 +162,77 @@ public sealed partial class Ra2Game
     }
 
     // A sprite vehicle can carry one block of idle frames between the walk and attack banks.
-    private readonly Dictionary<string,(int Walk,int Idle,int Fire,float Fps)> _weaponPoses=new(StringComparer.OrdinalIgnoreCase);
-    private (int Walk,int Idle,int Fire,float Fps) SpriteWeaponPose(string type,int walk,int fire,int frames)
+    internal sealed record SpritePose(int Walk,int Idle,int Fire,float Fps,int[]? Facings,int[]? FireStarts,
+        Vector4 WaterShadow)
+    {
+        internal int Frame(int frames,int direction,bool firing,bool stationary,float seconds) =>
+            SpriteAttackFrame(Walk,Idle,Fire,frames,Facings?[direction]??direction,firing,stationary,seconds,Fps,FireStarts);
+    }
+
+    private readonly Dictionary<string,SpritePose> _weaponPoses=new(StringComparer.OrdinalIgnoreCase);
+    private SpritePose SpriteWeaponPose(string type,int walk,int fire,int frames)
     {
         if(_weaponPoses.TryGetValue(type,out var pose))return pose;
-        int idle=(int)BattleMedia.NumberAt("WeaponSpriteIdleFrames",type,0,256);
-        if(((long)walk+fire+idle)*8>frames)idle=0;
-        float fps=Math.Max(1,BattleMedia.NumberAt("WeaponSpriteFrameRate",type,12,60));
-        return _weaponPoses[type]=(walk,idle,fire,fps);
+        return _weaponPoses[type]=ReadSpritePose(BattleMedia,type,walk,fire,frames);
+    }
+
+    internal static SpritePose ReadSpritePose(AlliedPresentation media,string type,int walk,int fire,int frames)
+    {
+        // Direction indices are a permutation. Attack offsets follow the source order, not screen order.
+        int[]? ReadMap(bool lengths)
+        {
+            var fields=media.Field(lengths?"WeaponSpriteFireLengths":"WeaponSpriteFacings",type)?.Split(',');
+            if(fields?.Length!=8)return null;
+            int seen=0;
+            var result=new int[lengths?9:8];
+            for(int i=0;i<8;i++)
+            {
+                if(!int.TryParse(fields[i],out int n))return null;
+                if(lengths)
+                {
+                    if(n is <1 or >256)return null;
+                    result[i+1]=result[i]+n;
+                }
+                else
+                {
+                    if((uint)n>=8 || (seen & (1<<n))!=0)return null;
+                    seen|=1<<n;
+                    result[i]=n;
+                }
+            }
+            return result;
+        }
+        int idle=(int)media.NumberAt("WeaponSpriteIdleFrames",type,0,256);
+        var starts=ReadMap(true);
+        if(starts!=null && ((long)walk+idle)*8+starts[8]>frames)starts=null;
+        if(starts==null && ((long)walk+fire+idle)*8>frames)idle=0;
+        float fps=Math.Max(1,media.NumberAt("WeaponSpriteFrameRate",type,12,60));
+        Vector4 shadow=default;
+        if(media.Field("WeaponSpriteWaterShadow",type)?.Split(',') is [var l,var b,var y,var dy])
+        {
+            static float Value(string s) => float.TryParse(s,System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,out float n)?n:float.NaN;
+            var v=new Vector4(Value(l),Value(b),Value(y),Value(dy));
+            if(v.X is >0 and <=16 && v.Y is >0 and <=16 && v.Z is >0 and <=1 && v.W is >=0 and <=64)shadow=v;
+        }
+        return new(walk,idle,fire,fps,ReadMap(false),starts,shadow);
     }
     internal static int SpriteAttackFrame(int walk,int idle,int fire,int frames,int direction,
-        bool attacking,bool stationary,float seconds,float fps)
+        bool attacking,bool stationary,float seconds,float fps,int[]? fireStarts=null)
     {
         if(frames<=0)return -1;
         bool shoot=attacking && fire>0;
         bool stand=!shoot && stationary && idle>0;
         int run=Math.Max(1,shoot?fire:stand?idle:walk);
         int first=shoot?(walk+idle)*8:stand?walk*8:0;
+        if(shoot && fireStarts!=null)
+        {
+            first+=fireStarts[direction];
+            run=fireStarts[direction+1]-fireStarts[direction];
+        }
+        else first+=direction*run;
         int tick=stationary && idle==0 && !shoot ? 0 : (int)(seconds*fps)%run;
-        return Math.Clamp(first+direction*run+tick,0,frames-1);
+        return Math.Clamp(first+tick,0,frames-1);
     }
 
     // Reuse the current theater's unit colors for an explicitly mapped SHP index range.
@@ -213,7 +265,7 @@ public sealed partial class Ra2Game
     }
 
     internal static Vector2 ProjectWeaponPoint(FirePoint p,float x,float y,float relief,float zoom) =>
-        new(x+(TileWidth*.5f+p.PixelX)*zoom,y+(TileHeight*.5f-p.Lift)*zoom-relief);
+        new(x+(TileWidth*.5f+p.PixelX)*zoom,y+((p.GroundVehicleAnchor ? 0 : TileHeight*.5f)-p.Lift)*zoom-relief);
     private void DrawWeaponEvent(Effect effect,FirePoint anchor)
     {
         if(effect.NoSprite)return;

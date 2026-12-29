@@ -151,6 +151,10 @@ internal static class UnitPickingTests
             frame.Solid(sub, vox, Pose(350, y + 48));
             frame.Solid(plane, vox, Pose(490, y - 95));
             var sample = $"缩放 {zoom} 高度 {height}";
+            t.Check(frame.TryAnchor(hull,out var body) && body.X<140 &&
+                frame.TryAnchor(sub,out var dive) && Math.Abs(dive.Y-body.Y-48)<.01f &&
+                frame.TryAnchor(plane,out var air) && Math.Abs(air.Y-body.Y+95)<.01f,
+                sample+" 行动线取本帧主体，跟随潜深和飞行高度，忽略独立炮管");
             t.Check(At(80, y) == hull && At(220, y - 30) == hull && At(350, y + 48) == sub &&
                 At(490, y - 95) == plane, sample + " 各层模型和独立武器命中");
             t.Check(At(80 + 12 * zoom, y) == null && !In(hull, 79 + (int)(12 * zoom), y - 1,

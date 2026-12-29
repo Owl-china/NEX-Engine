@@ -51,6 +51,32 @@ internal static class SceneOrderTests
             t.Check(items.Count == 2 && items[0] == back && items[1] == front, name);
         }
 
+#if NEX_BETA
+        // 同一格内的四名步兵保留原始脚点，车辆来回经过时只改变遮挡次序。
+        var squad = new GameWorld(120, 120);
+        var tank = squad.Spawn("prism", 0, 92.625f, 89.5f, 2);
+        SceneItem Layer(Unit u) => new(u.X, u.Y, 0, 0, null, u, -1);
+        var behind = Layer(tank);
+        for (int i = 0; i < 4; i++)
+        {
+            float x = 93.25f + (i % 2) * .5f, y = 90.25f + (i / 2) * .5f;
+            var gi = squad.Spawn("gi", 0, x, y, 2);
+            gi.ToggleDeploy();
+        }
+        for (int step = 0; step < 120; step++) squad.Update(1f/30);
+        for (int i = 0; i < 4; i++)
+        {
+            var gi = squad.Units[i+1];
+            t.Check(gi.IsDeployed && gi.X == 93.25f + (i % 2) * .5f && gi.Y == 90.25f + (i / 2) * .5f,
+                $"同格展开保留步兵 {i} 的站位");
+            t.EqualFloat(0, gi.RenderFootOffset(1), "步兵脚点保持在逻辑位置");
+            Before(behind, Layer(gi), "后方光棱坦克先绘制");
+            Before(Layer(gi), behind with { X = 94.5f, Y = 91.5f }, "光棱坦克开到前方后盖住后排");
+        }
+        foreach (var type in new[] { "prism", "gtnk", "htnk", "fv", "amcv" })
+            t.EqualFloat(0, new Unit(100, type, 0, 2.5f, 2.5f, 1).RenderFootOffset(.5f),
+                $"{type} 履带中心不重复下移半格");
+#endif
         var factory = Building(2, 32, 32, BuildingCatalog.WarFactoryDef);
         // 建筑约束要求先画工厂。基地车和树错在工厂左前角，但树根仍比车更近。
         var mcv = new Unit(9, "amcv", 1, 32.02f, 35.16f, 1);

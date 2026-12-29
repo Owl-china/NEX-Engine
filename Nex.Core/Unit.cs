@@ -95,12 +95,12 @@ public sealed partial class Unit : IDamageable
     /// 上一次体积分离结算后的站位。分离只让这一帧动过的单位发起推挤，
     /// 几千辆并排停驻的方阵谁也不动，整段分离就可以直接跳过。
     /// </summary>
-    public float SeparationAnchorX { get; set; }
+    public float SeparationAnchorX { get; set { if (field != value) PositionChanged(); field = value; } }
 
-    public float SeparationAnchorY { get; set; }
+    public float SeparationAnchorY { get; set { if (field != value) PositionChanged(); field = value; } }
 
     /// <summary>锚点是否写过；新建单位从 false 起步，第一帧一定参与分离。</summary>
-    public bool SeparationAnchorValid { get; set; }
+    public bool SeparationAnchorValid { get; set { if (!value) PositionChanged(); field = value; } }
 #endif
 
     /// <summary>载具被击毁时炮塔被炸飞的概率（百分比）。</summary>
@@ -332,6 +332,7 @@ public sealed partial class Unit : IDamageable
     private bool _holdingPosition = true;
 
     private Unit? _blocker;
+    partial void WakeTraffic();
 
     private bool _sidestepping;
 
@@ -355,7 +356,7 @@ public sealed partial class Unit : IDamageable
     public void SetOwner(int owner) => Owner = owner;
 
 #if NEX_BETA
-    public float X { get; private set { if (field != value) SlotChanged(); field = value; } }
+    public float X { get; private set { if (field != value) { SlotChanged(); PositionChanged(); } field = value; } }
 #else
     public float X { get; private set; }
 #endif
@@ -373,7 +374,7 @@ public sealed partial class Unit : IDamageable
 #endif
 
 #if NEX_BETA
-    public float Y { get; private set { if (field != value) SlotChanged(); field = value; } }
+    public float Y { get; private set { if (field != value) { SlotChanged(); PositionChanged(); } field = value; } }
 #else
     public float Y { get; private set; }
 #endif
@@ -429,13 +430,13 @@ public sealed partial class Unit : IDamageable
     public float BlockedDuration => _blockedTime;
 
     /// <summary>请求世界层帮自己侧移一格让开通道。</summary>
-    public bool NeedsSidestep { get; private set; }
+    public bool NeedsSidestep { get; private set { if (value) WakeTraffic(); field = value; } }
 
     /// <summary>请求世界层绕开挡路的单位重新寻路。</summary>
-    public bool NeedsDetour { get; private set; }
+    public bool NeedsDetour { get; private set { if (value) WakeTraffic(); field = value; } }
 
     /// <summary>侧移结束时置位：世界层据此从新位置重新寻路回到原目的地。</summary>
-    public bool NeedsResume { get; private set; }
+    public bool NeedsResume { get; private set { if (value) WakeTraffic(); field = value; } }
 
     public void SetMovePriority(int priority) => MovePriority = priority;
 
@@ -458,7 +459,7 @@ public sealed partial class Unit : IDamageable
     public void ClearResumeRequest() => NeedsResume = false;
 
 #if NEX_BETA
-    public UnitState State { get; private set { if (field != value) SlotChanged(); field = value; } } = UnitState.Idle;
+    public UnitState State { get; private set { if (field != value) { SlotChanged(); WakeTraffic(); } field = value; } } = UnitState.Idle;
 #else
     public UnitState State { get; private set; } = UnitState.Idle;
 #endif
@@ -1894,19 +1895,18 @@ public sealed partial class Unit : IDamageable
     /// <summary>规则层的升级许可（CanPromote=no 时为 false）。</summary>
     public void ConfigurePromotion(bool canPromote) => _canPromote = canPromote;
 
-    /// <summary>军衔：0 新兵、1 老兵、2 精英、3 王牌、4 英雄。达到击杀门槛后由 RegisterKill 晋升。</summary>
+    /// <summary>军衔从零开始，Beta 按 RankSteps 的顺序晋升。</summary>
     public int Rank { get; private set; }
 
-    /// <summary>
-    /// 最高军衔编号。β 版扩到五级（英雄），α 版固定停在三级（精英），
-    /// 保证两个版本并排对比时军衔体系各自独立、互不影响。
-    /// </summary>
 #if NEX_BETA
-    public const int MaxRank = 4;
+    public static int MaxRank => RankSteps.Active.Last;
+    // 旧场景和测试使用的名称，仅查询规则表。
+    public static int VeteranKillCount => RankSteps.Active[1].Count;
+    public static int EliteKillCount => RankSteps.Active[2].Count;
+    public static int AceKillCount => RankSteps.Active[3].Count;
+    public static int HeroKillCount => RankSteps.Active[4].Count;
 #else
     public const int MaxRank = 2;
-#endif
-
     /// <summary>升到老兵所需的总击杀数。</summary>
     public const int VeteranKillCount = 3;
 
@@ -1928,6 +1928,8 @@ public sealed partial class Unit : IDamageable
 
     /// <summary>各军衔的射击间隔倍率，下标即军衔编号。军衔越高开火越快。</summary>
     private static readonly float[] RankCooldownBonus = { 1f, 0.9f, 0.8f, 0.72f, 0.65f };
+
+#endif
 
     public bool IsDeployed { get; private set; }
 
@@ -1974,7 +1976,7 @@ public sealed partial class Unit : IDamageable
     public float DyingTime { get; private set; }
 
 #if NEX_BETA
-    public bool IsChasing { get; private set { if (field != value) SlotChanged(); field = value; } }
+    public bool IsChasing { get; private set { if (field != value) ChaseChanged(); field = value; } }
 #else
     public bool IsChasing { get; private set; }
 #endif
@@ -2338,6 +2340,10 @@ public sealed partial class Unit : IDamageable
             _path.Clear();
             _pathIndex = 0;
             Target = target;
+#if NEX_BETA
+            _firePoseAge=float.PositiveInfinity;
+            _outsideRange=0;
+#endif
             State = UnitState.Attacking;
             AnimTime = 0f;
             AttackAnimTime = 0f;
@@ -2540,13 +2546,22 @@ public sealed partial class Unit : IDamageable
         StopIdleAnimation();
     }
 
-    /// <summary>演示场景与非原版模式的固定击杀门槛。实战按 CreditKill 给予经验。</summary>
+    /// <summary>累计一次有效击毁，计数与当前军衔分开保存。</summary>
     public void RegisterKill()
     {
         // 没有武器的功能性单位不参战，也不该有军衔：直接不记击杀
         if (IsDead || !CanPromote)
             return;
 
+#if NEX_BETA
+        if(Kills<int.MaxValue)Kills++;
+        if(RankCounter<int.MaxValue)RankCounter++;
+        var steps=RankSteps.Active;
+        int rank=Rank;
+        while(rank<CombatRankLimit && rank<steps.Last && RankCounter>=steps[rank+1].Count)rank++;
+        if(UsesExperience)Experience=Math.Max(Experience,rank);
+        ApplyTraining(rank,BattleRules.Active);
+#else
         Kills++;
 
         var rank = Rank;
@@ -2562,18 +2577,11 @@ public sealed partial class Unit : IDamageable
         if (rank == Rank)
             return;
 
-#if NEX_BETA
-        if (OriginalTraining && BattleRules.Active is {} rules)
-        {
-            Experience=rank;
-            ApplyTraining(rank,rules);
-            return;
-        }
-#endif
         Rank = rank;
         _rankDamageBonus = RankDamageBonus[rank];
         _rankCooldownBonus = RankCooldownBonus[rank];
         ApplyWeaponForStance();
+#endif
     }
 
     /// <summary>按当前姿态（站立 / 展开）重新套用武器数值，军衔加成也在这一步生效。</summary>
@@ -2852,6 +2860,7 @@ public sealed partial class Unit : IDamageable
         // 飞机的坡度由这一帧机头实际转过的角度推出来，所以要在状态机前后各取一次机头角
         var headingBefore = _bodyAngle;
 #if NEX_BETA
+        if(!IsVehicle)_firePoseAge+=dt;
         float altitudeBefore = Altitude;
         var flightBefore = SampleLivePose();
 #endif
@@ -2933,6 +2942,9 @@ public sealed partial class Unit : IDamageable
                 State = UnitState.Idle;
                 _holdingPosition = true;
                 IsDeployed = true;
+#if NEX_BETA
+                WakeWeapons();
+#endif
                 ApplyDeployedWeapon();
             }
             break;
@@ -3427,14 +3439,9 @@ public sealed partial class Unit : IDamageable
         IDamageable? target = Target;
         if (target == null || target.IsDead || target is Unit { IsSubmerged: true } && !CanHitSubmarines)
         {
-            Target = null;
-            IsChasing = false;
-            _withinRange = false;
-            _bombRunRemaining = 0f;
-            AttackAnimTime = 0f;
+            CancelAttack();
             _path.Clear();
             _pathIndex = 0;
-            State = UnitState.Idle;
             _holdingPosition = true;
             return;
         }
@@ -3458,6 +3465,13 @@ public sealed partial class Unit : IDamageable
         var engagementDistance = target is Structure &&
             (_currentWeapon?.Suicide == true || HeadingForService(target) || UsesContactRange(target))
             ? ContactDistance(target) : num3;
+        // 固定火力点和原地警戒不能追，越界时释放锁定，让下一轮索敌可选择其他目标。
+        if((IsDeployed || _stayOnGuard) && (engagementDistance>attackRange ||
+            MinimumAgainst(target)>0 && ContactDistance(target)<MinimumAgainst(target)))
+        {
+            CancelAttack();
+            return;
+        }
         if (ContinuousReload)
             _withinRange = KeepRange(engagementDistance, attackRange, dt);
         else
@@ -3495,6 +3509,13 @@ public sealed partial class Unit : IDamageable
                 IsChasing = false;
                 return;
             }
+#if NEX_BETA
+            if(!IsVehicle)
+            {
+                _firePoseAge=float.PositiveInfinity;
+                _shotReleased=true;
+            }
+#endif
             IsChasing = true;
 
             // 直升机追击：像固定翼一样边前进边用很小的转弯半径修机头，
@@ -3692,6 +3713,9 @@ public sealed partial class Unit : IDamageable
             _attackTimer = AttackCooldown;
 #endif
             AttackAnimTime = 0f;
+#if NEX_BETA
+            if(!IsVehicle)_firePoseAge=0;
+#endif
             _shotReleased = false;
 
             // 固定翼飞机投弹后进入脱离段：这一发之后先直飞出去，不马上掉头。
@@ -3720,6 +3744,7 @@ public sealed partial class Unit : IDamageable
             TimeSinceShot = 0f;
             _pendingShot = target;
 #if NEX_BETA
+            WakeWeapons();
             PendingWeapon = UsesAntiAirWeapon(target) ? AntiAirName : null;
             if (IsAircraft && Ability!=null)
                 PendingWeapon = IsStrikeCraft || IsLandedArtillery ? WeaponName :
@@ -3814,6 +3839,12 @@ public sealed partial class Unit : IDamageable
         _withinRange = false;
         _bombRunRemaining = 0f;
         AttackAnimTime = 0f;
+#if NEX_BETA
+        _firePoseAge=float.PositiveInfinity;
+        _stayOnGuard=false;
+        _outsideRange=0;
+        _shotReleased=true;
+#endif
         State = UnitState.Idle;
     }
 
@@ -4133,6 +4164,7 @@ public sealed partial class Unit : IDamageable
     private void RecordBlocked(Unit? blocker, float dt)
     {
         _blocker = blocker;
+        if (blocker != null) WakeTraffic();
         _freeTime = 0f;
         _blockedTime += dt;
 

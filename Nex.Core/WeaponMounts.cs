@@ -1,6 +1,7 @@
 #if NEX_BETA
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 namespace Nex.Core;
 
 public sealed partial class AlliedPresentation
@@ -96,7 +97,7 @@ public sealed partial class AlliedPresentation
             : u.IsAirTarget ? SettingNumber("AirImpactLift",4,-128)
             : u.IsNaval ? SettingNumber("ShipImpactLift",9)
             : SettingNumber("VehicleImpactLift",14));
-        return new(x,y,UnitBase(u)+Math.Clamp(lift,-128,512));
+        return new(x,y,UnitBase(u)+Math.Clamp(lift,-128,512)) { GroundVehicleAnchor = u.IsGroundVehicle };
     }
     // Preview and aim probes are read-only. Only real single launches advance a
     // platform's own primary / secondary cursor. No lifetime extension for dead actors.
@@ -114,11 +115,12 @@ public sealed partial class AlliedPresentation
         float aim=MathF.Atan2(dy,dx);
         bool seat=passenger>=0;
         string slot=unit==null ? (secondary?"SecondaryFire":"PrimaryFire") : Slot(unit,weapon,secondary);
-        var origin=unit!=null ? new FirePoint(unit.X,unit.Y,UnitBase(unit))
+        var origin=unit!=null ? new FirePoint(unit.X,unit.Y,UnitBase(unit)) { GroundVehicleAnchor = unit.IsGroundVehicle }
             : source is Structure site ? SitePivot(site) : new FirePoint(source.CenterX,source.CenterY);
         // Explicit hardpoints replace the stock muzzle, not the ballistic origin.
         bool alternate=slot=="SecondaryFire"||siteSecondary;
-        if(!seat && ModelLayout.For(unit?.ProfileType??type)?.Points[alternate?ModelLayout.Secondary:ModelLayout.Primary] is {Count:>0} points)
+        var layout=ModelLayout.For(unit?.ProfileType??type)??(unit!=null&&unit.ProfileType!=type?ModelLayout.For(type):null);
+        if(!seat && layout?.Points[alternate?ModelLayout.Secondary:ModelLayout.Primary] is {Count:>0} points)
         {
             if(count==1&&points.Count>1&&shot==0)
             {
@@ -134,6 +136,17 @@ public sealed partial class AlliedPresentation
             }
             var point=points[Math.Max(0,shot)%points.Count];
             float facing=unit==null?aim:unit.IsAircraft?unit.BodyAngle:unit.HasTurret?unit.TurretAngle:unit.BodyAngle;
+            if(source is Structure&&layout.ChangesSiteMount)
+            {
+                point=Vector3.Transform(point,layout.SiteWeaponFrame(aim));
+                facing=0;
+            }
+            if(unit!=null&&layout.ChangesWeaponFrame)
+            {
+                point=Vector3.Transform(point,layout.WeaponFrame(new(TurretPivot(type),0,0),
+                    unit.HasTurret&&!unit.IsAircraft,facing-unit.BodyAngle,true));
+                facing=unit.BodyAngle;
+            }
             return origin.Extend(facing,new FireOffset(point.X,point.Y,point.Z*SettingNumber("HeightPerCell",36.742f,1,256)));
         }
         if(seat && source is Structure &&
@@ -172,6 +185,20 @@ public sealed partial class AlliedPresentation
         float angle=unit==null?aim : body||unit.IsAircraft||string.Equals(mode,"body",StringComparison.OrdinalIgnoreCase)
             ? unit.BodyAngle : unit.HasTurret && !string.Equals(mode,"aim",StringComparison.OrdinalIgnoreCase)
                 ? unit.TurretAngle : aim;
+        if(source is Structure&&!seat&&layout?.ChangesSiteMount==true)
+        {
+            float pixels=SettingNumber("HeightPerCell",36.742f,1,256);
+            var v=Vector3.Transform(new Vector3(local.Forward,local.Lateral,local.Height/pixels),layout.SiteWeaponFrame(aim));
+            return origin.Extend(0,new FireOffset(v.X,v.Y,v.Z*pixels));
+        }
+        if(unit!=null&&!seat&&layout?.ChangesWeaponFrame==true)
+        {
+            float pixels=SettingNumber("HeightPerCell",36.742f,1,256);
+            bool turret=unit.HasTurret&&!unit.IsAircraft;
+            var v=Vector3.Transform(new Vector3(local.Forward,local.Lateral,local.Height/pixels),
+                layout.WeaponFrame(new(TurretPivot(type),0,0),turret,angle-unit.BodyAngle));
+            return origin.Extend(turret?unit.BodyAngle:angle,new FireOffset(v.X,v.Y,v.Z*pixels));
+        }
         if(unit is {HasTurret:true} && !seat)
         {
             var pivot=TurretPosition(type);

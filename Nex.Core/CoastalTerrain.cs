@@ -57,7 +57,7 @@ public sealed partial class GameWorld
         {
             // 海流与风浪只改变航速，不移动静止舰艇。近岸流速衰减，大舰受风浪影响较小。
             var depth=Math.Clamp(Sea.DepthAt(unit.X,unit.Y)/4f,0,1);
-            var wind=WindForces.Strength(Weather.Type,Weather.Intensity);
+            var wind=WindStrengthAt(unit.X,unit.Y);
             var (sx,sy)=WindForces.Direction(WindDirection);
             var (sin,cos)=MathF.SinCos(unit.BodyAngle);
             float alignment=sx*cos+sy*sin;

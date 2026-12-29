@@ -104,6 +104,7 @@ public sealed partial class Ra2Game
 
     private Structure? WeaponFor(string type)
     {
+        if (!_world.AllowSuperWeapons && GameWorld.IsSuperWeaponStructure(type)) return null;
         foreach (var s in _world.Structures)
             if (!s.IsDead && s.Owner == PlayerOwner && !s.IsUnderConstruction && s.Type == type)
                 return s;
@@ -582,6 +583,7 @@ public sealed partial class Ra2Game
         if (_lastHover < 0 || _elapsed < _tipAt || _lastHover != HoverId()) return;
         if(FlightUI && _lastHover==7)return;
         if(HasDrawer&&(_deckPage==DrawerPage||_dxPress!=PressKind.None))return;
+        if (_lastHover == 6 && TryDrawLedgerTip()) return;
         string text;
         if (_lastHover < 15)
             text = _lastHover switch

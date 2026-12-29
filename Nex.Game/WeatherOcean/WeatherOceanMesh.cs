@@ -36,7 +36,7 @@ internal sealed partial class OceanMesh
         private const int MiB = 1024 * 1024;
 
         internal const int Gyre=38;
-        private Texture? _gyreNoise,_karst;
+        private Texture? _karst;
         private System.Threading.Tasks.Task<byte[]>? _karstBake=System.Threading.Tasks.Task.Run(()=>DeepOpeningArt.Build(true));
         internal Texture Karst()
         {
@@ -84,13 +84,6 @@ internal sealed partial class OceanMesh
                 }
             }
             InitOuterShelf(sea);
-            var whirl=WeatherOceanSite.Sites[29-8];
-            sea.SetGyre(whirl.At(-4,-2)-new Vector2(.5f),NavalRules.Active);
-            for(int j=-23;j<=23;j++)for(int i=-23;i<=23;i++){
-                var at=whirl.At(i,j);
-                int id=(int)at.X+(int)at.Y*Size;
-                if(Tiles[id]==0)Tiles[id]=_worldTiles[id]=Gyre;
-            }
         }
 
         // A shared corner field follows the offshore continental slope even between observation points.
@@ -240,7 +233,6 @@ internal sealed partial class OceanMesh
         {
             if(stage==Plain)return GroundAtlas();
             if(stage==Lip)return EdgeTexture();
-            if(stage==Gyre){GyreVisible=true;return _gyreNoise??=CurrentField.Texture();}
             int key=stage+(Far?64:0);
             Visible|=1u<<(stage-8);
             if (!_maps.TryGetValue(key,out var item))
@@ -276,7 +268,7 @@ internal sealed partial class OceanMesh
             _pending.Clear();
             foreach(var item in _maps.Values)item.Art.Dispose();
             _maps.Clear();
-            _karst?.Dispose();_materials?.Dispose();_noiseMap?.Dispose();_gyreNoise?.Dispose();
+            _karst?.Dispose();_materials?.Dispose();_noiseMap?.Dispose();
         }
         internal void Sample(int stage,int vertex,float x,float y,float depth,float grain,float surge,float wave,float cap,float time,float sounding,float coverage)
         {

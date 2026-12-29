@@ -14,9 +14,11 @@ public sealed partial class Ra2Game
         var pads = UnitArtRules.DeckPadsFor(ship.Type);
         var pad = pads[Math.Clamp(aircraft.ParkedPadIndex, 0, pads.Length - 1)];
         var scale = UnitArtRules.ModelScaleFor(ship.Type) / UnitArtRules.DefaultModelScale;
-        if(aircraft.CarrierStrike&&ModelLayout.Bay(ship.Type,aircraft.StrikeSlot) is {} bay)
-            return new Vector3(bay.X,bay.Y,bay.Z/VoxelSurface.Vertical)*(scale*TileHeight);
-        return new Vector3(pad.Forward, pad.Lateral, pad.Height / VoxelSurface.Vertical) * (scale * TileHeight);
+        var p=aircraft.CarrierStrike&&ModelLayout.Bay(ship.Type,aircraft.StrikeSlot) is {} bay
+            ?bay:new Vector3(pad.Forward,pad.Lateral,pad.Height);
+        var layout=PartLayout(ship);
+        return layout!=null?layout.DeckModel(p,scale)*TileHeight:
+            new Vector3(p.X,p.Y,p.Z/VoxelSurface.Vertical)*(scale*TileHeight);
     }
 
     private (float X, float Y) DeckFeet(Unit plane, Unit ship, (float X, float Y) anchor)
@@ -46,8 +48,12 @@ public sealed partial class Ra2Game
             depth - Height * 0.5f, Height * 0.5f + 2048f);
         model = motion.Orientation * Matrix4x4.CreateScale(Zoom);
         if (unit.IsDockedOnCarrier)
-            model = Matrix4x4.CreateScale(AircraftDrawScale(unit))
+        {
+            var deck=BodyPose(PartLayout(support));deck.Translation=default;
+            model = Matrix4x4.CreateScale(AircraftDrawScale(unit))*deck
                 * Matrix4x4.CreateTranslation(PadOnHull(unit, support)) * model;
+        }
+        model=BodyPose(PartLayout(unit))*model;
         return true;
     }
 

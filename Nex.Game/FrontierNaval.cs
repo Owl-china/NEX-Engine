@@ -8,17 +8,19 @@ namespace Nex.App;
 
 public sealed partial class Ra2Game
 {
-    private static readonly string[] NavalLabels=["漩涡试航","小型沉船","中型沉船","大型沉船","深海沉船"];
+    private static readonly string[] NavalLabels=["漩涡试航","小型沉船","中型沉船","大型沉船","深海沉船","定位漩涡","立即刷新"];
     private readonly Unit?[] _driftBoats=new Unit?[3], _lossBoats=new Unit?[3];
     private int _navalStart=-1, _navalView=-1;
     private float _navalStrikeAt=-1;
     internal void ConfigureNavalTrial(string? mode) => _navalStart=mode?.ToLowerInvariant() switch
     {
-        "gyre"=>0, "small"=>1, "medium"=>2, "large"=>3, "deep"=>4, _=>-1
+        "gyre"=>0, "small"=>1, "medium"=>2, "large"=>3, "deep"=>4, "locate"=>5, "refresh"=>6, _=>-1
     };
 
     private void ResetNavalTrials()
     {
+        _focusGyreAfterStep=false;
+        _lastGyreText=null;
         Array.Clear(_driftBoats);
         Array.Clear(_lossBoats);
         _navalStrikeAt=-1;
@@ -28,20 +30,31 @@ public sealed partial class Ra2Game
     }
 
     private bool NavalButtons => InFrontier && Ember==null && _frontierView==8 && !_frontierFolded &&
-        _world.Sea?.Gyre!=null && _frontierRules.NavalTrials && _frontierRules.Fleet;
-    private float NavalStep=>Math.Min(101,FrontierStep*1.6f);
+        _frontierRules.Gyre && _frontierRules.NavalTrials;
+    private float NavalStep=>Math.Min(Math.Min(101,FrontierStep*1.6f),(SidebarLeft-12)/NavalLabels.Length);
+    private bool NavalEnabled(int index)=>index switch
+    {
+        0=>_frontierRules.Fleet && _waterDepth.Gyre!=null,
+        5=>_waterDepth.Gyre!=null,
+        6=>_waterDepth.Gyres is {CandidateCount:>0,RefreshPending:false},
+        _=>_frontierRules.Fleet
+    };
     private float NavalLeft=>(SidebarLeft-NavalStep*NavalLabels.Length)*.5f;
     private void DrawNavalButtons(int hit)
     {
         float step=NavalStep,y=FrontierTop+39;
-        DrawTrialReadout(y+37);
+        if(_navalView is >=0 and <=4)DrawTrialReadout(y+37);
+        DrawGyreReadout(y+(_navalView is >=0 and <=4?68:37));
         for (int i=0;i<NavalLabels.Length;i++)
         {
             var label=NavalLabels[i];
             float x=NavalLeft+i*step;
-            Renderer.Fill(x,y,step-1,33,.024f,hit==i?.27f:.107f,hit==i?.31f:.16f,.94f);
+            bool enabled=NavalEnabled(i),hot=enabled && hit==i;
+            Renderer.Fill(x,y,step-1,33,.024f,hot?.27f:i>=5?.173f:.107f,hot?.31f:i>=5?.206f:.16f,.94f);
             if (i==_navalView) Renderer.Fill(x,y+30,step-1,3,.31f,.88f,.81f,1);
-            UiText.Draw(Renderer,label,x+(step-UiText.Measure(label,15).Width)*.5f,y+6,15,(207,243,242));
+            int font=step<68?12:15;
+            UiText.Draw(Renderer,label,x+(step-UiText.Measure(label,font).Width)*.5f,y+6,font,
+                enabled?((byte)207,(byte)243,(byte)242):((byte)111,(byte)137,(byte)147));
         }
     }
 
@@ -111,10 +124,18 @@ public sealed partial class Ra2Game
 
     private void BeginNavalTrial(int view)
     {
-        if (!NavalButtons || _world.Sea?.Gyre is not {} site || (uint)view>=NavalLabels.Length) return;
+        if (!NavalButtons || (uint)view>=NavalLabels.Length || !NavalEnabled(view))return;
+        if(view==6)
+        {
+            _waterDepth.Gyres!.RequestRefresh();
+            _focusGyreAfterStep=true;
+            return;
+        }
+        if(view==5){LocateGyre();return;}
         bool current=view==0;
+        var site=_waterDepth.Gyre;
         var cfg=_frontierRules;
-        var center=current ? site.Center : view==4 ? new Vector2(cfg.DeepTrialX+.5f,cfg.DeepTrialY+.5f)
+        var center=current ? site!.Center : view==4 ? new Vector2(cfg.DeepTrialX+.5f,cfg.DeepTrialY+.5f)
             : new Vector2(cfg.TrialX+.5f,cfg.TrialY+.5f);
         string Hull(int tier)=>tier switch { 1=>cfg.SmallHull, 2=>cfg.MediumHull, _=>cfg.LargeHull };
         var ships=current ? _driftBoats : _lossBoats;
@@ -129,18 +150,24 @@ public sealed partial class Ra2Game
                 if (previous!=null && _fleet.TryGetValue(previous,out var track) && track.Motion.Flooding<1) return;
         for (int i=0;i<ships.Length;i++)
         {
-            if (current && ships[i] is {IsDead:false}) continue;
             string type=Hull(current || view==4 ? i+1 : view);
             if (UnitRules.Get(type) is not {Naval:true} rule ||
                 NavalRules.Active.Classify(type,rule.Weight).Class==ShipClass.None) continue;
             int radius=i switch { 0=>cfg.SmallRadius, 1=>cfg.MediumRadius, _=>cfg.LargeRadius };
             var delta=current ? i switch { 0=>new Vector2(-1,1), 1=>new Vector2(1,-1), _=>Vector2.One }
-                * (site.Rules.Radius*radius*.007071068f)
+                * (site!.Rules.Radius*radius*.007071068f)
                 : new Vector2(1,-1)*((i-1)*cfg.TrialSpacing);
             var at=center+delta;
             int x=(int)at.X,y=(int)at.Y;
             if (!_world.IsInside(x,y) || _world.TerrainAt(x,y)!=TerrainType.Water ||
-                _world.Sea.Speed(x,y,MarineAccess.LargeShip)<=0) continue;
+                _waterDepth.Speed(x,y,MarineAccess.LargeShip)<=0) continue;
+            if(current && ships[i] is {IsDead:false} priorBoat)
+            {
+                // Reuse the old test ship after relocation. No teleport or new large ship per cycle.
+                if(!priorBoat.IsLoaded && Vector2.DistanceSquared(new(priorBoat.X,priorBoat.Y),center)>site!.Rules.Radius*site.Rules.Radius)
+                    _world.OrderMove(priorBoat,center.X,center.Y);
+                continue;
+            }
             bool blocked=false;
             foreach (var u in _world.Units)
                 if (!u.IsDead && !u.IsLoaded && !u.IsAirTarget && Vector2.DistanceSquared(new(u.X,u.Y),at)<1)
@@ -152,7 +179,7 @@ public sealed partial class Ra2Game
         }
         _navalView=view;
         if (!current) _navalStrikeAt=_world.MatchSeconds+cfg.TrialDelayMs*.001f;
-        _zoom=Math.Clamp(SidebarLeft/(current ? site.Rules.Radius*93 : cfg.TrialSpacing*195),.65f,current ? 3.2f : 3.5f);
+        _zoom=Math.Clamp(SidebarLeft/(current ? site!.Rules.Radius*93 : cfg.TrialSpacing*195),.65f,current ? 3.2f : 3.5f);
         FocusPosition((int)center.X,(int)center.Y,SidebarLeft*.5f);
         if(current)
         {
@@ -165,7 +192,7 @@ public sealed partial class Ra2Game
             _cameraY+=MathF.Min(Height*.145f,TileHeight*Zoom*1.72f);
             ClampCamera();
         }
-        Console.WriteLine($"Frontier naval {NavalLabels[view]} center={center} radius={site.Rules.Radius} zoom={Zoom:F2}");
+        Console.WriteLine($"Frontier naval {NavalLabels[view]} center={center} radius={NavalRules.Active.Radius} zoom={Zoom:F2}");
     }
 
     private void StepNavalTrial()

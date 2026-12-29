@@ -32,6 +32,7 @@ public sealed class FogOfWar
 #if NEX_BETA
     private GameWorld? _world;
     private int _viewer;
+    private bool _allVisible;
     private readonly System.Collections.Generic.HashSet<int> _announced=new();
 #endif
 
@@ -60,13 +61,58 @@ public sealed class FogOfWar
     /// <param name="owner">玩家所在的归属，只有该归属的部队提供视野。</param>
     public void Recompute(GameWorld world, int owner)
     {
-        Array.Clear(_visible);
 #if NEX_BETA
-        if(_world!=world||_viewer!=owner)_announced.Clear();
-        _world=world;
-        _viewer=owner;
+        if (_world != world || _viewer != owner) _announced.Clear();
+        _world = world;
+        _viewer = owner;
+        var hasSpySat = world.HasActiveSatellite(owner);
+        bool reveal = FullVisibility || hasSpySat && BattleRules.Active?.Economy.Has("SpySatRevealsUnits",true)==true;
+#else
+        var hasSpySat = world.HasCompletedStructure(owner, BuildingCatalog.SpySat);
+        const bool reveal = false;
 #endif
 
+        if (!reveal) ProjectUnitSight(world, owner);
+
+        // 施工中的建筑还不算基地的一部分，等完工后再提供视野
+        foreach (var structure in world.Structures)
+        {
+            if (structure.IsDead || structure.IsUnderConstruction)continue;
+            if (structure.Owner != owner)
+            {
+#if NEX_BETA
+                if(BattleRules.Active is not {} rules || !rules.Intel.Has("RevealToAll",true) ||
+                    rules.Site(structure.Type)?.Data.Has("RevealToAll")!=true || !_announced.Add(structure.Id))continue;
+#else
+                continue;
+#endif
+            }
+
+            if (!reveal)
+                RevealCircle(structure.CenterX, structure.CenterY, SightRadiusForStructure(structure.Type));
+        }
+
+#if NEX_BETA
+        // 即使全图可见，仍要消费上面新建筑的一次性揭示，并刷新观察者。
+        if (reveal && _allVisible) return;
+        _allVisible = reveal;
+#endif
+        bool changed = false;
+        for (var i = 0; i < _states.Length; i++)
+        {
+            var old = _states[i];
+            var next = reveal || _visible[i] ? FogState.Visible
+                : old == FogState.Visible || hasSpySat ? FogState.Explored : old;
+            if (old == next) continue;
+            _states[i] = next;
+            changed = true;
+        }
+        if (changed) Revision++;
+    }
+
+    private void ProjectUnitSight(GameWorld world, int owner)
+    {
+        Array.Clear(_visible);
         foreach (var unit in world.Units)
         {
             if (unit.Owner != owner || unit.IsDead)
@@ -84,48 +130,12 @@ public sealed class FogOfWar
 #endif
             RevealCircle(unit.X, unit.Y, radius);
         }
-
-        // 施工中的建筑还不算基地的一部分，等完工后再提供视野
-        foreach (var structure in world.Structures)
-        {
-            if (structure.IsDead || structure.IsUnderConstruction)continue;
-            if (structure.Owner != owner)
-            {
-#if NEX_BETA
-                if(BattleRules.Active is not {} rules || !rules.Intel.Has("RevealToAll",true) ||
-                    rules.Site(structure.Type)?.Data.Has("RevealToAll")!=true || !_announced.Add(structure.Id))continue;
-#else
-                continue;
-#endif
-            }
-
-            RevealCircle(structure.CenterX, structure.CenterY, SightRadiusForStructure(structure.Type));
-        }
-
-        // 间谍卫星（GASPYSAT）：建成后全图地形直接算已探索，但敌方单位仍需真实视野才可见
-#if NEX_BETA
-        var hasSpySat = world.HasActiveSatellite(owner);
-        bool reveal = FullVisibility || hasSpySat && BattleRules.Active?.Economy.Has("SpySatRevealsUnits",true)==true;
-#else
-        var hasSpySat = world.HasCompletedStructure(owner, BuildingCatalog.SpySat);
-        const bool reveal = false;
-#endif
-
-        bool changed = false;
-        for (var i = 0; i < _states.Length; i++)
-        {
-            var old = _states[i];
-            var next = _visible[i] || reveal ? FogState.Visible
-                : old == FogState.Visible || hasSpySat ? FogState.Explored : old;
-            if (old == next) continue;
-            _states[i] = next;
-            changed = true;
-        }
-        if (changed) Revision++;
     }
+
 #if NEX_BETA
     internal void ForgetExploration()
     {
+        _allVisible = false;
         Array.Clear(_states);
         Revision++;
     }

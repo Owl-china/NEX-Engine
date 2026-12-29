@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text.RegularExpressions;
 using Nex.App;
 using Nex.Core;
@@ -112,10 +113,12 @@ internal static class FrontierStudioTests
         t.Check(draft.Apply(new(3,new())).Accepted&&ModelLayout.For(heli.ProfileType)?.Encode()==null,"撤回素材操作图");
         if(artBody!=null)t.Check(AirframeGeometry.Center("shad",AirPart.Tail)==originalTail,"恢复机尾质心");
         var deck0=UnitArtRules.DeckPadsFor("carrier")[0];
-        var anchors=Read(beta)+"\n[ModelLayout]\ngtnk=T:0.25,0.1,0.15/R:0.3,0,0.06\ncarrier=H:0.42,0.2,0.35|-0.5,0,0.42\n";
+        var anchors=Read(beta)+"\n[ModelLayout]\ngtnk=T:0.25,0.1,0.15/R:0.3,0,0.06/W:0.9,0.23\ncarrier=H:0.42,0.2,0.35|-0.5,0,0.42\n";
         var seats=Change(art,"CARRIER","VoxelDeckPad0","1.22,-0.13,0.55");
         var setup=draft.Apply(new(4,new(){{beta,anchors},{art,seats}}));
         t.Check(setup.Accepted,setup.Message);
+        t.Check(ModelLayout.For("gtnk")?.SnowTracks==new SnowTrackGauge(.9f,.23f)&&ModelLayout.For("mtnk")?.SnowTracks==null,
+            "车辙热改仅作用于指定车型");
         t.Check(AlliedPresentation.Active.TurretPosition("gtnk")==new System.Numerics.Vector3(.25f,.1f,.15f)&&
             AlliedPresentation.BarrelPosition("gtnk")==new System.Numerics.Vector3(.3f,0,.06f),"炮塔与炮管挂点");
         t.Check(StudioProtocol.Live(art,"CARRIER","VoxelDeckPad0")&&UnitArtRules.DeckPadsFor("carrier")[0]==(1.22f,-.13f,.55f),"实体甲板机位热改");
@@ -146,7 +149,132 @@ internal static class FrontierStudioTests
         t.Check(hornet!=null&&!hornet.IsDead&&!world.Units.Contains(hornet),"甲板满员时黄蜂返回格纳库");
         t.Check(draft.Apply(new(5,new())).Accepted&&UnitArtRules.DeckPadsFor("carrier")[0]==deck0&&
             ModelLayout.Bay("carrier",0)==null&&AlliedPresentation.BarrelPosition("gtnk")==default,"恢复预设挂点");
+        t.Check(ModelLayout.For("gtnk")?.SnowTracks==null,"撤回自定义车辙时恢复按车体取宽");
+        TestParts(t,draft,Read(beta),artBody,originalTail,heli,ship);
         t.Check(originals.All(x=>File.ReadAllBytes(PathOf(x.Key)).SequenceEqual(x.Value)),"正式文件未改变");
+    }
+
+    sealed record Scene(IReadOnlyList<ModelPartNode> Nodes):IModelPartSource
+    {
+        public string Format=>"GLB";
+    }
+    static void TestParts(TestRunner t,FrontierStudio session,string baseline,VoxelUnitArt? art,
+        Vector3? originalTail,Unit heli,Unit ship)
+    {
+        static bool Near(Vector3 a,Vector3 b,float eps=.0002f)=>Vector3.Distance(a,b)<eps;
+        static bool Reject(Action f)
+        {
+            try{f();return false;}catch(InvalidDataException){return true;}
+        }
+        var pivot=new Vector3(.12f,.02f,.08f);
+        var edit=new PartPose(new(.11f,.03f,0),new(0,0,90),new(.2f,.05f,0),pivot,new(.1f,0,0),new(.3f,.2f,0));
+        t.Check(Near(Vector3.Transform(pivot,edit.Local(default)),pivot+new Vector3(.01f,.03f,0)),"旋转轴、装配挂点与平移");
+        t.Check((edit with {Reference=null,Mass=null}).Local(default)==edit.Local(default),"参考中心与物理质心不干扰静态姿态");
+        t.Check(Near(Vector3.Transform(Vector3.UnitX,PartPose.Rotation(new(0,0,90))),Vector3.UnitY)&&
+            Near(Vector3.Transform(Vector3.UnitY,PartPose.Rotation(new(90,0,0))),Vector3.UnitZ)&&
+            Near(Vector3.Transform(Vector3.UnitZ,PartPose.Rotation(new(0,90,0))),Vector3.UnitX),"三轴右手旋转与角度单位");
+        var root=ModelLayout.GlbKey(7);var joint=ModelLayout.GlbKey(49);
+        var adapter=new Scene([
+            new(joint,root,"舱盖",default,default,Matrix4x4.CreateTranslation(.4f,0,0),20),
+            new(root,"","机身",default,default,Matrix4x4.Identity,40)
+        ]);
+        var scene=new ModelLayout();
+        scene.SetPose(root,new(new(1,0,0),new(0,0,90),null,null,null,null));
+        scene.SetPose(joint,edit);
+        var encoded=scene.Encode();
+        var recovered=ModelLayout.Parse(encoded);
+        var resolved=recovered.ResolveNodes(adapter);
+        t.Check(recovered.Encode()==encoded&&recovered.Pose(joint)==edit,"GLB 节点六项设置往返");
+        t.Check(Near(resolved[joint].Translation,Vector3.Transform(edit.Local(default).Translation+new Vector3(.4f,0,0),resolved[root])),
+            "GLB 子节点在父节点之前也能继承旋转与平移");
+        t.Check(Reject(()=>scene.ResolveNodes(new Scene([adapter.Nodes[0]])))&&
+            Reject(()=>scene.ResolveNodes(new Scene([adapter.Nodes[0],adapter.Nodes[1] with {Parent=joint}])))&&
+            Reject(()=>scene.ResolveNodes(new Scene([adapter.Nodes[1],adapter.Nodes[1]]))),"拒绝悬空、循环、重复节点");
+        const string one="N:B0|0.1,0,0|0,0,0|-|-|-|-";
+        foreach(string bad in new[]{one+"/"+one,one.Replace("B0","B000"),one.Replace("B0","T"),one.Replace("B0","F5"),
+            one.Replace("B0","G:0"),one.Replace("0.1","Infinity"),one.Replace("0.1","NaN"),one.Replace("0.1","-8.01"),
+            "N:B0|0,0,0|0,0,-361|-|-|-|-","N:B0|0,0,0|0,0,90|-|-|-","N:G1|0,0,0|0,0,0|-|-|-|-"})
+            t.Check(Reject(()=>ModelLayout.Parse(bad)),"拦截损坏部件 "+bad);
+        var fresh=new ModelLayout();
+        fresh.SetPose(root,edit);fresh.SetPose(root,default);
+        t.Check(fresh.Encode()=="","清空部件不保留空覆盖");
+        t.Check(string.Equals(ModelLayout.SiteBarrelFile("GTGCANTUR.vxl"),"gtgcanbarl.vxl",StringComparison.OrdinalIgnoreCase)&&
+            ModelLayout.SiteBarrelFile("laser.vxl")==null,"建筑炮管与炮塔按同名素材配对");
+        var siteAssembly=ModelLayout.Parse("R:0.2,0,0/N:T|0,0,0|0,0,90|-|-|-|-");
+        t.Check(siteAssembly.ChangesSiteMount&&Near(Vector3.Transform(new Vector3(.6f,0,0),siteAssembly.SiteWeaponFrame()),new(0,.8f,0)),
+            "建筑炮管位移和炮口共同跟随炮塔");
+        var tank=ModelLayout.Parse("T:0.25,0.1,0.15/R:0.3,0,0.06/N:T|0,0,0|0,0,90|-|0.1,0,0|-|-/N:R|0,0,0|0,0,25|-|-|-|-");
+        var anim=Ra2Game.GunPose(tank,default,MathF.PI*.5f);
+        var tube=ModelLayout.Pixels(tank.BarrelTransform())*anim;
+        t.Check(Near(tube.Translation,new Vector3(.15f,.1f,.21f)*30),"游戏炮管继承偏心炮塔与动态朝向");
+        var p=Vector3.UnitX;
+        var firing=Vector3.Transform(p,tank.WeaponFrame(default,true,MathF.PI*.5f));
+        t.Check(Near(Vector3.Transform(p*30,tube),firing*30),"游戏发射点与炮管三维姿态一致");
+        var rest=tank.BarrelTransform();
+        t.Check(Near(tank.BarrelTransform(-.1f).Translation-rest.Translation,Vector3.TransformNormal(-.1f*p,rest)),"炮口后坐沿已旋转炮管轴向");
+        var layout=new ModelLayout();
+        layout.Points[ModelLayout.Primary].Add(new(.4f,0,0));
+        layout.SetPose("B",new(new(.2f,0,.03f),new(0,0,90),null,null,null,new(.12f,0,0)));
+        layout.SetPose("B0",new(new(.11f,0,0),default,null,null,null,null));
+        layout.SetPose("F3",new(new(-.1f,0,0),new(0,0,25),null,new(-.65f,0,0),null,new(-.55f,.05f,.1f)));
+        const string key="rulesmd.beta.ini";
+        const string mount="P:0.6,0,0.1/T:0.1,-0.05,0.02/N:T|0,0,0|0,0,90|-|-|-|-";
+        string[] sites=["gagun","nalasr","naflak","nasam","gtgcan"];
+        string FileFor(string text)=>baseline+"\n[ModelLayout]\nshad="+text+"\ngtnk="+tank.Encode()+
+            "\ncarrier=H:0.4,0,0.45/N:B|0.2,0,0|0,0,90|-|-|-|-\n"+string.Join("\n",sites.Select(x=>x+"="+mount))+"\n";
+        var frame=session.Apply(new(6,new(){{key,FileFor(layout.Encode())}}));
+        t.Check(frame.Accepted,"五境前哨实时部件 "+frame.Message);
+        t.Check(ModelLayout.For("shad")?.Encode()==layout.Encode(),"实时六项部件数据往返");
+        float ratio=UnitArtRules.ModelScaleFor(ship.Type)/UnitArtRules.DefaultModelScale;
+        ship.SetBodyAngle(0);
+        var bay=GameWorld.StrikePad(ship,0,false);
+        t.Check(Near(new(bay.X-ship.X,bay.Y-ship.Y,bay.Height-ship.Altitude),new(.2f,.4f*ratio,.45f*ratio)),"格纳库机位跟随舰体变换");
+        var view=AlliedPresentation.Active;
+        foreach(var type in sites)
+        {
+            var section=view.Field("WeaponSiteFallbacks",type)??type;
+            t.Check(view.Flag(section,"TurretAnimIsVoxel")&&view.Field(section,"TurretAnim") is {Length:>0},type+" 建筑炮塔映射");
+            var site=new Structure(101,type,0,10,12,1,1,150);
+            var origin=view.SitePivot(site);
+            var fire=view.FirePort(site,site.CenterX+1,site.CenterY,view.Weapon("90mm"));
+            t.Check(Near(new(fire.X-origin.X,fire.Y-origin.Y,0),new(.1f,.55f,0)),type+" 建筑炮塔与开火点共享角度和位移");
+            var pose=ModelLayout.For(type);
+            t.Check(pose?.ChangesSiteMount==true&&Near(Vector3.Transform(new Vector3(18,0,3),
+                Ra2Game.GunPose(pose,default,0))/30f,new(.1f,.55f,.12f)),type+" 建筑炮塔模型矩阵");
+        }
+        heli.SetBodyAngle(0);
+        var muzzle=view.FirePort(heli,0,0,view.Weapon("BlackHawkCannon"));
+        t.Check(Near(new(muzzle.X-heli.X,muzzle.Y-heli.Y,0),new(.2f,.4f,0)),"自定开火点跟随机身移动与旋转");
+        if(art!=null)
+        {
+            var body=layout.BodyTransform();
+            var fragment=layout.Pose("F3");
+            var mass=Vector3.Transform(fragment.Mass!.Value,fragment.Local(default)*body);
+            t.Check(AirframeGeometry.Center("shad",AirPart.Tail) is {} actual&&Near(actual,mass),"机尾自定义质心使用分件和机体变换");
+            t.Check(Near(AirframeGeometry.BodyCenter("shad"),new(.2f,.12f,.03f)),"机身质心参与切向惯性");
+            t.Check(art.LimbCount(0)>=3&&art.FrameCount>1,"真实夜鹰多肢体 HVA 动画");
+            var base0=art.LimbPlacement(0,0,null);
+            t.Check(Near(art.LimbPlacement(0,0,layout).Translation,base0.Translation+new Vector3(3.3f,0,0))
+                &&art.LimbPlacement(0,1,layout)==art.LimbPlacement(0,1,null),"只移动第一旋翼，第二旋翼不受影响");
+            var custom=base0.Translation/30+new Vector3(.12f,.06f,.04f);
+            var animated=new ModelLayout();
+            animated.SetPose("B0",new(default,default,null,custom,null,null));
+            Matrix4x4.Invert(base0,out var inverse);
+            var inLimb=Vector3.Transform(custom*30,inverse);
+            bool spins=false;
+            for(int i=1;i<art.FrameCount;i++)
+            {
+                var drawn=art.LimbPlacement(i,0,animated);
+                spins|=Vector3.Distance(Vector3.Transform(inLimb,art.LimbPlacement(i,0,null)),custom*30)>.01f;
+                t.Check(Near(Vector3.Transform(inLimb,drawn),custom*30,.001f),"旋翼自定义轴心逐帧保持 "+i);
+            }
+            t.Check(spins,"实测自定义旋翼轴心与原轴心不同");
+        }
+        t.Check(!session.Apply(new(7,new(){{key,FileFor(one+"/"+one)}})).Accepted&&ModelLayout.For("shad")?.Encode()==layout.Encode(),
+            "错误部件实时回退到上一次有效草稿");
+        t.Check(session.Apply(new(8,new())).Accepted&&ModelLayout.For("shad")==null&&ModelLayout.For("carrier")==null,"结束试验清空部件覆盖");
+        t.Check(sites.All(type=>ModelLayout.For(type)==null),"撤回时恢复未配置的建筑");
+        if(art!=null)t.Check(AirframeGeometry.Center("shad",AirPart.Tail)==originalTail&&AirframeGeometry.BodyCenter("shad")==default,"还原真实夜鹰与默认分件质心");
     }
 
     static void TestProduction(TestRunner t,GameWorld world,FrontierStudio session,string baseline)

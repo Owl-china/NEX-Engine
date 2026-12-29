@@ -10,11 +10,18 @@ namespace Nex.Core;
 public readonly record struct FirePoint(float X, float Y, float Lift = 0, float PixelX = 0,
     float? GroundX = null, float? GroundY = null)
 {
+    // 地面车的模型原点在实际落点。保留原始挂点高度与弹道坐标，只改变屏幕投影。
+    public bool GroundVehicleAnchor { get; init; }
+
     public FirePoint Extend(float angle, FireOffset port)
     {
         var (sin,cos) = MathF.SinCos(angle);
-        return new(X + cos*port.Forward - sin*port.Lateral, Y + sin*port.Forward + cos*port.Lateral,
-            Lift + port.Height, PixelX, GroundX ?? X, GroundY ?? Y);
+        return this with
+        {
+            X = X + cos*port.Forward - sin*port.Lateral,
+            Y = Y + sin*port.Forward + cos*port.Lateral,
+            Lift = Lift + port.Height, GroundX = GroundX ?? X, GroundY = GroundY ?? Y
+        };
     }
 }
 

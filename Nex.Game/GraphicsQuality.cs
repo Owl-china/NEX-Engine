@@ -64,6 +64,8 @@ public sealed partial record GraphicsQuality
     public bool DrawerGlass { get; }
     public int FootWaveSegments { get; }
     public bool FieldDetail { get; }
+    internal bool SnowRims => Allows(QualityLevel.Low);
+    internal bool SnowTread => FieldDetail;
     public bool CloudShadows { get; }
     public bool LightShafts { get; }
     public bool CloudRelief { get; }

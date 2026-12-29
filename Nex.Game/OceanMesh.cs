@@ -431,16 +431,15 @@ internal sealed partial class OceanMesh
         int cell = ty * WeatherLabMap.WorldSize + tx;
         bool storm = sea.DepthSwellActive;
         bool stormSea = storm && lab != null && !lab.Inland(tx,ty);
+        // The moving eye is an overlay. Never stamp a permanent ID into the seabed or its cache.
         var gyre=_gyre;
+        var eye=gyre!=null ? Floor?.Gyre : null;
+        bool inGyre=eye is {Strength:>0} && eye.TouchesCell(tx,ty) && shore==null && !fresh.Active;
+        if(inGyre)gyre!.Visible[slot]=true;
         int basin=0;
         if(lab!=null)basin=lab.Id[slot]=lab.Tile(ty*WeatherLabMap.WorldSize+tx);
-        else if (gyre!=null && gyre.Site.TouchesCell(tx,ty) && shore==null && !fresh.Active)
-        {
-            gyre.Visible[slot]=true;
-            basin=LabFloor.Gyre;
-        }
         _offshore[slot] = false;
-        if (!plain && _gpuFrame && !fresh.Active && shore == null && patch == null && count == 0 && !frozen &&
+        if (!plain && _gpuFrame && !inGyre && !fresh.Active && shore == null && patch == null && count == 0 && !frozen &&
             !floor.Active && habitat.Flags == 0 && (basin < LabFloor.Plain || basin == LabFloor.Lip) && tile.ChannelEdges == 0 &&
             !lab!.Inland(tx,ty) && (!lab.Atlas || lab.FullExhibit(tx,ty)))
         {
@@ -567,14 +566,14 @@ internal sealed partial class OceanMesh
                 else sounding = 0;
                 cacheIndex++;
                 Vector4 whirl=default;
-                if(basin==LabFloor.Gyre && Floor?.Gyre is {} site){
-                    var local=site.Local(point);
+                if(inGyre){
+                    var local=eye!.Local(point);
+                    float power=eye.Strength;
                     var flow=CurrentField.Sample(local.X,local.Y,sea.Time,CurrentField.BlackEye,_bed[p],height);
-                    lift-=size*flow.Drop;u+=flow.Shear.X;v+=flow.Shear.Y;
-                    whirl=new(flow.Local,(1-Saturate(sample.Cap))*Smooth((depth-1)*.56f),0);
-                    if (lab!=null) lab.Layer[vertex]=whirl;
+                    lift-=size*flow.Drop*power;u+=flow.Shear.X*power;v+=flow.Shear.Y*power;
+                    whirl=new(flow.Local,power*(1-Saturate(sample.Cap))*Smooth((depth-1)*.56f),0);
                 }
-                else if(basin==LabFloor.Lip)
+                if(basin==LabFloor.Lip)
                     lab!.EdgeSample(vertex,point.X,point.Y,fracX, fracY,tx,ty,depth,sample.Cap,
                         cache != null ? stored.Local : lab.RimDistance(tx,ty,fracX,fracY));
                 else if(basin!=0)lab!.Sample(basin,vertex,point.X,point.Y,depth,_bed[p],offset,height,sample.Cap,sea.Time,sounding,
@@ -792,8 +791,8 @@ internal sealed partial class OceanMesh
                     if (MathF.Abs(delta) >= .5f)
                         color = Pack((color&255)+delta, ((color>>8)&255)+delta*.94f, (color>>16)+delta*.74f);
                 }
-                if (basin==LabFloor.Gyre && gyre!=null)
-                    gyre.Vertices[vertex]=new(screenX,screenY,screenZ,whirl.X,whirl.Y,Channel(whirl.Z*opacity)<<24);
+                if (inGyre)
+                    gyre!.Vertices[vertex]=new(screenX,screenY,screenZ,whirl.X,whirl.Y,Channel(whirl.Z*opacity)<<24);
                 if (!_gpuCaps) hasCaps |= alpha > 0;
                 _vertices[vertex++] = new WaterVertex(screenX, screenY, screenZ, u, v,
                     color | (uint)opacity << 24, foamU, foamV, 0x00fff8e4u | (alpha << 24));
@@ -852,7 +851,8 @@ internal sealed partial class OceanMesh
             DrawSeabed(renderer, first, count);
             if(Laboratory!=null)DrawLabFloor(renderer,first,count,_patches[first].Sea.Time);
             else if (_matchSea is { Sites.Count: >0 } sea) DrawSkirmishFloor(renderer,sea,first,count);
-            _gyre?.Draw(renderer,_grid,first,count,_patches[first].Sea.Time);
+            if (Floor?.Gyre!=null && _gyre!=null && _gyre.Draw(renderer,_grid,first,count,_patches[first].Sea.Time)
+                && Laboratory!=null) Laboratory.GyreVisible=true;
         }
         for(int i=0;i<_count;i++)
             if(_impactSites[i] is { Count:>0 } sites) _shoreSpray.AddRange(sites);

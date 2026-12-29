@@ -44,13 +44,11 @@ internal sealed partial class WeatherOverlay
         _formed = _restart = _depthReady = false;
     }
 
-    private bool Suitable(Vector2 point, bool water) =>
-        MapTerrain(point.X, point.Y, out var terrain) && (terrain == TerrainType.Water) == water;
-
     // 先找能容纳风柱和下风路径的地面。世界坐标以地砖投影像素计。
     private bool PlantVortex(WeatherEventProfile p,VortexField field)
     {
         if (_surfaceWorld is not { } world || !HasVortexSurface(p.Type)) return false;
+        bool Candidate(Vector2 at) => ProjectedTile(at,out var tile) && field.CanStart(world,tile,p);
         float width = _viewWidth / _zoom, height = _viewHeight / _zoom;
         var center = new Vector2(.64f*width - _originX/_zoom, .72f*height - _originY/_zoom);
         float best = float.PositiveInfinity;
@@ -65,7 +63,7 @@ internal sealed partial class WeatherOverlay
             float cost = dx*dx + dy*dy;
             if (cost >= best) continue;
             Vector2 q = center + new Vector2(dx * width, dy * height);
-            if (!Suitable(q, p.Water)) continue;
+            if (!Candidate(q)) continue;
             if (p.Water)
             {
                 // 避开浅滩。水面不足一圈时仍可在窄河道生成。
@@ -73,13 +71,13 @@ internal sealed partial class WeatherOverlay
                 for (int k=0;k<8;k++)
                 {
                     float angle = k*MathF.PI/4;
-                    if (!Suitable(q+reach*new Vector2(MathF.Cos(angle),MathF.Sin(angle)*.5f),true))
+                    if (!Candidate(q+reach*new Vector2(MathF.Cos(angle),MathF.Sin(angle)*.5f)))
                         cost += .017f;
                 }
             }
-            if (!Suitable(q+move*margin,p.Water)) cost += .052f;
-            if (!Suitable(q-move*margin,p.Water)) cost += .012f;
-            if (!Suitable(q+move*(p.Travel*4.2f),p.Water)) cost += .037f;
+            if (!Candidate(q+move*margin)) cost += .052f;
+            if (!Candidate(q-move*margin)) cost += .012f;
+            if (!Candidate(q+move*(p.Travel*4.2f))) cost += .037f;
             if (cost >= best) continue;
             best = cost;
             candidate = q;
@@ -101,7 +99,7 @@ internal sealed partial class WeatherOverlay
                 bool inside=q.X>=left && q.X<=right && q.Y>=top && q.Y<=bottom;
                 if (framed && !inside) continue;
                 float ds=Vector2.DistanceSquared(q,center);
-                if ((framed==inside && ds>=best) || !Suitable(q,p.Water)) continue;
+                if ((framed==inside && ds>=best) || !Candidate(q)) continue;
                 framed=inside;
                 candidate=q;
                 best = ds;
@@ -111,12 +109,17 @@ internal sealed partial class WeatherOverlay
         return SetAtProjection(p.Type,field,candidate);
     }
 
-    private bool SetAtProjection(WeatherType type,VortexField field,Vector2 at)
+    private bool ProjectedTile(Vector2 at,out Vector2 tile)
     {
-        if(_surfaceWorld is not {} w || !MapTerrain(at.X,at.Y,out _,out int h))return false;
+        tile=default;
+        if(!MapTerrain(at.X,at.Y,out _,out int h))return false;
         float x=(at.X-30)/60, y=at.Y/30+.5f*h;
-        return field.RequestSite(w,type,new(y+x,y-x));
+        tile=new(y+x,y-x);
+        return true;
     }
+
+    private bool SetAtProjection(WeatherType type,VortexField field,Vector2 at) =>
+        _surfaceWorld is {} w && ProjectedTile(at,out var tile) && field.RequestSite(w,type,tile);
 
     internal bool PlaceVortex(float x,float y,WeatherType type)
     {
@@ -171,8 +174,7 @@ internal sealed partial class WeatherOverlay
         _heading=new(phase.Heading.X,phase.Heading.Y*.5f);
         _vortexSeed=v.Seed;
         _generation=v.Generation;
-        var at=Vector2.Lerp(v.Previous,v.Center,fraction);
-        if(!v.Suitable(world,at,p.Water)) at=v.Center;
+        var at=v.InterpolatedCenter(world,fraction);
         _footDepth=at.X+at.Y;
         _foot=VortexField.Project(world,at);
     }

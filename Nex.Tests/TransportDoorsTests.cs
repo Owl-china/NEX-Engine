@@ -12,7 +12,7 @@ internal static class TransportDoorsTests
         var w=new GameWorld(32,32);
         var h=w.Spawn("fv",0,14.5f,14.5f,2);
         h.SetBodyAngle(MathF.PI/2);
-        var p=w.Spawn("gi",0,14.25f,13.25f,2);
+        var p=w.Spawn("gi",0,14.75f,13.25f,2);
         w.OrderLoad([p],h);
         w.Update(.05f);
         t.Check(p.IsLoaded && h.LoadFlash>0 && p.ShowingEntry,"IFV 转向后从车尾进舱，载具闪白");
@@ -62,6 +62,38 @@ internal static class TransportDoorsTests
         var port=TransportDoor.For(boat,new(rider.X,rider.Y)).Port;
         t.Check(!rider.IsLoaded && rider.X<10 && port.X<boat.X &&
             MathF.Abs(rider.RenderPosition(1).X-port.X)<.01f,"卸载先对岸，再从尾门开到合法陆地");
+
+        var originalSpeed=TransportSettings.Active.WalkSpeedScale.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        try
+        {
+            UnitRules.LoadFromSections(new(){
+                {ModelLayout.Section,new(){{"fv","B:-0.8,0,0/E:0,0.8,0"}}},
+                {"TransportDoors",new(){{"WalkSpeedScale","0.5"}}}
+            });
+            var scene=new GameWorld(24,24);
+            var bus=scene.Spawn("fv",0,12.5f,12.5f,2);
+            var man=scene.Spawn("gi",0,10.75f,12.25f,1);
+            bus.SetBodyAngle(0);
+            scene.OrderLoad([man],bus);
+            for(int i=0;i<150&&!man.IsLoaded;i++)scene.Update(.02f);
+            t.Check(man.ShowingEntry,"自定义尾门开始走入");
+            scene.OrderUnloadAll(bus);
+            var start=man.RenderPosition(1);
+            for(int i=0;i<20;i++)scene.Update(.02f);
+            var now=man.RenderPosition(1);
+            t.Check(Math.Abs(Vector2.Distance(new(start.X,start.Y),new(now.X,now.Y))-man.Speed*.2f)<.001f,
+                "INI 步速倍率 0.5 时进舱 0.4 秒行走正常 0.2 秒的距离");
+            t.Check(man.ShowingEntry,"立刻卸载仍要走完上车动作");
+            for(int i=0;i<200&&man.IsLoaded;i++)scene.Update(.02f);
+            var side=man.RenderPosition(1);
+            t.EqualFloat(-.5f,man.RenderFootOffset(1),"下车第一帧抵消陆地载具门位的旧半格偏移");
+            t.Check(!man.IsLoaded && man.WalkingDoor && MathF.Abs(side.Y-13.8f)<.01f &&
+                MathF.Abs(side.X-13f)<.01f && man.Y>side.Y,"下车从独立侧门向外走");
+            for(int i=0;i<150&&man.WalkingDoor;i++)scene.Update(.02f);
+            t.Check(!man.WalkingDoor && man.RenderPosition(1)==(man.X,man.Y),"走到合法落点后不跳变");
+            t.EqualFloat(0,man.RenderFootOffset(1),"下车结束后恢复步兵原脚点");
+        }
+        finally { UnitRules.LoadFromSections(new(){{"TransportDoors",new(){{"WalkSpeedScale",originalSpeed}}},{ModelLayout.Section,new()}}); }
 
         var sea=new GameWorld(24,24);
         var field=new WakeField();

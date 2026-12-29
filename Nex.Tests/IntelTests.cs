@@ -75,7 +75,7 @@ internal static partial class StockParityTests
         var sea=World();
         sea.FillTerrain(0,0,72,72,TerrainType.Water);
         var aa=sea.Spawn("aegis",0,20,20,1);
-        if(elite)aa.Credit(10000,1200,rules);
+        if(elite)for(int i=0;i<Unit.EliteKillCount;i++)aa.RegisterKill();
         var air=Enumerable.Range(0,3).Select(i=>sea.Spawn("jumpjet",1,28,20+2*i,1,5000)).ToArray();
         sea.OrderAttack(new[]{aa},air[0]);
         var shots=new List<int>();

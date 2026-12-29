@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Nex.Engine;
 using Nex.Engine.Formats;
 using Nex.Engine.Rendering;
@@ -411,16 +412,42 @@ internal sealed partial class TemperateHd
 
         void FilterRows(Vector4[] a,Vector4[] b,Vector4[] c,int rx,int ry,int rows)
         {
-            // Fixed summation order makes separately baked chunks bit-identical.
-            for(int y=0;y<rows;y++)for(int x=rx;x<w-rx;x++){
-                Vector4 sum=default;
-                for(int dx=-rx;dx<=rx;dx++)sum+=a[y*w+x+dx];
-                b[y*w+x]=sum/(2*rx+1);
-            }
-            for(int y=ry;y<rows-ry;y++)for(int x=0;x<w;x++){
-                Vector4 sum=default;
-                for(int dy=-ry;dy<=ry;dy++)sum+=b[(y+dy)*w+x];
-                c[y*w+x]=sum/(2*ry+1);
+            FilterBand(a,b,w,rows,rx,1,rx);
+            FilterBand(b,c,w,rows-2*ry,0,w,ry,ry*w);
+        }
+
+        // 同时计算相邻像素，保持每个分量的加法顺序及两端留边，跨页结果逐位一致。
+        internal static void FilterBand(Span<Vector4> from,Span<Vector4> to,int width,int rows,int edge,int stride,int radius,int start=0)
+        {
+            var src=MemoryMarshal.Cast<Vector4,float>(from);
+            var dst=MemoryMarshal.Cast<Vector4,float>(to);
+            int pixels=Vector<float>.Count/4;
+            float weight=2*radius+1;
+            for(int y=0;y<rows;y++,start+=width)
+            {
+                int i=start+edge, end=start+width-edge;
+                int stop=Vector.IsHardwareAccelerated ? end-4*pixels : i-1;
+                for(;i<=stop;i+=4*pixels)
+                {
+                    Vector<float> v0=default,v1=default,v2=default,v3=default;
+                    for(int j=i-radius*stride;j<=i+radius*stride;j+=stride)
+                    {
+                        v0+=new Vector<float>(src.Slice(j*4));
+                        v1+=new Vector<float>(src.Slice(j*4+Vector<float>.Count));
+                        v2+=new Vector<float>(src.Slice(j*4+2*Vector<float>.Count));
+                        v3+=new Vector<float>(src.Slice(j*4+3*Vector<float>.Count));
+                    }
+                    (v0/weight).CopyTo(dst.Slice(i*4));
+                    (v1/weight).CopyTo(dst.Slice(i*4+Vector<float>.Count));
+                    (v2/weight).CopyTo(dst.Slice(i*4+2*Vector<float>.Count));
+                    (v3/weight).CopyTo(dst.Slice(i*4+3*Vector<float>.Count));
+                }
+                for(;i<end;i++)
+                {
+                    Vector4 sum=default;
+                    for(int j=i-radius*stride;j<=i+radius*stride;j+=stride)sum+=from[j];
+                    to[i]=sum/weight;
+                }
             }
         }
         Vector4 Sample(Vector4[] a,int p,float u,float v)=>Vector4.Lerp(Vector4.Lerp(a[p],a[p+1],u),Vector4.Lerp(a[p+w],a[p+w+1],u),v);

@@ -108,6 +108,15 @@ public sealed partial class Ra2Game
             }
             if(_newlyOnline.ContainsKey(d.Id))
             { TraceSite(g,d,DeckTitle(d.Type)+" · 已上线",Online);continue; }
+            if ((selected || (hover && delayed)) && !d.IsUnderConstruction && BuildingCatalog.IsRefinery(d.Type)
+                && !repair && !sale && _skillTarget==null && _superWeaponTargeting==null)
+            {
+                int capacity=GameWorld.MineralCapacity(d);
+                string stock=capacity>0 ? $"暂存  {_world.StoredMinerals(d)} / {capacity}" : "即时结算";
+                bool waiting=_world.AwaitingFreeUnit(d);
+                TraceSite(g,d,waiting ? "出车口堵塞 · 等待赠车" : $"{DeckTitle(d.Type)}   {stock}",waiting?Amber:Frost);
+                continue;
+            }
             if(product!=null&&_deckOrders.Any(j=>j.Carrier<0&&j.Building==d.Id&&j.Type==product))
             { TraceSite(g,d,"生产线 · "+DeckTitle(product),Ice);continue; }
             if(selected&&!d.IsUnderConstruction&&_superWeaponTargeting==null)DrawFactoryExit(g,d);
@@ -120,7 +129,7 @@ public sealed partial class Ra2Game
             var p=OrderAnchor(unit);
             string task=unit.State switch {UnitState.Moving=>"机动",UnitState.Attacking=>"交战",
                 UnitState.Deploying=>"展开",UnitState.Undeploying=>"收起",_=>unit.IsUnloading?"卸载":"待命"};
-            DeckLabel(g,p.X,p.Y-29*Zoom,$"{DeckTitle(unit.Type)}  {unit.Hp/unit.MaxHp:0%}  {CrewGrade(unit)}  {task}",Frost,
+            DeckLabel(g,p.X,p.Y-29*Zoom,$"{DeckTitle(unit.Type)}  {unit.Hp/unit.MaxHp:0%}  {GradeProgress(unit)}  {task}",Frost,
                 Math.Clamp(((_elapsed-_hoverAt)*1000-c.HoverMs)/c.FadeMs,0,1));
         }
         if(Input.IsKeyDown(Key.Shift)&&BuildType==null&&!CursorModeActive)DrawDeckRoutes(g);

@@ -90,7 +90,7 @@ internal partial class Editor
         if(!rawView && f.Layout)
         {
             if(raw=="")return "沿用默认";
-            try{var m=Nex.Core.ModelLayout.Parse(raw);return $"自定 {m.Points.Sum(l=>l.Count)} 点 · {m.Cuts.Count} 处切割";}
+            try{var m=Nex.Core.ModelLayout.Parse(raw);return $"自定 {m.Points.Sum(l=>l.Count)} 点 · {m.Cuts.Count} 处切割"+(m.Poses.Count==0?"":$" · {m.Poses.Count} 个部件")+(m.SnowTracks==null?"":" · 车辙宽度");}
             catch(System.IO.InvalidDataException){return "操作图配置无效";}
         }
         if(!rawView && f.Simple)

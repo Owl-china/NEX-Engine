@@ -65,6 +65,7 @@ public sealed class Structure : IDamageable
 #if NEX_BETA
     public bool IsUnderConstruction => BuildProgress < 1f || CommissionLeft > 0;
     public float CommissionLeft { get; internal set; }
+    internal int GrantedValue { get; set; }
     public int CommissionCost { get; internal set; } = -1;
     public bool SiteHeld { get; internal set; }
     public bool FactoryHeld { get; internal set; }

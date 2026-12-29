@@ -117,7 +117,9 @@ public sealed partial class Ra2Game
                 case Repair: lit = _repairMode || _world.IsRepairing(s); break;
                 case Sell: lit = _sellMode; break;
                 case Rally: lit = s.HasRally; break;
+                case Pack when !_world.AllowMcvRedeploy: reason = "本局禁止基地打包"; break;
                 case Launch:
+                    if (!_world.AllowSuperWeapons) { reason = SuperWeaponsDisabled; break; }
                     label = s.Type switch
                     {
                         BuildingCatalog.WeatherControl => "闪电风暴",
@@ -153,7 +155,7 @@ public sealed partial class Ra2Game
             int n = _world.ProductionQueueCount(s,type);
             var bill = _world.ActiveBill(s,type);
             var reason = busy ?? (bill?.Held == true ? null :
-                !_world.IsProductUnlocked(PlayerOwner,type) ? "科技条件未满足" :
+                !_world.IsProductUnlocked(PlayerOwner,type) ? MatchRestriction(item) ?? "科技条件未满足" :
                 n >= GameWorld.MaxProductionQueue ? "该产品队列已满" :
                 ProductCatalog.NeedsBerth(type) && !_world.HasFreeAirfieldBerth(PlayerOwner) ? "没有空闲机位" : null);
             _skillCells.Add(new(button, bill?.Held == true ? "继续生产" : bill?.Waiting == true ? "等待资金" : button.Name,
@@ -323,6 +325,8 @@ public sealed partial class Ra2Game
             {
                 bool force = cmd == Attack && Input.IsKeyDown(Key.Control);
                 if (cmd is Capture or Infiltrate && target is not Structure { IsUnderConstruction:false }) return;
+                if (target is Structure site && (cmd == Infiltrate && !_world.CanOrderInfiltration(site) ||
+                    cmd == Capture && site.Owner != PlayerOwner && !GameWorld.CanCapture(site))) return;
                 if (target == null)
                 {
                     if (!force) return;

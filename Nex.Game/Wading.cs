@@ -118,7 +118,7 @@ public sealed partial class Ra2Game
             if(_washMarks.Count<480)_washMarks.Add(new(px,py,_elapsed,false));
         }
         float radius=Zoom*16;
-        // VXL 的锚点在格子前角，SHP 的锚点在脚底。贴水边缘分别对齐履带前缘与裁切线。
+        // 从车体地面落点向前偏到履带前缘。
         float cy=y+Zoom*6.3f;
         float phase=unit.Id+_elapsed*10;
         bool moving=unit.State==UnitState.Moving;
@@ -296,8 +296,8 @@ public sealed partial class Ra2Game
             var mark=_washMarks[i];
             float t=(_elapsed-mark.Time)/(mark.Mud?2.8f:1.35f);
             if(t>=1){_washMarks.RemoveAt(i);continue;}
-            var p=TileToScreen(mark.X,mark.Y);
-            float cx=p.X+30*Zoom,cy=p.Y-GroundLift(mark.X,mark.Y)+19f*Zoom;
+            var p=GroundPointOf(mark.X,mark.Y);
+            float cx=p.X,cy=p.Y+4f*Zoom;
             if(cx<-30 || cy<-30 || cx>Width+30 || cy>Height+30)continue;
             float r=Zoom*(14+t*11);
             for(int s=-1;s<=1;s+=2)

@@ -77,7 +77,12 @@ static class Program
         void Test(bool ok,string name)
         { if(!ok)throw new Exception(name);log.AppendLine("PASS  "+name); }
         log.AppendLine($"sources={store.Files.Count} pages={store.Pages.Count} fields={store.Files.Sum(f=>f.Fields.Count)}");
-        Test(store.Files.SelectMany(s=>s.Fields).ToHashSet().SetEquals(store.Pages.SelectMany(p=>p.Fields)),"每个源字段都有面板入口");
+        var unmatched=store.Files.SelectMany(s=>s.Fields).Where(f=>f.InStudio).ToHashSet();
+        unmatched.SymmetricExceptWith(store.Pages.SelectMany(p=>p.Fields).ToHashSet());
+        Test(unmatched.Count==0,"每个面板可编辑字段都有入口"+(unmatched.Count==0?"":" · "+string.Join(", ",unmatched.Take(12).Select(x=>x.Address))));
+        Test(!store.Pages.Any(p=>p.Fields.Any(f=>Store.Eq.Equals(f.Section,"SnowTracks")))&&
+            store.Files.Where(f=>f.Fields.Any(x=>Store.Eq.Equals(x.Section,"SnowTracks"))).All(f=>f.Build().SequenceEqual(f.Bytes)),
+            "车辙宽度只编辑车型，保留全局雪地渲染原文");
         foreach(var group in store.Pages.GroupBy(p=>p.Group))log.AppendLine($"{group.Key} {group.Count()}");
         var dir=Directory.CreateDirectory(Path.Combine(temp,"panel-"+Guid.NewGuid().ToString("N"))).FullName;
         foreach(var file in store.Files)
@@ -88,13 +93,14 @@ static class Program
         var sidebar=Path.Combine(store.Root,@"Nex.Game\CommandSidebar.cs");
         if(File.Exists(sidebar))File.Copy(sidebar,Path.Combine(dir,@"Nex.Game\CommandSidebar.cs"));
         WeatherTests.Run(store,temp,log);
+        GyrePanelTests.RoundTrip(dir,log);
         var copy=new Store(dir);
         var maps=copy.Files.SelectMany(file=>file.Fields).Where(f=>f.Layout).ToArray();
         Test(maps.Length>0&&maps.Select(f=>f.Key).Distinct(Store.Eq).Count()==maps.Length,"素材操作图按运行时代号去重，共 "+maps.Length+" 条");
         var draft=maps.Single(f=>f.Key=="shad");
         try
         {
-            const string testValue="B:0,0.55,0/E:-0.75,0,0/P:1,0,0.1/S:-0.1,0,0/3:0,0|0.3,0|0,1";
+            const string testValue="B:0,0.55,0/E:-0.75,0,0/P:1,0,0.1/S:-0.1,0,0/3:0,0|0.3,0|0,1/N:B1|0.05,0,0|0,0,20|0,0,0|0.1,0,0|-|0.2,0,0";
             draft.Value=draft.Check(testValue);
             File.WriteAllBytes(draft.File.PathName,draft.File.Build());
             var rebound=new Store(dir).Index.Get("载具","SHAD")!.Fields.Single(x=>x.Layout);
@@ -103,6 +109,18 @@ static class Program
             Test(!new UTF8Encoding().GetString(rebound.File.Build()).Contains("shad="+testValue),"恢复默认移除操作图覆盖");
         }
         finally{draft.Value=draft.Original;File.WriteAllBytes(draft.File.PathName,draft.File.Bytes);}
+        Test(!copy.Pages.SelectMany(p=>p.Fields).Any(f=>Store.Eq.Equals(f.Section,"SnowTracks")),"全局雪地胎纹参数不进入调试板");
+        var widths=maps.Single(f=>f.Key=="gtnk");
+        try
+        {
+            var shape=Nex.Core.ModelLayout.Parse(widths.Value);
+            shape.SnowTracks=new(.92f,.23f);
+            widths.Value=widths.Check(shape.Encode());
+            File.WriteAllBytes(widths.File.PathName,widths.File.Build());
+            var loaded=new Store(dir).Index.Get("载具","MTNK")!.Fields.Single(x=>x.Layout);
+            Test(loaded.Value==shape.Encode(),"灰熊车辙宽度写入与重读");
+        }
+        finally{widths.Value=widths.Original;File.WriteAllBytes(widths.File.PathName,widths.File.Bytes);}
         var tank=copy.Pages.Single(p=>p.Module=="Rules" && p.Code=="MTNK" && p.Group=="载具");
         Field Tank(string k)=>tank.Fields.Single(f=>f.Key==k);
         Test(tank.Title.Contains("灰熊") && copy.Pages.Any(p=>p.Code=="APOC" && p.Title.Contains("天启")),"灰熊与天启映射");
@@ -179,7 +197,7 @@ static class Program
         {
             
             Test(form.TestSelection(preview),"双语检索、下拉更换与还原、双向更新、跨栏返回、编组增删、属性显示");
-            log.AppendLine("PASS  素材操作图与调试草稿（本地素材可用时检查夜鹰分件、步兵与建筑）");
+            log.AppendLine("PASS  素材操作图与调试草稿（本地素材可用时检查三视图、透视与反向拖动、部件移动与旋转、中心与挂点、红色所属色、炮塔和炮管、甲板和格纳库、夜鹰分件、步兵、建筑叠图、巨炮炮管和车辙宽度）");
             log.AppendLine("PASS  前哨调试内存快照、正式输出勾选、地图权限隔离与未写盘检查");
             log.AppendLine("PASS  调试台分组、收藏、同类对比、批量校验、预设往返、撤销重做、模型映射及可用素材预览");
             log.AppendLine("PASS  Weather 天气全页导航、联动、表格与 INI 同步、局部预设及单项撤销");

@@ -230,7 +230,7 @@ public sealed partial class Unit
         origin.Z=MathF.Max(0,origin.Z+CrashSurfaces.GroundAt(CrashWorld,X,Y)-ground);
         var velocity=CrashVelocity*(impact?f.ImpactRetention:f.LaunchRetention)
             + CrashAxis(along*f.LongitudinalSpread,side*f.Spread)
-            + Vector3.Cross(_worldSpin,arm)*f.TangentialInertia;
+            + Vector3.Cross(_worldSpin,SpinArm(arm))*f.TangentialInertia;
         if (impact)
         {
             velocity.Z=f.ImpactEjectSpeed+SampleDebris()*f.ImpactEjectVariation;

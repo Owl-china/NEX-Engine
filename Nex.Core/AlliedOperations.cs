@@ -179,6 +179,9 @@ public sealed partial class GameWorld
         u.Stop();
     }
 
+    public bool CanOrderInfiltration(Structure target) =>
+        CanInfiltrate(target) && (AllowStolenTech || !Abilities.Contains("Lab",target.Type));
+
     public bool OrderCashRaid(IEnumerable<Unit> group,Structure target)
     {
         if (!Abilities.Flag("AllowCashRaid") || !CanInfiltrate(target)) return false;
@@ -197,7 +200,7 @@ public sealed partial class GameWorld
     private void CashRaid(Unit spy,Structure site)
     {
         int amount=Math.Min(Math.Max(0,CreditsFor(site.Owner)),(int)Abilities.Number("SpyFallbackCredits"));
-        if (TrySpendCredits(site.Owner,amount)) AddCredits(spy.Owner,amount);
+        TransferStolen(site.Owner, spy.Owner, amount);
         spy.CashRaid=false;
         spy.Stop();
     }
@@ -227,7 +230,7 @@ public sealed partial class GameWorld
             int amount = a.Contains("Money",type)
                 ? (int)(funds*(BattleRules.Active?.General.Value("SpyMoneyStealPercent",.5f,0,1)??Math.Min(1,a.Number("SpyMoneyStealPercent"))))
                 : Math.Min(funds,(int)a.Number("SpyFallbackCredits"));
-            if (TrySpendCredits(victim,amount)) AddCredits(owner,amount);
+            TransferStolen(victim, owner, amount);
         }
         spy.Stop();
     }

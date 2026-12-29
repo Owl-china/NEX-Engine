@@ -81,6 +81,14 @@ internal static class WeaponPresentationTests
             var ifv=world.Spawn("fv",0,10,10,2);
             var port=cfg.FirePort(ifv,15,10,test);
             t.EqualFloat(13,port.Lift,"IFV 武器槽与炮塔贴图编号分开");
+            var impact = cfg.TargetPoint(ifv, ifv.X, ifv.Y);
+            foreach (float zoom in new[] { .75f, 1f, 2.4f })
+            {
+                foreach (var mount in new[] { port, impact, port.Extend(0, new FireOffset(.2f, 0, 3)) })
+                    t.EqualFloat(200 - 30 - mount.Lift * zoom,
+                        Ra2Game.ProjectWeaponPoint(mount, 40, 200, 30, zoom).Y,
+                        "载具炮口和受击点跟随模型原点，坡面只抬升一次");
+            }
             t.EqualFloat(port.Lift,cfg.FirePort(ifv,15,10,cfg.Weapon("TestGunE")).Lift,"精英武器共用同槽炮口");
             var rack=cfg.Weapon("TestLauncher");
             var left=cfg.FirePort(ifv,15,10,rack,0,2);
@@ -103,6 +111,34 @@ internal static class WeaponPresentationTests
             t.EqualFloat(site.CenterX-.5f,hit.X,"建筑命中点按占地中心投影");
             t.EqualFloat(site.CenterY-.5f,hit.Y,"建筑命中点不下沉半格");
             t.Equal(160,Ra2Game.SpriteAttackFrame(20,1,16,296,0,false,true,0,12),"巨型乌贼待机第一个方向");
+            cfg.Apply(UnitRules.ParseSections("""
+                [WeaponSpriteIdleFrames]
+                dlph=1
+                [WeaponSpriteFacings]
+                dlph=0,7,6,5,4,3,2,1
+                invalid=0,1,2,3,4,5,6,6
+                [WeaponSpriteFireLengths]
+                dlph=6,6,6,5,6,6,6,6
+                invalid=1,1,2
+                [WeaponSpriteWaterShadow]
+                dlph=1.04,0.34,0.72,5
+                invalid=1,1,0,NaN
+                """));
+            var dolphin=Ra2Game.ReadSpritePose(cfg,"dlph",6,6,232);
+            int[] fireStarts={56,97,91,85,79,74,68,62};
+            for(int dir=0;dir<8;dir++)
+            {
+                int bank=(8-dir)%8;
+                t.Equal(48+bank,dolphin.Frame(232,dir,false,true,0),"海豚待机方向 "+dir);
+                t.Equal(6*bank+2,dolphin.Frame(232,dir,false,false,.18f),"海豚游动方向 "+dir);
+                int n=dir==5?5:6;
+                for(int tick=0;tick<=n;tick++)
+                    t.Equal(fireStarts[dir]+tick%n,dolphin.Frame(232,dir,true,false,(tick+.1f)/12),
+                        "海豚攻击方向 "+dir+" 帧 "+tick);
+            }
+            var fallbackPose=Ra2Game.ReadSpritePose(cfg,"invalid",6,6,232);
+            t.Check(dolphin.WaterShadow.Z==.72f && fallbackPose.WaterShadow==default &&
+                fallbackPose.Frame(232,6,true,false,0)==84,"舰船投影读取和无效序列回退");
             t.Equal(167,Ra2Game.SpriteAttackFrame(20,1,16,296,7,false,true,0,12),"巨型乌贼待机最后一个方向");
             t.Equal(168,Ra2Game.SpriteAttackFrame(20,1,16,296,0,true,false,0,12),"攻击帧跳过八帧待机图");
             t.Equal(295,Ra2Game.SpriteAttackFrame(20,1,16,296,7,true,false,1.25f,12),"末方向不丢攻击尾帧");
@@ -112,6 +148,9 @@ internal static class WeaponPresentationTests
             var airTest=new GameWorld(20,20){TrackOutcome=false};
             var helicopter=airTest.Spawn("schp",0,7,7,1,2000);
             helicopter.ConfigureAircraft(3,2,2);
+            t.EqualFloat(.5f, helicopter.RenderFootOffset(1), "保留飞行器投影基准");
+            t.Check(!cfg.FirePort(helicopter,9,7,test).GroundVehicleAnchor,
+                "飞行器不套用地面车辆的炮口偏移");
             t.EqualFloat(25,cfg.FirePort(helicopter,9,7,test).Lift,"未离地时保留地面挂点");
             helicopter.TakeOff();
             for(int step=0;step<10&&!helicopter.IsAirborne;step++)airTest.Update(.1f);

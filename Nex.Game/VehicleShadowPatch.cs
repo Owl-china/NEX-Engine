@@ -43,7 +43,7 @@ public sealed partial class Ra2Game
         // 顶视纹理已经转过离散朝向。先撤销它，再应用本帧的连续朝向、俯仰与侧倾。
         var pose = Matrix4x4.Transpose(art.FacingRotation(unit.Facing)) * model;
         var ground = new Vector2(feet.X + ShadowOffsetX, feet.Y + ShadowOffsetY);
-        var z = art.LowestZ(VoxelFrameIndex(unit), Matrix4x4.Identity);
+        var z = art.LowestZ(VoxelFrameIndex(unit),Matrix4x4.Identity,PartLayout(unit));
         if (!patch.Project(ground, cell * Zoom, size, pivot, pose, z,
             CliffTerrainRules.Active.VehicleShadowContact))
             return false;

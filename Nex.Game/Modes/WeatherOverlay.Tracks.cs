@@ -1,108 +1,134 @@
 #if NEX_BETA
 using System;
+using System.Numerics;
+using Nex.Core;
 using Nex.Engine;
+using static Nex.Engine.SpriteRenderer;
 
 namespace Nex.App;
 
 internal sealed partial class WeatherOverlay
 {
-    // 保存未缩放的投影坐标。纵向展开后再算步距和左右间隔，纵向移动也能留下等距脚印。
-    private struct Step
+    private SnowImprints? _plainTracks;
+    private bool SnowTerrain=>_surfaceWorld?.Climates?.Default.Climate==WeatherClimate.Snow;
+    private void ResetTracks()=>_plainTracks=null;
+
+    private static void AdvanceTracks(ref SnowImprints? tracks,bool snow,float cover,float dt,float deposit)
     {
-        public int Id;
-        public float X, Y, Seen, Side;
+        if(tracks==null)return;
+        var style=SnowTrackStyle.Active;
+        if(style.Cover(snow,cover)<style.Threshold||!tracks.Matches(style))tracks=null;
+        else tracks.Advance(dt,deposit);
     }
 
-    private readonly record struct Track(float X, float Y, float Dx, float Dy, float Side, float Born);
-    private readonly Step[] _steps = new Step[32];
-    private readonly Track[] _tracks = new Track[640];
-    private int _stepCount, _trackCount, _nextTrack;
-    private float _trackClock;
-    private const float TrackLife = 10f;
+    internal Vector2 TrackPoint(float x,float y)=>new((x-_originX)/_zoom,(y-_originY)/(_zoom*GroundSquash));
+    internal Vector2 ProjectTrack(Vector2 p)=>new(_originX+p.X*_zoom,_originY+p.Y*(_zoom*GroundSquash));
 
-    private void ResetTracks()
+    // Resolve the contact's actual region, independently of the sky selected
+    // by the camera. Permanent snow remains compressible under a clear sky.
+    internal SnowImprints? SnowAt(int x,int y,float sx,float sy,int id)
     {
-        _stepCount = _trackCount = _nextTrack = 0;
-        _trackClock = 0;
-    }
-
-    // 只记录积雪上的接地印记，沿用每帧的采样上限。水坑与涉水由各自的地表检测处理。
-    public void RecordSnowTrack(float x, float y, int id, bool infantry)
-    {
-        if (_cover < .04f || _feetCount >= _steps.Length) return;
-        ++_feetCount;
-        if (WaterProbe?.Invoke(x, y) != true) RecordTrack(x, y, id, infantry);
-    }
-
-    private void RecordTrack(float screenX, float screenY, int id, bool infantry)
-    {
-        float x = (screenX - _originX) / _zoom;
-        float y = (screenY - _originY) / (_zoom * GroundSquash);
-        int index = 0, oldest = 0;
-        for (; index < _stepCount; ++index)
+        if(_surfaceWorld is not {} world||!world.IsInside(x,y))return null;
+        var style=SnowTrackStyle.Active;
+        RegionSurface? area=null;
+        if(_areas!=null)
         {
-            if (_steps[index].Id == id) break;
-            if (_steps[index].Seen < _steps[oldest].Seen) oldest = index;
-        }
-        if (index == _stepCount)
-        {
-            if (_stepCount == _steps.Length) index = oldest;
-            else _stepCount++;
-            _steps[index] = new Step { Id = id, X = x, Y = y, Seen = _time, Side = 1 };
-            return;
-        }
-
-        ref Step step = ref _steps[index];
-        float dx = x - step.X, dy = y - step.Y;
-        float distance = MathF.Sqrt(dx * dx + dy * dy);
-        // 断开离开视野、传送、跨越断崖的轨迹，防止连出一条长线。
-        bool gap = _time - step.Seen > .25f || distance > 26;
-        step.Seen = _time;
-        if (!gap)
-        {
-            if (distance < (infantry ? 6 : 4)) return;
-            _tracks[_nextTrack] = new Track(step.X, step.Y, dx, dy, infantry ? step.Side : 0, _trackClock);
-            _nextTrack = (_nextTrack + 1) % _tracks.Length;
-            _trackCount = Math.Min(_trackCount + 1, _tracks.Length);
-            step.Side = -step.Side;
-        }
-        step.X = x;
-        step.Y = y;
-    }
-
-    private void DrawTracks(SpriteRenderer r, int width, int height)
-    {
-        if (_trackCount == 0) return;
-        r.BeginLineBatch();
-        for (int i = 0; i < _trackCount; ++i)
-        {
-            ref readonly var mark = ref _tracks[(_nextTrack + _tracks.Length - i - 1) % _tracks.Length];
-            float life = 1 - (_trackClock - mark.Born) / TrackLife;
-            if (life <= 0)
+            var region=world.Climates!.At(x,y);
+            foreach(var a in _areas)
             {
-                _trackCount = i;
-                break;
-            }
-            float x = _originX + _zoom * mark.X, y = _originY + _zoom * mark.Y * GroundSquash;
-            float margin = 36 * _zoom;
-            if (x < -margin || x > width + margin || y < -margin || y > height + margin) continue;
-            float length = MathF.Sqrt(mark.Dx * mark.Dx + mark.Dy * mark.Dy);
-            float ux = mark.Dx / length, uy = mark.Dy / length;
-            bool foot = mark.Side != 0;
-            float run = (foot ? 3 : length + .3f) * _zoom;
-            float alpha = _cover * MathF.Min(1, life * 1.6f) * (foot ? .55f : .38f);
-            for (int side = -1; side <= 1; side += 2)
-            {
-                if (foot && side != mark.Side) continue;
-                float offset = side * (foot ? 1.7f : 6.5f) * _zoom;
-                float sx = x - uy * offset, sy = y + ux * offset * GroundSquash;
-                float ex = sx + ux * run, ey = sy + uy * run * GroundSquash;
-                float thickness = (foot ? 1.9f : 3.3f) * _zoom;
-                r.AddLine(sx, sy + _zoom, ex, ey + _zoom, thickness, .96f, .99f, 1, alpha * .7f);
-                r.AddLine(sx, sy, ex, ey, thickness, .19f, .28f, .36f, alpha);
+                if(a.Region==region)area=a;
+                else a.Tracks?.Break(id);
             }
         }
-        r.EndLineBatch();
+        bool snow=area==null?SnowTerrain:area.Region.Climate==WeatherClimate.Snow;
+        if(style.Cover(snow,area?.Soil.Cover??_cover)<style.Threshold)return null;
+        ref var tracks=ref (area==null?ref _plainTracks:ref area.Tracks);
+        if(world.TerrainAt(x,y)==TerrainType.Water||WaterProbe?.Invoke(sx,sy)==true)
+        {
+            tracks?.Break(id);
+            return null;
+        }
+        return tracks??=new(style);
+    }
+
+    private void DrawTracks(SpriteRenderer r,int width,int height)
+    {
+        var style=SnowTrackStyle.Active;
+        if(_areas==null)Draw(_plainTracks,style.Cover(SnowTerrain,_cover));
+        else foreach(var area in _areas)Draw(area.Tracks,style.Cover(area.Region.Climate==WeatherClimate.Snow,area.Soil.Cover));
+
+        void Draw(SnowImprints? tracks,float cover)
+        {
+            if(tracks==null||tracks.Count==0||cover<style.Threshold)return;
+            var quality=GraphicsQuality.Active;
+            bool rim=quality.SnowRims,detail=quality.SnowTread;
+            float radius=style.FootRadius*_zoom;
+            for(int i=0;i<tracks.Count;i++)
+            {
+                ref readonly var mark=ref tracks.At(i);
+                var point=ProjectTrack(mark.A);
+                float margin=(mark.Size.Outer*.6f+style.Pitch+style.FootRadius)*_zoom;
+                if(point.X< -margin||point.X>width+margin||point.Y< -margin||point.Y>height+margin)continue;
+                float alpha=cover*tracks.Fade(mark.Born)*style.Opacity;
+                if(mark.Size==default)
+                {
+                    // Round in screen space. Do not squash the radius a second time.
+                    if(rim)r.FillGlow(point.X,point.Y+radius*.57f,radius*1.32f,radius*1.32f,.96f,.98f,1,alpha*.53f,12);
+                    r.AddCircle(point.X,point.Y,radius,radius,.21f,.30f,.39f,alpha*.48f,16);
+                    if(rim)r.FillGlow(point.X,point.Y-radius*.18f,radius,radius,.13f,.20f,.28f,alpha*.43f,12);
+                    continue;
+                }
+                TirePair(r,mark,point,ProjectTrack(mark.B),alpha,rim,detail);
+            }
+        }
+    }
+
+    private void TirePair(SpriteRenderer r,in SnowImprints.Mark mark,Vector2 a,Vector2 b,float alpha,bool rim,bool detail)
+    {
+        var scale=new Vector2(_zoom,_zoom*GroundSquash);
+        Vector2 ua=mark.SideA*scale,ub=mark.SideB*scale;
+        float outer=mark.Size.Outer*.5f,inner=outer-mark.Size.Tire;
+        // Sample only in ground space. The highlights must not shimmer as
+        // the camera moves, and neither they nor the treads use gameplay RNG.
+        static float Grain(Vector2 pos)
+        {
+            uint x=unchecked((uint)((int)(pos.X*8)*73856093^(int)(pos.Y*8)*19349663));
+            x^=x>>13;
+            return (x&255)/255f;
+        }
+        for(int sign=-1;sign<=1;sign+=2)
+        {
+            var p=a+ua*(inner*sign);var q=a+ua*(outer*sign);
+            var s=b+ub*(inner*sign);var t=b+ub*(outer*sign);
+            float g=Grain(mark.A+mark.SideA*(outer*sign));
+            float h=Grain(mark.B+mark.SideB*(outer*sign));
+            // The two end vertices match the following strip, including on a turn.
+            uint packed=Tint(.31f,.40f,.49f,alpha*(.24f+.13f*g));
+            uint dark=Tint(.23f,.31f,.40f,alpha*(.35f+.16f*h));
+            r.DrawGradientQuad(null,0,0,0,0,p,q,t,s,packed,dark);
+            if(rim)
+            {
+                float edge=sign*Math.Min(1.8f,mark.Size.Tire*.22f);
+                uint snow=Tint(.98f,.99f,1,alpha*(.24f+.22f*h));
+                uint shade=Tint(.18f,.26f,.35f,alpha*.24f);
+                r.DrawGradientQuad(null,0,0,0,0,q,t,t+ub*(edge*(.35f+h)),q+ua*(edge*(.35f+g)),snow,0);
+                r.DrawGradientQuad(null,0,0,0,0,p,s,s+ub*edge,p+ua*edge,shade,0);
+            }
+            if(!detail)continue;
+            // Offset the halves of each cleat. Leave a little loose snow in
+            // the center and vary the shoulder so the ruts read as depressions.
+            uint press=Tint(.16f,.24f,.32f,alpha*(.31f+.17f*h));
+            uint lift=Tint(.91f,.95f,.99f,alpha*(.18f+.16f*g));
+            float cut=.30f+.09f*g;
+            var c0=Vector2.Lerp(p,q,.45f);var c1=Vector2.Lerp(s,t,.45f);
+            var d0=Vector2.Lerp(p,q,.55f);var d1=Vector2.Lerp(s,t,.55f);
+            var v=Vector2.Lerp(p,s,.10f+.07f*g);var w=Vector2.Lerp(c0,c1,.28f);
+            var k=Vector2.Lerp(d0,d1,.52f);var l=Vector2.Lerp(q,t,.32f+.06f*h);
+            var z=Vector2.Lerp(c0,c1,.28f+cut);var y=Vector2.Lerp(p,s,.10f+cut);
+            r.DrawGradientQuad(null,0,0,0,0,v,w,z,y,press,press);
+            r.DrawGradientQuad(null,0,0,0,0,k,l,Vector2.Lerp(q,t,.32f+cut),Vector2.Lerp(d0,d1,.52f+cut),press,press);
+            r.DrawGradientQuad(null,0,0,0,0,y,z,Vector2.Lerp(z,c1,.38f),Vector2.Lerp(y,s,.21f),lift,0);
+        }
     }
 }
 #endif

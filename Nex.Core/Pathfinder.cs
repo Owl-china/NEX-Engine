@@ -59,39 +59,12 @@ public sealed class Pathfinder
         if (_barrierBuilt != _barrierRequest)
         {
             _regions ??= new int[_width * _height];
-            var queue = System.Buffers.ArrayPool<int>.Shared.Rent(_regions.Length);
-            try
-            {
-                for (int y = 0, k = 0; y < _height; y++)
-                for (int x = 0; x < _width; x++, k++)
-                    _regions[k] = _world.TerrainAt(x, y) == TerrainType.Rock ||
-                        _world.HasInfantryInBigCell(x, y) ? -1 : 0;
-
-                int region = 0, tail = 0;
-                for (int i = 0; i < _regions.Length; i++)
-                {
-                    if (_regions[i] != 0) continue;
-                    region++;
-                    tail = 0;
-                    Visit(i);
-                    for (int head = 0; head < tail; head++)
-                    {
-                        int p = queue[head], x = p % _width;
-                        if (x > 0) Visit(p - 1);
-                        if (x + 1 < _width) Visit(p + 1);
-                        if (p >= _width) Visit(p - _width);
-                        if (p + _width < _regions.Length) Visit(p + _width);
-                    }
-                }
-                void Visit(int i)
-                {
-                    if (_regions[i] != 0) return;
-                    _regions[i] = region;
-                    queue[tail++] = i;
-                }
-                _barrierBuilt = _barrierRequest;
-            }
-            finally { System.Buffers.ArrayPool<int>.Shared.Return(queue); }
+            for (int y = 0, k = 0; y < _height; y++)
+            for (int x = 0; x < _width; x++, k++)
+                _regions[k] = _world.TerrainAt(x, y) == TerrainType.Rock ||
+                    _world.HasInfantryInBigCell(x, y) ? -1 : 0;
+            LabelRegions(_regions, _width);
+            _barrierBuilt = _barrierRequest;
         }
         // Search 允许从障碍里走出去，不允许把受阻起点判成孤岛。
         return _regions![start] > 0 && _regions[goal] > 0 && _regions[start] != _regions[goal];
@@ -211,9 +184,116 @@ public sealed class Pathfinder
 #endif
     }
 
-    /// <summary>记录本次寻路的通行约束，五个公开入口共用。</summary>
+#if NEX_BETA
+    // 所有合法斜步的两个正交格都可走。忽略坡度和同类车的占位后，
+    // 四连通区域一定包含真实可达集合。只排除确实不相连的终点，不用它选路。
+    private static void LabelRegions(int[] cells, int width)
+    {
+        int[] queue = System.Buffers.ArrayPool<int>.Shared.Rent(cells.Length);
+        try
+        {
+            int region = 0, tail = 0;
+            for (int i = 0; i < cells.Length; i++)
+            {
+                if (cells[i] != 0) continue;
+                region++;
+                tail = 0;
+                Visit(i);
+                for (int head = 0; head < tail; head++)
+                {
+                    int p = queue[head], x = p % width;
+                    if (x > 0) Visit(p - 1);
+                    if (x + 1 < width) Visit(p + 1);
+                    if (p >= width) Visit(p - width);
+                    if (p + width < cells.Length) Visit(p + width);
+                }
+            }
+            void Visit(int i)
+            {
+                if (cells[i] != 0) return;
+                cells[i] = region;
+                queue[tail++] = i;
+            }
+        }
+        finally { System.Buffers.ArrayPool<int>.Shared.Return(queue); }
+    }
+
+    internal sealed class RouteRegions
+    {
+        private int[] _cells = [];
+        private Unit? _mover;
+        private int _count;
+        private bool _ready;
+        internal void Reset() { _mover = null; _count = 0; _ready = false; }
+        internal void Consider(Unit u, int count)
+        {
+            if (count <= _count) return;
+            _mover = u;
+            _count = count;
+        }
+
+        internal void Build(Pathfinder finder, int threshold)
+        {
+            if (_mover is not { } u || _count < threshold) return;
+            finder.UseMover(u);
+            finder.SetMoveProfile(u.CanCrushDecorations, u.IsHovering, u.IsNaval, u.PathClearance);
+            int w = finder._world.Width, h = finder._world.Height, grid = finder._resolution;
+            if (_cells.Length != w * h) _cells = new int[w * h];
+            // 步兵的四个小格共享同一大格通行性，停靠预约不阻挡途中通行。
+            for (int y = 0, k = 0; y < h; y++)
+            for (int x = 0; x < w; x++, k++)
+                _cells[k] = finder.CheckWalkable(x * grid, y * grid) ? 0 : -1;
+            LabelRegions(_cells, w);
+            _ready = true;
+        }
+
+        internal bool Matches(Unit u) => _ready && _mover is { } m &&
+            m.CanCrushDecorations == u.CanCrushDecorations && m.IsHovering == u.IsHovering &&
+            m.IsNaval == u.IsNaval && m.PathClearance == u.PathClearance &&
+            GameWorld.AccessOf(m) == GameWorld.AccessOf(u);
+
+        internal bool Disconnected(int sx, int sy, int gx, int gy, int width)
+        {
+            int start = _cells[sy * width + sx], goal = _cells[gy * width + gx];
+            return start > 0 && goal > 0 && start != goal;
+        }
+    }
+
+    private long _routeBatch;
+
+    // 仅供 GameWorld 的只读批次调用。相同网格、移动配置和时间段才共享逐格通行缓存。
+    // A* 的开放表、代价、父节点及豁免格仍按请求独立处理。
+    internal List<(int X, int Y)>? FindRoute(Unit unit, int goalX, int goalY,
+        IReadOnlyList<(int X, int Y)>? exempt, bool smooth, long batch, RouteRegions? regions = null)
+    {
+        if (_routeBatch != batch || batch == 0 || _access != GameWorld.AccessOf(unit) ||
+            _crushDecorations != unit.CanCrushDecorations || _crossWater != unit.IsHovering ||
+            _waterOnly != unit.IsNaval || _clearance != unit.PathClearance)
+        {
+            UseMover(unit);
+            SetMoveProfile(unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, unit.PathClearance);
+            _routeBatch = batch;
+        }
+
+        int x = ToGrid(unit.X), y = ToGrid(unit.Y);
+        if (regions?.Matches(unit) != true) regions = null;
+        var cells = Search(x, y, goalX, goalY, false, true, exempt, regions);
+        bool avoid = cells != null;
+        // Beta 二倍网格的 IsCellOccupied 恒为 false，硬、软搜索的邻居和代价相同。
+        if (cells == null && _resolution == 1)
+            cells = Search(x, y, goalX, goalY, false, regions: regions);
+        return smooth && cells is { Count: > 0 }
+            ? SmoothCurrent(unit.X, unit.Y, cells, avoid, exempt)
+            : cells;
+    }
+#endif
+
+    /// <summary>记录本次寻路的通行约束，公开入口各自重新采集。</summary>
     private void SetMoveProfile(bool canCrushDecorations, bool canCrossWater, bool waterOnly, int clearance)
     {
+#if NEX_BETA
+        _routeBatch = 0;
+#endif
         NextStamp(ref _batch, _walkable);
         _terrainOnly = false;
         _clearance = Math.Clamp(clearance, 0, Math.Max(_width, _height));
@@ -467,7 +547,11 @@ public sealed class Pathfinder
     /// avoidUnits 时把有单位站着的格当成不可通行，用于绕开挡路的同伴（exempt 为自身占地格）。
     /// </summary>
     private List<(int X, int Y)>? Search(int startX, int startY, int goalX, int goalY, bool useHint,
-        bool avoidUnits = false, IReadOnlyList<(int X, int Y)>? exempt = null)
+        bool avoidUnits = false, IReadOnlyList<(int X, int Y)>? exempt = null
+#if NEX_BETA
+        , RouteRegions? regions = null
+#endif
+        )
     {
         if (!IsInsideGrid(startX, startY))
             return null;
@@ -494,7 +578,12 @@ public sealed class Pathfinder
 
 #if NEX_BETA
         int expanded = 0;
-        if (_resolution == 1 && !_terrainOnly && Disconnected(start, goal)) return null;
+        if (regions != null)
+        {
+            if (regions.Disconnected(MapCell(startX), MapCell(startY), MapCell(goalX), MapCell(goalY), _world.Width))
+                return null;
+        }
+        else if (_resolution == 1 && !_terrainOnly && Disconnected(start, goal)) return null;
         // When ranks close around a destination the caller will fall back to
         // soft avoidance. Reject only a provably isolated destination component.
         // 步兵即使不要求绕路也硬避让其他小格，与下方邻居筛选条件一致。
@@ -715,6 +804,12 @@ public sealed class Pathfinder
         bool canCrushDecorations = false, bool canCrossWater = false, bool waterOnly = false, int clearance = 0)
     {
         SetMoveProfile(canCrushDecorations, canCrossWater, waterOnly, clearance);
+        return SmoothCurrent(startX, startY, cells, avoidUnits, exempt);
+    }
+
+    private List<(int X, int Y)> SmoothCurrent(float startX, float startY, List<(int X, int Y)> cells,
+        bool avoidUnits, IReadOnlyList<(int X, int Y)>? exempt)
+    {
         var smoothed = new List<(int X, int Y)>(cells.Count);
         if (cells.Count == 0)
             return smoothed;

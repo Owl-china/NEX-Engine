@@ -12,7 +12,7 @@ internal static class TacticalRank
     internal static byte[] Rasterize(int rank, RankDesign design, RankTone tone, int width, int height, int chevronWidthPercent)
     {
         var result = new byte[width*height*4];
-        if (rank < 1 || rank > Unit.MaxRank) return result;
+        if (rank < 1 || rank > RankInsignia.BadgeCount) return result;
         var g = new HudStencil(width, height, RankInsignia.Width, RankInsignia.Height);
         Ink rim = (11, 15, 16);
         // 外沿是屏幕像素宽的压暗线，放大徽章时不跟随主体等比加粗。

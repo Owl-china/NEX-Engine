@@ -68,7 +68,7 @@ public sealed partial class Ra2Game
                 if(u.Owner!=PlayerOwner||!EligibleForKey(u))continue;
                 var p=OrderAnchor(u);
                 if(p.X<0||p.X>SidebarLeft||p.Y<0||p.Y>Height)continue;
-                DeckLabel(layer,p.X,p.Y-25*Zoom,$"{DeckTitle(u.Type)}   {u.Hp/u.MaxHp:0%}  {CrewGrade(u)}",IsInjured(u)?Amber:Frost);
+                DeckLabel(layer,p.X,p.Y-25*Zoom,$"{DeckTitle(u.Type)}   {u.Hp/u.MaxHp:0%}  {GradeProgress(u)}",IsInjured(u)?Amber:Frost);
             }
         }
         for(int i=0;i<_avPins.Count;i++)

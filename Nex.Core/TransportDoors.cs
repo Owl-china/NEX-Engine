@@ -42,6 +42,8 @@ public sealed record TransportSettings
 
 public readonly record struct TransportDoor(Vector2 Center, Vector2 Normal, float Offset)
 {
+    // 门位和接驳寻路使用原有的门口坐标。模型的显示偏移只由 RenderFootOffset 换算。
+    internal static Vector2 FootOffset(Unit p) => p.IsVehicle?Vector2.Zero:new Vector2(.5f);
     public Vector2 Port => Center + Normal*Offset;
     public Vector2 Approach => Port + Normal*TransportSettings.Active.Approach;
     public static bool SideDoors(Unit host) =>
@@ -83,6 +85,19 @@ public readonly record struct TransportDoor(Vector2 Center, Vector2 Normal, floa
 public sealed partial class Unit
 {
     private Vector2 _doorFrom, _doorTo, _portLocal;
+    private float _doorFootOffset;
+
+    // 世界坐标已经是连续的地面落点。仅海空载具保留原有的甲板和飞行投影基准。
+    internal bool IsGroundVehicle => IsVehicle && !IsNaval && !IsAircraft;
+    private float FootOffset => IsVehicle && !IsGroundVehicle ? .5f : 0f;
+
+    // 单位是一个格高。进出舱仅对画面做插值，不改寻路、舱门预约或单位坐标。
+    public float RenderFootOffset(float fraction)
+    {
+        if (!WalkingDoor) return FootOffset;
+        float t = DoorProgress(fraction);
+        return float.Lerp(FootOffset, _doorFootOffset, _enteringHost == null ? 1 - t : t);
+    }
     public bool WalkingDoor => _transferLeft>0 && (ShowingEntry || !IsLoaded && !IsDead && _enteringHost==null);
     public float DoorWalkTime => _transferTime-_transferLeft;
     private float _lastTransferStep;
@@ -124,11 +139,11 @@ public sealed partial class Unit
         if (entering) host._flashLeft=TransportSettings.Active.LoadFlashSeconds;
         var cfg=TransportSettings.Active;
         _lastTransferStep=0;
-        var (sin,cos)=MathF.SinCos(host.BodyAngle);
-        _portLocal=Vector2.Transform(door.Port-door.Center,new Matrix3x2(cos,-sin,sin,cos,0,0));
-        var port=door.Port;
-        // 载具投影以格前角为锚，步兵以脚下为锚。
-        if (!IsVehicle) port+=new Vector2(.5f);
+        if(entering)
+            _portLocal=Vector2.Transform(door.Port-door.Center,Matrix3x2.CreateRotation(-host.BodyAngle));
+        var offset = TransportDoor.FootOffset(this);
+        _doorFootOffset = host.FootOffset - offset.Y;
+        var port = door.Port + offset;
         _doorFrom=entering?ground:port;
         _doorTo=entering?port:ground;
         // 以乘员本身的格速走完最后一段。卸载落点被同伴占用时，远一些的位置相应多走几步。
@@ -140,16 +155,19 @@ public sealed partial class Unit
         if(cfg.Enabled && path.LengthSquared()>1e-6f) SetBodyAngle(MathF.Atan2(path.Y,path.X));
     }
 
+    private float DoorProgress(float fraction) =>
+        Math.Clamp(1 - (_transferLeft + (1 - fraction) * _lastTransferStep) / _transferTime, 0, 1);
+
     private (float X,float Y) DoorPosition(float fraction)
     {
-        float u=Math.Clamp(1-(_transferLeft+(1-fraction)*_lastTransferStep)/_transferTime,0,1);
+        float u = DoorProgress(fraction);
         var end=_doorTo;
         if(_enteringHost is {} host)
         {
             // 进舱期间载具可转向。出口一旦离车就固定在下车瞬间的位置。
             var (x,y)=host.RenderPosition(fraction);
             end=new Vector2(x,y)+Vector2.Transform(_portLocal,Matrix3x2.CreateRotation(host.BodyAngle));
-            if(!IsVehicle) end+=new Vector2(.5f);
+            end+=TransportDoor.FootOffset(this);
         }
         var p=Vector2.Lerp(_doorFrom,end,u);
         if(_enteringHost==null) p+=new Vector2(X,Y)-_doorTo;
@@ -160,7 +178,7 @@ public sealed partial class Unit
 public sealed partial class GameWorld
 {
     private static TransportDoor Entrance(Unit host,Unit passenger) =>
-        TransportDoor.For(host,new Vector2(passenger.X,passenger.Y));
+        TransportDoor.For(host,new Vector2(passenger.X,passenger.Y)-TransportDoor.FootOffset(passenger));
 
     private bool RampReady(Unit host,Unit passenger,TransportDoor door,Vector2 landing,float dt) =>
         !TransportSettings.Active.Enabled || !host.IsNaval || !host.IsHovering ||
@@ -175,10 +193,10 @@ public sealed partial class GameWorld
         // 水上接驳保留岸边可达距离，绝不派地面乘客走进水格。
         if (host.IsNaval && !CanStepOntoShip(p,host))
             return delta.LengthSquared()<=BoardingRange*BoardingRange;
-        if(Vector2.Dot(delta,door.Normal)<=0) return false;
         float r=TransportSettings.Active.Tolerance;
-        return Vector2.DistanceSquared(pos,door.Approach)<=r*r ||
-               Vector2.DistanceSquared(pos,door.Port)<=r*r;
+        var local=pos-TransportDoor.FootOffset(p);
+        return Vector2.Dot(local-door.Center,door.Normal)>0 &&
+            (Vector2.DistanceSquared(local,door.Approach)<=r*r || Vector2.DistanceSquared(local,door.Port)<=r*r);
     }
 
     // 只在装卸时搜索。沿用地形、载具占格和步兵 2×2 小格判定。两侧门分别评估。
@@ -189,6 +207,7 @@ public sealed partial class GameWorld
         var from=new Vector2(p.X,p.Y);
         bool sides=TransportDoor.SideDoors(host);
         bool shore=host.IsNaval && !CanStepOntoShip(p,host);
+        var shift=shore?Vector2.Zero:TransportDoor.FootOffset(p);
         int n=p.IsVehicle?1:2, radius=BoardingSearchRadius*n;
         int cx=(int)host.X*n, cy=(int)host.Y*n;
         float best=float.PositiveInfinity;
@@ -197,7 +216,7 @@ public sealed partial class GameWorld
         for(int side=0;side<total;side++)
         {
             var door=custom is {Count:>0}?TransportDoor.Custom(host,custom[side]):TransportDoor.Default(host,from,side!=0);
-            var approach=door.Approach;
+            var approach=door.Approach+shift;
             for(int j=cy-radius;j<=cy+radius+n-1;j++)
             for(int i=cx-radius;i<=cx+radius+n-1;i++)
             {
@@ -205,7 +224,8 @@ public sealed partial class GameWorld
                 var pos=new Vector2((i+.5f)/n,(j+.5f)/n);
                 var delta=pos-door.Center;
                 if(i/n==cx/n && j/n==cy/n)continue;
-                if(!shore && Vector2.Dot(delta,door.Normal)<=0)continue;
+                // 下车点必须在门外，避免侧门下车时横着穿过车体。
+                if(!shore && Vector2.Dot(delta-shift,door.Normal)<=(boarding?0:door.Offset))continue;
                 if(boarding && shore && delta.LengthSquared()>BoardingRange*BoardingRange)continue;
                 float cost=Vector2.DistanceSquared(pos,approach);
                 if(shore)

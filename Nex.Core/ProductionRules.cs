@@ -6,6 +6,46 @@ namespace Nex.Core;
 
 public sealed partial class GameWorld
 {
+    // 每局各自持有规则，双方共用，地图预置物与原版目录不受影响。
+    public bool AllowSuperWeapons { get; set; } = true;
+    public bool AllowMcvRedeploy { get; set; } = true;
+    public bool AllowStolenTech { get; set; } = true;
+    public bool AllowNavalCombat { get; set; } = true;
+    public bool MultiEngineer { get; set; }
+    public int CaptureTeamSize { get; set; } = 3;
+    internal int EngineersRequired => MultiEngineer ? Math.Max(1,CaptureTeamSize) : 1;
+
+    private float _buildSpeedFactor = 1f;
+    public float BuildSpeedFactor
+    {
+        get => _buildSpeedFactor;
+        set => _buildSpeedFactor = float.IsFinite(value) && value>0 ? value : 1f;
+    }
+
+    private bool MatchAllowsSite(string type) =>
+        (AllowSuperWeapons || !IsSuperWeaponStructure(type)) &&
+        (AllowNavalCombat || BuildingCatalog.FactoryKind(type)!=BuildingCatalog.NavalYard);
+
+    // 只限制本局玩家新下达的生产和建造指令。0 沿用完整科技树，仍需满足原有前置条件。
+    private int _playerTechLevel;
+    public int PlayerTechLevel
+    {
+        get => _playerTechLevel;
+        set => _playerTechLevel = Math.Clamp(value, 0, 10);
+    }
+
+    public int RequiredTechLevel(int owner,string type,bool building)
+    {
+        if (BattleRules.Active is not {} rules) return 0;
+        var data = building ? rules.Site(type)?.Data : rules.Actor(ProductionProfile(owner,type)?.Type);
+        // 未定义和原版的 -1 均不额外设限，是否开放该项仍由原有目录和解锁流程决定。
+        return data?.Int("TechLevel",0,0) ?? 0;
+    }
+
+    private bool ExceedsPlayerTechLevel(int owner,string type,bool building) =>
+        PlayerTechLevel > 0 && owner == Scenario.PlayerOwner &&
+        RequiredTechLevel(owner,type,building) > PlayerTechLevel;
+
     public OriginalUnit? ProductionProfile(int owner,string type)
     {
         var db=OriginalUnits.Active;
@@ -48,7 +88,7 @@ public sealed partial class GameWorld
         if (BattleRules.Active is not {CheckTech:true} rules || ProductionProfile(owner,unitType) is not {} actor) return false;
         var data=rules.Actor(actor.Type);
         return (data.Has("RequiresStolenAlliedTech")||data.Has("RequiresStolenSovietTech")||data.Has("RequiresStolenThirdTech"))
-            && !_stolenTech.Contains((owner,unitType));
+            && (!AllowStolenTech || !_stolenTech.Contains((owner,unitType)));
     }
 
     // Give the UI a real member of the group: the owned one, otherwise the matching faction's.
@@ -96,7 +136,10 @@ public sealed partial class GameWorld
 
     // Store the full-power single-factory bill in the existing queue. A power outage or a
     // second factory changes the rate, not the paid fraction or the job's original price.
-    public float ProductionSecondsFor(int owner,ProductDefinition product)
+    public float ProductionSecondsFor(int owner,ProductDefinition product) =>
+        NormalProductionSeconds(owner,product)/BuildSpeedFactor;
+
+    private float NormalProductionSeconds(int owner,ProductDefinition product)
     {
         if (ProductionProfile(owner,product.UnitType) is not {} actor)return product.Time;
         if (BattleRules.Active is not {Timing:true} rules || actor is not {Cost:>0,Variant:false})
@@ -108,22 +151,22 @@ public sealed partial class GameWorld
     public float ConstructionSecondsFor(int owner,BuildingDefinition definition)
     {
         if(BattleRules.Active is not {Timing:true} rules || rules.Site(definition.Type) is not {} site)
-            return definition.BuildSeconds;
+            return definition.BuildSeconds/BuildSpeedFactor;
         return rules.SiteSeconds(site,
-            ProductionPower(owner,rules),CompletedFactories(owner,BuildingCatalog.ConstructionYard));
+            ProductionPower(owner,rules),CompletedFactories(owner,BuildingCatalog.ConstructionYard))/BuildSpeedFactor;
     }
 
     private float ProductionSpeed(int owner,ProductionJob job)
     {
         if (ProductCatalog.Get(job.UnitType) is not {} product)return SpeedFactorFor(owner);
         if (BattleRules.Active is not {Timing:true} || job.CarrierUnitId>=0)
-            return SpeedFactorFor(owner)*job.Total/Math.Max(.001f,ProductionSecondsFor(owner,product));
+            return PowerSpeedFactorFor(owner)*job.Total/Math.Max(.001f,ProductionSecondsFor(owner,product));
         return job.Total/Math.Max(.001f,ProductionSecondsFor(owner,product));
     }
 
     private float ConstructionSpeed(Structure s)
     {
-        if(BuildingCatalog.IsConstructionYard(s.Type))return SpeedFactorFor(s.Owner);
+        if(BuildingCatalog.IsConstructionYard(s.Type))return PowerSpeedFactorFor(s.Owner);
         if(BattleRules.Active is not {Timing:true} rules || rules.Site(s.Type)==null)
             return BuildingCatalog.Contains(s.Type)
                 ? SpeedFactorFor(s.Owner)*s.BuildSeconds/Math.Max(.001f,BuildingCatalog.Get(s.Type).BuildSeconds)

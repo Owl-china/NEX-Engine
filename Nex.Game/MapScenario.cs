@@ -191,8 +191,13 @@ internal static class MapScenario
 
         world.PlayerFaction = faction;
 
-        // 1. 地图里的矿田：TIB* 是普通矿，GEM* 是宝石，TIBTRE 是矿树（不直接产矿）
+        // 1. 先恢复地图上的资源，独立于桥梁、静态景物与画质配置。
+#if NEX_BETA
+        var minerals = new MineralMap(BattleRules.Active?.Row("NexMineralMap"));
+        var hasOre = minerals.Restore(world, map);
+#else
         var hasOre = RestoreOre(world, map);
+#endif
 
         // 2. 预置建筑：有引擎对应类型的直接摆进世界，中立的留作图上的静态景物
         var hasBase = new bool[2];
@@ -259,10 +264,15 @@ internal static class MapScenario
         // 4. 地图本身没有矿时，在双方基地旁各撒一片，保证经济能起步
         if (!hasOre)
         {
+#if NEX_BETA
+            minerals.SeedEmptyMap(world, hasBase[0] ? yardCells[0] : playerCell,
+                hasBase[1] ? yardCells[1] : enemyCell, BaseFootprint);
+#else
             var playerOre = FindOreCell(world, hasBase[0] ? yardCells[0] : playerCell);
             var enemyOre = FindOreCell(world, hasBase[1] ? yardCells[1] : enemyCell);
             world.AddOreField(playerOre.X, playerOre.Y, 4, GameWorld.OrePerCell);
             world.AddOreField(enemyOre.X, enemyOre.Y, 4, GameWorld.OrePerCell);
+#endif
         }
     }
 
@@ -326,6 +336,7 @@ internal static class MapScenario
         unit.TakeDamage(unit.MaxHp * (1f - health / 256f));
     }
 
+#if !NEX_BETA
     /// <summary>按 [Terrain] 恢复矿田，返回地图里是否真的有矿。</summary>
     private static bool RestoreOre(GameWorld world, MapFile map)
     {
@@ -335,11 +346,7 @@ internal static class MapScenario
             var name = overlay.Name.ToUpperInvariant();
             if (name.StartsWith("GEM", StringComparison.Ordinal))
             {
-#if NEX_BETA
-                world.AddGemField(overlay.X, overlay.Y, 0, GameWorld.OrePerCell * 2);
-#else
                 world.AddOreField(overlay.X, overlay.Y, 0, GameWorld.OrePerCell * 2);
-#endif
                 hasOre = true;
             }
             else if (name.StartsWith("TIB", StringComparison.Ordinal)
@@ -352,6 +359,7 @@ internal static class MapScenario
 
         return hasOre;
     }
+#endif
 
     /// <summary>读出生点；地图没写这个号时用给定的后备格。</summary>
     private static (int X, int Y) WaypointOf(MapFile map, int index, int fallbackX, int fallbackY)
@@ -418,12 +426,13 @@ internal static class MapScenario
     {
         for (var dy = 0; dy < BaseFootprint; dy++)
             for (var dx = 0; dx < BaseFootprint; dx++)
-                if (world.TerrainAt(x + dx, y + dy) != TerrainType.Clear)
+                if (!world.IsInside(x + dx, y + dy) || world.TerrainAt(x + dx, y + dy) != TerrainType.Clear)
                     return false;
 
         return true;
     }
 
+#if !NEX_BETA
     /// <summary>在基地外圈找一块空地撒矿，避开基地车要展开的 4×4。</summary>
     private static (int X, int Y) FindOreCell(GameWorld world, (int X, int Y) baseCell)
     {
@@ -446,4 +455,5 @@ internal static class MapScenario
 
         return (baseCell.X + BaseFootprint, baseCell.Y + BaseFootprint);
     }
+#endif
 }

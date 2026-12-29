@@ -42,8 +42,8 @@ public sealed partial class GameWorld
         if(!Media.WeaponEffects)
         {
             from=new(shell.StartX,shell.StartY,platform is Unit u ?
-                u.Altitude*Media.CellPixels+(u.IsVehicle?13:28):0);
-            to=new(x,y);
+                u.Altitude*Media.CellPixels+(u.IsVehicle?13:28):0) { GroundVehicleAnchor = from.GroundVehicleAnchor };
+            to=new(x,y) { GroundVehicleAnchor = to.GroundVehicleAnchor };
         }
         shell.Visual=new(from,to,style,target is Unit {IsAirborne:true},
             Media.MissileArc(style.Projectile??shell.Projectile?.Name),Media.HullHit(target));

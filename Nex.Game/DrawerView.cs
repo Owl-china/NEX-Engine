@@ -92,6 +92,7 @@ public sealed partial class Ra2Game
     {
         if(!_dxCatalog.TryGetValue(_dxItem,out var entry))return;
         var i=entry.Item;string id=_dxItem;
+        string? restriction=MatchRestriction(i);
         string art=i.ProductType==null?id:BaseAircraftArtType(id);
         if(_cameos.TryGetValue(art,out var tex))Renderer.Draw(tex,x*g.S,y*g.S,80*g.S,64*g.S);
         else g.Text(DeckTitle(id),x+40,y+22,12,AvPale,1,.5f,76);
@@ -99,7 +100,7 @@ public sealed partial class Ra2Game
         g.Text(DeckTitle(id),x+94,y+2,18,Snow,max:177);
         g.Text($"$ {DxCost(i):N0}   /   "+(DxAvailable(i)?"可用":Needs(i)),x+94,y+36,12,AvPale,max:180);
         if(Dx.Favorites)AvButton(g,x+280,y,112,29,_dxStars.Contains(id)?"取消常用":"加入常用","dxStar",data:id,lit:_dxStars.Contains(id));
-        if(Dx.Alerts)AvButton(g,x+280,y+34,112,30,_dxReady.Contains(id)?"已就绪 · 清除":_dxAlerts.Contains(id)?"取消提醒":"解锁及资金提醒","dxAlert",data:id,lit:_dxAlerts.Contains(id));
+        if(Dx.Alerts && restriction==null)AvButton(g,x+280,y+34,112,30,_dxReady.Contains(id)?"已就绪 · 清除":_dxAlerts.Contains(id)?"取消提醒":"解锁及资金提醒","dxAlert",data:id,lit:_dxAlerts.Contains(id));
         bool unit=i.ProductType!=null;
         int own=0,kills=_world.RetiredKills.GetValueOrDefault(id);
         if(unit)
@@ -125,7 +126,7 @@ public sealed partial class Ra2Game
             else g.Text(_dxCompare==null?"按 Ctrl 点击图标开始对比":"再按 Ctrl 选择另一种单位",x+202,y+149,12,Mist);
             AvButton(g,x,y+218,115,30,_dxCompare==null?"设为对比":"清除对比","dxCompare");
             AvButton(g,x+120,y+218,130,30,"指定生产线","dxTab",1);
-            if(Dx.Repeat)AvButton(g,x+255,y+218,137,30,_world.Loops.Contains(id)?"关闭循环":"循环生产","dxLoop",data:id,lit:_world.Loops.Contains(id));
+            if(Dx.Repeat && restriction==null)AvButton(g,x+255,y+218,137,30,_world.Loops.Contains(id)?"关闭循环":"循环生产","dxLoop",data:id,lit:_world.Loops.Contains(id));
         }
         else
         {
@@ -152,7 +153,8 @@ public sealed partial class Ra2Game
         }
         if(k==0)g.Text("无额外前置",x,y+298,12,Mist);
         AvButton(g,x,y+335,190,35,"定位图标","dxGo",0,id);
-        AvButton(g,x+196,y+335,196,35,unit?"加入生产队列":"选择放置位置","dxGo",1,id,lit:true);
+        if (restriction!=null) g.Text(restriction,x+294,y+343,13,Amber,1,.5f,196);
+        else AvButton(g,x+196,y+335,196,35,unit?"加入生产队列":"选择放置位置","dxGo",1,id,lit:true);
     }
     private void DrawerOrders(OpsCanvas g,float x,float y)
     {
@@ -192,7 +194,8 @@ public sealed partial class Ra2Game
             g.Text("循环生产    点击关闭已启用的项目",x,y+312,11,AvPale);
             int j=0;float width=392f/Math.Max(3,_world.Loops.Count);
             foreach(string id in _world.Loops)AvButton(g,x+j++*width,y+335,width-3,34,DeckTitle(id),"dxLoop",data:id,lit:true);
-            if(j==0&&type!=null)AvButton(g,x,y+335,194,34,"循环生产   "+DeckTitle(type),"dxLoop",data:type);
+            if(j==0 && type!=null && _dxCatalog.TryGetValue(type,out var order) && MatchRestriction(order.Item)==null)
+                AvButton(g,x,y+335,194,34,"循环生产   "+DeckTitle(type),"dxLoop",data:type);
         }
     }
     private int _dxPlantOffset;
@@ -243,26 +246,28 @@ public sealed partial class Ra2Game
     private void DrawerCash(OpsCanvas g,float x,float y)
     {
         DxSection(g,x,y,$"结余   ${_world.Credits:N0}",$"生产待付   ${_deckOrders.Sum(j=>j.Bill.Outstanding):N0}");
-        g.Text($"+ ${_dxIn:N0} / 分",x,y+39,16,Online,max:143);
-        g.Text($"− ${_dxOut:N0} / 分",x+144,y+39,16,Amber,max:143);
+        RefreshLedgerText();
+        g.Text(_miningRate,x,y+40,14,Online,max:143);
+        g.Text(_spendingRate,x+146,y+40,14,Amber,max:143);
         AvButton(g,x+297,y+33,95,34,"资金曲线","page",CashPage);
         if(Dx.Orders)DrawerAdjust(g,x,y+78,"生产预留","$ "+_world.ProductionReserve.ToString("N0"),"dxReserve");
         DrawerAdjust(g,x,y+116,"低资金警戒",_dxWarning>0?$"$ {_dxWarning:N0}":"关闭","dxWarning");
         int cost=_dxCatalog.TryGetValue(_dxItem,out var e)?DxCost(e.Item)+(e.Item.ProductType==null?0:_world.ProductionReserve):0;
         int gap=cost-_world.Credits;
-        string eta=gap<=0?"资金充足":_dxIn<=_dxOut?"净收入不足":$"约 {60*gap/(_dxIn-_dxOut):0} 秒后可负担";
+        double net=_ledgerSample.MiningPerMinute-_ledgerSample.SpendingPerMinute;
+        string eta=gap<=0?"资金充足":net<=0?"净收入不足":$"约 {60d*gap/net:0} 秒后可负担";
         g.Text(DeckTitle(_dxItem)+"    /    "+eta,x,y+162,13,gap<=0?Online:Amber,max:392);
         DxSection(g,x,y+195,"矿车   /   点击定位","载货估值   ·   预计返厂");
         int k=0;
         foreach(var u in DrawerRows(_world.Units.Where(u=>u.Type==ProductCatalog.HarvesterType&&!u.IsDead&&u.Owner==PlayerOwner),4))
         {
-            int ore=_world.HarvesterCargoOf(u),gems=_world.HarvesterGemsOf(u);
-            int cash=(ore-gems)*_world.OreValuePerUnit(PlayerOwner)+gems*_world.GemValuePerUnit(PlayerOwner);
+            int ore=_world.HarvesterCargoOf(u),cash=_world.CargoValue(u);
             var state=_world.HarvestStatusOf(u);
+            int rank=_world.DockQueuePosition(u);
             string phase=state.Interrupted?"中断":state.Phase switch
             {
                 GameWorld.HarvestPhase.Mining=>"采集中",GameWorld.HarvestPhase.Approach=>state.HasTarget?"驶往矿区":"寻找矿区",
-                GameWorld.HarvestPhase.Hauling=>"返厂",GameWorld.HarvestPhase.Unloading=>"卸货",_=>"闲置"
+                GameWorld.HarvestPhase.Hauling=>rank>0?$"排队 {rank}":"返厂",GameWorld.HarvestPhase.Unloading=>"卸货",_=>"闲置"
             };
             float v=y+225+k++*37;
             float distance=_world.Structures.Where(s=>Owned(s)&&BuildingCatalog.IsRefinery(s.Type)&&!s.IsUnderConstruction)
@@ -270,7 +275,7 @@ public sealed partial class Ra2Game
             string arrival=distance<0?"无矿厂":phase=="返厂"&&u.Speed>0?$"约 {distance/u.Speed:0} s":"—";
             AvButton(g,x,v,392,34,"","dxMiner",data:u,flat:true);
             g.Text($"#{u.Id}    {phase}",x+3,v+7,13,state.Interrupted||state.Phase==null?Amber:Snow);
-            g.Text($"{ore} 单位    ${cash:N0}",x+161,v+7,13,AvPale);
+            g.Text($"{ore} 份    ${cash:N0}",x+157,v+7,13,AvPale,max:138);
             g.Text(arrival,x+386,v+7,13,distance<0?Amber:AvBlue,1,1);
         }
         if(k==0)g.Text("未发现己方矿车",x,y+241,13,Mist);

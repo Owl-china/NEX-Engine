@@ -10,7 +10,10 @@ public sealed partial class Ra2Game
 {
     private void DrawGyreLife()
     {
-        _oceanSite=WeatherOceanSite.Sites[29-8];_part=new(4,0,0,1);
+        if(_waterDepth.Gyre is not {} gyre)return;
+        var center=gyre.SurfaceCenter;
+        _oceanSite=WeatherOceanSite.Sites[29-8] with {U=0,V=0};
+        _part=new(4,center.X-center.Y,center.X+center.Y-2*WeatherLabMap.Center,1);
         var eye=DivePixel(0,0);
         if(eye.X < -41*30*Zoom||eye.X>Width+41*30*Zoom||eye.Y < -30*15*Zoom||eye.Y>Height+30*15*Zoom)return;
         _bead??=CloudSprite(2);_sprayCloud??=CloudSprite(0);

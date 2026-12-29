@@ -49,25 +49,14 @@ public sealed partial class GameWorld
     {
         if(BattleRules.Active is not {Minerals:true} rules)
         {
-            AddCredits(owner,OreValuePerUnit(owner));
+            AddCredits(owner,OreValuePerUnit(owner),LedgerEntry.Mining);
             return;
         }
         // Preserve fractional purifier income over the entire cargo (including interruptions).
         double amount=MineralIncome(owner,gem,rules)+_mineralFractions.GetValueOrDefault(owner);
         int credits=(int)Math.Min(int.MaxValue,Math.Floor(amount));
         _mineralFractions[owner]=amount-credits;
-        AddCredits(owner,credits);
-    }
-
-    private bool GrantFreeUnit(Structure site)
-    {
-        if(BattleRules.Active is not {} rules || !rules.Economy.Has("FreeUnit",true) ||
-            rules.Site(site.Type) is not {} b) return false;
-        if(b.Data["FreeUnit"] is not {} key || rules.Catalog.FindCode(key) is not {} gift) return true;
-        if(FindFreeCellAround(site) is {} cell)
-            SpawnProfile(gift.Type,site.Owner,cell.X+.5f,cell.Y+.5f,DefaultSpeed(gift.Type));
-        else AddCredits(site.Owner,gift.Cost??0);
-        return true;
+        AddCredits(owner,credits,LedgerEntry.Mining);
     }
 
     private enum RepairEvent { Start, Stop, Full, Engineer }

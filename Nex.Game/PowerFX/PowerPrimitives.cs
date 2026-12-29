@@ -141,9 +141,7 @@ public sealed partial class Ra2Game
                     break;
             }
         }
-        if(_trial is {Number:1,Fired:false} lab && lab.PilotTime>=lab.Lock)
-            PortalLock(PowerPoint(lab.Origin.X,lab.Origin.Y),lab.PilotTime-lab.Lock,87);
-        else if(_chronoOrigin is {} at)
+        if(_chronoOrigin is {} at)
             PortalLock(PowerPoint(at.X,at.Y),_elapsed,87);
         foreach(var group in _portals)DrawPortal(group);
         foreach(var (actor,coat) in powers.Protected)

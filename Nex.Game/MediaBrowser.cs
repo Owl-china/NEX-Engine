@@ -16,7 +16,7 @@ public sealed partial class Ra2Game
 {
     protected override void OnGameExit()
     {
-        FinishPowerCapture();
+        _menu?.ReleaseFrontierSetup();
         ReleasePowers();
         CommandSettings.CloseAudio();
         StopRecording();

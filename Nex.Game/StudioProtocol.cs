@@ -23,6 +23,7 @@ internal static class StudioProtocol
     {
         if(file=="rulesmd.beta.ini" && section=="ModelLayout")return true;
         if(file=="SkirmishAi.beta.ini")return true;
+        if(file=="rulesmd.beta.ini" && section is "GyreSpawn" or "GyreDrift" or "SeaGyre" or "ShipWeights")return true;
         if(file=="artmd.ini")return key is "ModelScale" or "DockScale" or "EmptyFireUsesReady"
             or "VoxelDeckPad0" or "VoxelDeckPad1" or "VoxelDeckPad2";
         if(file is "rulesmd.beta.ini" or "rulesmd.ini" && (section.StartsWith("Weather.",StringComparison.OrdinalIgnoreCase)

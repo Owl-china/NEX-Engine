@@ -31,6 +31,13 @@ public sealed partial class Ra2Game
             foreach(string key in new[]{type,EnemyArtKey(type)})
                 if(_unitArts.TryGetValue(key,out var art))art.PrepareFailure(FlightCrashSystem.For(type,rule.Helicopter),type);
         };
+        _studio.RestartGyres=()=>
+        {
+            StartOceanGyres(false);
+            _lastGyreText=null;
+            _focusGyreAfterStep=false;
+            if(NavalButtons && _navalView==5)LocateGyre();
+        };
         _studio.Connect(value);
     }
     private bool PumpStudio()
@@ -46,6 +53,8 @@ public sealed partial class Ra2Game
 internal sealed class FrontierStudio
 {
     internal Action<string>? RefreshCuts;
+    internal Action? RestartGyres;
+    string? gyreStatus;
     readonly GameWorld world;
     readonly FrontierRules map;
     readonly Dictionary<string,string> baseline=new();
@@ -63,41 +72,16 @@ internal sealed class FrontierStudio
     public FrontierStudio(GameWorld world,FrontierRules map,AiDifficulty? difficulty,Func<string,string> read)
     {
         this.world=world;this.map=map;this.difficulty=difficulty;
-        enemy=world.PlayerFaction==Faction.Allied?Faction.Soviet:Faction.Allied;
+        enemy=FrontierOpponent.Opposite(world.PlayerFaction);
         foreach(var name in StudioProtocol.Files)baseline[name]=read(name);
         if(OriginalUnits.Active is {} units)
             foreach(var u in units.Entries)scaleAtLoad[u.Type]=UnitArtRules.ModelScaleFor(u.Type);
-        if(difficulty!=null)SpawnOpponent();
+        if(difficulty is {} level)
+            FrontierOpponent.Spawn(world,enemy,level,map.StudioOpponentDistance,map.Credits,baseline["SkirmishAi.beta.ini"]);
     }
 
     public float ModelRatio(string type)=>scaleAtLoad.TryGetValue(type,out var initial)&&initial>0?
         UnitArtRules.ModelScaleFor(type)/initial:1;
-
-    void SpawnOpponent()
-    {
-        const int owner=Scenario.EnemyOwner;
-        var yard=enemy==Faction.Soviet?BuildingCatalog.SovietConstructionYard:BuildingCatalog.ConstructionYard;
-        var building=BuildingCatalog.Get(yard);
-        int c=FrontierMap.Center;
-        // Nearest usable flat site on the temperate side. Avoid the player's production area.
-        var candidates=(from sign in new[]{1,-1}
-                        from dx in Enumerable.Range(10,22) from dy in Enumerable.Range(10,22)
-                        let x=c+sign*dx let y=c+sign*dy
-                        where !FrontierMap.AtBase(x,y) && !FrontierMap.Downtown(x,y)
-                        orderby Math.Abs(dx-map.StudioOpponentDistance)+Math.Abs(dy-map.StudioOpponentDistance)
-                        select (x,y)).ToArray();
-        for(int margin=2;margin>=0;--margin)
-        foreach(var (x,y) in candidates)
-        {
-            if(!world.CanPlace(x-margin,y-margin,building.Width+margin*2,building.Height+margin*2))continue;
-            if(world.PlaceStructure(yard,owner,x,y,building.Width,building.Height,0)==null)continue;
-            world.AddCredits(owner,map.Credits-world.CreditsFor(owner));
-            world.AddOreField(x-5,y+1,2,80);
-            world.EnemyAi=new SkirmishAi(world,owner,enemy,difficulty!.Value,baseline["SkirmishAi.beta.ini"]);
-            return;
-        }
-        throw new InvalidOperationException("五境前哨没有可用的测试电脑基地位置。");
-    }
 
     public void Connect(string token)=>_ = Task.Run(async ()=>
     {
@@ -136,11 +120,12 @@ internal sealed class FrontierStudio
         revision=frame.Revision;
         try
         {
+            gyreStatus=null;
             Install(frame.Tables,false);
             current=frame.Tables;
             var tank=world.Units.FirstOrDefault(u=>!u.IsDead&&u.Owner==Scenario.PlayerOwner&&u.Type is "gtnk" or "htnk");
             string stats=tank==null?"":$"  ·  坦克 {tank.Hp:0.#}/{tank.MaxHp:0.#}  伤害 {tank.AttackDamage:0.#}";
-            return new(revision,true,(current.Count==0?"原始参数":"已更新")+stats);
+            return new(revision,true,(current.Count==0?"原始参数":"已更新")+(gyreStatus??stats));
         }
         catch(Exception error)
         {
@@ -163,7 +148,17 @@ internal sealed class FrontierStudio
             var rows=next.Sections;
             // Reuse the real Beta resolver, including original IDs, section aliases and weapon bindings.
             // No regeneration of terrain, GPU resources, units, paths or in-flight projectiles.
-            var previous=OriginalUnits.Active?.Sections.GetValueOrDefault(ModelLayout.Section);
+            var previousRules=OriginalUnits.Active?.Sections;
+            bool ChangedSection(string name)
+            {
+                var old=previousRules?.GetValueOrDefault(name);
+                var now=rows.GetValueOrDefault(name);
+                if(old==null || now==null)return old!=now;
+                return old.Count!=now.Count || old.Any(pair=>now.GetValueOrDefault(pair.Key)!=pair.Value);
+            }
+            bool spawn=ChangedSection(GyreSpawnRules.Section),drift=ChangedSection(GyreDriftRules.Section);
+            bool pull=ChangedSection("SeaGyre")||ChangedSection("ShipWeights");
+            var previous=previousRules?.GetValueOrDefault(ModelLayout.Section);
             var layouts=rows.GetValueOrDefault(ModelLayout.Section);
             next.Install();
             InfantryRules.LoadFromSections(rows);
@@ -185,6 +180,21 @@ internal sealed class FrontierStudio
             UnitDetailStyle.Active=new UnitDetailStyle().Apply(shared).Apply(rows);
             RankStyle.Active=new RankStyle().Apply(shared).Apply(rows);
             WadingStyle.Active=new WadingStyle().Apply(shared).Apply(rows);
+            SnowTrackStyle.Active=new SnowTrackStyle().Apply(shared).Apply(rows);
+            if(spawn || drift || pull)
+            {
+                float radius=NavalRules.Active.Radius;
+                NavalRules.Reset();
+                var naval=NavalRules.Active;
+                naval.Apply(shared);
+                naval.Apply(rows);
+                bool replace=spawn || radius!=naval.Radius;
+                world.Sea?.RebindGyres(world,naval,replace,drift,pull);
+                // Reuse the original map exclusions and renderer when re-enabling a disabled gyre.
+                if(replace)RestartGyres?.Invoke();
+                gyreStatus=!naval.Spawn.Enabled?"  ·  漩涡已关闭":replace?"  ·  已重置漩涡刷新":
+                    drift?"  ·  已更新漂移与停留":"  ·  已更新舰船受力";
+            }
             world.RefreshStudioUnits();
             world.Fog.FullVisibility=map.Apply(rows).Reveal;
             world.Fog.Recompute(world,Scenario.PlayerOwner);

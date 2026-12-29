@@ -33,6 +33,7 @@ static class Tuning
     {
         var beta=files.FirstOrDefault(s=>s.Name=="rulesmd.beta.ini");
         var units=files.FirstOrDefault(s=>s.Name=="OriginalUnits.beta.ini");
+        if(beta!=null)NavalTuning.Bind(beta);
         if(beta==null||units==null)return;
         foreach(var f in files.SelectMany(s=>s.Fields))
         {
@@ -198,6 +199,7 @@ static class Tuning
     internal static void Validate(Source source)
     {
         if(source.Name!="rulesmd.beta.ini")return;
+        NavalTuning.Validate(source);
         var all=source.Fields.Where(f=>f.Included).ToArray();
         foreach(var row in all.Where(x=>x.Key is "FootprintWidth" or "FootprintLength").GroupBy(f=>f.Section))
             if(row.Any(x=>x.Changed) && row.Select(x=>x.Key).Distinct().Count()!=2)

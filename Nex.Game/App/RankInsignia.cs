@@ -75,6 +75,8 @@ internal sealed record RankStyle(RankAnchor Infantry=RankAnchor.BottomRight,
 // 在 17×15 原尺寸直接构图。先绘制单色明暗，再统一扩一圈深色描边。
 internal static class RankInsignia
 {
+    // 美术只有四枚非新兵徽章，军衔计数不受图标数量限制。
+    internal const int BadgeCount=4;
     internal const int Width=17, Height=15;
 
     // 原版头像下沿印有名称，选兵区和乘员面板按同一分界取肖像区域。
@@ -88,8 +90,8 @@ internal static class RankInsignia
 
     internal static Texture[] Build(int width=Width,int height=Height)
     {
-        var badges=new Texture[Unit.MaxRank+1];
-        for (int i=1;i<=Unit.MaxRank;i++)
+        var badges=new Texture[BadgeCount+1];
+        for (int i=1;i<=BadgeCount;i++)
             badges[i]=Texture.FromPixels(width,height,Render(i,width,height));
         return badges;
     }
@@ -107,7 +109,7 @@ internal static class RankInsignia
     internal static byte[] Rasterize(int rank,RankDesign design,RankTone tone)
     {
         var rgba=new byte[Width*Height*4];
-        if (rank<1 || rank>Unit.MaxRank) return rgba;
+        if (rank<1 || rank>BadgeCount) return rgba;
         (Ink light,Ink face,Ink shade) palette=tone switch
         {
             RankTone.Gold => ((255,245,182),(255,203,83),(215,139,34)),
@@ -217,7 +219,7 @@ public sealed partial class Ra2Game
 
     private void DrawRankBadge(Unit unit,float x,float y,float scale=1)
     {
-        if (unit.Rank<=0 || unit.Rank>Unit.MaxRank) return;
+        if (unit.Rank<=0) return;
         int width=Math.Max(1,(int)MathF.Round(RankInsignia.Width*scale));
         int height=Math.Max(1,(int)MathF.Round(RankInsignia.Height*scale));
         Texture[] ranks;
@@ -231,7 +233,7 @@ public sealed partial class Ra2Game
             ranks=_portraitRanks;
         }
         else ranks=_rankBadges ??= RankInsignia.Build();
-        Renderer.Draw(ranks[unit.Rank],MathF.Round(x),MathF.Round(y),width,height);
+        Renderer.Draw(ranks[Math.Min(unit.Rank,RankInsignia.BadgeCount)],MathF.Round(x),MathF.Round(y),width,height);
     }
 
     private (int X,int Y) RankPosition(Unit u,UnitBarLayout bar)

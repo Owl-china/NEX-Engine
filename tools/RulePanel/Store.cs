@@ -26,6 +26,7 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     public WeatherLine? Weather;
     public bool Virtual=offset<0;
     public bool Tunable;
+    public NavalTuning.Entry? Naval;
     public bool Pending=>Virtual && Weather==null;
     public bool Included=>Present;
     public string Caption="";
@@ -41,6 +42,7 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     public bool? RestorePresence;
     public string SimpleGroup="", SimpleHelp="", SimpleTitle="";
     public bool Whole,Switch;
+    public bool InStudio=>!Store.Eq.Equals(Section,"SnowTracks");
     public bool Layout=>Section==Nex.Core.ModelLayout.Section;
     public bool Simple=>SimpleGroup!="";
     public Func<float>? AutoTime;
@@ -230,9 +232,11 @@ sealed class Store
     public readonly Dictionary<string,string[]> Lists=new(Eq);
     static readonly Dictionary<string,string> Titles=new(Eq)
     {
+        ["GyreSpawn"]="漩涡随机刷新",["GyreDrift"]="漩涡移动与停留",
         ["Easy"]="简单",["Normal"]="中等",["Hard"]="困难",["Nightmare"]="噩梦",["Skirmish"]="全局策略",
         ["Allied"]="盟军编制",["Soviet"]="苏军编制",["Allied.Nightmare"]="盟军 · 噩梦",["Soviet.Nightmare"]="苏军 · 噩梦",
         ["Allied.Easy"]="盟军 · 简单",["Soviet.Easy"]="苏军 · 简单",["Frontier"]="五境前哨",
+        ["NexMineralMap"]="矿区与初始储量",["NexMineralGrowth"]="矿物生长与扩散",["NexHarvest"]="矿车调度与采集",["NexLedger"]="资金明细",
         ["NexEconomy"]="经济",["NexCombat"]="战斗",["NexVeterancy"]="晋升",["NexService"]="维修",
         ["NexIntel"]="情报",["NexDefense"]="防御",["NexSupport"]="支援",["NexMotion"]="单位运动",
         ["NexAbilities"]="特殊能力",["NexBuildingRepair"]="建筑维修",["BattlePointer"]="战场指令",
@@ -253,7 +257,9 @@ sealed class Store
         Tuning.Extend(Files);
         BuildTimes.Extend(Files);
         SimpleOptions.Extend(Files);
-        var all=Files.SelectMany(s=>s.Fields).ToList();
+        // Only per-vehicle dimensions are editable in Studio. Keep the game's
+        // global snow rendering settings intact when writing the original INI.
+        var all=Files.SelectMany(s=>s.Fields).Where(f=>f.InStudio).ToList();
         var lookup=all.ToLookup(f=>f.File.Name+"|"+f.Section,Eq);
         const string beta="rulesmd.beta.ini",units="OriginalUnits.beta.ini",sites="OriginalBuildings.beta.ini";
         IEnumerable<Field> Local(string s)=>lookup[beta+"|"+s];
@@ -306,6 +312,7 @@ sealed class Store
             var (file,section)=set.Key;
             string category=file.Name switch{
                 beta when section=="GAGUN"=>"建筑",
+                beta when NavalTuning.Owns(section)=>NavalTuning.Category,
                 beta when section.StartsWith("Motion.") || set.Any(f=>f.Key.StartsWith("Motion."))=>"向量轨迹",
                 beta when Local("NexUnitVariants").Any(f=>Eq.Equals(f.Key,section)) && set.Any(f=>f.Key.StartsWith("Flight."))=>"飞机",
                 "SkirmishAi.beta.ini"=>"AI 指挥","Skills.ini"=>"技能","KeyCommands.ini" or "keyboardmd.ini"=>"操作与键位",

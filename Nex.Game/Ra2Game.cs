@@ -1797,7 +1797,8 @@ public sealed partial class Ra2Game : GameHost
     private bool _focusVortex, _checkWeatherSurface;
 
     /// <summary>命令行 --weather 指定的开局天气；null 或空表示晴天。</summary>
-    private readonly string? _weatherOption;
+    private readonly string? _launchWeather;
+    private string? _weatherOption=>_frontierSession==null?_launchWeather:_frontierSession.WeatherName;
 
     /// <summary>已播放的环境落雷计数，同组闪电只响一次。</summary>
     private int _lastAmbientStrike;
@@ -2001,22 +2002,17 @@ public sealed partial class Ra2Game : GameHost
         _campaignMap = campaignMap;
         _revealMap = revealMap;
 #if NEX_BETA
-        _weatherOption = weather;
+        _launchWeather = weather;
         // 落点探针：天气层靠它把雨滴落点分成「水面起涟漪」与「地面溅水花」
         _weatherOverlay.WaterProbe = IsWaterAtScreen;
 #endif
 
         // 抓帧默认跑测试模式，保持原来的截图命令行为不变；
-        // 显式写 --mode menu / conquest 时仍按指定场景渲染。
+        // 显式写 --mode menu 时仍按主菜单渲染。
         var requestedMode = string.IsNullOrEmpty(launchMode) ? null : launchMode.ToLowerInvariant();
 #if NEX_BETA
         // 旧抓帧命令和现有启动脚本继续定位同一张地图。
         if (requestedMode == "weatherlab") requestedMode = "provingground";
-        if (requestedMode == "superpowers")
-        {
-            _revealMap = true;
-            _fixedHour = fixedHour ?? 13f;
-        }
 #endif
         _launchMode = requestedMode
             ?? (crashShotDirectory is not null ? "crashtest" : _shotPath is not null ? "test" : "menu");
@@ -2164,6 +2160,13 @@ public sealed partial class Ra2Game : GameHost
         // 启动先显示主菜单；测试模式需要的原版素材在真正进入时再加载，
         // 这样没有 RA2_DIR 也能先看到菜单、进入征服模式。
 #if NEX_BETA
+        if (_launchMode=="frontiersetup")
+        {
+            _menu=new MainMenuScene();
+            _menu.OpenFrontierSetup(_shotPath==null);
+            _mode=GameMode.MainMenu;
+            return;
+        }
         if (_launchMode is "settings" or "hotkeys")
         {
             _menu = new MainMenuScene();
@@ -2190,13 +2193,6 @@ public sealed partial class Ra2Game : GameHost
                 LoadTestAssets(volcanic:_startFrontierVolcano);
                 _mode=GameMode.Test;
                 StartStudio();
-                break;
-            case "superpowers":
-                _mapSize=DefaultMapSize;
-                _world=new GameWorld(_mapSize,_mapSize);
-                LoadTestAssets();
-                _mode=GameMode.Test;
-                FrameTrial();
                 break;
             case "volcanic":
             case "volcanicdrill":
@@ -2327,10 +2323,6 @@ public sealed partial class Ra2Game : GameHost
                 break;
 #endif
 
-            case "conquest":                _conquest = new ConquestScene(Width, Height, BuildConquestUnitArt());
-                _mode = GameMode.Conquest;
-                break;
-
             case "lobby":
             case "skirmish":
                 _menu = new MainMenuScene();
@@ -2361,6 +2353,7 @@ public sealed partial class Ra2Game : GameHost
             return;
 #if NEX_BETA
         PlantingMap? wildlifeGround = null;
+        bool? gyreMap = null;
         GraphicsQuality.BeginScene(Width, Height);
         var battleLayout=_pendingMap?.Volcano;
         var layout=battleLayout ?? (InFrontier && volcanic ? FrontierVolcano.Load() : null);
@@ -2375,7 +2368,6 @@ public sealed partial class Ra2Game : GameHost
                 "lunar" => "月面试验场",
                 "volcanic" or "volcanicdrill" => "熔火断岸",
                 "citygallery" => "城市展区",
-                "superpowers" => "超武试放",
                 _ => _flatPerf ? "性能测试" : "战术沙盘"
             });
         var loading=new MapLoading(Window,Renderer,mapTitle);
@@ -2411,6 +2403,12 @@ public sealed partial class Ra2Game : GameHost
             ScenePalette.Begin();
             // Resolve preview weather after the simulation terrain and climate map exist.
             if(layout!=null)_frontierRules=_frontierRules.Apply(layout.Sections);
+            else if(InFrontier && _frontierSession!=null)
+            {
+                var selection=UnitRules.ParseSections(_frontierSession.Overrides());
+                _frontierRules=_frontierRules.Apply(selection);
+                artRules.Merge(selection);
+            }
             MatchArt = layout!=null ? new SkirmishArtProfile() :
                 InFrontier ? artRules.Resolve("tem","Frontier",_frontierRules.Seed) : artRules.Resolve(!_weatherLab && !lunarLab && !_flatPerf && !_coastPreview &&
                 _pendingMap != null && ReferenceEquals(_map,_pendingMap.Map) ? _pendingMap : null);
@@ -2427,7 +2425,7 @@ public sealed partial class Ra2Game : GameHost
             StopBattleAudio();
             StopWeatherBeds();
             _sound?.Dispose();
-            _sound = _crashShotDirectory == null && !(InPowerLab && TrialCapture)
+            _sound = _crashShotDirectory == null
                 ? SoundBank.Create(library, gameDirectory) : null;
             _sound?.LoadAnnouncer(_playerFaction == Faction.Soviet);
             if(_sound is {IsAudible:true})_navalAudio.Register(_sound.RegisterClips);
@@ -2494,7 +2492,6 @@ public sealed partial class Ra2Game : GameHost
                     MapScenario.Build(_world, _map, _playerFaction);
             }
 #if NEX_BETA
-            else if (InPowerLab) MakeTrial();
             else if (!_flatPerf)
             {
                 // 性能测试场不摆基地车：纯平地只放双方压测部队
@@ -2544,7 +2541,7 @@ public sealed partial class Ra2Game : GameHost
             }
 
 #if NEX_BETA
-            if (!_flatPerf && !MixedGround && !lunarLab && !volcanoDemo && !InPowerLab)
+            if (!_flatPerf && !MixedGround && !lunarLab && !volcanoDemo)
             {
                 // 电脑对手：布景里的敌方基地车由它展开，之后自己补科技链、生产部队并发动进攻
                 _world.EnemyAi = new SkirmishAi(_world, Scenario.EnemyOwner,
@@ -2566,11 +2563,7 @@ public sealed partial class Ra2Game : GameHost
             {
                 // 基地北侧挖一片湖：海军船坞要贴着基地建在水上，登陆艇也才有活动水域
                 // （性能测试场是纯平地，不挖水也不摆建筑）
-                if (!_flatPerf
-#if NEX_BETA
-                    && !InPowerLab
-#endif
-                )
+                if (!_flatPerf)
                 {
                     CarveWater();
 
@@ -2680,7 +2673,8 @@ public sealed partial class Ra2Game : GameHost
             if (InFrontier)
                 _frontierViews=layout!=null ? Array.ConvertAll(layout.Looks,v=>(v.Label,v.X,v.Y))
                     : FrontierMap.PrepareViews(_world,_frontierRules,(x,y)=>_oceanMesh.Fresh?.Get(x,y).Active==true);
-            if (InFrontier && _waterDepth.Gyre is {} gyre) _oceanMesh.PrepareGyre(Renderer,gyre);
+            if (_waterCells.Length>0 && !volcanic && !lunarLab && !_flatPerf)
+                gyreMap=provingGround;
             _weatherOverlay.ReliefBasins=_oceanMesh.Fresh;
 #else
             // 水面：water09~water13 是单格大小的 5 帧循环水纹，逐格覆盖不会有接缝。
@@ -2755,7 +2749,7 @@ public sealed partial class Ra2Game : GameHost
 
             LoadOreTiles(library);
 #if NEX_BETA
-            LoadMinerals();
+            LoadMinerals(library);
 #endif
             LoadSidebarArt(library);
             LoadCameos(library, gameDirectory);
@@ -3012,13 +3006,17 @@ public sealed partial class Ra2Game : GameHost
         }
 
 #if NEX_BETA
+        if (InFrontier && !volcanic && _frontierSession != null && _frontierRules.Opponent != 0)
+            FrontierOpponent.Spawn(_world, _frontierRules);
+        // The very first roll must also see ships from the map's [Units] section.
+        if (gyreMap is {} laboratory) StartOceanGyres(laboratory);
         if (volcanoDemo && !InFrontier) DeployVolcanicDrill();
 #endif
         CenterMapCamera();
 
         BuildMinimapTerrain();
 #if NEX_BETA
-        if (!_flatPerf && !lunarLab && !volcanic && !InPowerLab) CreateWildlife(wildlifeGround);
+        if (!_flatPerf && !lunarLab && !volcanic) CreateWildlife(wildlifeGround);
         IndexWindPlants();
         if (InFrontier)
             Console.WriteLine($"Frontier {_map!.Width}x{_map.Height} cells={_map.Tiles.Count} water={_waterCells.Length} civic={_frontierCity?.Sites.Count??0} props={_decorations.Count} animals={_wildlife?.Population??0} plateaus={_plateaus.Count} units={_world.Units.Count} credits={_world.Credits} visible={_world.Fog.FullVisibility}");
@@ -3042,7 +3040,7 @@ public sealed partial class Ra2Game : GameHost
         {
             _frontierOldZoom=_zoom;
             _frontierFolded=false;
-            int view=_launchMode=="frontier"?_mapOrdinal:0;
+            int view=_frontierSession?.StartView??(_launchMode=="frontier"?_mapOrdinal:0);
             if(layout!=null)
             {
                 view=FrontierVolcano.SummitView;
@@ -3313,6 +3311,7 @@ public sealed partial class Ra2Game : GameHost
 #endif
 #if NEX_BETA
         WadingStyle.Active = new();
+        SnowTrackStyle.Active = new();
         UnitBarStyle.Active = new();
         UnitDetailStyle.Active = new();
         AlliedConsoleRules.Active = new();
@@ -3435,6 +3434,7 @@ public sealed partial class Ra2Game : GameHost
 #endif
 #if NEX_BETA
         WadingStyle.Active = WadingStyle.Active.Apply(sections);
+        SnowTrackStyle.Active = SnowTrackStyle.Active.Apply(sections);
         UnitBarStyle.Active = UnitBarStyle.Active.Apply(sections);
         UnitDetailStyle.Active = UnitDetailStyle.Active.Apply(sections);
         AvionicsRules.Active = AvionicsRules.Active.Apply(sections);
@@ -4527,7 +4527,6 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
         BindPowers(_powerLook);
         if(_powerNotice>0)_powerNotice-=delta;
-        if(InPowerLab){UpdateTrial(delta);return;}
         CheckKeyboardWorld();
         _performance.Keys(Bindings.Pressed(Input,"NexPerformance"),Bindings.Pressed(Input,"NexLimit"));
         if (UpdateObserver(ref delta)) return;
@@ -6346,19 +6345,20 @@ public sealed partial class Ra2Game : GameHost
 #else
         var (x, y) = (unit.X, unit.Y);
 #endif
-        var tile = TileToScreen(x, y);
-        var feetX = tile.X + TileWidth * Zoom / 2f;
+        var flat = FlatFeet(unit, x, y);
+        return (flat.X, flat.Y - GroundLift(x, y));
+    }
 
-        // TileToScreen 返回的是格子包围盒的左上角，格心还要再往下半个格高。
-        // 单位坐标本身就是格心（移动路径的落点都写成 X+0.5），这个纵坐标算出来正好
-        // 落在格心上；步兵直接用 tile.Y 就是站在自己占地格的正中间。
-        // 载物体素的锚点历来按格子前角落地，这里保持原样，免得整车凭空抬起半格。
-        var feetY = !unit.IsVehicle
-            ? tile.Y
-            : tile.Y + TileHeight * Zoom / 2f;
-
-        // 站在台地或斜坡上的单位随地形一起抬升；否则会陷进崖壁，走坡道时也是一路穿地
-        return (feetX, feetY - GroundLift(x, y));
+    private (float X, float Y) FlatFeet(Unit unit, float x, float y)
+    {
+        var feet = FlatGroundPoint(x, y);
+#if NEX_BETA
+        // x/y 已包含格内位置。地面车和步兵的脚点与 UnitLayer 的 x+y 使用同一基准。
+        feet.Y += unit.RenderFootOffset(_battleClock.Fraction) * TileHeight * Zoom;
+#else
+        if (unit.IsVehicle) feet.Y += TileHeight * Zoom / 2f;
+#endif
+        return feet;
     }
 
     /// <summary>
@@ -7229,8 +7229,6 @@ public sealed partial class Ra2Game : GameHost
             else if (action == MenuAction.OpenCampaign)
                 EnterMapSelect(MapSelectMode.Campaign);
 #if NEX_BETA
-            else if (action == MenuAction.OpenConquest) EnterConquestMode();
-            else if (action == MenuAction.OpenSuperPowers) EnterPowerLab();
             else if (action == MenuAction.OpenPerfTest)
             {
                 // 主菜单的「性能测试」：纯平地 + 双方各 2000 辆坦克
@@ -7238,8 +7236,12 @@ public sealed partial class Ra2Game : GameHost
                 _flatPerf = true;
                 EnterTestMode();
             }
+            else if (action==MenuAction.OpenFrontier && _menu.ReadyFrontier==null)
+                _menu.OpenFrontierSetup(_shotPath==null);
             else if (action is MenuAction.OpenFrontier or MenuAction.OpenFrontierVolcano)
             {
+                _frontierSession=_menu.ReadyFrontier;
+                _menu.ReleaseFrontierSetup();
                 _pendingMap=null;
                 _flatPerf=false;
                 EnterTestMode(frontier:true,volcano:action==MenuAction.OpenFrontierVolcano);
@@ -7379,6 +7381,11 @@ public sealed partial class Ra2Game : GameHost
         {
             _playerFaction = _menu.SelectedFaction;
             _difficulty = _menu.SelectedDifficulty;
+            if (frontier && _frontierSession!=null)
+            {
+                _frontierPreviousFaction=_playerFaction;
+                _playerFaction=_frontierSession.Faction;
+            }
         }
 #else
         _playerFaction = Faction.Allied;
@@ -7409,7 +7416,7 @@ public sealed partial class Ra2Game : GameHost
                 || (_testAssetsLoaded
                     && (
 #if NEX_BETA
-                        InPowerLab || _pendingMap?.Volcano!=null || GraphicsQuality.Active != GraphicsQuality.Selected(Width, Height) ||
+                        _pendingMap?.Volcano!=null || GraphicsQuality.Active != GraphicsQuality.Selected(Width, Height) ||
 #endif
                         _world.PlayerFaction != _playerFaction
                         || _world.Outcome != SkirmishOutcome.Ongoing
@@ -7425,6 +7432,12 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
             // 大规模单位压测：环境变量 NEX_STRESS=<每边坦克数> 时开局直接摆两军对冲
             if(!InFrontier) SpawnStressArmyIfRequested();
+            else if(_frontierSession!=null && _shotPath==null)
+            {
+                try {_frontierSession.Save(FrontierOptions.UserPath);}
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException)
+                {Console.Error.WriteLine($"五境前哨仅本局生效，未能保存设置。{e.Message}");}
+            }
 #endif
 
             _mode = GameMode.Test;
@@ -7438,6 +7451,7 @@ public sealed partial class Ra2Game : GameHost
             if(frontier || _pendingMap?.Volcano!=null)
             {
                 InFrontier=false;
+                CloseFrontierSession();
                 _zoom=entryZoom;
                 ResetBattleWorld();
             }
@@ -7713,6 +7727,7 @@ public sealed partial class Ra2Game : GameHost
         {
             _zoom=_frontierOldZoom;
             InFrontier=false;
+            CloseFrontierSession();
             _frontierViews=[];
             ReleaseFrontierRanges();
             _frontierCity=null;
@@ -7739,13 +7754,7 @@ public sealed partial class Ra2Game : GameHost
     protected override void Draw()
     {
 #if NEX_BETA
-        if(InPowerLab && _mode==GameMode.Test && _trialPair && _trial!=null)DrawTrialPair();
-        else DrawFrameContent();
-        if (_mode==GameMode.Test && InPowerLab)
-        {
-            DrawTrial();
-            if (TrialCapture) return;
-        }
+        DrawFrameContent();
         if (_mode==GameMode.Test) DrawPowerNotice();
         // 仅在最终 UI 上方绘制一次。暂停、结算、侧栏也走相同的指针路径。
         DrawGamePointer();
@@ -7927,7 +7936,6 @@ public sealed partial class Ra2Game : GameHost
         if (!FlightUI || !_avHidden) DrawUnitBars();
         }
         finally { (_cameraX,_cameraY)=cameraOrigin; JoinLavaPaint(); }
-        if (InPowerLab) return;
         if (_observing)
         {
             if (_performance.Profiling) Renderer.MarkGpu(3);
@@ -8836,7 +8844,12 @@ public sealed partial class Ra2Game : GameHost
             else
 #endif
             {
+#if NEX_BETA
+            var next=unit.NextRankCount;
+            if(next>0)kills=unit.RankCounter;
+#else
             var next = NextRankKills(unit.Rank);
+#endif
             if (next > 0)
             {
                 DrawNumber(kills, pipX, pipY, 1f);
@@ -8872,9 +8885,9 @@ public sealed partial class Ra2Game : GameHost
         var cargo = Math.Max(0, _world.HarvesterCargoOf(unit));
         var ratio = Math.Clamp(cargo / (float)GameWorld.HarvesterCapacity(unit), 0f, 1f);
 
-        // 条是满载进度，数字直接换算成钱：一车矿石 = 储量 × 每单位矿石的单价
+        // 条是满载进度，数字直接换算成钱：按实际矿种与当前结算倍率估价
 #if NEX_BETA
-        var credits = cargo * _world.OreValuePerUnit(unit.Owner);
+        var credits = _world.CargoValue(unit);
 #else
         var credits = cargo * GameWorld.CreditsPerOre;
 #endif
@@ -8887,6 +8900,7 @@ public sealed partial class Ra2Game : GameHost
         DrawNumber(credits, left + barWidth + 2f, y - 1f, 1f, 0.98f, 0.78f, 0.22f);
     }
 
+#if !NEX_BETA
     /// <summary>升到下一级所需的累计击杀数；已满级返回 0。</summary>
     private static int NextRankKills(int rank)
     {
@@ -8901,6 +8915,7 @@ public sealed partial class Ra2Game : GameHost
             _ => Unit.HeroKillCount,
         };
     }
+#endif
 
     /// <summary>DrawNumber 画出来的数字宽度（像素），用于右对齐与排版。</summary>
     private static float NumberWidth(int number, float pixel)
@@ -9733,8 +9748,14 @@ public sealed partial class Ra2Game : GameHost
     /// </summary>
     private (float X, float Y) GroundPointOf(float worldX, float worldY)
     {
+        var point = FlatGroundPoint(worldX, worldY);
+        return (point.X, point.Y - GroundLift(worldX, worldY));
+    }
+
+    private (float X, float Y) FlatGroundPoint(float worldX, float worldY)
+    {
         var tile = TileToScreen(worldX, worldY);
-        return (tile.X + TileWidth * Zoom / 2f, tile.Y - GroundLift(worldX, worldY));
+        return (tile.X + TileWidth * Zoom / 2f, tile.Y);
     }
 
     /// <summary>
@@ -12332,7 +12353,7 @@ public sealed partial class Ra2Game : GameHost
     }
 
     // 飞机和矿车停靠时作为母体的一部分参与遮挡，离开后恢复独立脚点。
-    private SceneItem UnitLayer(Unit unit)
+    private SceneItem UnitLayer(Unit unit, (float X, float Y)? position = null)
     {
         var anchor = unit;
         float bias = 0;
@@ -12347,7 +12368,7 @@ public sealed partial class Ra2Game : GameHost
                 return SceneItem.Building(airfield, unit);
         }
 #if NEX_BETA
-        var (x, y) = anchor.RenderPosition(_battleClock.Fraction);
+        var (x, y) = anchor == unit && position.HasValue ? position.Value : anchor.RenderPosition(_battleClock.Fraction);
         if(unit.ExternallyLifted)bias+=unit.RenderWindHeight(_battleClock.Fraction)/TileHeight;
 #else
         var (x, y) = (anchor.X, anchor.Y);
@@ -12398,18 +12419,13 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
             if(unit.IsMissileBody)continue; // already drawn at the projectile's sampled pose
             if(unit.IsDead && (unit.SankOnDeck || _sunkModels.Contains(unit)))continue;
-#endif
-
-            var feet = FeetPosition(unit);
-            if (!IsUnitInView(unit, feet))
-                continue;
-
-#if NEX_BETA
+            var position = unit.RenderPosition(_battleClock.Fraction);
+            if (!TryFrameFeet(unit, position, out var feet)) continue;
             if (unit.IsNaval && unit.IsDead && (!unit.IsHovering || SinkingCraft(unit)) &&
                 (!_fleet.TryGetValue(unit,out var sinking) || sinking.Motion.Flooding >= 1)) continue;
-            _drawOrder.Add(UnitLayer(unit) with { DrawSlot = QueueUnitRow(unit, feet) });
+            _drawOrder.Add(UnitLayer(unit, position) with { DrawSlot = QueueUnitRow(unit, feet, position) });
 #else
-            _drawOrder.Add(UnitLayer(unit));
+            if (IsUnitInView(unit)) _drawOrder.Add(UnitLayer(unit));
 #endif
         }
 
@@ -12449,9 +12465,10 @@ public sealed partial class Ra2Game : GameHost
             }
 #endif
         QueueScenery();
-        _sceneOrder.Sort(_drawOrder);
 #if NEX_BETA
         PrepareUnitRows(previousRows);
+#else
+        _sceneOrder.Sort(_drawOrder);
 #endif
 
         // 场景里的精灵先记录成四边形，最后按纹理分段用客户端顶点数组一次提交。
@@ -12585,17 +12602,18 @@ public sealed partial class Ra2Game : GameHost
     /// <summary>单位精灵是否可能出现在视口内；留出一格半加固定像素的余量覆盖载具与残骸的伸出部分。</summary>
     private bool IsUnitInView(Unit unit) => IsUnitInView(unit, FeetPosition(unit));
 
+    private float UnitMargin => 160f * Zoom + 16f;
+    private bool UnitXInView(float x) => x >= -UnitMargin && x <= Width + UnitMargin;
     private bool IsUnitInView(Unit unit, (float X, float Y) feet)
-    {
-        var (feetX, feetY) = feet;
-        var margin = 160f * Zoom + 16f;
+        => UnitXInView(feet.X) && UnitYInView(unit, feet.Y);
 
-        var bottom = Height + margin;
+    private bool UnitYInView(Unit unit, float y)
+    {
+        var bottom = Height + UnitMargin;
 #if NEX_BETA
         if (unit.IsAircraft) bottom += AircraftHoverLift(unit);
 #endif
-        return feetX >= -margin && feetX <= Width + margin
-            && feetY >= -margin && feetY <= bottom;
+        return y >= -UnitMargin && y <= bottom;
     }
 
     /// <summary>未探索区域的遮挡强度：纯黑，地形与建筑都完全看不见。</summary>
@@ -13914,6 +13932,15 @@ public sealed partial class Ra2Game : GameHost
 #else
         var (feetX, feetY) = FeetPosition(unit);
 #endif
+#if NEX_BETA
+        if (SpriteWaterShadow(unit) is { Z: >0 } water)
+        {
+            var art=GetArt(unit);
+            if(art.ContactShadow(SelectFrame(unit,art)) is {} mask)
+                DrawNavalContact(mask,(feetX,feetY+water.W*Zoom),unitAlpha*(1-airborneShadow),water.Z);
+            return;
+        }
+#endif
         float scale = Zoom;
         if (_voxelSprites.TryGetValue(artKey, out var sprites))
         {
@@ -14027,7 +14054,7 @@ public sealed partial class Ra2Game : GameHost
                 bool infantry = !unit.IsVehicle;
                 _weatherOverlay.PoolContact(feetX, feetY, unit.Id, infantry);
                 if (unit.Owner == PlayerOwner)
-                    _weatherOverlay.RecordSnowTrack(feetX, infantry ? feetY : feetY - TileHeight * Zoom / 2f, unit.Id, infantry);
+                    RecordSnowContact(unit,feetX,feetY,slot);
             }
         }
 #endif
@@ -14084,7 +14111,7 @@ public sealed partial class Ra2Game : GameHost
             topY=0;
             if (unit.IsSmoking || unit.IsCrashing || dust || unit.IsAircraft && unit.VortexFire>0)
             {
-                var bounds=solidArt.SolidBounds(VoxelFrameIndex(unit), model * projection);
+                var bounds=solidArt.SolidBounds(FrameIndex(unit, slot),model*projection,PartLayout(unit));
                 if (dust) _weatherOverlay.RecordHullWake(unit, bounds, 1-disguiseBlend);
                 if (unit.IsSmoking || unit.IsAircraft && unit.VortexFire>0) smokeOrigin = VehicleSmokeOrigin(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
                 topY=bounds.Top;
@@ -14528,7 +14555,14 @@ public sealed partial class Ra2Game : GameHost
 
             case UnitState.Attacking when !unit.IsChasing:
             {
-                // 开火动作循环播放，冷却结束后自然回到站立
+#if NEX_BETA
+                if(!unit.IsVehicle)
+                {
+                    if(art.Get("fire") is {} shot && unit.InfantryFireTime*shot.Fps<shot.Frames)
+                        return (shot,shot.ClampFrame(unit.InfantryFireTime));
+                    return (art.Ready,art.Ready.LoopFrame(_elapsed));
+                }
+#endif
                 var fire = art.Get("fire") ?? art.Get("walk") ?? art.Ready;
                 return (fire, fire.LoopFrame(unit.AttackAnimTime));
             }
@@ -17195,6 +17229,16 @@ public sealed partial class Ra2Game : GameHost
     /// <summary>开火序列每朝向 6 帧，按这个速度播完后回到站立帧。</summary>
     private const float FireFramesPerSecond = 12.5f;
 
+    private static int InfantryShotFrame(Unit unit)
+    {
+#if NEX_BETA
+        float age=unit.InfantryFireTime;
+        return float.IsFinite(age)?(int)(age*FireFramesPerSecond):int.MaxValue;
+#else
+        return (int)(unit.AttackAnimTime*FireFramesPerSecond);
+#endif
+    }
+
     /// <summary>行走序列每朝向 6 帧的播放速度。</summary>
     private const float WalkFramesPerSecond = 8f;
 
@@ -17218,8 +17262,8 @@ public sealed partial class Ra2Game : GameHost
             var facing8=StableShpFacing(unit);
             bool firing=unit.State==UnitState.Attacking && !unit.IsChasing && action.Fire>0;
             var layout=SpriteWeaponPose(unit.Type,action.Walk,action.Fire,art.FrameCount);
-            return SpriteAttackFrame(layout.Walk,layout.Idle,layout.Fire,art.FrameCount,facing8,
-                firing,unit.State==UnitState.Idle,firing?unit.AttackAnimTime:unit.AnimTime,layout.Fps);
+            return layout.Frame(art.FrameCount,facing8,firing,unit.State==UnitState.Idle,
+                firing?unit.AttackAnimTime:unit.AnimTime);
         }
 #endif
         var sequences = InfantryArtRules.SequencesFor(InfantryVisual(unit));
@@ -17251,7 +17295,7 @@ public sealed partial class Ra2Game : GameHost
             case UnitState.Attacking when unit.IsDeployed && deploySequences is not null:
             {
                 // 沙包形态的开火序列 DeployedFire，播完停在架枪待发的 Deployed 帧
-                var fireFrame = (int)(unit.AttackAnimTime * FireFramesPerSecond);
+                var fireFrame = InfantryShotFrame(unit);
                 index = fireFrame < deploySequences.DeployedFire.FramesPerDirection
                     ? deploySequences.DeployedFire.Index(facing, fireFrame)
                     : deploySequences.Deployed.Index(facing, 0);
@@ -17276,7 +17320,7 @@ public sealed partial class Ra2Game : GameHost
             {
                 // 开火序列只有 6 帧，播完就回到该朝向的站立帧，
                 // 不能一直把最后一帧举枪姿势按冷却时间挂着
-                var fireFrame = (int)(unit.AttackAnimTime * FireFramesPerSecond);
+                var fireFrame = InfantryShotFrame(unit);
                 index = fireFrame < sequences.FireUp.FramesPerDirection
                     ? sequences.FireUp.Index(facing, fireFrame)
                     : sequences.Ready.Index(facing, 0);

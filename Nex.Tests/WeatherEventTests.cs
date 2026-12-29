@@ -126,7 +126,7 @@ internal static class WeatherEventTests
             """);
         Apply("""
             [Weather.Tornado]
-            weight=80
+            weight=180
             Travel=-900
             HEIGHT=NaN
             Rotation=-Infinity
@@ -141,15 +141,15 @@ internal static class WeatherEventTests
             DischargeSeconds=0
             """);
         var p=WeatherEvents.Find(WeatherType.Tornado)!;
-        t.Check(p.Weight==64 && p.Rotation==-1.25f && p.Height==350 && p.Travel==0,
+        t.Check(p.Weight==100 && p.Rotation==-1.25f && p.Height==350 && p.Travel==0,
             "覆盖顺序、大小写、数值越界和非有限数");
         t.Check(p.MinSeconds==15 && p.MaxSeconds==15 && p.MaxIntensity==.9f && p.MinIntensity==.9f,
             "持续时间和强度上限不能低于下限");
         t.Check(!p.FocusInLab && p.Response==0 && p.ResponseRadius==99 && !WeatherRules.IsExtreme(p.Type),
             "试验场定位、局地反馈和预警开关可以覆盖");
         t.Check(!WeatherRules.ForTheater("tem").Contains(p.Type) &&
-            WeatherRules.ForTheater(".urb").Count(v=>v==p.Type)==64 &&
-            WeatherRules.ForTheater("SNO").Count(v=>v==p.Type)==64,
+            WeatherRules.ForTheater(".urb").Count(v=>v==p.Type)==100 &&
+            WeatherRules.ForTheater("SNO").Count(v=>v==p.Type)==100,
             "改剧场或权重后旧票池失效");
         t.Check(!WeatherRules.ForTheater(".sno").Contains(WeatherType.Waterspout) &&
             !WeatherEvents.Find(WeatherType.Waterspout)!.Enabled,"总开关禁用自动和手动天气");

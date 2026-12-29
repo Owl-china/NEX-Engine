@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Nex.Core;
 using Nex.Engine;
 using Nex.Engine.Formats;
 using AssetRipper.TextureDecoder.Bc;
@@ -24,8 +25,9 @@ public sealed partial class Ra2Game
                 name, width, height)) : null;
 
     private readonly Dictionary<string, DecorationSprite?> _mapArt = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<(int X, int Y)> _gemCells = new();
+    private readonly Texture?[] _baseGems = new Texture?[3];
     private readonly Texture?[] _minerals = new Texture?[48];
+    private int _oreVisualFull = GameWorld.OrePerCell, _gemVisualFull = GameWorld.OrePerCell*2;
 
     private static DecodedImage? FieldImage(string folder, string name, int width, int height)
         => FieldImage(folder,name,width,height,out _);
@@ -235,14 +237,11 @@ public sealed partial class Ra2Game
     // 原版地图的静态树石只参与绘制，不改变地图上的可通行格和可建造区域。
     private bool QueueMapArt(string type, int x, int y)
     {
-        if (!FieldEnabled || _launchMode == "riverbank") return false;
-        if (type.StartsWith("GEM", StringComparison.OrdinalIgnoreCase))
-        {
-            _gemCells.Add((x, y));
-            return true;
-        }
+        // Never bake a harvestable cell into the permanent terrain, even with optional art off.
+        if (type.StartsWith("GEM", StringComparison.OrdinalIgnoreCase)) return true;
         if (type.StartsWith("TIB", StringComparison.OrdinalIgnoreCase)
             && !type.StartsWith("TIBTRE", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!FieldEnabled || _launchMode == "riverbank") return false;
         if (!_mapArt.TryGetValue(type, out var sprite))
         {
             sprite = FieldDecoration(type, _theater.Extension)
@@ -270,9 +269,27 @@ public sealed partial class Ra2Game
         return index switch { 19 or 20 or 21 => index + 5, 22 => 4, 23 => 15, 27 => 6, _ => index };
     }
 
-    private void LoadMinerals()
+    private void LoadMinerals(Ra2AssetLibrary? library = null)
     {
+        var row=BattleRules.Active?.Row("NexMineralMap");
+        _oreVisualFull=row?.Int("OrePerCell",GameWorld.OrePerCell,1,100000) ?? GameWorld.OrePerCell;
+        _gemVisualFull=row?.Int("GemsPerCell",GameWorld.OrePerCell*2,1,100000) ?? GameWorld.OrePerCell*2;
+        // All quality levels need a distinct gem marker, including when field art is disabled.
+        if (library!=null && (library.LoadShp("gem01"+_theater.Extension) ?? library.LoadShp("gem01.tem"))
+            is { Frames.Count: >0 } gemShp &&
+            (library.LoadPalette(_theater.ResourcePalette) ?? library.LoadPalette("temperat.pal")) is {} palette)
+        {
+            for (int i=0;i<_baseGems.Length;i++)
+            {
+                var frame=gemShp.Frames[Math.Min(gemShp.Frames.Count-1,i*5+1)];
+                _baseGems[i]=Texture.FromPixels(gemShp.CanvasWidth,gemShp.CanvasHeight,
+                    palette.Blit(frame.Pixels,frame.Width,frame.Height,gemShp.CanvasWidth,gemShp.CanvasHeight,frame.X,frame.Y));
+            }
+        }
         if (!FieldEnabled) return;
+        bool hasGems=false;
+        foreach (var cell in _world.OreCells())
+            if (_world.IsGemCell(cell.X,cell.Y)) { hasGems=true; break; }
         string? localOre = _naturalArt && _theater.Extension is (".tem" or ".sno" or ".des")
             ? "ore/" + _theater.Extension[1..] : null;
         int climateCount = 0, compressedCount = 0;
@@ -293,7 +310,7 @@ public sealed partial class Ra2Game
         for (int i = 0; i < _minerals.Length; i++)
         {
             bool gem = i >= 24;
-            if (gem && _gemCells.Count == 0) break;
+            if (gem && !hasGems) break;
             var name = (gem ? "gem" : "gold") + (i % 24).ToString("D2");
             if (localOre != null)
             {
@@ -311,11 +328,13 @@ public sealed partial class Ra2Game
 
     private Texture MineralAt(int x, int y, int amount, int stage)
     {
-        // 同一格从富矿开采到贫矿沿用相同种子。宝石初始储量为普通矿的两倍。
-        bool gem = _gemCells.Count > 0 && _gemCells.Contains((x, y));
+        // Same seed across density changes. Gameplay, not the decoration list, owns the type.
+        bool gem = _world.IsGemCell(x,y);
         int variant = (int)(Hash01(x * 47 + 11, y * 79 + 31) * 8);
-        int density = gem ? (amount >= 52 ? 2 : amount >= 24 ? 1 : 0) : stage;
-        return _minerals[(gem ? 24 : 0) + 3 * variant + density] ?? _oreTiles[stage];
+        int full=gem ? _gemVisualFull : _oreVisualFull;
+        int density=full==GameWorld.OrePerCell ? stage : amount*100L>=65*full ? 2 : amount*100L>=30*full ? 1 : 0;
+        return _minerals[(gem ? 24 : 0) + 3 * variant + density] ??
+            (gem ? _baseGems[density] : null) ?? _oreTiles[density];
     }
 
     private void ReleaseFieldArt()
@@ -326,7 +345,8 @@ public sealed partial class Ra2Game
             sprite?.ShadowTexture?.Dispose();
         }
         _mapArt.Clear();
-        _gemCells.Clear();
+        foreach (var texture in _baseGems) texture?.Dispose();
+        Array.Clear(_baseGems);
         foreach (var texture in _minerals) texture?.Dispose();
         Array.Clear(_minerals);
         foreach (var texture in _oreTiles) texture.Dispose();

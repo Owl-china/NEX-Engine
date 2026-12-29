@@ -8,12 +8,11 @@ namespace Nex.App;
 
 public sealed partial class Ra2Game
 {
-    // The player's aiming interval and the trial use the same live, charged facility.
     // None of these overlays stop or replace the building's own charge animation.
     private void ChargePowers()
     {
         if(!PowerOptions.ReadyLight)return;
-        var s=_trial is {Fired:false,Rejected:false} lab ? lab.Source : _superWeaponTargeting;
+        var s=_superWeaponTargeting;
         if(s==null || s.IsDead || !s.IsSuperWeaponReady || !VisiblePower(s))return;
         int k=s.Type switch {BuildingCatalog.WeatherControl=>0,BuildingCatalog.Chronosphere=>1,
             BuildingCatalog.SovietMissileSilo=>2,BuildingCatalog.SovietIronCurtain=>3,_=>-1};
@@ -21,14 +20,13 @@ public sealed partial class Ra2Game
         float z=Zoom;
         var root=PowerPoint(s.CenterX,s.CenterY);
         if(!InPowerView(root,126*z,198*z))return;
-        float t=_trial?.PilotTime??_world.MatchSeconds;
+        float t=_world.MatchSeconds;
         float u=(t/PowerOptions.Ignition)%1;
-        float rise=_trial is {} show ? Gate(t,.04f,Math.Min(show.PanFrom,.88f)):1;
         float signal=k switch {
             0=>PowerCurves.StormStart(u),1=>PowerCurves.ShiftStart(u),
             2=>PowerCurves.SiloStart(u),_=>PowerCurves.CurtainStart(u)};
         bool b=ClassicPower;
-        float a=PowerStrength*rise*(b?.48f+.5f*signal:.78f-.183f*MathF.Cos(t*5.64f));
+        float a=PowerStrength*(b?.48f+.5f*signal:.78f-.183f*MathF.Cos(t*5.64f));
         if(a<.01f)return;
         int seed=(int)(t*14.5f);
         Vector2 Site(float dx,float lift)=>root+new Vector2(dx,-lift)*z;

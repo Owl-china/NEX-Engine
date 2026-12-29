@@ -61,6 +61,9 @@ internal static class NavalTrials
             w.Vortex.LimitTo(cells);
             var sea=w.PrepareSea(cells);
             FrontierMap.PrepareViews(w,cfg with {Fleet=false});
+            var fixedRules=new NavalRules();
+            fixedRules.Apply(UnitRules.ParseSections("[GyreSpawn]\nRandomize=no"));
+            FrontierMap.StartGyres(w,cfg,cells,fixedRules);
             if (ini!=null)
             {
                 var rules=new NavalRules();
@@ -69,6 +72,9 @@ internal static class NavalTrials
             }
             return w;
         }
+        GyreCycleTests.Run(t,()=>Scene(),cfg,cells);
+        GyreCycleTests.Live(t,()=>Scene(),cfg,cells);
+        Ra2Game.LoadRules(library);
         var world=Scene();
         var site=world.Sea!.Gyre!;
         var fixture=Scene();

@@ -8,12 +8,15 @@ public static class AirframeGeometry
 {
     // HVA 传入的是模型局部空间的质心。缓存按机型分开，不能按共享的切割参数串用。
     private static readonly Dictionary<string,Vector3?[]> Centers = new(StringComparer.OrdinalIgnoreCase);
-    public static void Register(string key,Vector3?[] centers)
+    private static readonly Dictionary<string,Vector3> BodyCenters=new(StringComparer.OrdinalIgnoreCase);
+    internal static Vector3 BodyCenter(string key)=>BodyCenters.GetValueOrDefault(key);
+    public static void Register(string key,Vector3?[] centers,Vector3 bodyMass=default)
     {
         if (centers.Length!=5) throw new ArgumentException(nameof(centers));
         Centers[key]=(Vector3?[])centers.Clone();
+        if(bodyMass==default)BodyCenters.Remove(key);else BodyCenters[key]=bodyMass;
     }
-    internal static void Clear() => Centers.Clear();
+    internal static void Clear(){Centers.Clear();BodyCenters.Clear();}
     internal static Vector3? Center(string key,AirPart part) =>
         Centers.TryGetValue(key,out var parts) ? parts[(int)part] : null;
 }
@@ -172,10 +175,20 @@ public sealed partial class Unit
         var f=ActiveDeath!.Fragments;
         if (f.UseCentroids<=0 || AirframeGeometry.Center(_previewProfile??Type,part) is not Vector3 center)
             return fallback;
-        var arm=Vector3.Transform(center,Quaternion.CreateFromAxisAngle(Vector3.UnitZ,_bodyAngle)*
-            Quaternion.CreateFromAxisAngle(Vector3.UnitY,-PitchAngle)*
-            Quaternion.CreateFromAxisAngle(Vector3.UnitX,CrashRoll));
-        return Vector3.Lerp(fallback,arm,f.UseCentroids);
+        return Vector3.Lerp(fallback,CrashOrientation(center),f.UseCentroids);
+    }
+
+    Vector3 CrashOrientation(Vector3 value)=>Vector3.Transform(value,
+        Quaternion.CreateFromAxisAngle(Vector3.UnitZ,_bodyAngle)*
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY,-PitchAngle)*
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX,CrashRoll));
+
+    // The body mass changes the tangential lever, never the point at
+    // which a fragment visually separates from the airframe.
+    Vector3 SpinArm(Vector3 arm)
+    {
+        var center=AirframeGeometry.BodyCenter(_previewProfile??Type);
+        return center==default?arm:arm-CrashOrientation(center)*ActiveDeath!.Fragments.UseCentroids;
     }
 
     private static Vector3 Bounce(Vector3 incoming,Vector3 normal,float restitution,float retention)
