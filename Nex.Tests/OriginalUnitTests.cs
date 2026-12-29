@@ -33,6 +33,15 @@ internal static class OriginalUnitTests
         t.Equal("mtnk", MapScenario.EngineName("APOC"), "原版天启映射");
         t.Equal("harv", MapScenario.EngineName("CMIN"), "原版超时空采矿车映射");
         t.Equal("warminer", MapScenario.EngineName("HARV"), "原版武装采矿车映射");
+        t.Equal("horv",Ra2Game.UnloadModel(db,"warminer")??"","武装采矿车按 UnloadingClass 查找卸货车身");
+        if(assets!=null)
+        {
+            var media=new MediaRules(assets.Media);
+            foreach(var (code,image) in new[]{("HARV","harv"),("HORV","horv"),("CMIN","cmin")})
+                t.Check(media.Items.Any(item=>item.Id==code && item.Image==image) && assets.Contains(image+".vxl"),
+                    code+" 车型对应独立的体素资源");
+            t.Check(assets.Contains("harvtur.vxl"),"武装矿车原版炮塔");
+        }
         Wildlife(t,db);
         foreach (var u in db.Entries.Where(u=>InfantryRules.Get(u.Type)?.Wildlife!=true))
         {

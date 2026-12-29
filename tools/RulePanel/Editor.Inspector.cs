@@ -1,0 +1,265 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Shapes;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using Nex.Core;
+using System.Numerics;
+namespace Nex.Tools;
+
+public sealed class CardConverter:System.Windows.Data.IValueConverter
+{
+    internal Func<Page,bool,object?>? Get;
+    public object? Convert(object value,Type targetType,object parameter,System.Globalization.CultureInfo culture)=>
+        value is Page p?(parameter as string=="type"?p.Group:Get?.Invoke(p,parameter!=null)):null;
+    public object ConvertBack(object value,Type targetType,object parameter,System.Globalization.CultureInfo culture)=>throw new NotSupportedException();
+}
+internal partial class Editor
+{
+    string toolTab="auto";
+    Page? compare;
+    double heading=33;
+    bool banked,outline,queued;
+    static bool Actor(Page p)=>p.Group is "载具" or "步兵" or "海军" or "飞机" or "建筑";
+    Page ArtOf(Page p)=>p.Module=="Rules"?data.Index.Get(p.Group,p.Code,"Art")??p:p;
+    string ArtId(Page p)=>Value(ArtOf(p),"Image") is {Length:>0} image?image:p.Code;
+    ImageSource? Cameo(Page p)
+    {
+        var art=ArtOf(p);
+        string code=Value(art,"Cameo");
+        return assets.Icon(code)??assets.Icon(p.Code+"icon")??assets.Icon(ArtId(p)+"icon");
+    }
+    object? Card(Page p,bool label)
+    {
+        if(!Actor(p))return label?"":null;
+        if(!label)return Cameo(p);
+        var owner=Value(data.Index.Get(p.Group,p.Code)??p,"Owner");
+        bool allies=owner.Split(',').Any(x=>x is "Americans" or "Alliance" or "British" or "French" or "Germans");
+        bool soviet=owner.Split(',').Any(x=>x is "Russians" or "Arabs" or "Confederation" or "Africans");
+        return (allies&&soviet?"共用 · ":allies?"盟军 · ":soviet?"苏军 · ":"")+GroupName(p.Group);
+    }
+    void QueueInspector()
+    {
+        if(queued||Inspector.Visibility!=Visibility.Visible)return;
+        queued=true;
+        Dispatcher.InvokeAsync(()=>{
+            queued=false;
+            if(!IsLoaded||Inspector.Visibility!=Visibility.Visible)return;
+            var offset=Inspector.VerticalOffset;DrawInspector();Inspector.ScrollToVerticalOffset(offset);
+        },DispatcherPriority.Background);
+    }
+    void DrawInspector()
+    {
+        var p=Objects.SelectedItem as Page;
+        bool weather=module=="Weather"&&!preview;
+        bool links=Links.Visibility==Visibility.Visible;
+        bool enabled=p!=null&&!preview&&!weather;
+        bool diagram=enabled&&(Actor(p!)||p!.Group is "武器" or "弹头"||p.Fields.Any(f=>f.Key=="Motion.Mode")||p.Module=="Art"&&p.Fields.Any(f=>f.Key=="Image"));
+        VisualTab.IsEnabled=diagram;DiffTab.IsEnabled=enabled;
+        VisualTab.Content=diagram&&Actor(p!)?"模型":"图示";
+        bool diff=enabled&&!links&&toolTab=="diff";
+        bool view=diagram&&!links&&toolTab is "view" or "auto";
+        LinkTab.Content=weather?"资料":"关联";
+        foreach(var b in new[]{ScriptTab,LinkTab,DiffTab,VisualTab})
+        {
+            bool active=b==(diff?DiffTab:view?VisualTab:links?LinkTab:ScriptTab);
+            b.Foreground=active?Gold:Grey;
+            b.Background=active?ColorOf("#362B20"):Brushes.Transparent;
+        }
+        InspectorBody.Children.Clear();
+        Inspector.Visibility=diff||view?Visibility.Visible:Visibility.Collapsed;
+        CodeScroll.Visibility=links||view||diff?Visibility.Collapsed:Visibility.Visible;
+        if(!diff&&!view)return;
+        Inspector.ScrollToTop();
+        PreviewTitle.Text=p!.Display+"    /    "+(diff?"同类对比":"参数预览");
+        if(diff){ComparePages(p);return;}
+        if(p.Fields.Any(f=>f.Key=="Motion.Mode"))Trajectory(p);
+        else if(p.Group is "武器" or "弹头")Ranges(p);
+        else ModelView(p);
+    }
+    void ComparePages(Page p)
+    {
+        var candidates=Peers(p).Where(x=>x!=p).ToList();
+        if(candidates.Count==0){InspectorBody.Children.Add(Note("当前分类没有第二个对象。",Grey));return;}
+        if(compare==null||!candidates.Contains(compare))compare=candidates.FirstOrDefault(x=>x.Code=="APOC")??candidates[0];
+        var pick=new ComboBox{ItemsSource=candidates.Select(x=>new Choice(x.Code,x.Display)).ToList(),SelectedIndex=candidates.IndexOf(compare),Height=34};
+        pick.SelectionChanged+=(_,_)=>{if(pick.SelectedIndex>=0){compare=candidates[pick.SelectedIndex];DrawInspector();}};
+        InspectorBody.Children.Add(pick);
+        InspectorBody.Children.Add(Note("左  "+p.Display+"     /     右  "+compare.Display,Gold));
+        var fields=compare.Fields.ToLookup(f=>f.Key,Store.Eq);
+        var matches=Attributes(p).Where(e=>e.Tag==p.Code&&fields[e.F.Key].Count()==1).Select(e=>(a:e.F,b:fields[e.F.Key].Single())).ToList();
+        var differences=matches.Where(x=>x.a.Value!=x.b.Value).ToList();
+        InspectorBody.Children.Add(Note($"共有 {matches.Count} 项  ·  其中 {differences.Count} 项不同",Grey));
+        foreach(var (a,b) in differences)
+        {
+            var line=new StackPanel();
+            line.Children.Add(Note(Caption(a),Blue));
+            var cells=new UniformGrid{Rows=1};
+            cells.Children.Add(Note(Show(a,a.Value),Ink,14));cells.Children.Add(Note(Show(b,b.Value),Pale,14));
+            line.Children.Add(cells);
+            var block=new Border{Child=line,BorderThickness=new Thickness(0,0,0,1),BorderBrush=Line,Padding=new Thickness(1,3,1,5)};
+            InspectorBody.Children.Add(block);
+        }
+    }
+    Canvas Chart(double height)
+    {
+        var c=new Canvas{Width=300,Height=height,ClipToBounds=true,Background=ColorOf("#0B131B")};
+        for(int i=0;i<300;i+=20)Stroke(c,i,0,i,height,Line,.55);
+        for(int i=0;i<height;i+=20)Stroke(c,0,i,300,i,Line,.55);
+        InspectorBody.Children.Add(new Viewbox{Child=c,Stretch=Stretch.Uniform,MaxHeight=height*1.55,Margin=new Thickness(0,4,0,7)});
+        return c;
+    }
+    static void Place(Canvas c,UIElement el,double x,double y){Canvas.SetLeft(el,x);Canvas.SetTop(el,y);c.Children.Add(el);}
+    static void Stroke(Canvas c,double x,double y,double u,double v,Brush color,double width=1)=>
+        c.Children.Add(new System.Windows.Shapes.Line{X1=x,Y1=y,X2=u,Y2=v,Stroke=color,StrokeThickness=width});
+    static Ellipse Ring(Canvas c,double x,double y,double r,Brush color,double aspect=1)
+    {
+        var e=new Ellipse{Width=2*r,Height=2*r*aspect,Stroke=color,StrokeThickness=1.4};
+        Place(c,e,x-r,y-r*aspect);return e;
+    }
+    static void Stamp(Canvas c,string text,double x,double y,Brush color)=>Place(c,new TextBlock{Text=text,FontSize=12,Foreground=color},x,y);
+    void ModelView(Page p)
+    {
+        if(LayoutField(p) is {} layout)
+        {
+            var launch=Tool("素材操作图   ↗",()=>RunAction(()=>OpenLayout(layout)));
+            launch.Foreground=Pale;launch.Background=ColorOf("#153B38");launch.Height=37;
+            InspectorBody.Children.Add(launch);
+        }
+        string id=ArtId(p);
+        var c=Chart(213);
+        bool flying=p.Fields.Any(f=>f.Key is "FlightAltitude" or "Flight.TurnRadius" or "JetHeight");
+        double alt=Number(p,"FlightAltitude",Number(p,"JetHeight"));
+        var y=flying?120-Math.Clamp(alt,0,8)*7:105;
+        Ring(c,150,171,96,Line,.25).Fill=ColorOf("#9903080C");
+        if(flying)
+        {
+            Stroke(c,25,175,25,y,Gold);Stroke(c,19,175,31,175,Gold);Stroke(c,19,y,31,y,Gold);
+            Stamp(c,$"高度  {alt:0.##} 格",12,9,Gold);
+        }
+        var img=new Image{Width=235,Height=148};Place(c,img,33,y-74);
+        var info=Note("",Grey);
+        void Paint()
+        {
+            var units=data.Pages.FirstOrDefault(x=>x.Code=="HvaUnitsPerVoxel");
+            var scale=units?.Fields.FirstOrDefault(f=>Store.Eq.Equals(f.Key,id))?.Value;
+            var model=assets.Model(id,heading,float.TryParse(scale,out var divisor)&&divisor>0?divisor:0,flying&&banked?Number(p,"Flight.BankDegrees"):0,flying&&banked?Number(p,"Flight.PitchDegrees"):0);
+            img.Source=model??Cameo(p);
+            if(model==null){img.Width=128;img.Height=82;Canvas.SetLeft(img,86);Canvas.SetTop(img,y-41);}
+            info.Text=model!=null?"本地体素模型   ·   静态姿态":img.Source!=null?"本地图标   ·   未找到体素模型":"未找到本地模型或图标";
+        }
+        Paint();
+        if(img.Source==null)Stamp(c,"暂无图像",121,94,Grey);
+        if(outline)
+        {
+            double w=Number(p,"FootprintWidth"),l=Number(p,"FootprintLength");
+            if(w>0&&l>0)
+            {
+                var a=70*l/Math.Max(l,w);var b=34*w/Math.Max(l,w);
+                c.Children.Add(new Polygon{Points=new(){new(150-a,169),new(150,169-b),new(150+a,169),new(150,169+b)},Stroke=Pale,StrokeThickness=2});
+                Stamp(c,$"占地 {w:0.##} × {l:0.##} 格",10,189,Pale);
+            }
+            else
+            {
+                Place(c,new Rectangle{Width=img.Width,Height=img.Height,Stroke=Pale,StrokeDashArray=new(){4,3}},Canvas.GetLeft(img),Canvas.GetTop(img));
+                Stamp(c,"图像边框 · 未设置占地宽长",10,189,Pale);
+            }
+        }
+        InspectorBody.Children.Add(info);
+        if(img.Width>200&&img.Source!=null)
+        {
+            var dock=new DockPanel();var read=Note("朝向 "+heading.ToString("0")+"°   ",Blue);read.Width=88;
+            dock.Children.Add(read);
+            var slider=new Slider{Minimum=0,Maximum=360,Value=heading,Style=(Style)FindResource("WeatherSlider")};
+            slider.ValueChanged+=(_,_)=>{heading=slider.Value;read.Text="朝向 "+heading.ToString("0")+"°";Paint();};
+            dock.Children.Add(slider);InspectorBody.Children.Add(dock);
+        }
+        var options=new UniformGrid{Rows=1};
+        options.Children.Add(Tool(outline?"隐藏边界":"显示边界",()=>{outline=!outline;DrawInspector();}));
+        if(flying)options.Children.Add(Tool(banked?"平飞姿态":"极限姿态",()=>{banked=!banked;DrawInspector();}));
+        InspectorBody.Children.Add(options);
+        if(flying)
+        {
+            double bank=Number(p,"Flight.BankDegrees"),pitch=Number(p,"Flight.PitchDegrees");
+            InspectorBody.Children.Add(Note($"倾侧上限 {bank:0.#}°    俯仰上限 {pitch:0.#}°",Pale));
+            double r=Math.Clamp(turnRadius*15,0,61);
+            var chart=Chart(148);
+            Ring(chart,78,74,r,Pale);
+            Stroke(chart,78,74,78+r,74,Gold,2);
+            Stamp(chart,$"转弯  {turnRadius:0.##} 格",153,36,Gold);
+            Stamp(chart,$"{turnSpeed:0.#} 度 / 秒",153,61,Blue);
+            Stamp(chart,"平地转向示意",153,96,Grey);
+        }
+        var gun=data.Index.Out(p).FirstOrDefault(e=>e.Key=="Primary")?.To;
+        if(gun!=null)Ranges(gun);
+        else if(!flying)InspectorBody.Children.Add(Note("边界仅用于核对图像和占地参数，实际碰撞以引擎为准。",Grey));
+    }
+    void Ranges(Page p)
+    {
+        bool gun=p.Group=="武器";
+        var head=gun?data.Index.Out(p).FirstOrDefault(e=>e.Key=="Warhead")?.To:p;
+        var r=Math.Clamp(Number(p,"Range"),0,10000);
+        var min=Math.Clamp(Number(p,"MinimumRange"),0,10000);
+        var blast=head==null?0:Math.Clamp(Number(head,"CellSpread"),0,10000);
+        double unit=Math.Min(20,87/Math.Max(.1,Math.Max(Math.Max(r,min),blast)));
+        InspectorBody.Children.Add(Note(p.Display,Gold,15));
+        var c=Chart(204);
+        if(r>0)Ring(c,150,100,r*unit,Pale).Fill=ColorOf("#1183E2CF");
+        if(min>0)Ring(c,150,100,min*unit,Blue).StrokeDashArray=new(){3,3};
+        if(blast>0)for(int n=3;n>0;n--)Ring(c,150,100,blast*unit*n/3,Gold).Fill=ColorOf("#20FFAA55");
+        Ring(c,150,100,3,Ink).Fill=Ink;Stroke(c,10,186,10+unit,186,Grey,2);Stamp(c,"1 格",15+unit,176,Grey);
+        if(gun)InspectorBody.Children.Add(Note($"射程 {r:0.##} 格    最小射程 {min:0.##} 格",min>r?Gold:Pale));
+        if(min>r)InspectorBody.Children.Add(Note("请核对最小射程，当前已超过最大射程。",Gold));
+        if(head!=null)
+        {
+            InspectorBody.Children.Add(Note(head.Display+"   ·   爆炸半径 "+FormatNumber(blast)+" 格",Gold));
+            if(Value(head,"PercentAtMax") is {Length:>0} edge)InspectorBody.Children.Add(Note("边缘伤害系数  "+edge,Blue));
+        }
+        InspectorBody.Children.Add(Note("同心圆对照射程和爆炸范围。内圈仅作距离参考。",Grey));
+    }
+    void Trajectory(Page p)
+    {
+        var rules=p.Fields.First().File.Fields.Where(f=>f.Present&&f.Key.StartsWith("Motion.")).GroupBy(f=>f.Section,Store.Eq)
+            .ToDictionary(g=>g.Key,g=>g.GroupBy(f=>f.Key,Store.Eq).ToDictionary(k=>k.Key,k=>k.Last().Value,Store.Eq),Store.Eq);
+        MotionPaths.Reset();MotionPaths.Apply(rules);
+        if(MotionPaths.Get(p.Code) is not {} plan){InspectorBody.Children.Add(Note("轨迹尚未生效，请检查参数或循环引用。",Gold));return;}
+        double duration=Number(p,"Motion.FlightTime");
+        if(duration<=0)duration=Number(p,"Motion.Duration",1);
+        if(duration<=0)duration=1;
+        var frame=new MotionFrame(new Vector3(5,0,0),Vector3.Zero,0,0);
+        var path=new MotionPath(plan,Vector3.Zero,frame,(float)duration);
+        var chart=Chart(235);
+        var samples=new List<Vector3>{Vector3.Zero};
+        int count=(int)Math.Clamp(Math.Ceiling(duration*120),120,600);
+        for(int i=0;i<count&&!path.Finished;i++)
+        {
+            path.Step((float)(duration/count),frame);
+            if(!float.IsFinite(path.Position.LengthSquared())){InspectorBody.Children.Add(Note("数值过大，无法绘制。",Gold));return;}
+            samples.Add(path.Position);
+        }
+        double scale=230/Math.Max(5,samples.Max(v=>v.Length()));
+        Point Project(Vector3 v)=>new(32+scale*(v.X+.4*v.Y),133-scale*(v.Z+.3*v.Y));
+        Stroke(chart,32,133,282,133,Grey);Stamp(chart,"前",276,139,Blue);
+        Stroke(chart,32,133,32,25,Grey);Stamp(chart,"高",23,6,Blue);
+        Stroke(chart,32,133,98,83,Grey);Stamp(chart,"左",98,68,Blue);
+        var curve=new Polyline{Stroke=Pale,StrokeThickness=2,Points=new(samples.Select(Project))};
+        var radius=Number(p,"Motion.CollisionRadius");
+        if(radius>0)chart.Children.Add(new Polyline{Points=curve.Points,Stroke=ColorOf("#3083E2CF"),StrokeThickness=2*scale*radius});
+        chart.Children.Add(curve);
+        var dot=Ring(chart,0,0,4,Gold);dot.Fill=Gold;
+        var move=new TranslateTransform(curve.Points[0].X,curve.Points[0].Y);dot.RenderTransform=move;
+        void Animate(bool x,DependencyProperty prop)
+        {
+            var a=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromSeconds(Math.Clamp(duration,.25,12)),RepeatBehavior=RepeatBehavior.Forever};
+            for(int i=0;i<curve.Points.Count;i++)a.KeyFrames.Add(new LinearDoubleKeyFrame(x?curve.Points[i].X:curve.Points[i].Y,KeyTime.FromPercent((double)i/(curve.Points.Count-1))));
+            move.BeginAnimation(prop,a);
+        }
+        Animate(true,TranslateTransform.XProperty);Animate(false,TranslateTransform.YProperty);
+        chart.Unloaded+=(_,_)=>{move.BeginAnimation(TranslateTransform.XProperty,null);move.BeginAnimation(TranslateTransform.YProperty,null);};
+        InspectorBody.Children.Add(Note($"旋转半径 {plan.Radius:0.###} 格    角速度 {Number(p,"Motion.CircleAngle"):0.##}°/秒",Pale));
+        InspectorBody.Children.Add(Note($"扫掠半径 {radius:0.###} 格    弧高 {plan.ArcHeight:0.##} 格",Blue));
+        InspectorBody.Children.Add(Note($"引擎轨迹采样   ·   静止目标位于正前方 5 格，演示时长 {duration:0.###} 秒。未模拟命中。",Grey));
+    }
+}

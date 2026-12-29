@@ -395,6 +395,9 @@ internal sealed partial class OceanMesh
             ProjectGrid<MixedWater>(slot, nearby[..count], patch, fresh, floor, habitat, cover, deep);
     }
 
+    internal static float SurfWeight(Vector4 coast,float u,float v) =>
+        float.Lerp(float.Lerp(coast.X,coast.Y,u),float.Lerp(coast.Z,coast.W,u),v);
+
     private readonly record struct IcePatch(Vector4 Corners, bool Cold, bool Bank, bool Frozen);
     private readonly struct OpenWater { }
     private readonly struct MixedWater { }
@@ -458,6 +461,9 @@ internal sealed partial class OceanMesh
         bool reuse = cache?.Cell == bedKey;
         if (!reuse && cache != null) cache.Cell = -1;
         bool inland = lab != null && lab.Inland(tx,ty);
+        // Classify the wave at its world vertex, not by the owner of the diamond.
+        // Mixed cells retain the marine endpoint; MixEstuary blends the other end.
+        var coast=shore!=null && inland ? lab!.SurfCorners(tx,ty) : Vector4.One;
         var pools=plain ? default : basinMap?.BasinCorners(tx,ty) ?? default;
         int cacheIndex = 0;
         bool bedActive = !plain && floor.Active;
@@ -512,10 +518,12 @@ internal sealed partial class OceanMesh
                 SeaWaves.Breaker breaker=default;
                 if (shore != null)
                 {
-                    if(!inland && !fresh.Active && shoreBreak>0)
+                    if(shoreBreak>0)
                     {
+                        float marine=inland ? SurfWeight(coast,fracX,fracY) : 1f;
+                        if(fresh.Active)marine*=1-fresh.Sample(fracX,fracY).W;
                         breaker=sea.BreakAt(x/(float)Steps,y/(float)Steps,swash,edge.Exposure,
-                            edge.Wall,edge.Water,shoreBreak*surfOpen);
+                            edge.Wall,edge.Water,shoreBreak*surfOpen*marine);
                         swash=swash with {Reach=swash.Reach+breaker.Runup};
                     }
                     exposed = swash.Coverage * Smooth((.14f - swash.Reach) * 5f);
@@ -618,7 +626,8 @@ internal sealed partial class OceanMesh
                             film*=1-.30f*Saturate(1-reach*1.44f);
                             film+=Saturate((reach+.17f)*4f)*Saturate(.37f-reach)*ShoreRain*.34f;
                         }
-                        opacity = float.Lerp(tile.OnBank || tile.Kind == WaterKind.None ? 0 : opacity, film * 255f, weight);
+                        if(tile.OnBank || tile.Kind==WaterKind.None) opacity*=edge.WetBase;
+                        opacity = float.Lerp(opacity, film * 255f, weight);
                         var lace = Saturate(0.39f + 0.64f * sample.Surf + 0.29f * pulse
                             + 0.7f * _bed[p] + 0.19f * sea.Strength);
                         var lip = Saturate(1.16f - MathF.Abs(reach - 0.085f) * 9f);

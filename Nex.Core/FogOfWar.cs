@@ -77,7 +77,7 @@ public sealed class FogOfWar
 #endif
             var radius = SightRadiusForUnit(unit.ProfileType);
 #if NEX_BETA
-            radius = world.Weather.UnitSight(unit.PromotedSight(radius));
+            radius = world.WeatherAt(unit.X,unit.Y).UnitSight(unit.PromotedSight(radius));
             if(unit.CameraUntil>world.MatchSeconds)radius=Math.Max(radius,unit.CameraSight);
             if (world.Avionics is { UnitAbilities:true } avionics && unit.PulseUntil > world.MatchSeconds && !unit.IsLoaded)
                 radius = Math.Max(radius, avionics.ScanRadius);

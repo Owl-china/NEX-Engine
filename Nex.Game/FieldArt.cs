@@ -16,11 +16,12 @@ public sealed partial class Ra2Game
         && Directory.Exists(FieldPath);
     // 全部自然对象共用一套主体。关闭细节时在加载期缩小。
     private static readonly bool DetailAvailable = Environment.GetEnvironmentVariable("NEX_FIELD_DETAIL") != "0";
-    private static bool DetailEnabled => GraphicsQuality.Active.FieldDetail && DetailAvailable;
+    internal static bool UseFieldDetail(GraphicsQuality quality) => quality.FieldDetail && DetailAvailable;
+    private static bool DetailEnabled => UseFieldDetail(GraphicsQuality.Active);
     private static DecodedImage? DetailImage(string folder, string name, int width, int height)
-        => DetailEnabled ? GraphicsQuality.Active.Variant(level =>
+        => DetailEnabled ? GraphicsQuality.Active.FieldVariant<DecodedImage>(level =>
             FieldImage(level == QualityLevel.Ultra ? "Ultra/" + folder : "Detail/" + folder,
-                name, width, height), QualityLevel.High) : null;
+                name, width, height)) : null;
 
     private readonly Dictionary<string, DecorationSprite?> _mapArt = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<(int X, int Y)> _gemCells = new();
@@ -96,7 +97,9 @@ public sealed partial class Ra2Game
             if (sheet==null) return null;
             // 城市用的高档花草与自然花草完全相同，共用一份。
             string tier = folder=="plants" ? "Ultra/" : "Detail/";
-            body = detail ? FieldImage(tier+folder,name,w*2,h*2) : null;
+            // 城市的树也能成为伪装载体。各档从同一棵源树裁剪，避免树种、锚点或轮廓随画质变化。
+            bool tree = folder=="tem" && name.StartsWith("tree",StringComparison.Ordinal);
+            body = detail || tree && DetailAvailable ? FieldImage(tier+folder,name,w*2,h*2) : null;
             body ??= Column(0);
         }
         // 覆雪不会改变石头投影，三境坡脚碎石也共用轮廓。
@@ -127,6 +130,10 @@ public sealed partial class Ra2Game
     }
 
     private DecorationSprite? DecodeFieldSprite(DecodedImage source,DecodedImage mask,bool groundCover,SceneMaterial material)
+        => DecodeFieldSprite(source,mask,groundCover,material,_landscape,_naturalArt,DetailEnabled);
+
+    internal static DecorationSprite? DecodeFieldSprite(DecodedImage source,DecodedImage mask,bool groundCover,
+        SceneMaterial material,LandscapeRules landscape,bool natural,bool detail)
     {
         bool treeShadow = mask.Width==416;
         int half=mask.Width, root=treeShadow?98:86, ratio=source.Width/half;
@@ -160,16 +167,20 @@ public sealed partial class Ra2Game
         }
         var body=Crop(source,ratio);
         var shadow=Crop(mask,1);
-        _landscape.ScaleShadow(shadow, treeShadow ? BuildingShadowAlpha : 1f);
-        if (_naturalArt && !DetailEnabled)
+        landscape.ScaleShadow(shadow, treeShadow ? BuildingShadowAlpha : 1f);
+        bool tree=treeShadow && !groundCover && material==SceneMaterial.Foliage;
+        PixelCoverage? sourceMask=null;
+        if (ratio==2 && !detail && (natural || tree))
         {
+            if(tree) sourceMask=new PixelCoverage(w*ratio,h*ratio,body);
             body=HalfFieldBody(body,w,h);
             ratio=1;
         }
         return new DecorationSprite(body,shadow,w/2,h/2,root+6-top/2,2,2*ratio)
         {
             IsGroundCover=groundCover,
-            Material=_naturalArt ? material : SceneMaterial.None
+            DisguiseMask=sourceMask,
+            Material=natural ? material : SceneMaterial.None
         };
     }
 

@@ -21,6 +21,16 @@ public sealed partial class SpriteRenderer
         => DrawList.FixedLight(texture.Id,rect,new(0,top,1,bottom));
     public void SetLightingPass(bool lighting, bool foreground = false) => DrawList.SetLightingPass(lighting,foreground);
 
+    // 每四个 XYUV 顶点按 012、023 两个三角形绘制，沿用精灵批次、裁剪与统一透明度。
+    public void DrawTexturedQuads(Texture texture, ReadOnlySpan<System.Numerics.Vector4> corners, float alpha)
+    {
+        uint color = Alpha(alpha);
+        var batch = DrawList;
+        Vertex At(System.Numerics.Vector4 v) => new(v.X, v.Y, 0, v.Z, v.W, color);
+        for (int i = 0; i < corners.Length; i += 4)
+            batch.Quad(texture.Id, At(corners[i]), At(corners[i + 1]), At(corners[i + 2]), At(corners[i + 3]));
+    }
+
     public void MarkGpu(int stage) => DrawList.MarkGpu(stage);
     public static string TakeGpuTiming() => DrawList.TakeGpu();
 #endif

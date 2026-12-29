@@ -142,11 +142,11 @@ public sealed partial class Ra2Game
         }
         if(_deckPage==SkyPage)
         {
-            var weather=_world.Weather;
-            g.Text($"{DeckWeather(weather.Type)}      {WindNames[_world.WindDirection]}风      强度 {weather.Intensity:0%}  →  {weather.TargetIntensity:0%}",x+16,y+55,15,Snow);
+            var weather=LocalWeather;
+            g.Text($"{SkyLabel(weather)}      {WindNames[_world.WindDirection]}风      强度 {weather.Intensity:0%}  →  {weather.TargetIntensity:0%}",x+16,y+55,15,Snow);
             Meter(g,x+16,y+84,w-32,weather.Intensity,AvBlue);
             string forecast=_avManual||_weatherLab||_weatherOption!=null?"手动气象":
-                _weatherSchedule.Forecast is {} fc?$"预计 {fc.SecondsRemaining} 秒后转为{DeckWeather(fc.Type)}":"自动观测    暂无后续预报";
+                _weatherSchedule.Forecast is {} fc?$"预计 {fc.SecondsRemaining} 秒后转为{SkyLabel(fc)}":"自动观测    暂无后续预报";
             g.Text(forecast+$"    视野影响  −{WeatherRules.SightPenalty(weather.Type)} 格",x+16,y+99,13,AvPale);
             if(AvRules.AllowWeatherControl)
             {

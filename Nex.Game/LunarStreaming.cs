@@ -10,9 +10,13 @@ using static System.MathF;
 
 namespace Nex.App;
 
-// 配置只影响预先计算的数量和驻留时间。每一个显示的地块都使用原有目标精度。
+// 月面沿用本局地表倍率上限。流送配置只调节预算，不会因外部视角或排队次序提高精度。
 internal sealed record LunarStreaming(int Workers=4,int UploadKiB=2048,int CacheMiB=0,int Rings=-1,bool WarmViews=true)
 {
+    internal int MaxFactor { get; private init; } = 1;
+    internal int ScaleAt(float zoom) => Math.Min(MaxFactor,LunarDetail.ScaleAt(zoom));
+    internal bool CanPreload(int scale) => scale is 2 or 4 && scale <= MaxFactor;
+
     internal LunarStreaming Apply(IniSection? s)=>s==null?this:new(
         Math.Clamp(s.ReadInt("Workers",Workers),0,8),
         Math.Clamp(s.ReadInt("UploadKiB",UploadKiB),1400,8192),
@@ -23,6 +27,7 @@ internal sealed record LunarStreaming(int Workers=4,int UploadKiB=2048,int Cache
     internal LunarStreaming Resolve(GraphicsQuality q)=>this with {
         // 月面四倍精度在常用分辨率下单个视口已约 50 MiB，自动档不低于原月面预算。
         CacheMiB=CacheMiB==0?Math.Max(132,q.CacheMiB):Math.Max(48,CacheMiB),
+        MaxFactor=q.TerrainFactor,
         Rings=Rings<0?q.PrefetchRings:Rings,
         Workers=Math.Min(Workers,Math.Max(1,Environment.ProcessorCount-2))
     };
@@ -205,6 +210,7 @@ internal sealed partial class LunarDetail
             if(desired.Add(key))room-=Size(key.Scale);
         void Add(Box rect,int factor,int margin)
         {
+            if(!options.CanPreload(factor))return;
             int cost=Size(factor);
             if(room<cost)return;
             for(int j=Math.Max(0,rect.Y0-margin);j<=Math.Min(rows-1,rect.Y1+margin);j++)
@@ -240,7 +246,7 @@ internal sealed partial class LunarDetail
         if(available<0)Victims(view,true);
         room=Math.Min(room,available);
         if(scale==4)Add(center,2,0);
-        if(tankX!=0||tankY!=0)Add(At(tankX,tankY,2.6f),4,0);
+        if(tankX!=0||tankY!=0)Add(At(tankX,tankY,2.6f),options.ScaleAt(2.6f),0);
         if(scale==2&&rings>0)Add(center,4,rings);
         if(options.WarmViews)
         {
@@ -248,9 +254,9 @@ internal sealed partial class LunarDetail
             foreach(var target in views)
             {
                 float zoom=Min(2,Min(view.Width/(float)target.Span,view.Height/(target.Span*.54f)));
-                if(ScaleAt(zoom)==1)continue;
+                int targetScale=options.ScaleAt(zoom);
+                if(targetScale==1)continue;
                 int x=(originX+target.X)/Span,y=(originY+target.Y)/Span;
-                int targetScale=ScaleAt(zoom);
                 Add(At(x,y,zoom),targetScale,targetScale==2?Math.Min(1,rings):0);
             }
         }
@@ -259,7 +265,7 @@ internal sealed partial class LunarDetail
 
     private void Preload(View view)
     {
-        if(options.Workers==0)return;
+        if(options.Workers==0 || options.MaxFactor==1)return;
         if(planned!=view)Plan(view);
         int budget=missing.Count==0?options.UploadKiB*1024:0;
         for(int j=jobs.Count-1;j>=0;j--)
@@ -320,7 +326,7 @@ internal sealed partial class LunarDetail
         frame++;
         visible.Clear();
         missing.Clear();
-        int scale=ScaleAt(zoom);
+        int scale=options.ScaleAt(zoom);
         float step=zoom*Span;
         int x0=Math.Max(0,(int)Floor(-left/step)),y0=Math.Max(0,(int)Floor(-top/step));
         int x1=x0,y1=y0;

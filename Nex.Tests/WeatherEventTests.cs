@@ -104,7 +104,7 @@ internal static class WeatherEventTests
     private static void Layers(TestRunner t)
     {
         var original=WeatherRules.ForTheater(".tem");
-        t.Equal(2,original.Count(v=>v==WeatherType.Tornado),"默认龙卷风两票");
+        t.Equal(1,original.Count(v=>v==WeatherType.Tornado),"默认常温龙卷风一票");
         t.Check(!WeatherRules.ForTheater("lun").Any(), "月面没有随机电磁风暴或风柱");
         t.Check(!WeatherRules.ForTheater("TEM",true,false).Contains(WeatherType.Waterspout),
             "纯陆地自动排程排除海龙卷");

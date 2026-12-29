@@ -89,6 +89,20 @@ static class Program
         if(File.Exists(sidebar))File.Copy(sidebar,Path.Combine(dir,@"Nex.Game\CommandSidebar.cs"));
         WeatherTests.Run(store,temp,log);
         var copy=new Store(dir);
+        var maps=copy.Files.SelectMany(file=>file.Fields).Where(f=>f.Layout).ToArray();
+        Test(maps.Length>0&&maps.Select(f=>f.Key).Distinct(Store.Eq).Count()==maps.Length,"素材操作图按运行时代号去重，共 "+maps.Length+" 条");
+        var draft=maps.Single(f=>f.Key=="shad");
+        try
+        {
+            const string testValue="B:0,0.55,0/E:-0.75,0,0/P:1,0,0.1/S:-0.1,0,0/3:0,0|0.3,0|0,1";
+            draft.Value=draft.Check(testValue);
+            File.WriteAllBytes(draft.File.PathName,draft.File.Build());
+            var rebound=new Store(dir).Index.Get("载具","SHAD")!.Fields.Single(x=>x.Layout);
+            Test(rebound.Present&&rebound.Value==testValue,"操作图写入副本并重新打开");
+            rebound.Value="";
+            Test(!new UTF8Encoding().GetString(rebound.File.Build()).Contains("shad="+testValue),"恢复默认移除操作图覆盖");
+        }
+        finally{draft.Value=draft.Original;File.WriteAllBytes(draft.File.PathName,draft.File.Bytes);}
         var tank=copy.Pages.Single(p=>p.Module=="Rules" && p.Code=="MTNK" && p.Group=="载具");
         Field Tank(string k)=>tank.Fields.Single(f=>f.Key==k);
         Test(tank.Title.Contains("灰熊") && copy.Pages.Any(p=>p.Code=="APOC" && p.Title.Contains("天启")),"灰熊与天启映射");
@@ -97,16 +111,81 @@ static class Program
         bool invalid=false;
         try{Tank("Strength").Check("-1");}catch(ArgumentException){invalid=true;}
         Test(invalid,"无效生命值拦截");
-        var form=new Editor(copy);
+        var timers=copy.Files.SelectMany(s=>s.Fields).Where(x=>x.AutoTime!=null).ToArray();
+        Test(timers.Count(f=>f.Key=="BuildTimeSeconds")==Nex.Core.ProductCatalog.All.Count+Nex.Core.BuildingCatalog.All.Length+3 &&
+            timers.Count(f=>f.Key=="DeploySeconds")==2,"生产目录、阵营分支、建筑和两座建造场的秒数入口");
+        var timer=Tank("BuildTimeSeconds");
+        Test(timer.Section=="GTNK" && timer.Check("0.1")=="0.1" && timer.Check("86400")=="86400","工期段名与边界");
+        foreach(var s in new[]{"-1","0","86401","NaN","Infinity","1s"})
+        {
+            bool bad=false;
+            try{timer.Check(s);}catch(ArgumentException){bad=true;}
+            Test(bad,"工期输入拦截 "+s);
+        }
+        var clockDir=Path.Combine(temp,"clock-test");
+        Directory.CreateDirectory(clockDir);
+        File.WriteAllLines(Path.Combine(clockDir,"expected.tsv"),timers.Select((x,i)=>string.Join("\t",x.Section,x.Key,
+            x.Value.Length>0?x.Value:x.DefaultText,(i+1.25).ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        for(int i=0;i<timers.Length;i++)timers[i].Value=timers[i].Check((i+1.25).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var overlay=timer.File;
+        string outfile=Path.Combine(clockDir,overlay.Name);
+        File.WriteAllBytes(outfile,overlay.Build());
+        var parsed=new Source(outfile);
+        Test(timers.All(x=>parsed.Fields.Single(y=>y.Section==x.Section && y.Key==x.Key).Value==x.Value),"全部工期写入副本并逐项重读");
+        foreach(var f in timers)f.Value=f.Original;
+        Test(overlay.Build().SequenceEqual(overlay.Bytes),"工期重置无写入");
+        var options=copy.Files.SelectMany(x=>x.Fields).Where(f=>f.Simple).ToList();
+        Test(options.All(f=>!f.Virtual || !f.Present) && options.All(f=>f.Switch || f.Minimum.HasValue),"简单参数默认继承");
+        log.AppendLine($"数值 {options.Count(f=>!f.Switch)}，开关 {options.Count(f=>f.Switch)}，字段类型 {options.Select(f=>f.Key.Split('.').Last()).Distinct().Count()}");
+        Field ToolParam(string section,string key)=>options.Single(f=>f.Section==section&&f.Key==key);
+        foreach(var (f,v) in new[]{(ToolParam("NexDamageSmoke","Threshold"),"2"),(ToolParam("Orders","UI.Spacing"),"0.2"),
+            (ToolParam("GUNFIRE","FrameSeconds"),"NaN"),(ToolParam("GUNFIRE","Crater"),"x")})
+        {
+            bool invalidValue=false;
+            try{f.Check(v);}catch(ArgumentException){invalidValue=true;}
+            Test(invalidValue,"输入校验 "+f.Caption);
+        }
+        var min=ToolParam("Laser","MinDamage");var max=ToolParam("Laser","MaxDamage");
+        min.Value="5";max.Value="1";
+        bool conflicting=false;
+        try{SimpleOptions.Validate(min.File);}catch(ArgumentException){conflicting=true;}
+        Test(conflicting,"死亡条件上下限冲突");
+        min.Value=min.Original;max.Value=max.Original;
+        var scratch=Path.Combine(temp,"simple-test");
+        Directory.CreateDirectory(scratch);
+        foreach(var f in options.Where(f=>f.Virtual))
+        {
+            var value=f.Switch?"yes":f.Key switch{
+                "Threshold"=>"0.65","FrameSeconds"=>"0.05","MinAltitude"=>"0.1","MinDamage" or "MinEnergy" or "MinDamageRatio"=>"0",
+                "MaxHeight" or "MaxDamage" or "MaxDamageRatio" or "MaxOverkill" or "MaxEnergy"=>"1000",_=>"1"};
+            f.Value=f.Check(value);
+        }
+        foreach(var group in options.GroupBy(f=>f.File))
+        {
+            var file=group.Key;
+            SimpleOptions.Validate(file);
+            string filepath=Path.Combine(scratch,file.Name);
+            File.WriteAllBytes(filepath,file.Build());
+            var readback=new Source(filepath);
+            var lookup=readback.Fields.ToLookup(f=>(f.Section,f.Key));
+            Test(group.All(f=>lookup[(f.Section,f.Key)].Single().Value==f.Value),file.Name+" 数值开关重读");
+            foreach(var f in group)f.Value=f.Original;
+            Test(file.Build().SequenceEqual(file.Bytes),file.Name+" 清空无残留");
+        }
+        var form=new Editor(copy,store.Root);
         log.AppendLine(form.Audit(temp));
         form.TestHover();
         log.AppendLine("PASS  连续跨行即时高亮、说明独立锁定、移出取消旧任务");
         {
             
             Test(form.TestSelection(preview),"双语检索、下拉更换与还原、双向更新、跨栏返回、编组增删、属性显示");
+            log.AppendLine("PASS  素材操作图与调试草稿（本地素材可用时检查夜鹰分件、步兵与建筑）");
+            log.AppendLine("PASS  前哨调试内存快照、正式输出勾选、地图权限隔离与未写盘检查");
+            log.AppendLine("PASS  调试台分组、收藏、同类对比、批量校验、预设往返、撤销重做、模型映射及可用素材预览");
             log.AppendLine("PASS  Weather 天气全页导航、联动、表格与 INI 同步、局部预设及单项撤销");
         }
         Test(Tank("Strength").Value=="487","表格输入通过校验并进入保存队列");
+        timer.Value=timer.Check("12.75");
         Tank("FireRecovery").Value=Tank("FireRecovery").Check("0.23");
         var ai=copy.Pages.Single(p=>p.Code=="Nightmare" && p.Group=="AI 指挥").Fields.Single(f=>f.Key=="OpeningSeconds");
         ai.Value=ai.Check("53");
@@ -156,7 +235,12 @@ static class Program
              after.Index.Get("向量轨迹","NexHelix")!.Fields.Single(f=>f.Key=="Motion.RadiusGrow").Value=="0.7" &&
              after.Index.Get("向量轨迹","Motion.Projectiles")!.Fields.Single(f=>f.Key=="MedusaProjectile").Value=="NexHelix","飞行及向量新参数重读");
         Test(after.Weather!.Text(after.Weather.Definitions[recovery])==chance,"天气和单位参数共同写入并重读");
-        Test(after.RestorePreview(backup)==12,"跨表恢复预览");
+        var savedTimer=after.Index.Get("载具","MTNK")!.Fields.Single(x=>x.Key=="BuildTimeSeconds");
+        Test(savedTimer.Value=="12.75","建造时间正式保存副本重读");
+        savedTimer.Value=savedTimer.Check("");
+        Test(!savedTimer.Present&&!new System.Text.UTF8Encoding().GetString(savedTimer.File.Build()).Contains("[GTNK]"+Environment.NewLine+"BuildTimeSeconds="),"清空秒数移除覆盖");
+        savedTimer.Value=savedTimer.Original;
+        Test(after.RestorePreview(backup)==(timer.Changed?13:12),"跨表恢复预览");
         after.Save(Path.Combine(dir,"history"));
         Test(copy.Files.All(f=>f.Bytes.SequenceEqual(File.ReadAllBytes(f.PathName))),"注释、编码与未改数据逐字节还原");
         File.AppendAllText(ai.File.PathName,"\n; external\n");

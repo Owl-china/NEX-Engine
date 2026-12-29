@@ -117,7 +117,7 @@ public sealed partial class Ra2Game
         if(delayed && _hoverUnit is {} unit && !unit.IsDead && !IsHiddenFromPlayer(unit)&&!unit.IsLoaded&&
             !CursorModeActive && _superWeaponTargeting==null && _skillTarget==null)
         {
-            var p=GroundPointOf(unit.X,unit.Y);
+            var p=OrderAnchor(unit);
             string task=unit.State switch {UnitState.Moving=>"机动",UnitState.Attacking=>"交战",
                 UnitState.Deploying=>"展开",UnitState.Undeploying=>"收起",_=>unit.IsUnloading?"卸载":"待命"};
             DeckLabel(g,p.X,p.Y-29*Zoom,$"{DeckTitle(unit.Type)}  {unit.Hp/unit.MaxHp:0%}  {CrewGrade(unit)}  {task}",Frost,
@@ -136,8 +136,7 @@ public sealed partial class Ra2Game
 
     private void TraceUnit(OpsCanvas g,Unit u,Ink tint)
     {
-        var p=GroundPointOf(u.X,u.Y);
-        if(u.IsAircraft)p.Y-=AircraftHoverLift(u);
+        var p=OrderAnchor(u);
         float w=Math.Clamp(28*Zoom,22,62);
         if(p.X>0&&p.X<SidebarLeft&&p.Y>0&&p.Y<Height)g.Corners(p.X-w,p.Y-w,w*2,w*1.6f,tint,8,1);
     }
@@ -199,7 +198,7 @@ public sealed partial class Ra2Game
             IReadOnlyList<(float X,float Y)> waypoints=planned?_route:u.Waypoints;
             int first=planned?0:u.WaypointIndex;
             if(first>=waypoints.Count)continue;
-            (float X,float Y) from=(u.X,u.Y);var a=GroundPointOf(u.X,u.Y);
+            (float X,float Y) from=(u.X,u.Y);var a=OrderAnchor(u);
             float length=0;int step=0;
             for(int i=first;i<waypoints.Count;i++)
             {
@@ -227,7 +226,7 @@ public sealed partial class Ra2Game
             if(DeckLayers>1)for(int i=-2;i<=2;i++)
                 g.Glow(x+w*.25f*i,y-h*.24f,w*.39f,Frost,.08f);
             g.Ring(x,y,w*.87f,h*.87f,Frost,.56f,56,true);
-            DeckLabel(g,x,y-h-9,$"风暴   {radius:0.#} 格   {WindNames[_world.WindDirection]}风   {DeckWeather(_world.Weather.Type)}",Frost);
+            DeckLabel(g,x,y-h-9,$"风暴   {radius:0.#} 格   {WindNames[_world.WindDirection]}风   {SkyLabel(LocalWeather)}",Frost);
             return;
         }
         if(source.Type!=BuildingCatalog.Chronosphere)return;
@@ -249,7 +248,7 @@ public sealed partial class Ra2Game
                 ||_world.HasUnitAt((int)q.X,(int)q.Y));
             if(fog)unknown++;else if(blocked)conflict++;
             if(i>=DeckRules.RoutePoints)continue;
-            var a=GroundPointOf(u.X,u.Y);var b=GroundPointOf(q.X,q.Y);
+            var a=OrderAnchor(u);var b=GroundPointOf(q.X,q.Y);
             g.Ring(a.X,a.Y,16,9,Frost,.92f);g.Line(a.X,a.Y,b.X,b.Y,Frost,.42f);
             g.Ring(b.X,b.Y,12,6,blocked?Red:fog?Amber:Online,1);
         }

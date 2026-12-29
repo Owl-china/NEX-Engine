@@ -15,7 +15,11 @@ internal static class MountainFlightTests
         var (cx,cy) = LabRanges.Center(20);
         var heli = world.Spawn(ProductCatalog.NightHawkType, Scenario.PlayerOwner, cx-24, cy+24, 4);
         var terrain = new RangeFlightTerrain(world);
-        world.SetFlightTerrain(terrain);
+        for (int site = 0; site < LabRanges.Count; site++)
+        {
+            var (x,y) = LabRanges.Center(site);
+            terrain.Place(new(new MountainAsset(site),x,y,1,1,world.LevelAt(x,y)));
+        }
         for (int site = 0; site < LabRanges.Count; site++)
         {
             var (x,y) = LabRanges.Center(site);

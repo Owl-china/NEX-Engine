@@ -25,7 +25,7 @@ internal sealed partial class CalderaLandscape
     }
     public void Dispose()
     {
-        prepared=null;pendingFallback=null;
+        prepared=null;pendingFallback=null;_coverHeights=null;
         rock?.Dispose();rock=null;
         magma?.Dispose();magma=null;
         vapour?.Dispose();vapour=null;
@@ -83,6 +83,7 @@ internal sealed partial class CalderaLandscape
             var relief=prepared?.GetAwaiter().GetResult()??Bake(Ra2Game.WaveTrain.DefaultCrustShare);
             prepared=null;
             pendingFallback=relief.MagmaAtlas;
+            _coverHeights=relief.Heights;
             PlaceRafts(relief.Water);
             rock=Texture.FromTiledPixels(relief.W,relief.H*2,relief.RockAtlas);
             magma=Texture.FromTiledPixels(LavaSeaAtlas.Width,LavaSeaAtlas.Height,relief.MagmaAtlas);

@@ -294,7 +294,7 @@ internal sealed partial class WeatherOverlay
                     if (x >= rightEdge) break;
                 }
                 float sx = _originX + (x-y)*dx;
-                if (sx > width || sx+2*dx < 0) continue;
+                if (sx > width || sx+2*dx < 0 || !ObservedTile(x,y)) continue;
                 if (!fixedMap && ((cells != null && !cells[y*world.Width+x]) ||
                     world.TerrainAt(x,y) == TerrainType.Water)) continue;
                 // 只剔除四个顶点都在视口上方或下方的地块，不能按单格基准高度裁斜坡。

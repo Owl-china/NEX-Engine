@@ -3,16 +3,28 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
-    <DefineConstants>$(DefineConstants);NEX_BETA</DefineConstants>
+    <DefineConstants>$(DefineConstants);NEX_BETA;NEX_STUDIO_CATALOG</DefineConstants>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>Nex.RulePanel</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\Nex.Core\ModelLayout.cs" Link="ModelLayout.cs" />
+    <Compile Include="..\..\Nex.Core\ProductionClock.cs" Link="ProductionClock.cs" />
+    <Compile Include="..\..\Nex.Core\ProductCatalog.cs" Link="ProductCatalog.cs" />
+    <Compile Include="..\..\Nex.Core\BuildingCatalog.cs" Link="BuildingCatalog.cs" />
+    <Compile Include="..\..\Nex.Game\StudioProtocol.cs" Link="StudioProtocol.cs"/>
+    <Compile Include="..\..\Nex.Core\MotionPath.cs" Link="MotionPath.cs"/>
+    <Compile Include="..\..\Nex.Engine\Formats\VxlFile.cs" Link="Formats\VxlFile.cs"/>
+    <Compile Include="..\..\Nex.Engine\Formats\HvaFile.cs" Link="Formats\HvaFile.cs"/>
+    <Compile Include="..\..\Nex.Engine\Formats\VxlNormals.cs" Link="Formats\VxlNormals.cs"/>
+    <Compile Include="..\..\Nex.Engine\Formats\Palette.cs" Link="Formats\Palette.cs"/>
+    <Compile Include="..\..\Nex.Engine\Formats\ShpFile.cs" Link="Formats\ShpFile.cs"/>
     <Compile Include="..\..\Nex.Core\MotionPaths.cs" Link="MotionPaths.cs" />
     <Compile Include="..\..\Nex.Core\FlightTuning.cs" Link="FlightTuning.cs" />
     <EmbeddedResource Include="Chinese.tsv" LogicalName="Nex.Chinese.tsv"/>
+    <Compile Include="..\..\Nex.Core\WeatherSelection.cs" Link="WeatherSelection.cs" />
     <Compile Include="..\WeatherCatalog\WeatherPanelData.cs" Link="WeatherPanelData.cs" />
     <EmbeddedResource Include="..\..\docs\WeatherCatalog\weather-catalog.json" LogicalName="Nex.weather-catalog.json"
                       Condition="Exists('..\..\docs\WeatherCatalog\weather-catalog.json')" />

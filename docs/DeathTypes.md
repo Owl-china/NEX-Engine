@@ -111,8 +111,13 @@ Release 每项需指定 Part，可取 Cabin、Center、Tail、Port、Starboard�
 
 长度用格，时间用秒，角度用弧度。Fall 作用于坠机主体，Fragments 作用于脱落大部件。默认单步最长 1/60 秒。参数是游戏物理近似，模型切割不参与空气动力计算。
 
+飞行中被击毁时，`[Defaults]` 的 `Fall.TimeScale=1.12` 让十种固定翼预设和 Rotor 的机身运动、翻滚、解体、反弹、滑行和脱落部件同步加快。比如 1.12 个坠机模拟秒约用 1 个对局秒。可在单个类型下写 `Fall.TimeScale=1` 恢复原速。倍率在死亡时确定，先换算时间再按步长和距离上限拆分。
+
+`Release.Seconds`、`Release.SlideSeconds` 和 Fall 内的时长按坠机模拟秒计。碰撞和脱落事件随实际接触与分离提前，DeathEvents 的 Delay、Interval、烟火粒子寿命和落地后的残骸保留时间仍按对局秒计。地面载具、停机坪上被毁的飞机和正常飞行不使用此倍率。
+
 | Fall 标签 | 效果与默认值 |
 | --- | --- |
+| TimeScale | 无量纲，0.25 至 3，随附 INI 为 1.12，旧配置缺省为 1。不会直接倍乘撞击速度或伤害 |
 | SpeedScale、MinSpeed、Sink | 实测速率乘 SpeedScale，默认 1。没有采样时按机头速度和 MinSpeed 下限 2.2 起步，初始向下速度 0.68 |
 | Gravity、Lift、LiftDecay | 重力 3.55、升力系数 0、升力衰减 0。升力还受速度平方、滚转和剩余翼面影响 |
 | Drag、VerticalDrag、Turn | 水平阻力 0.3、竖直二次阻力 0.058、航迹跟随机头角速度 0。水平阻力还乘机型 DragScale |

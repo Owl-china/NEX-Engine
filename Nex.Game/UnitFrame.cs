@@ -51,7 +51,6 @@ public sealed partial class Ra2Game
         int end = (worker + 1) * _rowCount / PoseWorkers;
         for (int i = worker * _rowCount / PoseWorkers + 1; i <= end; i++)
         {
-            ref var p = ref _framePoses[i];
             ref readonly var row = ref _unitRows[i];
             var u = row.Actor;
             if (!u.IsVehicle || u.IsDead || u.IsAircraft || u.IsNaval || u.IsHovering ||
@@ -63,10 +62,19 @@ public sealed partial class Ra2Game
                 var (x, y) = u.RenderPosition(_battleClock.Fraction);
                 if (_world.IsBeach((int)MathF.Floor(x), (int)MathF.Floor(y))) continue;
             }
-            if (!TryVehiclePose(u, row.Key, out var art, out p.Model, out p.Projection, row.Feet)) continue;
-            p.Light = LightAtUnit(u, row.Feet);
-            _unitRows[i] = row with { Prepared = art };
+            PrepareUnitPose(i);
         }
+    }
+
+    // 阴影先于车身提交。串行帧按需准备，批量帧直接读取工作线程已生成的同一份姿态。
+    private bool PrepareUnitPose(int slot)
+    {
+        ref readonly var row = ref _unitRows[slot];
+        ref var p = ref _framePoses[slot];
+        if (!TryVehiclePose(row.Actor, row.Key, out var art, out p.Model, out p.Projection, row.Feet)) return false;
+        p.Light = LightAtUnit(row.Actor, row.Feet);
+        _unitRows[slot] = row with { Prepared = art };
+        return true;
     }
 
     private bool ShadowArt(int slot, string key, out VoxelUnitArt art)

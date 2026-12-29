@@ -436,8 +436,13 @@ public sealed partial class Ra2Game
                 if(_avManual)
                 {
                     var weather=WeatherLabButtons[n];
+                    if(!WeatherEvents.Schedule.Permits(ViewedRegion?.Climate??WeatherClimate.Temperate,weather.Type))
+                    {
+                        _avManual=_world.Climates?.Manual==true;
+                        Notice("此地形或当前配置不允许该天气");break;
+                    }
                     _world.SetWeather(weather.Type,weather.Intensity);
-                    _world.Weather.SnapToTarget();
+                    _world.SnapWeather();
                 }
                 break;
             case "lab":AvOpen(0);ToggleLabPanel();break;

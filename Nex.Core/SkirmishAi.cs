@@ -65,14 +65,18 @@ public sealed partial class SkirmishAi
     private float _fleeTimer;
 
     public SkirmishAi(GameWorld world, int owner, Faction faction,
-        AiDifficulty difficulty = AiDifficulty.Normal)
+        AiDifficulty difficulty = AiDifficulty.Normal
+#if NEX_BETA
+        , string? policyText = null
+#endif
+        )
     {
         _world = world;
         _owner = owner;
         _faction = faction;
         _difficulty = difficulty;
 #if NEX_BETA
-        _policy = ReadPolicy(faction, difficulty);
+        _policy = ReadPolicy(faction, difficulty, policyText);
         if (BattleRules.Active != null && _policy.Has("UseStrategy"))
         {
             _vision = new FogOfWar(world.Width, world.Height) { FullVisibility = _policy.Has("Omniscient",true) };

@@ -150,7 +150,8 @@ public sealed partial class GameWorld
         bool fixedImpact=projectile?.Kind==ProjectileKind.Arcing;
         float duration=instant ? 0 : Math.Max(rules.Defense.Value("MinTravelSeconds",.18f,0,5),
             MathF.Sqrt(near)/Math.Max(.01f,projectile?.Speed??45));
-        var port=Media.FirePort(source,victim.CenterX,victim.CenterY,Media.Weapon(name));
+        var port=Media.FirePort(source,victim.CenterX,victim.CenterY,Media.Weapon(name),firing:true,
+            siteSecondary:name!=site.Primary&&name==site.Secondary);
         if(prism)damage*=PrismSupport(source,site,rules,port);
         var shell=new Shell(x,y,damage,duration,fixedImpact?null:victim,projectile:projectile,warhead:head)
             {FiredWeapon=name,Originator=source,TargetX=victim.CenterX,TargetY=victim.CenterY};
@@ -186,7 +187,7 @@ public sealed partial class GameWorld
             if(dx*dx+dy*dy>radius*radius)continue;
             tower.DefenseCooldown=rules.General.Frames("PrismSupportDelay",45);
             _prismRays.Add(new(tower,source.CenterX,source.CenterY,MatchSeconds,true)
-                {From=Media.FirePort(tower,source.CenterX,source.CenterY,Media.Weapon(site.Secondary)),To=emitter});
+                {From=Media.FirePort(tower,source.CenterX,source.CenterY,Media.Weapon(site.Secondary),firing:true,siteSecondary:true),To=emitter});
             if(!_charged.Remove(tower))PushSound(Media.Setting("TowerSound"),(tower.CenterX,tower.CenterY));
             if(++count>=limit)break;
         }

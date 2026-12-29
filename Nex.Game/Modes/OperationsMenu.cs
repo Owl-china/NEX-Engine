@@ -56,6 +56,7 @@ internal sealed class MainMenuScene
     internal void OpenSettings() => Open(Page.Preferences);
     private void Open(Page p)
     {
+        if(p==Page.Preferences) Ra2Game.RefreshGraphicsSettings();
         page=p;selected=0;highlight=0;Status=null;
     }
     public MenuAction Update(InputState input,float delta,int width,int height)

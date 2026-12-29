@@ -18,6 +18,10 @@ internal readonly record struct SceneItem(
     public static SceneItem Point(float x, float y, int index, float bias = 0) =>
         new(x, y, 0, 0, null, null, index, Bias: bias);
 
+    // 母港记录在出勤后仍会保留，只有实际停入机位时才使用母体的排序锚点。
+    internal static bool OnPad(Unit actor) =>
+        actor.IsAircraft && actor.ParkedPadIndex >= 0 && actor.Altitude <= .01f && !actor.IsManualLanded;
+
     public bool Air => Unit is { IsAircraft: true, Altitude: > .01f };
     public float Depth => X + Y + (W + H) * .5f + Bias;
     private int Rank => Structure != null || Scenery >= 0 ? 0 : Decoration >= 0 ? 1 : Unit == null ? 2 : 3;
@@ -68,7 +72,7 @@ internal sealed class SceneOrder
 {
     private readonly List<(int Target, int Next)> _edges = new();
     private readonly List<SceneItem> _result = new();
-    private readonly PriorityQueue<int, int> _ready = new();
+    private readonly PriorityQueue<int, (int Priority, int Index)> _ready = new();
     private int[] _head = Array.Empty<int>(), _degree = Array.Empty<int>();
 
     private SceneItem.SortKey[] _keys = [];
@@ -126,10 +130,22 @@ internal sealed class SceneOrder
         }
         if (!changed) return;
 
+        // 前角的点物件可能要等整栋楼先画。楼一旦可画就沿用其最早
+        // 等待者的位置，避免无关联的前景树在等待期间跑到后排车辆之前。
+        // 只有建筑能提前，点物件之间仍按原排序，后排点对楼的约束不变。
+        void Ready(int index)
+        {
+            int priority = index;
+            if (items[index].W > 0)
+                for (int e = _head[index]; e >= 0; e = _edges[e].Next)
+                    priority = Math.Min(priority, _edges[e].Target);
+            _ready.Enqueue(index, (priority, index));
+        }
+
         _ready.Clear();
         _result.Clear();
         for (int i = 0; i < n; ++i)
-            if (_degree[i] == 0) _ready.Enqueue(i, i);
+            if (_degree[i] == 0) Ready(i);
         int fallback = 0;
         while (_result.Count < n)
         {
@@ -144,7 +160,7 @@ internal sealed class SceneOrder
             for (int e = _head[i]; e >= 0; e = _edges[e].Next)
             {
                 int j = _edges[e].Target;
-                if (--_degree[j] == 0) _ready.Enqueue(j, j);
+                if (--_degree[j] == 0) Ready(j);
             }
         }
         items.Clear();

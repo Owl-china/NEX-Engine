@@ -8,10 +8,29 @@
     <RootNamespace>Nex.App</RootNamespace>
   </PropertyGroup>
 
+  <!-- Only code that produces the CPU root pixels, masks or storage layout belongs here.
+       GetFileHash runs at build time. Neither checkout paths nor build IDs ship in the key. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Beta'">
+    <GroundBakeSource Include="Temperate*.cs;Climate*.cs;Cliff*.cs;GroundDds.cs;GroundV4.cs;GroundPageTable.cs;GroundRootCache.cs;VirtualGround.cs" Exclude="ClimateHabitat.cs" />
+    <GroundBakeSource Include="IceCrown.cs;Outcrop.cs;WeatherOcean/PolarIce.cs;PlateauRamp.cs;RoadSurvey.cs;Shoreline.cs;SurfaceDressing.cs;SkirmishLandscape.cs;SkirmishMountains.cs;SkirmishMountainSites.cs;MountainAsset.cs;Volcanoes/AshSoil.cs" />
+    <GroundBakeSource Include="WeatherLabSurface.cs;WeatherLabSlope.cs;WeatherLabMaps.cs;PlantingMap.cs;../Nex.Core/TerrainHeight.cs" />
+    <GroundBakeSource Include="../Nex.Engine/Rendering/IsoTileSurface.cs;../Nex.Engine/PngDecoder.cs" />
+    <GroundBakeSource Include="../Nex.Engine/Formats/Bc7Dds.cs;../Nex.Engine/Formats/NexTiles.cs;../Nex.Engine/Formats/TmpFile.cs;../Nex.Engine/Formats/Palette.cs" />
+  </ItemGroup>
+  <Target Name="GroundBakeRevision" BeforeTargets="GetAssemblyAttributes" Condition="'$(Configuration)' == 'Beta'">
+    <GetFileHash Files="@(GroundBakeSource)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_GroundBakeFiles" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="Nex.GroundBake" Value="@(_GroundBakeFiles->'%(FileHash)', '|')" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <Content Include="Assets\WeatherOcean\*.dds;Assets\WeatherOcean\*.coverage;Assets\WeatherOcean\*.depth;Assets\WeatherOcean\*.mask;Assets\IceArt\*.dds;Assets\IceArt\*.coverage" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\LabMountains\*.dds;Assets\LabMountains\*.coverage;Assets\LabMountains\*.txt;Assets\LabMountains\*.dem;Assets\LabMountains\*.mask" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Volcanic\*" Link="Volcanic\%(Filename)%(Extension)" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Assets\Interface\AlliedCommandKeys.png" LogicalName="AlliedCommandKeys.png" Condition="Exists('Assets\Interface\AlliedCommandKeys.png')" />
     <Content Include="Assets\Interface\CommandCoast.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Wildlife\*.nxa;Assets\Wildlife\species.json" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AlliedV1\**\*.png;Assets\AlliedV1\layout.json;Assets\AlliedV1\idle.json" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
@@ -33,6 +52,11 @@
     <Content Include="..\rules\OriginalUnits.beta.ini" Link="rules\OriginalUnits.beta.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\OriginalBuildings.beta.ini" Link="rules\OriginalBuildings.beta.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\rulesmd.beta.ini" Link="rules\rulesmd.beta.ini" CopyToOutputDirectory="PreserveNewest" />
+    <!-- One authored table. Keep the build-time version as a fallback for a missing or damaged runtime INI. -->
+    <Content Include="..\rules\GraphicsQuality.beta.ini" Link="rules\GraphicsQuality.beta.ini"
+             CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <EmbeddedResource Include="..\rules\GraphicsQuality.beta.ini" LogicalName="GraphicsQuality.beta.ini"
+                      Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\SkirmishAi.beta.ini" Link="rules\SkirmishAi.beta.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\assets\YR\MixFiles\langmd\keyboardmd.ini" Link="rules\keyboardmd.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\KeyCommands.ini" Link="rules\KeyCommands.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />

@@ -259,11 +259,12 @@ public sealed partial class Unit
         }
     }
 
-    private void StepDebris(float dt)
+    private void StepDebris(float motionStep, float dt)
     {
         if (_parts == null || _motes == null) return;
         var wind=CrashWind();
-        foreach (var p in _parts) p.Step(dt, ActiveDeath!.Fragments, CrashWorld, wind);
+        foreach (var p in _parts) p.Step(motionStep, ActiveDeath!.Fragments, CrashWorld, wind);
+        // 粒子寿命按对局秒计，空中烟迹的间距则随机体运动。
         for (int i=_motes.Count-1;i>=0;--i)
         {
             var m=_motes[i];
@@ -287,7 +288,7 @@ public sealed partial class Unit
             _motes[i]=m;
         }
         if (CrashInWater || (!IsCrashing && DeadTime>3)) return;
-        _nextPuff-=dt;
+        _nextPuff-=IsCrashing ? motionStep : dt;
         while (_nextPuff<=0)
         {
             _nextPuff+=IsCrashing?.019f:.05f;

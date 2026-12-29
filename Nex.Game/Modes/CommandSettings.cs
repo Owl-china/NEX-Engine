@@ -110,9 +110,12 @@ internal static class CommandSettings
             for(int j=0;j<Options[i].Length;j++)
                 g.Option(Options[i][j],x+233+j*step,top,step-4,43,j==Values[i],Ice);
         }
-        var profile=GraphicsQuality.Selected((int)MathF.Round(g.W*g.S),(int)MathF.Round(g.H*g.S));
+        int width=(int)MathF.Round(g.W*g.S), height=(int)MathF.Round(g.H*g.S);
+        var profile=GraphicsQuality.Selected(width,height);
         var source=GraphicsQuality.Override.HasValue?"开发覆盖":Quality==QualityLevel.Auto?"自动推荐":"已选画质";
-        g.Text($"{source}  {Options[7][(int)profile.Level]}     地表最高 {profile.TerrainFactor}×     下次进入战场生效",x+31,y+505,16,Ice);
+        var basis=(GraphicsQuality.Override??Quality)==QualityLevel.Auto
+            ? $"  专用显存 {SpriteRenderer.DedicatedVideoMiB} MiB  {width}×{height}" : "";
+        g.Text($"{source} {Options[7][(int)profile.Level]}  地表最高{profile.TerrainFactor}×{basis}  进图生效",x+31,y+498,16,Ice,max:703);
         g.Text("航电与增强侧栏仅用于盟军，经典版保留原布局。",x+31,y+531,14,Mist);
         g.Text(unsaved?"设置仅本次生效，无法写入配置":"自动保存      ↑ ↓ 选择      ← → 调整",x+30,y+564,15,unsaved?Red:Mist);
         g.Option("自定义快捷键",x+324,y+547,192,54,true,Ice,18);

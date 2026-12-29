@@ -14,6 +14,8 @@ public sealed partial class Ra2Game
         var pads = UnitArtRules.DeckPadsFor(ship.Type);
         var pad = pads[Math.Clamp(aircraft.ParkedPadIndex, 0, pads.Length - 1)];
         var scale = UnitArtRules.ModelScaleFor(ship.Type) / UnitArtRules.DefaultModelScale;
+        if(aircraft.CarrierStrike&&ModelLayout.Bay(ship.Type,aircraft.StrikeSlot) is {} bay)
+            return new Vector3(bay.X,bay.Y,bay.Z/VoxelSurface.Vertical)*(scale*TileHeight);
         return new Vector3(pad.Forward, pad.Lateral, pad.Height / VoxelSurface.Vertical) * (scale * TileHeight);
     }
 

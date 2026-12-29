@@ -118,7 +118,7 @@ internal sealed partial class WeatherOverlay
             float tx = x + 3.3f*Lattice(x+37,y+86);
             float ty = y + 3.3f*Lattice(x+83,y+29);
             int cx = (int)(tx+.5f), cy = (int)(ty+.5f);
-            if (!world.IsInside(cx,cy) || world.TerrainAt(cx,cy) == TerrainType.Decoration) continue;
+            if (!world.IsInside(cx,cy) || !ObservedTile(cx,cy) || world.TerrainAt(cx,cy) == TerrainType.Decoration) continue;
             if (Banks != null && (Banks.HasChannel(cx,cy) ||
                 WeatherSurfaceGrid.WaterInFront(world,WaterLevels,cx,cy,world.LevelAt(cx,cy),_maxLevel))) continue;
             float px = 30*(tx-ty+1), py = 15*(tx+ty+1-world.LevelAt(cx,cy));

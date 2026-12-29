@@ -22,8 +22,13 @@ public sealed partial class VoxelUnitArt
 
     private record Cut(AirPart Part, VoxelSurface Mesh, Matrix4x4 Local, Vector3 Pivot);
     private Dictionary<CrashProfile,List<Cut>>? _cuts;
+    private ModelLayout? _partition;
+    private string _cutShape="";
     internal void PrepareFailure(CrashProfile profile,string type)
     {
+        var layout=ModelLayout.For(type);
+        string key=layout is {Cuts.Count:>0}?layout.Encode():"";
+        if(key!=_cutShape){_cuts=null;_cutShape=key;_partition=layout;}
         var centers=new Vector3?[5];
         // 体素投影水平方向每格 30 像素。把所有肢体的共同质心转换到机体局部坐标。
         foreach (var cut in Sections(profile))
@@ -61,13 +66,8 @@ public sealed partial class VoxelUnitArt
             var sections=limb.Partition(5,(x,y,z)=>{
                 var p=Vector3.Transform(origin+new Vector3(x+.5f,y+.5f,z+.5f),local);
                 var uv=(p-lo)/span;
-                float u=uv.X, v=uv.Y-.5f;
                 float seam=.013f*MathF.Sin(y*2.8f+z*1.7f+x*1.1f);
-                float root=profile.HalfWidth + profile.RootSweep*(u-.36f);
-                var key = u<profile.Rear+seam ? AirPart.Tail :
-                    MathF.Abs(v)>root+seam ? (v<0 ? AirPart.Port : AirPart.Starboard) :
-                    u>profile.Front+seam ? AirPart.Cabin : AirPart.Center;
-                int n=(int)key;
+                int n=ModelLayout.Classify(uv.X,uv.Y,seam,profile.Rear,profile.Front,profile.HalfWidth,profile.RootSweep,_partition);
                 sum[n]+=p;
                 counts[n]++;
                 return n;

@@ -31,6 +31,7 @@ internal sealed partial class WeatherOverlay
             _landBlocks = null;
             _derivedCorners = _viewCorners = null;
             _surfaceLevels = null;
+            ClearRegions();
             _surfaceWorld = world;
             ConfigureField(world, cells);
             _ = SnowPixels;
@@ -61,22 +62,7 @@ internal sealed partial class WeatherOverlay
 
     private void AdvanceSurface(float dt, WeatherType type)
     {
-        int snow = WeatherRules.SnowLevel(type), rain = WeatherRules.RainLevel(type);
-        float deposition = snow < 0 ? 0 : (snow switch { 0 => .012f, 1 => .024f, 2 => .043f, _ => .066f }) * _intensity;
-        float water = rain >= 0 ? (.08f + rain * .095f) * _intensity :
-            type == WeatherType.Hail ? .13f * _intensity : 0f;
-        float melt = snow >= 0 ? 0f : MathF.Min(_cover, dt * (type == WeatherType.Heat ? .22f : .043f + .16f * water));
-        _cover = Math.Clamp(_cover + dt * deposition - melt, 0, 1);
-        // 新雪会更快填平脚印。没有积雪时清除本局留下的痕迹。
-        if (_cover < .04f) ResetTracks();
-        else _trackClock += dt * (1f + 32f * deposition);
-        float drying = type == WeatherType.Heat ? .24f : .018f + .026f * Daylight;
-        // Exposed meltwater evaporates more slowly while the ground is still cold.
-        if (melt > 0 && type != WeatherType.Heat) drying *= .16f;
-        _wet = Math.Clamp(_wet + .7f * melt + dt * (water - (water > 0 ? 0 : drying)), 0, 1);
-        _poolLevel = RainPools.Advance(_poolLevel,type,_intensity,dt,Daylight);
-        _rainPower = (rain+1)*.25f*_intensity;
-        _poolClock += dt*2.4f*_rainPower;
+        UpdateGround(dt,type);
         if (_poolLevel <= .02f || _cover >= .995f)
         {
             if (_waves.Count != 0 || _visiblePools.Count != 0 || _strides.Count != 0) ResetPoolContacts();

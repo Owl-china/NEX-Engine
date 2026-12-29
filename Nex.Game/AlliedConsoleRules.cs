@@ -1,4 +1,3 @@
-#if NEX_BETA
 using System;
 using System.Collections.Generic;
 namespace Nex.App;
@@ -43,6 +42,8 @@ internal sealed record AlliedConsoleRules
     internal int SafetySec {get;init;} = 10;
     internal int HeavyLoad {get;init;} = 75;
     internal int DamagePercent {get;init;} = 100;
+    internal int RepairKey {get;init;} = 75;
+    internal int SellKey {get;init;} = 76;
     internal int TravelPx {get;init;} = 2;
     internal int ArmyDefault {get;init;} = 1;
     internal int TrailCount {get;init;} = 6;
@@ -107,6 +108,8 @@ internal sealed record AlliedConsoleRules
             SafetySec=Number(nameof(SafetySec),SafetySec,1,60),
             HeavyLoad=Number(nameof(HeavyLoad),HeavyLoad,10,100),
             DamagePercent=Number(nameof(DamagePercent),DamagePercent,1,100),
+            RepairKey=Number(nameof(RepairKey),RepairKey,0,255),
+            SellKey=Number(nameof(SellKey),SellKey,0,255),
             TravelPx=Number(nameof(TravelPx),TravelPx,0,3),
             ArmyDefault=Number(nameof(ArmyDefault),ArmyDefault,0,2),
             TrailCount=Number(nameof(TrailCount),TrailCount,1,32),
@@ -119,4 +122,3 @@ internal sealed record AlliedConsoleRules
         };
     }
 }
-#endif

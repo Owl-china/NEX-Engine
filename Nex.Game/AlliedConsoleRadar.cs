@@ -206,13 +206,13 @@ public sealed partial class Ra2Game
                 for(int i=0;i<layers*3;i++)
                     g.Line(cx-2*i,50,cx+16-2*i,151,Snow,.035f);
             }
-            if(DeckRules.WeatherTint && _world.Weather.IsActive)
+            if(DeckRules.WeatherTint && LocalWeather.IsActive)
             {
-                var kind=_world.Weather.Type;
+                var kind=LocalWeather.Type;
                 bool sand=kind==WeatherType.Sandstorm;
                 if(sand||kind==WeatherType.Storm||WeatherRules.RainLevel(kind)>0)
                 {
-                    float a=_world.Weather.Intensity*(sand?.14f:.07f);
+                    float a=LocalWeather.Intensity*(sand?.14f:.07f);
                     if(kind==WeatherType.Storm)a+=.17f*MathF.Pow(Math.Max(0,MathF.Sin(now*2.4f)),36);
                     g.Box(x+5,20,158,137,sand?Amber:Frost,a);
                 }

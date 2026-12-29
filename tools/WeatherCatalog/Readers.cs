@@ -62,12 +62,15 @@ static class Readers
     {
         readonly Dictionary<string,object> loaded = new(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string,float> units,animals;
+        readonly WeatherTimetable timetable;
         public Snapshot(params Table[] layers)
         {
             WeatherEvents.Reset();
             foreach(var table in layers)WeatherEvents.Apply(table);
+            timetable=WeatherEvents.Schedule;
+            loaded["Weather.Schedule"]=timetable.Settings;
             foreach(var t in Types)
-                if(WeatherEvents.Find(t) is {} p)loaded["Weather."+t]=p;
+                loaded["Weather."+t]=WeatherEvents.Find(t) is {} p?p:timetable[t];
             loaded["Weather.TreeFall"]=WeatherEvents.TreeFall;
             loaded["Weather.WindLoad"]=WeatherEvents.WindLoad;
             loaded["Weather.View"]=new { WeatherEvents.WindResponseSeconds,WeatherEvents.LensStrength };
@@ -83,11 +86,20 @@ static class Readers
             object obj=loaded[section];
             if(section=="AlliedRadar" && Enum.TryParse<WeatherType>(key,out var type))
                 return Call(obj,"Weather",type).ToString();
+            if(obj is WeatherTiming or WeatherEventProfile)
+            {
+                var t=timetable[obj is WeatherTiming entry?entry.Type:((WeatherEventProfile)obj).Type];
+                if(key=="Theaters")return t.Theaters.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)
+                    .Select(x=>x.TrimStart('.').ToUpperInvariant()).Distinct().Order().ToArray();
+                if(key.StartsWith("Pair.",StringComparison.Ordinal))
+                    return timetable.Pairs.Single(p=>p.Main==t.Type && p.Key==key).Percent;
+                string member=key switch{
+                    "Weight.DES"=>nameof(t.DesertWeight),"Weight.SNO"=>nameof(t.SnowWeight),
+                    "Weight.VOL"=>nameof(t.VolcanicWeight),"AllDay.VOL"=>nameof(t.VolcanicAllDay),_=>key};
+                if(typeof(WeatherTiming).GetProperty(member)!=null)return Canonical(Value(t,member));
+            }
             if(obj is WeatherEventProfile profile && typeof(WeatherEventProfile).GetProperty(key)==null)
                 obj=profile.Vortex?(object)profile.Impact:profile.Thunder;
-            if(obj is WeatherEventProfile && key=="Theaters")
-                return ((string)Value(obj,key)).Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)
-                    .Select(x=>x.TrimStart('.').ToUpperInvariant()).Distinct().Order().ToArray();
             return Canonical(Value(obj,key));
         }
     }

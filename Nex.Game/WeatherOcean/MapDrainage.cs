@@ -128,7 +128,7 @@ internal sealed partial class InlandField
     {
         var field=new InlandField(rules,size,urban,desert,snow);
         field.Trace(size,wet,draw,rules.PondWading ? floor : null,render);
-        field.EntireMap=draw.Length>0 && field.Count==draw.Length;
+        field.EntireMap=draw.Length>0 && field.Count==draw.Length && !field._mixed;
         return field;
     }
 
@@ -304,29 +304,45 @@ internal sealed partial class InlandField
         }
 
         if(!render)return;
+        bool Sea(int k)=>key[k]!=0 && samples[k].W==0;
         Vector4 Corner(int k,Vector4 fallback)
         {
+            // Dry cells between a pond and the sea can touch both. Share the
+            // same wet neighbours at each corner instead of inheriting a cell ID.
+            if(hasSea && (Sea(k)||Sea(k-1)||Sea(k-stride)||Sea(k-stride-1)))return default;
             var sum=samples[k]+samples[k-1]+samples[k-stride]+samples[k-1-stride];
-            return sum.W>0 ? sum/sum.W : fallback;
+            if(sum.W>0)return sum/sum.W;
+            if(!hasSea)return fallback;
+            // Wholly dry corner: extend the closest ring of wet samples once,
+            // in world order, so either bank can evaluate the very same endpoint.
+            int x=k%stride,y=k/stride;
+            for(int j=Math.Max(1,y-2);j<=Math.Min(size,y+1);j++)
+            for(int i=Math.Max(1,x-2);i<=Math.Min(size,x+1);i++)
+            {
+                int p=j*stride+i;
+                if(Sea(p))return default;
+                sum+=samples[p];
+            }
+            return sum.W>0 ? sum/sum.W : default;
         }
         foreach(var (x,y,_) in draw)
         {
             int k=Index(x,y);
             var self=samples[k];
-            if(self.W==0)
+            if(self.W==0 && key[k]!=0)continue; // retain original sea depth and geology
+            if(self.W==0 && !hasSea)
             {
-                if(key[k]!=0)continue; // a sea cell, including its original depth and geology
                 for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++)self+=samples[k+i+j*stride];
                 // A few clipped corners contain water pixels but no wet centre
                 // within one cell. If all basins are fresh, keep these still, too.
                 if(self.W==0)
                 {
-                    if(hasSea)continue;
                     self=new(0,0,0,1);
                 }
                 else self/=self.W;
             }
-            Put(x,y,new(Corner(k,self),Corner(k+1,self),Corner(k+stride,self),Corner(k+stride+1,self)));
+            var reach=new Reach(Corner(k,self),Corner(k+1,self),Corner(k+stride,self),Corner(k+stride+1,self));
+            if(reach.Active)Put(x,y,reach);
         }
     }
 }

@@ -105,7 +105,7 @@ public sealed partial class Unit
         if(CrashWorld is {} world)
         {
             var (x,y)=WindForces.Direction(world.WindDirection);
-            return new Vector3(x,y,0)*WindForces.Strength(world.Weather.Type,world.Weather.Intensity);
+            return new Vector3(x,y,0)*world.WindStrengthAt(X,Y);
         }
 #endif
         return Vector3.Zero;

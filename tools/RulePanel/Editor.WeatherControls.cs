@@ -19,7 +19,7 @@ internal partial class Editor
         string unit=d.Unit;
         if(!d.Writable)return "仅供参考";
         if(d.Editor=="switch")return "";
-        if(d.Kind=="list")return d.Key=="Theaters"?"剧场":"型号";
+        if(d.Kind=="list")return d.Key=="Theaters"?"地形":"型号";
         if(d.Kind=="choice")return "";
         if(c.Lower is double x && c.Upper is double y)
             return (d.ExclusiveMin?"> ":"")+WeatherNumber(x)+"–"+WeatherNumber(y)+" "+unit;
@@ -65,6 +65,7 @@ internal partial class Editor
         var title=new TextBlock{Text=Book.Label(d),FontSize=14,TextTrimming=TextTrimming.CharacterEllipsis};
         var sub=new TextBlock{FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,3,0,0)};
         caption.Children.Add(title);caption.Children.Add(sub);row.Children.Add(caption);
+        if(trialMode&&d.Writable&&!SupportsTrial(field))caption.Children.Add(Note("仅编辑 · 未实时发送",Gold,11));
         string original=DescribeWeatherValue(d,Book.Initial[d.Id].Value);
         string fallback=d.Reset=="required"?"":DescribeWeatherValue(d,d.Default);
         string info=(d.Reserved??d.Description)+"    原值 "+original+(fallback.Length>0?"    默认 "+fallback:"");
@@ -170,13 +171,14 @@ internal partial class Editor
             if(!Active() || !d.Writable)return;
             try
             {
-                Book.Set(d.Id,raw);
+                WeatherEdit(Book.Label(d),()=>Book.Set(d.Id,raw),field);
                 weatherInvalid.Remove(d.Id);
                 if(activeHelp==help)ExplainField(help,true);
                 if(normalize)ShowValue();
                 if(spans.TryGetValue(field,out var span))span.Update(this,field);
                 foreach(var id in Book.Affected(d.Id))if(weatherInputs.TryGetValue(id,out var view))view.Refresh();
-                if(d.Key is "Enabled" or "Weight" or "Warn" or "Theaters" or "MinSeconds" or "MaxSeconds")RefreshWeatherSummary();
+                if(d.Section=="Weather.Schedule" || d.Group is "自动排程" or "地形票数" or "伴随天气" ||
+                    d.Key is "Enabled" or "Weight" or "Warn" or "Theaters" or "MinSeconds" or "MaxSeconds")RefreshWeatherSummary();
                 UpdateWeatherUndo();
                 Tip.Text=info;Tip.ToolTip=info;
             }

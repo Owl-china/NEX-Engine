@@ -13,7 +13,7 @@ internal partial class Editor
         var model=new Store(root);
         output.WriteLine($"载入数据 {sw.Elapsed.TotalMilliseconds:F1}");
         sw.Restart();
-        var view=new Editor(model);
+        var view=new Editor(model,root);
         void Layout()
         {
             view.CanvasRoot.Measure(new Size(1280,800));
@@ -63,6 +63,13 @@ internal partial class Editor
         slider.Value=old;
         Time("切换模块",i=>view.Switch(i%2==0?"AI":"Rules"));
         view.Switch("Rules");Layout();
+        var rows=view.guideRows.Values.Take(7).ToArray();
+        Time("连续跨行高亮（逐次事件和布局）",i=>{
+            var row=rows[i%rows.Length];
+            row.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0){RoutedEvent=MouseEnterEvent});
+            if(row.Background!=HoverBackground)throw new InvalidOperationException("高亮未更新");
+            row.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0){RoutedEvent=MouseLeaveEvent});
+        },21);
         string[] different=["灰熊坦克","夜鹰直升机","20mmRapid","苏军武装采矿车","天启坦克"];
         Time("搜索并切换结果",i=>view.Search.Text=different[i%different.Length],10);
         view.Search.Text="夜鹰直升机";Layout();

@@ -94,7 +94,7 @@ static class Export
             version=1,engine="NEX Engine",configuration="Beta",locale="zh-CN",counts,
             presets=new{values=Values,schema=Schema,example=Sample},
             optionLabels=new{
-                theaters=new Dictionary<string,string>{{"TEM","温带"},{"URB","城市"},{"SNO","雪地"},{"DES","沙漠"},{"LUN","月面"}},
+                theaters=new Dictionary<string,string>{{"TEM","常温"},{"URB","城市"},{"SNO","雪地"},{"DES","沙漠"},{"VOL","火山"},{"LUN","月面"}},
                 radar=new Dictionary<string,string>{{"Online","正常"},{"Rain","雨噪"},{"Storm","周期断讯"},{"Sand","沙尘干扰"},{"Jammed","持续干扰"}},
                 quality=new Dictionary<string,string>{{"VeryLow","极低"},{"Low","低"},{"Medium","中"},{"High","高"},{"Ultra","超高"}},
                 surface=new{any="不限",land="陆地",water="水面"}
@@ -116,7 +116,8 @@ static class Export
                 "同一 file、section、key 的 csv6 项需合并成一行，component 从 0 开始。",
                 "runtime 属于当前场景控制。weather、pools、quality、surfaceSamples、codeReferences 为只读快照。",
                 "surfaceSamples 记录满强度下独立计算的 1 秒地表变化及白天从干地开始 10、30、60 秒后的水洼水位。",
-                "天气均按枚举名匹配。tickets 使用同时有陆地与水面的剧场。其余组合见 pools。"
+                "tickets 为全天有陆有水基础票数。实时按时段、地表和风柱占用归一化。月面无抽选。",
+                "伴随天气由 Pair.地形.天气 设置条件百分比，同地形同时最多一个伴随天气。总和超过 100 时等比例缩放。"
             }
         };
         // 全量预设也是合法补丁。若完全相同，不应产生任何写回。

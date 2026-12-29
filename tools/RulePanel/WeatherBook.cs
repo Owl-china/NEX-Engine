@@ -228,6 +228,17 @@ sealed partial class WeatherBook
         var f=Definitions[id];
         Set(id,Encode(f,Initial[id].Value));
     }
+    internal Action Checkpoint(Field? single)
+    {
+        var panel=Current;
+        var prior=undoPreset;
+        IEnumerable<Field> fields=single==null?physical.Select(p=>p.Row):[single];
+        var values=fields.Select(f=>(f,f.Value,f.RestorePresence)).ToArray();
+        return ()=>{
+            foreach(var (f,v,r) in values){f.Value=v;f.RestorePresence=r;}
+            Current=panel;undoPreset=prior;
+        };
+    }
     Action? undoPreset;
     public bool CanUndoPreset=>undoPreset!=null;
     public void UndoPreset()

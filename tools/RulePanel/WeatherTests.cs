@@ -38,6 +38,16 @@ static class WeatherTests
                 book.Current.ForWeather(choice.Id).Select(c=>c.Field.Id)),"天气关联 "+choice.Id);
         }
         string baseline=book.Export();
+        Check(book.HasSchedule && book.Pages.Any(p=>p.Code=="Schedule"),"公共排程页面");
+        foreach(var name in book.Profiles.Keys)
+            Check(book.Definitions.ContainsKey($"Weather.{name}/Weight"),name+" 基础票数");
+        book.Import("""{"Weather.Schedule/Enabled":true,"Weather.Schedule/Companions":true,"Weather.Schedule/VolcanicDry":true,"Weather.Rain/Theaters":["TEM","VOL"],"Weather.Rain/Weight":7,"Weather.Rain/Enabled":true,"Weather.Rain/StartHour":22,"Weather.Rain/EndHour":3}""");
+        var plan=book.DraftSchedule();
+        Check(plan.Weight(Nex.Core.WeatherType.Rain,Nex.Core.WeatherClimate.Temperate,true,true,23)==7 &&
+            plan.Weight(Nex.Core.WeatherType.Rain,Nex.Core.WeatherClimate.Temperate,true,true,5)==0 &&
+            plan.Weight(Nex.Core.WeatherType.Rain,Nex.Core.WeatherClimate.Volcanic,true,true,23)==0,
+            "未保存的跨夜时段与火山禁雨");
+        book.Import(baseline);
         Check(JsonSerializer.Deserialize<JsonElement>(baseline).EnumerateObject().Select(p=>p.Name).ToHashSet().SetEquals(ids),"预设字段");
         Check(book.Import(baseline)==0 && !store.Changes.Any(),"载入当前预设不产生覆盖");
         foreach(var input in new[]{

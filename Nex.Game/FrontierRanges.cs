@@ -10,7 +10,6 @@ namespace Nex.App;
 public sealed partial class Ra2Game
 {
     // 两座山只共享原素材和投影算法。锚点、占地、纹理均由这一局持有。
-    private const int FirstFrontierRange = -1500000;
     private readonly FrontierRange?[] _frontierRanges = new FrontierRange?[2];
 
     private sealed class FrontierRange : IDisposable
@@ -21,11 +20,11 @@ public sealed partial class Ra2Game
         internal Texture[] Body = [], Lava = [], Ash = [];
         internal bool FixedLight;
 
-        internal FrontierRange((int X,int Y) point, int scale, int id)
+        internal FrontierRange(RangeFlightTerrain terrain, (int X,int Y) point, int scale, int id)
         {
             (X,Y) = point;
             Scale = scale * .01f;
-            Art = new RangeArt(id);
+            Art = new RangeArt(terrain, id, point, Scale);
         }
 
         // 一次选定全局光照的两面图。缺增强图时，两面一起退回基础山体。
@@ -107,7 +106,7 @@ public sealed partial class Ra2Game
 
         void Place(int index,int id,(int X,int Y) point,int scale)
         {
-            var range = _frontierRanges[index] = new FrontierRange(point,scale,id);
+            var range = _frontierRanges[index] = new FrontierRange(MountainTerrain,point,scale,id);
             var art = range.Art;
             // Generated volcanic maps already contain the same footprint in the lobby and in battle.
             if(Ember==null)
@@ -179,7 +178,8 @@ public sealed partial class Ra2Game
                     Renderer.DrawRegion(shadow.Bottom,0,1,span,span/2,x-w/2,y,w,w/4,opacity);
                 }
             }
-            _drawOrder.Add(SceneItem.Point(range.X+.5f,range.Y+.5f,FirstFrontierRange-i));
+            DrawFrontierRange(i);
+            AddRidge(range.Art,x,y,range.Scale,range.X+range.Y+1,i==0?_frontierCaldera:null);
         }
     }
 

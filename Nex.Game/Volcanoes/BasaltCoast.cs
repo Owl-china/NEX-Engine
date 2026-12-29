@@ -10,6 +10,7 @@ namespace Nex.App;
 
 internal sealed partial class VolcanicTerrain
 {
+    internal const uint OpenLavaRgba=0x000955ff;
     static float Sat(float v)=>Math.Clamp(v,0,1);
     static byte Pack(float v)=>(byte)Math.Clamp((int)(v+.5f),0,255);
 
@@ -66,7 +67,7 @@ internal sealed partial class VolcanicTerrain
                 {
                     // Open lava has no visible shore. Preserve the original
                     // transparent RGBA background, even in a reused buffer.
-                    MemoryMarshal.Cast<byte,uint>(dst.AsSpan(0,plane)).Fill(0x000955ff);
+                    MemoryMarshal.Cast<byte,uint>(dst.AsSpan(0,plane)).Fill(OpenLavaRgba);
                     return Finish();
                 }
                 shore=ArrayPool<Vector4>.Shared.Rent(n*n);

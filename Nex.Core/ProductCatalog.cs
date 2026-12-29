@@ -12,7 +12,7 @@ namespace Nex.Core;
 public sealed record ProductDefinition(
     string UnitType, string FactoryType, int Cost, float Time, string? Requires = null,
     bool CarrierDeck = false)
-#if NEX_BETA
+#if NEX_BETA && !NEX_STUDIO_CATALOG
 {
     // 目录在规则加载前就可能建立。每次查询只取已解析的价格，不缓存上一局的覆盖值。
     private readonly string fallbackFactory=FactoryType;
@@ -33,10 +33,14 @@ public sealed record ProductDefinition(
     private readonly float baseSeconds = Time;
     public float Time
     {
-        get => BattleRules.Active is {Timing:true} rules &&
-            rules.Catalog.FindType(UnitType) is {Cost:>0,Variant:false} actor
-            ? rules.Seconds(actor.Cost.Value,actor.BuildTimeMultiplier)
-            : baseSeconds * (OriginalUnits.Active?.FindType(UnitType)?.BuildTimeMultiplier ?? 1f);
+        get
+        {
+            var actor=OriginalUnits.Active?.FindType(UnitType);
+            if(actor is {SecondsOverride:>0})return actor.SecondsOverride;
+            return BattleRules.Active is {Timing:true} rules && actor is {Cost:>0,Variant:false}
+                ? rules.Seconds(actor.Cost.Value,actor.BuildTimeMultiplier)
+                : baseSeconds * (actor?.BuildTimeMultiplier ?? 1f);
+        }
         init => baseSeconds = value;
     }
     public int Cost
@@ -383,6 +387,7 @@ public static class ProductCatalog
     /// 这个产品是不是固定翼飞机：飞机出厂就要占一个停机位（机场 4 个、航母 3 个），
     /// 机位不够时不再接单，建造栏里的图标也会压暗。
     /// </summary>
+#if !NEX_STUDIO_CATALOG
     public static bool IsAircraft(string unitType) => UnitRules.Get(unitType)?.Aircraft == true;
 
     public static bool NeedsBerth(string unitType) => IsAircraft(unitType) &&
@@ -405,6 +410,7 @@ public static class ProductCatalog
         _ => Array.Empty<ProductDefinition>(),
     };
 
+#endif
     /// <summary>航母能生产的产品：舰载型飞机，出厂直接停在自己的甲板上。</summary>
     public static ProductDefinition[] ForCarrier() => CarrierProducts;
 

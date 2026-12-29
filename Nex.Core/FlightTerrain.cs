@@ -13,6 +13,7 @@ public interface IFlightTerrain
 public sealed partial class GameWorld
 {
     private IFlightTerrain? _flightTerrain;
+    public IFlightTerrain? FlightTerrain => _flightTerrain;
 
     public void SetFlightTerrain(IFlightTerrain terrain)
     {

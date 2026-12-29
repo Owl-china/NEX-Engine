@@ -40,9 +40,9 @@ public sealed partial class Ra2Game
         string type = slot < MarkCount ? "crater" : "burnt";
         string name = $"{climate}_{type}{slot % MarkCount + 1:D2}";
         Bc7Dds? dds = null;
-        var pixels = DetailEnabled ? GraphicsQuality.Active.Variant(level =>
+        var pixels = DetailEnabled ? GraphicsQuality.Active.FieldVariant<DecodedImage>(level =>
             FieldImage(level == QualityLevel.Ultra ? "Ultra/marks" : "Detail/marks", name,
-                MarkSize, MarkSize, out dds), QualityLevel.High) : null;
+                MarkSize, MarkSize, out dds)) : null;
         pixels ??= FieldImage("marks", name, MarkSize, MarkSize, out dds);
         if (pixels is not { } image) return null;
         stamp = new BattleStamp(dds!=null ? Texture.FromBc7(dds) :

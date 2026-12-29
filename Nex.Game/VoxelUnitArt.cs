@@ -49,6 +49,12 @@ public sealed partial class VoxelUnitArt
         _syntheticRotorFrames = syntheticRotorFrames;
     }
 
+#if NEX_BETA
+    // 同一份几何与已校正的 HVA，只替换所属色。贴图和表面缓存各自持有。
+    internal VoxelUnitArt WithPalette(Palette palette) =>
+        new(_vxl,_hva,palette,_vpl,_facings,_brightness,_cellWidthFor,_syntheticRotorFrames);
+#endif
+
     /// <summary>读取并准备一份体素美术；VXL 不存在时返回 null（调用方可以跳过该单位）。</summary>
     public static VoxelUnitArt? Load(Ra2AssetLibrary library, string vxlName, string? hvaName,
         Palette palette, VplFile? vpl, int facings, float brightness, Func<VxlLimb, float> cellWidthFor)

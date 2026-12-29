@@ -12,7 +12,6 @@ namespace Nex.App;
 public sealed partial class Ra2Game
 {
     private static readonly string[] WindNames={"北","东北","东","东南","南","西南","西","西北"};
-    private static readonly string[] BranchNames={"海军","陆军","空军"};
     private static readonly Ink Online=(132,225,182);
     private static string DeckTime(float seconds)=>$"{(int)seconds/60:00}:{(int)seconds%60:00}";
     private static string DeckWeather(WeatherType type)
@@ -21,20 +20,6 @@ public sealed partial class Ra2Game
         return type==WeatherType.Clear?"晴":type.ToString();
     }
     private int DeckLayers=>DeckRules.DeviceEffects&&DeckMotion?GraphicsQuality.Active.ConsoleLightLayers:0;
-
-    private void DrawBranches(OpsCanvas g,float x)
-    {
-        if(!SplitBranches||Tab!=3)return;
-        for(int i=0;i<3;i++)
-        {
-            float a=x+21+42*i;
-            bool hit=g.Hit(a,227,42,27);
-            float y=229+(hit&&Input.LeftDown?KeyTravel:0);
-            g.Box(a,y,41,23,_branch==i?BlueSteel:Lens);
-            g.Line(a,y,a+41,y,_branch==i?Ice:Mist,_branch==i?1:.35f);
-            g.Text(BranchNames[i],a+20,y+3,12,hit||_branch==i?Snow:Mist,1,.5f);
-        }
-    }
 
     private string? PreviewType
     {
@@ -161,7 +146,7 @@ public sealed partial class Ra2Game
             {
                 Button(1,32,87,"战报 "+DeckTime(_world.MatchSeconds),AlarmLive?Amber:Snow);
                 Button(2,119,85,"调度   "+_deckOrders.Count,Snow);
-                Button(3,204,92,DeckWeather(_world.Weather.Type)+"  "+WindNames[_world.WindDirection],Frost);
+                Button(3,204,92,SkyLabel(LocalWeather)+"  "+WindNames[_world.WindDirection],Frost);
                 if(_deckPage==0)for(int i=1;i<=10;i++)
                 {
                     if(!_world.HasControlGroup(i))continue;
@@ -254,11 +239,11 @@ public sealed partial class Ra2Game
         }
         else if(_deckPage==3)
         {
-            var weather=_world.Weather;
-            g.Text(DeckWeather(weather.Type)+"    "+WindNames[_world.WindDirection]+"风",x+16,y+46,17,Snow);
+            var weather=LocalWeather;
+            g.Text(SkyLabel(weather)+"    "+WindNames[_world.WindDirection]+"风",x+16,y+46,17,Snow);
             g.Text($"当前强度 {weather.Intensity:0%}     目标强度 {weather.TargetIntensity:0%}",x+16,y+76,13,Mist);
             string forecast=_weatherLab||_weatherOption!=null?"手动天气 · 无自动排程":
-                _weatherSchedule.Forecast is {} fc?$"预计 {fc.SecondsRemaining} 秒后转为{DeckWeather(fc.Type)}":"暂无后续预报";
+                _weatherSchedule.Forecast is {} fc?$"预计 {fc.SecondsRemaining} 秒后转为{SkyLabel(fc)}":"暂无后续预报";
             g.Text(forecast,x+16,y+109,14,Frost);
         }
         else

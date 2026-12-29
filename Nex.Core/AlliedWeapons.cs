@@ -4,8 +4,30 @@ using System.Collections.Generic;
 
 namespace Nex.Core;
 
+public sealed partial class Unit
+{
+    public int StrikeSlot {get;private set;}=-1;
+    internal float BayHeight;
+    internal void LeaveBay(int slot,float initialHeight)
+    {
+        StrikeSlot=slot;
+        Altitude=initialHeight;
+        TakeOff();
+    }
+}
+
 public sealed partial class GameWorld
 {
+    // Custom bays belong to the internal strike group, never to the purchased deck slots.
+    internal static (int Index,float X,float Y,float Height) StrikePad(Unit mother,int slot,bool returning)
+    {
+        if(ModelLayout.Bay(mother.Type,slot) is not {} bay)
+            return CarrierPadPosition(mother,returning?0:slot%Math.Max(1,UnitArtRules.DeckPadCountFor(mother.Type)));
+        var (sn,cs)=MathF.SinCos(mother.BodyAngle);
+        float scale=UnitArtRules.ModelScaleFor(mother.Type)/UnitArtRules.DefaultModelScale;
+        return (slot,mother.X+(cs*bay.X-sn*bay.Y)*scale,mother.Y+(sn*bay.X+cs*bay.Y)*scale,
+            mother.Altitude+bay.Z*scale);
+    }
     private sealed class HangarSlot
     {
         public Unit? Plane;
@@ -57,7 +79,7 @@ public sealed partial class GameWorld
                 if (!launch || slot.ReadyAt>MatchSeconds || UnitRules.Get(type) is not {Aircraft:true} ||
                     WeaponRules.Get(rule.Text("StrikePayload")) is not {Damage:{} damage,Range:{} distance,Cooldown:{} cooldown} w) continue;
                 if(carrier.SpawnPool?.TryDispatch(SpawnFrame)==false)continue;
-                var pad=CarrierPadPosition(carrier,i%Math.Max(1,UnitArtRules.DeckPadCountFor(carrier.Type)));
+                var pad=StrikePad(carrier,i,false);
                 var strike=Spawn(type,carrier.Owner,pad.X,pad.Y,DefaultSpeed(type),rule.Number("StrikeHP"));
                 strike.ConfigureAircraft(strike.FlightAltitude,1,0);
                 strike.ConfigureAircraftWeapons(damage,distance,cooldown,ProjectileRules.Get(w.Projectile),
@@ -67,7 +89,7 @@ public sealed partial class GameWorld
                 strike.ConfigureSpawned(true);
                 strike.SetHomeCarrier(carrier.Id);
                 strike.SetBodyAngle(carrier.BodyAngle);
-                strike.TakeOff();
+                strike.LeaveBay(i,ModelLayout.Bay(carrier.Type,i)!=null?pad.Height:0);
                 strike.Attack(target!);
                 slot.Plane=strike;
             }

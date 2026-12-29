@@ -15,9 +15,10 @@ internal sealed unsafe partial class DxRenderer
         PowerCloud, PowerPlume, PowerLens, VirtualGround, Coverage, LinkedSea, WeatherLines,
 #endif
         Count }
-    // Bit 0 belongs to water. Bit 1 records visible fixed-light pixels.
+    // Bit 0 belongs to water, bit 1 to fixed lighting and bit 2 to local terrain occlusion.
     private enum LightMask : byte { None, Mark, Erase, Test }
-    private readonly record struct Key(Pass Pass, int Blend, int Depth, CullMode Cull, bool Foam = false, bool Wind = false, bool Instanced = false, LightMask Mask = LightMask.None);
+    private enum ClipMode : byte { None, Write, Test }
+    private readonly record struct Key(Pass Pass, int Blend, int Depth, CullMode Cull, bool Foam = false, bool Wind = false, bool Instanced = false, LightMask Mask = LightMask.None, ClipMode Clip = ClipMode.None);
     private byte[] _groupVs = null!;
     private readonly Dictionary<Key, ID3D12PipelineState> _states = new();
     private Key? _bound;
@@ -211,6 +212,7 @@ internal sealed unsafe partial class DxRenderer
                 blend.RenderTarget[1].RenderTargetWriteMask = 0;
             }
         }
+        if (key.Clip != ClipMode.None) ConfigureOcclusion(key.Clip, ref depth, ref blend);
 #endif
         var raster = RasterizerDescription.CullNone;
         raster.CullMode = key.Cull;
@@ -242,8 +244,11 @@ internal sealed unsafe partial class DxRenderer
     {
         var key = new Key(pass, blend, depth, cull, foam, Instanced: instanced);
 #if NEX_BETA
-        if (_windWriting) key = key with { Wind = true };
-        if (depth != 6 && _fixedVisible)
+        if (_clipMode == ClipMode.Write)
+            key = new Key(Pass.Solid, 0, 0, CullMode.None, Wind: _windWriting, Clip: ClipMode.Write);
+        else
+            key = key with { Wind = _windWriting, Clip = _clipMode };
+        if (_clipMode != ClipMode.Write && depth != 6 && _fixedVisible)
         {
             if (_testingLight) key = key with { Mask = LightMask.Test };
             else if (pass == Pass.Coverage) key = key with { Mask = _markingLight ? LightMask.Mark : LightMask.Erase };

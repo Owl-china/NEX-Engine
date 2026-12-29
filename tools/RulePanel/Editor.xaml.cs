@@ -61,12 +61,14 @@ internal partial class Editor:Window
         {
             if(p.Module=="Rules")
             {
+                if(!movement && field.Layout)return 3;
+                if(!movement && field.AutoTime!=null)return 2;
                 if(!movement && field.Pending)return 40;
                 if(movement && (field.Key=="FlightAltitude"||field.Key=="JetHeight"))return -10;
                 if(movement && field.Key.StartsWith("Flight."))return -4;
                 if(movement && field.Pending)return 40;
                 if(field.Key=="FlightAltitude")return 1;
-                string[] priorities=["Strength","Cost","Speed","Armor","Primary","Secondary","Range","Damage","ROF","Sight","Power","TechLevel","BuildTimeMultiplier","Prerequisite"];
+                string[] priorities=["Strength","Cost","BuildTimeSeconds","ModelLayout","Speed","Armor","Primary","Secondary","Range","Damage","ROF","Sight","Power","TechLevel","BuildTimeMultiplier","Prerequisite"];
                 int rank=Array.IndexOf(priorities,field.Key);
                 if(rank>=0)return rank;
             }
@@ -101,7 +103,7 @@ internal partial class Editor:Window
         var b=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));b.Freeze();return b;
     }
     static readonly Brush Gold=ColorOf("#FFBD62"),Grey=ColorOf("#94A4B4"),Ink=ColorOf("#E1E9F0"),
-        Line=ColorOf("#263039"),Pale=ColorOf("#93DACC"),Blue=ColorOf("#A4C5E8"),Deep=ColorOf("#0F151B");
+        Line=ColorOf("#263039"),Pale=ColorOf("#83E2CF"),Blue=ColorOf("#A4C5E8"),Deep=ColorOf("#0F151B");
     Store data;
     readonly string backups;
     string module="Rules";
@@ -110,10 +112,10 @@ internal partial class Editor:Window
     readonly Dictionary<Field,Control> editors=new();
     readonly HashSet<Field> invalid=new();
     List<(Field F,string Tag)> current=[];
-    public Editor(Store store)
+    public Editor(Store store,string? previewRoot=null)
     {
-        data=store;
-        InitializeComponent();SetUpLinks();SetUpGuide();SetUpWeather();SetUpRows();SetUpSearch();
+        data=store;assets=new(previewRoot??data.Root);
+        InitializeComponent();((CardConverter)Resources["CardData"]).Get=Card;SetUpLinks();SetUpGuide();SetUpWeather();SetUpRows();SetUpSearch();SetUpStudio(previewRoot==null);SetUpTrial();
         Mode.Click+=(_,_)=>{
             if(!CanLeave())return;
             rawView=!rawView;searchText.Clear();WarmSearch();Tag=rawView?Visibility.Visible:Visibility.Collapsed;
@@ -124,7 +126,7 @@ internal partial class Editor:Window
             if(!CanLeave())return;
             movement=!movement;loading=true;Filter.Clear();loading=false;Render();
         };
-        RootSize();
+        SourceInitialized+=(_,_)=>PlaceStartupWindow();
         Project.Text="NEX 引擎   /   测试版      ·      "+data.Files.Count+" 份配置";
         Project.ToolTip=data.Root;Title="NEX 调试台    /    "+data.Root;
         backups=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NexEngine","RulePanel","History",
@@ -146,13 +148,8 @@ internal partial class Editor:Window
             if(e.Key==Key.F){Search.Focus();Search.SelectAll();e.Handled=true;}
             if(e.Key==Key.S){RunAction(Save);e.Handled=true;}
         };
-        SizeChanged+=(_,_)=>{Side.Width=new(ActualWidth<1140?202:240);FitNavigation(ActualWidth);};
+        LayoutHost.SizeChanged+=(_,e)=>FitWorkspace(e.NewSize);
         Switch("Rules");
-    }
-    void RootSize()
-    {
-        Width=Math.Min(Width,SystemParameters.WorkArea.Width-34);Height=Math.Min(Height,SystemParameters.WorkArea.Height-38);
-        if(Width<1140)Side.Width=new(202);
     }
     bool CanLeave()
     {
@@ -168,7 +165,7 @@ internal partial class Editor:Window
     void Switch(string key,Page? target=null)
     {
         if(!CanLeave())return;
-        loading=true;movement=false;module=key;preview=false;LinkFilter.Clear();if(target==null)path.Clear();
+        loading=true;movement=false;kindFilter=0;module=key;preview=false;LinkFilter.Clear();if(target==null)path.Clear();
         foreach(var btn in new[]{Rules,Art,AI,WeatherNav})
         {
             bool active=(btn==WeatherNav?WeatherBook.Module:btn.Name)==key;
@@ -211,7 +208,9 @@ internal partial class Editor:Window
     void Summary()
     {
         int problemCount=invalid.Count+weatherInvalid.Count;
+        if(problemCount==0&&retryTrial)QueueTrial();
         WeatherScope.IsEnabled=WeatherImport.IsEnabled=WeatherExport.IsEnabled=Objects.IsEnabled=Groups.IsEnabled=Search.IsEnabled=Filter.IsEnabled=problemCount==0;
+        RefreshStudio();
         int count=data.Changes.Count();
         Review.Content=preview?"返回编辑":$"查看改动   {count}";
         Status.Text=problemCount>0?$"{problemCount} 个输入待修正":count==0?"就绪    ·    Ctrl+F 搜索    /    Ctrl+S 输出":$"{count} 项待输出     ·     Ctrl+S 输出到 NEX";
@@ -224,13 +223,18 @@ internal partial class Editor:Window
         Crumb.Text=preview?"调试台   /   待输出":page==null?ModuleName(module):ModuleName(module)+"   /   "+GroupName(page.Group)+(rawView?"   /   "+page.Code:"");
         MoveOnly.Visibility=!preview && page?.Group is ("载具" or "步兵" or "海军" or "飞机" or "共用规则" or "世界与系统") && (page.Code=="NexMotion" || page.Fields.Any(f=>f.Key is "Speed" or "FlightAltitude" or "JetHeight" or "ROT"))?Visibility.Visible:Visibility.Collapsed;
         if(MoveOnly.Visibility!=Visibility.Visible)movement=false;
-        MoveOnly.Content=movement?"✓ 运动":"运动";MoveOnly.Foreground=movement?Gold:Ink;
+        MoveOnly.Content=movement?"仅运动":"运动";MoveOnly.Foreground=movement?Gold:Ink;
         UpdateMotionSummary();
         Heading.ToolTip=page?.Detail;
         Heading.Text=preview?"改动预览":page?.Display??"没有匹配的对象";
         string q=Filter.Text.Trim();
         var entries=EditorRows(page,q);
+        KindPicker.Visibility=preview?Visibility.Collapsed:Visibility.Visible;
+        KindPicker.Content=kindFilter switch{1=>"数值 ▾",2=>"开关 ▾",_=>"全部类型 ▾"};
+        KindPicker.Foreground=kindFilter==0?Ink:Gold;
+        if(!preview && kindFilter!=0)entries.RemoveAll(e=>!MatchesKind(e));
         if(movement)entries.RemoveAll(r=>!Tuning.IsMovement(r.F) || !(page!.Fields.Contains(r.F)||r.Tag.StartsWith("绑定")));
+        entries=ArrangeEntries(entries,page);
         current=entries.DistinctBy(e=>e.F).Select(e=>(e.F,e.Tag)).ToList();
         weatherInputs.Clear();weatherInvalid.Clear();
         PrepareRows(filtering);
@@ -244,13 +248,18 @@ internal partial class Editor:Window
             weatherVisibleCount=entries.Count;
             RefreshWeatherSummary();
         }
-        DrawLinks();
+        if(!filtering||Inspector.Visibility!=Visibility.Visible)DrawLinks();
         SourceTitle.Text=SourceName(current.FirstOrDefault().F?.File.Name??"");
         Tip.ToolTip=null;SourceTitle.ToolTip=null;
         Tip.Text=preview?"核对改动后，点击输出到 NEX。":module switch{
             "Weather"=>"输入数值或拖动滑杆。右键可恢复默认，↶ 撤销本行。标为共用的参数影响多个天气。",
             "Art"=>"动作序列通常依次填写起始帧、帧数和方向步长。",
             "AI"=>"按全局、阵营、难度、阵营专项、个性的顺序覆盖。",_=>"悬停查看用法，单击参数名锁定或解锁说明。共享武器影响所有使用者。"};
+        if(preview)
+        {
+            var warnings=StudioWarnings(data.Changes).Take(4).ToArray();
+            if(warnings.Length>0){Tip.Text=string.Join("  ·  ",warnings);Tip.ToolTip=string.Join("\n",warnings);}
+        }
         if(!preview && data.Index.Shared(page) is {Length:>0} warning)Tip.Text=warning;
         if(module==WeatherBook.Module && !preview && page!=null && searchHint!=null)
             Tip.Text="已按左侧搜索词筛选参数。清空左侧搜索可查看本页其他参数。";
@@ -269,7 +278,7 @@ internal partial class Editor:Window
     }
     void AddField(Field f)
     {
-        var row=new Grid{Margin=new Thickness(20,8,8,8),MinHeight=40};
+        var row=new Grid{Margin=new Thickness(18,6,8,6),MinHeight=36};
         row.ColumnDefinitions.Add(new());row.ColumnDefinitions.Add(new(){Width=new GridLength(166)});row.ColumnDefinitions.Add(new(){Width=new GridLength(42)});
         var line=new Border{Child=row,BorderBrush=Line,BorderThickness=new Thickness(0,0,0,1)};
         var label=new StackPanel{VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,9,0)};
@@ -278,13 +287,15 @@ internal partial class Editor:Window
         label.Background=Brushes.Transparent;
         label.MouseLeftButtonDown+=(_,_)=>{ToggleGuide(f);Inspect(f);};
         string alias=Caption(f);
+        if(trialMode && !SupportsTrial(f))label.Children.Add(Note("仅编辑 · 未实时发送",Gold,11));
         if(f.Key=="Speed" && data.Index.Owner(f)?.Group is "武器" or "弹体")alias="弹速";
         string explanation=data.Index.Explain(f);
         if(f.Pending && f.DefaultText.Length>0)explanation="默认值 "+f.DefaultText;
         label.ToolTip=(rawView?f.Address:alias)+"\n单击参数名锁定或解锁说明";
-        if(alias.Length>0)label.Children.Add(new TextBlock{Text=alias,Foreground=Ink,FontSize=14,TextTrimming=TextTrimming.CharacterEllipsis});
+        if(alias.Length>0)label.Children.Add(new TextBlock{Text=alias,Foreground=Ink,FontSize=15,TextTrimming=TextTrimming.CharacterEllipsis});
         if(rawView)label.Children.Add(new TextBlock{Text=f.Key,Foreground=alias.Length==0?Ink:Grey,FontFamily=new FontFamily("Consolas"),FontSize=alias.Length==0?14:12,TextTrimming=TextTrimming.CharacterEllipsis});
-        if(preview)label.Children.Add(new TextBlock{Text="原值   "+Show(f,f.Original),Foreground=Gold,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=12});
+        var difference=new TextBlock{Foreground=Gold,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=12};
+        label.Children.Add(difference);
         TextBlock? memberNames=null;
         if(Catalog.IsRoster(f))
         {
@@ -294,6 +305,19 @@ internal partial class Editor:Window
         row.Children.Add(label);
         var reset=new Button{Content="↶",Foreground=Grey,BorderBrush=Brushes.Transparent,Background=Brushes.Transparent,FontSize=19,
             Padding=new Thickness(3,0,3,0),ToolTip="还原至 "+Show(f,f.Original),Height=32,Margin=new Thickness(7,0,0,0)};
+        if(f.Layout)
+        {
+            var open=Tool(f.Value.Length==0?"打开操作图  ↗":"编辑操作图  ↗",()=>RunAction(()=>OpenLayout(f)));
+            open.Foreground=f.Changed?Gold:Pale;
+            open.Height=34;
+            Grid.SetColumn(open,1);row.Children.Add(open);
+            reset.Click+=(_,_)=>RunAction(()=>SaveLayout(f,f.Original));
+            Grid.SetColumn(reset,2);row.Children.Add(reset);
+            difference.Text=f.Value==""?"默认位置和分件":Show(f,f.Value);
+            difference.Foreground=f.Changed?Gold:Grey;
+            editors[f]=open;Fields.Children.Add(line);
+            return;
+        }
         var options=data.Options(f);
         var choices=options.Length==0?Array.Empty<Choice>():options.Append(f.Original).Append(f.Value).Distinct().Select(id=>{
             return new Choice(id,Show(f,id));
@@ -305,6 +329,8 @@ internal partial class Editor:Window
         void StyleRow()
         {
             input.BorderBrush=invalid.Contains(f)?ColorOf("#FF796F"):f.Changed?Gold:ColorOf("#323E48");
+            difference.Text=f.Changed||preview?"原值  "+Show(f,f.Original):"";
+            difference.Visibility=f.Changed||preview?Visibility.Visible:Visibility.Collapsed;
             reset.Foreground=f.Changed || invalid.Contains(f)?Gold:Grey;
             if(spans.TryGetValue(f,out var r))r.Update(this,f);
         }
@@ -315,7 +341,16 @@ internal partial class Editor:Window
             {
                 bool rel=(Store.Link(f.Key)!=null || f.Key=="Sequence") && f.Value!=raw;
                 var value=f.Check(raw);
-                f.Value=value;f.RestorePresence=null;invalid.Remove(f);
+                var before=Snapshot(f);
+                f.Value=value;f.RestorePresence=null;
+                RecordEdit(f,before);invalid.Remove(f);
+                if(f.Key is "Cost" or "BuildTimeMultiplier" or "Wall")
+                    foreach(var (timer,control) in editors)
+                        if(timer.AutoTime!=null && control is TextBox timeBox)
+                        {
+                            timeBox.Tag=Show(timer,"");
+                            if(spans.TryGetValue(timer,out var span))span.Update(this,timer);
+                        }
                 if(memberNames!=null)memberNames.Text=data.Index.Explain(f);
                 if(Tuning.IsMovement(f))UpdateMotionSummary();
                 if(invalid.Count==0 && (activeHelp==f || !pinned&&input.IsKeyboardFocusWithin))ExplainField(f,true);
@@ -370,6 +405,7 @@ internal partial class Editor:Window
             Grid.SetColumn(cover,1);row.Children.Add(cover);UpdateCover();
         }
         else {Grid.SetColumn(input,1);row.Children.Add(input);}
+        EnhanceRow(f,input,line,row,label);
         Fields.Children.Add(line);
     }
     bool Discard()=>!data.Changes.Any() && invalid.Count==0 && weatherInvalid.Count==0 ||
@@ -378,16 +414,17 @@ internal partial class Editor:Window
     {
         if(ask&&!Discard())return;
         string? code=(Objects.SelectedItem as Page)?.Code;
-        path.Clear();data=new Store(data.Root);SetUpSearch();loading=true;Filter.Clear();loading=false;
+        var fresh=new Store(data.Root);path.Clear();data=fresh;ClearStudio();SetUpSearch();loading=true;Filter.Clear();loading=false;
         if(module==WeatherBook.Module && data.Weather==null){Switch("Rules");WeatherProblem();return;}
-        Browse(code);
+        Browse(code);QueueTrial();
     }
     void Save()
     {
+        if(trialMode){PromoteTrial();return;}
         if(!data.Changes.Any()){Status.Text="当前没有待输出的改动";return;}
         preview=true;loading=true;Filter.Clear();loading=false;Render();
         var changed=data.Changes.ToList();
-        string warnings=string.Join("\n",changed.Select(f=>data.Index.Shared(data.Index.Owner(f))).Where(s=>s!="").Distinct().Take(5));
+        string warnings=string.Join("\n",StudioWarnings(changed).Distinct().Take(5));
         string lines=string.Join("\n",changed.Take(10).Select(f=>$"[{SectionName(f)}] {Caption(f)}     {Show(f,f.Original)}  →  {(f.Present?Show(f,f.Value):"移除覆盖")}"));
         if(MessageBox.Show(this,$"将向 {data.Root} 输出 {changed.Count} 项，自动备份原数据。\n{warnings}\n\n{lines}\n\n确认输出？","输出到 NEX",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         data.Save(backups);Refresh(false);Status.Text="已输出并备份   ·   通过 run-beta.cmd 重新构建并开局";
@@ -406,7 +443,7 @@ internal partial class Editor:Window
         var dialog=new OpenFolderDialog{InitialDirectory=backups,Title="选择时间戳备份目录"};
         if(dialog.ShowDialog(this)!=true)return;
         if(!Store.Eq.Equals(Path.GetDirectoryName(dialog.FolderName),backups))throw new Exception("请选择备份目录中的一个版本。");
-        int n=data.RestorePreview(dialog.FolderName);data.Index.Rebuild();
+        int n=data.RestorePreview(dialog.FolderName);ClearStudio();data.Index.Rebuild();
         preview=true;loading=true;Filter.Clear();loading=false;Render();Status.Text=$"恢复预览   ·   {n} 项，点击输出到 NEX 后生效。";
     }
     internal string Audit(string dir)
@@ -441,6 +478,7 @@ internal partial class Editor:Window
         }
         string Contents()=>string.Join("\n",CodeScroll.Items.Cast<PreviewLine>().Select(l=>l.Key+l.Text));
         TestWeatherUi(Shot);
+        TestStudio(Shot,folder);
         Shot("rules",1300,820);
         if(!Contents().Contains("生命值 = ")||Contents().Contains("Strength ="))throw new Exception("中文预览失败");
         Mode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -458,7 +496,9 @@ internal partial class Editor:Window
         if(!pinned || activeHelp!=turn)throw new Exception("行内锁定失效");
         ToggleGuide(turn);
         Shot("flight",1280,800);
+        ScriptTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         TestLongPage(turn);
+        VisualTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Search.Text="螺旋运动";movement=false;Render();ExplainField(editors.Keys.Single(f=>f.Key=="Motion.CircleAngle"));
         FontHelp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Shot("vector",1280,800);
         FontHelp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -502,6 +542,19 @@ internal partial class Editor:Window
         Switch("Rules");Search.Text="灰熊坦克";Filter.Text="伤害";
         bool ok=Heading.Text.Contains("灰熊") && current.Any(r=>r.F.Key=="Damage");
         Filter.Clear();
+        var duration=editors.Single(pair=>pair.Key.Key=="BuildTimeSeconds");
+        var seconds=(TextBox)duration.Value;
+        var price=editors.Single(pair=>pair.Key.Key=="Cost");
+        var oldPrice=price.Key.Value;
+        string auto=duration.Key.DefaultText;
+        ((TextBox)price.Value).Text="2500";
+        if(duration.Key.DefaultText==auto || !seconds.Tag.ToString()!.Contains(duration.Key.DefaultText))throw new Exception("工期没有跟随造价");
+        ((TextBox)price.Value).Text=oldPrice;
+        seconds.Text="12.5";
+        if(duration.Key.Value!="12.5" || !SupportsTrial(duration.Key))throw new Exception("建造时间编辑或实时支持失败");
+        seconds.Text="";
+        if(duration.Key.Present)throw new Exception("未恢复自动工期");
+        seconds.Text=duration.Key.Original;
         var armor=editors.Single(pair=>pair.Key.Key=="Armor");
         var choices=(ComboBox)armor.Value;
         string original=armor.Key.Value;

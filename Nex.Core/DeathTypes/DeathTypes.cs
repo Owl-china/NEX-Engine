@@ -34,6 +34,7 @@ public sealed record DeathAction
 
 public sealed record FallMotion
 {
+    public float TimeScale { get; init; } = 1;
     // 旧 JSON 未声明时保留原行为。Beta 的 INI 默认启用实测惯性。
     public float LinearInertia { get; init; }
     public float VerticalInertia { get; init; }
@@ -162,6 +163,7 @@ public sealed record DeathType
         ArgumentNullException.ThrowIfNull(Fragments);
         var m = Fall;
         var f = Fragments;
+        Require(m.TimeScale is >=.25f and <=3f, "Fall.TimeScale");
         Require(m.LinearInertia is >=0 and <=1 && m.VerticalInertia is >=0 and <=1 &&
             m.AngularInertia is >=0 and <=1 && m.AngularDamping>=0 && m.WingLiftLoss is >=0 and <=.5f &&
             m.WingDrag>=0 && m.TailStability is >=0 and <=1 && m.Mass>=0 && m.ReferenceMass>0 &&

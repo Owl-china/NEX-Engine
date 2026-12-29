@@ -1,5 +1,6 @@
 #if NEX_BETA
 using System;
+using System.Collections.Generic;
 using Nex.Core;
 using Nex.Engine;
 
@@ -18,6 +19,7 @@ public sealed partial class Ra2Game
     private DecorationSprite? NatureSprite(NatureKind kind, bool second)
     {
         var sprite=NatureSprite($"{(int)kind:D2}{(second ? 'B' : 'A')}");
+        if (sprite != null && kind == NatureKind.DeadTree) sprite.StandingDetail = true;
         if (sprite != null && kind is NatureKind.Reed or NatureKind.Cattail or NatureKind.WaterGrass or NatureKind.DryBrush)
             sprite.Sways=true;
         return sprite;
@@ -157,8 +159,24 @@ public sealed partial class Ra2Game
         }
     }
 
+    // 枯树和普通树共用场景排序。保留散布时的格内落点，不能在绘制时用树冠中心反推。
+    // IsGroundCover 仍负责原有的可建造性、移除和风场规则。
+    private readonly Dictionary<(int X,int Y),(float X,float Y)> _standingRoots = new();
+
+    private void QueueDecoration(int index)
+    {
+        var d = _decorations[index];
+        if (!d.Sprite.IsGroundCover)
+            _drawOrder.Add(SceneItem.Point(d.CellX+.8f, d.CellY+.8f, index));
+        else if (d.Sprite.StandingDetail && _standingRoots.TryGetValue((d.CellX,d.CellY), out var root))
+            _drawOrder.Add(SceneItem.Point(root.X, root.Y, index));
+        else
+            DrawDecorationBody(d);
+    }
+
     private void AddGroundDetail(DecorationSprite sprite, int x, int y, float u, float v)
     {
+        if (sprite.StandingDetail) _standingRoots[(x,y)] = (x+u,y+v);
         var (sx,sy) = TerrainCanvasPosition(x,y);
         int px = sx+30-sprite.Width/2+(int)MathF.Round((u-v)*30);
         int py = sy-(sprite.BaseRow-6)+(int)MathF.Round((u+v-GroundLevel(x+u,y+v))*15);

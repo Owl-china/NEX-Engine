@@ -37,7 +37,7 @@ internal sealed partial class OceanMesh
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static float BankDistance(WaterTile tile,Shoreline.Point edge,float depth)
     {
-        float inside=tile.OnBank || tile.Kind==WaterKind.None ? -1.24f : depth+.51f;
+        float inside=tile.OnBank || tile.Kind==WaterKind.None ? float.Lerp(-1.24f,depth+.51f,edge.WetBase) : depth+.51f;
         return float.Lerp(inside,edge.Distance,edge.Weight);
     }
 
@@ -73,6 +73,18 @@ internal sealed partial class OceanMesh
         c*=1.15f;
         c+=new Vector3(noise*(19-12*bottom));
         return Pack(c.X,c.Y,c.Z);
+    }
+
+    // The last vertex of a mixed strip is also the first one of a pure river.
+    // Both paths must agree on UVs, wall coverage and wake lighting there.
+    private WaterVertex FreshVertex(bool enhanced,bool dry,float time,float run,int x,int y,
+        float xx,float yy,float z,float glimmer,float damp,float wall,float d,Vector4 flow,uint alpha,uint crest)
+    {
+        if(enhanced)return new(xx,yy,z,glimmer*damp,wall,alpha,d,flow.Z,PackCurrent(flow,crest));
+        uint rgb=BaseFresh(d,flow.Z,dry,_bed[SeaWaves.Index(x,y)]+glimmer,_visibleFresh?.Urban==true);
+        float u=((x-y)*2.5f-run*flow.X)/DetailSize;
+        float v=((x+y)*1.25f-.5f*run*flow.Y-.72f*time)/DetailSize;
+        return new(xx,yy,z,u,v,rgb|alpha,u,v,0x00fff8e4u|(crest<<24));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -132,19 +144,9 @@ internal sealed partial class OceanMesh
                 float z=(level+lift/3-_center)*invZ;
                 uint alpha=Channel(wet*255f)<<24;
                 uint crest=Channel(foam*damp*wet*255f);
-                if(enhanced)
-                {
-                    _vertices[vertex++]=new(xx,level-lift,z,glimmer*damp,edge.Wall,alpha,
-                        d,flow.Z,PackCurrent(flow,crest));
-                }
-                else
-                {
-                    uint rgb=BaseFresh(d,flow.Z,dry,_bed[p]+glimmer,_visibleFresh?.Urban==true);
-                    float u=((x-y)*2.5f-run*flow.X)/DetailSize;
-                    float v=((x+y)*1.25f-.5f*run*flow.Y-.72f*sea.Time)/DetailSize;
-                    _vertices[vertex++]=new(xx,level-lift,z,u,v,rgb|alpha,u,v,0x00fff8e4u|(crest<<24));
-                    cap|=crest!=0;
-                }
+                _vertices[vertex++]=FreshVertex(enhanced,dry,sea.Time,run,x,y,xx,level-lift,z,
+                    glimmer,damp,edge.Wall,d,flow,alpha,crest);
+                cap|=!enhanced && crest!=0;
             }
         }
         // No marine strata underneath a freshwater cell. In a mixed compute batch
@@ -160,14 +162,19 @@ internal sealed partial class OceanMesh
         ReadOnlySpan<int> nearby)
     {
         int n=_resolution,step=Steps/n,k=slot*_grid.VerticesPerTile;
-        var lab=Laboratory!;
+        var lab=Laboratory;
+        bool enhanced=CombinedWater;
         var (sea,tx,ty,topX,topY,size,tile,shore)=input;
         int habitat=_habitats[slot];
+        float run=enhanced ? 0 : 5f*MathF.Sin(sea.Time*1.8f);
+        bool dry=lab!=null ? tx-ty<=WeatherLabMap.West : _visibleFresh?.Desert==true;
         for(int j=0;j<=n;j++)
         for(int i=0;i<=n;i++,k++)
         {
             float a=i/(float)n,b=j/(float)n;
             var flow=reach.Sample(a,b);
+            float m=flow.W;
+            if(m<=0)continue;
             var edge=shore==null ? default : shore[(j*(Steps+1)+i)*step];
             float d=BankDistance(tile,edge,tile.Depth(a,b)), wet=FreshOpacity(d,edge);
             int p=SeaWaves.Index(tx*Steps+i*step,ty*Steps+j*step);
@@ -177,22 +184,31 @@ internal sealed partial class OceanMesh
             float lift=((w.Height+.05f*w.Ripple+disturb.Lift)*SeaWaves.HeightScale+w.Bow.Z)*size*damp;
             float level=topY+(i+j)*(size/n)*.5f;
             ref var v=ref _vertices[k];
-            float m=flow.W;
             uint alpha=Channel(float.Lerp(v.Color>>24,255*wet,m));
             uint cap=Channel(float.Lerp(v.FoamColor>>24,255*MathF.Max(w.Foam,disturb.Foam)*damp*wet,m));
-            var color=v.Color&0xffffff;
-            if(!lab.SinglePass)
+            float glimmer=w.Ripple*.55f+.36f*w.Height+disturb.Light;
+            if(m>=1)
             {
-                var c=BaseFresh(d,flow.Z,false,_bed[p]);
-                color=Pack(float.Lerp(color&255,c&255,m),float.Lerp((color>>8)&255,(c>>8)&255,m),
-                    float.Lerp(color>>16,c>>16,m));
+                v=FreshVertex(enhanced,dry,sea.Time,run,tx*Steps+i*step,ty*Steps+j*step,
+                    topX+(i-j)*(size/n),level-lift,(level+lift/3-_center)/(_center+2048),
+                    glimmer,damp,edge.Wall,d,flow,alpha<<24,cap);
             }
-            v=new(float.Lerp(v.X,topX+(i-j)*(size/n),m),float.Lerp(v.Y,level-lift,m),
-                float.Lerp(v.Z,(level+lift/3-_center)/(_center+2048),m),v.U,v.V,color|alpha<<24,
-                lab.SinglePass ? d : v.FoamU,lab.SinglePass ? flow.Z : v.FoamV,
-                lab.SinglePass ? PackCurrent(flow,cap) : 0x00fff8e4u|cap<<24);
+            else
+            {
+                var color=v.Color&0xffffff;
+                if(!enhanced)
+                {
+                    var c=BaseFresh(d,flow.Z,dry,_bed[p]+glimmer,_visibleFresh?.Urban==true);
+                    color=Pack(float.Lerp(color&255,c&255,m),float.Lerp((color>>8)&255,(c>>8)&255,m),
+                        float.Lerp(color>>16,c>>16,m));
+                }
+                v=new(float.Lerp(v.X,topX+(i-j)*(size/n),m),float.Lerp(v.Y,level-lift,m),
+                    float.Lerp(v.Z,(level+lift/3-_center)/(_center+2048),m),v.U,v.V,color|alpha<<24,
+                    enhanced ? d : v.FoamU,enhanced ? flow.Z : v.FoamV,
+                    enhanced ? PackCurrent(flow,cap) : 0x00fff8e4u|cap<<24);
+            }
             // Fade the existing marine layers with the same weight as the bed.
-            lab.Ground[k].Z*=1-m;
+            if(lab is {Optics:true})lab.Ground[k].Z*=1-m;
             if ((habitat&3)!=0)
             {
                 _groundLayer[k].Z*=1-m;

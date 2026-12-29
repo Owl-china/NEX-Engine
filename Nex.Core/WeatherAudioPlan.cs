@@ -57,6 +57,22 @@ public static class WeatherAudioPlan
     public const string DryKey = "dry-air", AcidKey = "sizzle", SandKey = "grit";
     private static readonly string[] RainKeys = { "rain0", "rain1", "rain2", "rain3" };
 
+    public static void AddCompanion(in WeatherAudioInput input,List<WeatherBed> beds)
+    {
+        if(input.Type==WeatherType.Clear || input.Intensity<=0)return;
+        int start=beds.Count;
+        Collect(input,beds);
+        // Wind, grit and snow can already be present. One loop per key, no second gain pass.
+        for(int i=beds.Count-1;i>=start;--i)
+        for(int j=0;j<start;j++)
+            if(beds[i].Key==beds[j].Key)
+            {
+                if(beds[i].Volume>beds[j].Volume)beds[j]=beds[i];
+                beds.RemoveAt(i);
+                break;
+            }
+    }
+
     public static void Collect(in WeatherAudioInput input, List<WeatherBed> beds)
     {
         var type = input.Type;

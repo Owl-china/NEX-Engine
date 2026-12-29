@@ -90,12 +90,12 @@ internal sealed partial class WeatherOverlay
             new Vector2(WindForces.Direction(_windDirection).X,WindForces.Direction(_windDirection).Y);
     }
 
-    private void DrawAurora(SpriteRenderer r, int width, int height)
+    private void DrawAurora(SpriteRenderer r, int width, int height,float intensity)
     {
-        if (_intensity <= .005f || width <= 0 || height <= 0) return;
+        if (intensity <= .005f || width <= 0 || height <= 0) return;
         float w = Math.Min(width,_viewWidth), sky = .457f * height;
         // 极光只照亮天际和雪地，不再发生近地放电。日照使光弧逐渐隐入天色。
-        float gain = _intensity * (1 - .57f*Daylight);
+        float gain = intensity * (1 - .57f*Daylight);
         r.SetLightingPass(true);
         r.Fill(0,0,w,height,.017f,.046f,.095f,gain*.23f);
         int samples = GraphicsQuality.Active.AuroraSamples;

@@ -273,7 +273,8 @@ internal sealed unsafe partial class DxRenderer
     {
         if (w <= 0 || h <= 0 || alpha.Length != checked(w * h)) throw new ArgumentException("阴影尺寸错误");
         int id = ++_next;
-        fixed (byte* data = alpha) _images.Add(id, Image(w, h, data, 1, shadow: true));
+        // 接地软影在坡面上按整格采样，超出 UV 的位置必须保持透明，不能平铺第二个车影。
+        fixed (byte* data = alpha) _images.Add(id, Image(w, h, data, LinearSprite, shadow: true));
         return id;
     }
 #endif

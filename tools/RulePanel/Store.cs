@@ -28,17 +28,29 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     public bool Tunable;
     public bool Pending=>Virtual && Weather==null;
     public bool Included=>Present;
-    public string Caption="",DefaultText="";
+    public string Caption="";
+    string defaultText="";
+    public string DefaultText
+    {
+        get=>AutoTime==null?defaultText:AutoTime().ToString("0.#####",CultureInfo.InvariantCulture);
+        set=>defaultText=value;
+    }
     public string[]? Menu;
     public double? Minimum,Maximum;
     public bool Vector;
     public bool? RestorePresence;
-    public bool Present=>RestorePresence??(!Virtual || Value!=Original);
+    public string SimpleGroup="", SimpleHelp="", SimpleTitle="";
+    public bool Whole,Switch;
+    public bool Layout=>Section==Nex.Core.ModelLayout.Section;
+    public bool Simple=>SimpleGroup!="";
+    public Func<float>? AutoTime;
+    public bool Present=>RestorePresence??(AutoTime!=null||Simple||Layout?Value.Length!=0:!Virtual || Value!=Original);
     public bool Changed=>Value!=Original || Virtual==Present;
     string? module;
     public string Module=>module??=Classify();
     string Classify()
     {
+            if(SimpleGroup=="开火表现")return "Art";
             if(File.Name=="SkirmishAi.beta.ini")return "AI";
             if(Section.StartsWith("Motion.") || Key.StartsWith("Motion."))return "Rules";
             if(File.Name is "artmd.ini" or "idle.json" or "layout.json" || Key is "Image" or "Sequence" or "Cameo" or "AltCameo" or "Voxel" or "Anim" or "Trailer" or "EliteImage" or "TurretAnim" ||
@@ -54,10 +66,19 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     public string Check(string input)
     {
         string s=Token==JsonTokenType.String?input:input.Trim();
-        if(s==Original)return s;
+        if(Layout){Nex.Core.ModelLayout.Parse(s);return s;}
+        if(s==Original || (AutoTime!=null||Simple) && s.Length==0)return s;
+        if(Switch)
+        {
+            if(s.Equals("yes",StringComparison.OrdinalIgnoreCase)||s.Equals("no",StringComparison.OrdinalIgnoreCase))return s.ToLowerInvariant();
+            throw new ArgumentException("请选择沿用默认、是或否。");
+        }
+        if(Whole&&!int.TryParse(s,NumberStyles.Integer,CultureInfo.InvariantCulture,out _))throw new ArgumentException("请填写整数。");
         if(Minimum is double min && (!double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out var numValue) ||
             !double.IsFinite(numValue) || numValue<min || numValue>Maximum))
             throw new ArgumentException($"请输入 {min} 到 {Maximum} 之间的数字。");
+        if(Key.Contains("Color",StringComparison.OrdinalIgnoreCase)&&Original.Split(',') is {Length:3} parts&&parts.All(v=>byte.TryParse(v,out _))&&
+            (s.Split(',') is not {Length:3} rgb||rgb.Any(v=>!byte.TryParse(v,out _))))throw new ArgumentException("颜色需填写三个 0 至 255 的整数。");
         if(Vector)
         {
             var v=s.Split(',');
@@ -230,6 +251,8 @@ sealed class Store
         string keyboard=Path.Combine(Root,@"assets\YR\MixFiles\langmd\keyboardmd.ini");
         if(File.Exists(keyboard))Files.Add(new(keyboard));
         Tuning.Extend(Files);
+        BuildTimes.Extend(Files);
+        SimpleOptions.Extend(Files);
         var all=Files.SelectMany(s=>s.Fields).ToList();
         var lookup=all.ToLookup(f=>f.File.Name+"|"+f.Section,Eq);
         const string beta="rulesmd.beta.ini",units="OriginalUnits.beta.ini",sites="OriginalBuildings.beta.ini";
@@ -248,6 +271,21 @@ sealed class Store
             ["OriginalSiteWarheads"]="弹头",["OriginalProjectileTypes"]="弹体",["OriginalSiteProjectiles"]="弹体"
         };
         var indexed=new HashSet<Field>();
+        var layoutSource=Files.First(s=>s.Name==beta);
+        var layouts=new Dictionary<string,Field>(Eq);
+        foreach(var f in Local(Nex.Core.ModelLayout.Section))
+        {
+            f.Tunable=true;f.Caption="素材操作图";
+            layouts[f.Key]=f;
+        }
+        Field LayoutFor(string id)
+        {
+            if(layouts.TryGetValue(id,out var layout))return layout;
+            layout=new(layoutSource,Nex.Core.ModelLayout.Section,id.ToLowerInvariant(),"",-1,0){Tunable=true,Caption="素材操作图"};
+            layoutSource.Fields.Add(layout);
+            layouts.Add(id,layout);
+            return layout;
+        }
         foreach(var f in all.Where(f=>(f.File.Name is units or sites)&&families.ContainsKey(f.Section)))
         {
             string id=f.Value,category=families[f.Section];
@@ -257,6 +295,7 @@ sealed class Store
             var rows=lookup[f.File.Name+"|"+id].Concat(Local(local)).GroupBy(r=>r.Key,Eq).Select(g=>g.Last()).ToList();
             if(rows.Count==0)continue;
             if(unit && rows.Any(r=>r.Key=="Naval"&&r.Value.Equals("yes",StringComparison.OrdinalIgnoreCase)))category="海军";
+            if(unit||category=="建筑")rows.Add(LayoutFor(type));
             string label=names.GetValueOrDefault(type)??rows.FirstOrDefault(r=>r.Key=="Name")?.Value??id;
             var page=new Page(category,label==id?id:$"{label}   ·   {id}",id,rows);
             page=Catalog.Translate(page);Pages.Add(page);indexed.UnionWith(rows);
@@ -266,22 +305,28 @@ sealed class Store
         {
             var (file,section)=set.Key;
             string category=file.Name switch{
+                beta when section=="GAGUN"=>"建筑",
                 beta when section.StartsWith("Motion.") || set.Any(f=>f.Key.StartsWith("Motion."))=>"向量轨迹",
                 beta when Local("NexUnitVariants").Any(f=>Eq.Equals(f.Key,section)) && set.Any(f=>f.Key.StartsWith("Flight."))=>"飞机",
                 "SkirmishAi.beta.ini"=>"AI 指挥","Skills.ini"=>"技能","KeyCommands.ini" or "keyboardmd.ini"=>"操作与键位",
                 "DeathTypes.ini" or "DeathTypes.json" or "DeathEvents.ini" or "DeathConditions.ini" or "CrashSurfaces.ini" or "FlightCrash.json"=>"坠毁与死亡",
                 "species.json"=>"生态","layout.json" or "idle.json" or "artmd.ini"=>"美术与动画",
                 "rulesmd.ini"=>"共用规则",beta=>"世界与系统",sites or units=>"基础索引",_=>"地形与火山"};
-            string name=Titles.GetValueOrDefault(section)??set.FirstOrDefault(f=>f.Key=="Name")?.Value??section;
+            string name=section=="GAGUN"?"机枪塔":Titles.GetValueOrDefault(section)??set.FirstOrDefault(f=>f.Key=="Name")?.Value??section;
             if(name!=section)name+="   ·   "+section;
             if(category is "坠毁与死亡" or "地形与火山" or "美术与动画")name+="  /  "+file.Name;
-            Pages.Add(new Page(category,name,section,set.ToList()));
+            var loose=set.ToList();
+            if(category is "飞机" or "建筑")loose.Add(LayoutFor(section));
+            if(section==Nex.Core.ModelLayout.Section)name="素材操作图";
+            Pages.Add(new Page(category,name,section,loose));
         }
         var split=Pages.SelectMany(p=>p.Fields.GroupBy(f=>f.Module).Select(g=>p with { Fields=g.ToList() })).ToList();
         Pages.Clear();
         foreach(var page in split)
         {
-            if(page.Group=="美术与动画" && Eq.Equals(page.Fields[0].File.Name,"artmd.ini") &&
+            if(page.Group=="美术与动画" && page.Fields.FirstOrDefault(x=>x.SimpleTitle!="") is {} title)
+                Pages.Add(page with {Title=title.SimpleTitle+"   ·   "+page.Code+"  /  "+page.SourceName});
+            else if(page.Group=="美术与动画" && Eq.Equals(page.Fields[0].File.Name,"artmd.ini") &&
                names.TryGetValue(page.Code,out string? display))
                 Pages.Add(Catalog.Translate(page with {Title=display+"   ·   "+page.Code}));
             else Pages.Add(Catalog.Translate(page));
@@ -317,6 +362,7 @@ sealed class Store
     public Page? Related(Field f)=>f.File.Name=="rulesmd.ini"?null:References.GetValueOrDefault(Link(f.Key)+"|"+f.Value);
     public string[] Options(Field f)
     {
+        if(f.Layout)return [];
         if(f.Menu!=null)return f.Menu;
         if(f.Key=="Sequence" && f.File.Name!="artmd.ini")return [];
         if(f.Key=="Warhead" && f.Original.Contains(','))return [];
@@ -361,7 +407,7 @@ sealed class Store
     }
     public string Save(string backupRoot)
     {
-        foreach(var file in Files)Tuning.Validate(file);
+        foreach(var file in Files){Tuning.Validate(file);SimpleOptions.Validate(file);}
         Weather?.ValidateForSave();
         var sets=Changes.GroupBy(f=>f.File).Select(g=>(File:g.Key,New:g.Key.Build())).ToArray();
         if(sets.Length==0)throw new InvalidOperationException("没有改动。");

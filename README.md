@@ -2,7 +2,7 @@
 
 Beta 主菜单 → 游戏设置 → 画质等级。可选自动、极低、低、中、高、超高，下次进入战场生效。见[各档效果与新素材接入说明](docs/GraphicsQuality.md)。
 
-- 双击 run-alpha.cmd 启动 AlphaBC7 兼容版。保留 Alpha 定型版主程序、核心逻辑和规则，使用支持 NEX 地形的引擎和依赖，启动时不编译。
+- 双击 run-alpha.cmd 编译并启动当前 Alpha（.NET 10 SDK）。Alpha、Debug、Release 与 Beta 共用盟军航电按键。AlphaBC7 保留为原定型兼容副本。
 - 双击 run-beta.cmd 编译并启动开发版，需 .NET 10 SDK。开发时打开 NexEngine.slnx，选择 Beta。源码在 Nex.Core、Nex.Engine、Nex.Game，测试在 Nex.Tests。
 - 数值和美术配置在 rules，β 专用数值在 rulesmd.beta.ini。构建输出在 Nex.Game\bin\Beta\net10.0。
 - 两版共用 assets\YR 中的地图、物件等资源和 assets\terrain\NexTiles 中的六套 NEX 原生地形。移动项目时保留整个 assets 目录。RA2_DIR 指向 YR 时，其同级 terrain\NexTiles 下必须有配套的 .nxt 和 .dds。制作工具见 [NativeGround](tools/NativeGround/README.md)。

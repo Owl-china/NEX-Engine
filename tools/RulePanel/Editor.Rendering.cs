@@ -85,7 +85,8 @@ internal partial class Editor
             var f=pair.F;
             if(tag!=pair.Tag)
             {
-                if(tag!="" || preview || pair.Weather!=null)
+                if(pair.Tag.StartsWith("§"))AddGroup(pair.Tag);
+                else if(tag!="" || preview || pair.Weather!=null)
                 {
                     string name=rawView||pair.Weather!=null?pair.Tag:
                         (preview?"":pair.Tag.StartsWith("共享")?"共享 · ":"关联 · ")+SectionName(f);
@@ -93,6 +94,7 @@ internal partial class Editor
                 }
                 tag=pair.Tag;
             }
+            if(IsFolded(pair.Tag)){end=Math.Min(rowsToShow.Count,end+1);continue;}
             if(pair.Weather is {} d)AddWeatherRow(f,d);
             else if(reusableRows.Remove(f,out var existing))
             {

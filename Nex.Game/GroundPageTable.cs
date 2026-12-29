@@ -53,14 +53,13 @@ internal sealed class GroundPageTable
     internal static int RootSide(GraphicsQuality quality,int count)
     {
         // Bound total pinning across climates. Never resize a resident page mid-match.
-        int side=quality.Level switch { QualityLevel.VeryLow => 64,
-            QualityLevel.Low or QualityLevel.Medium => 128, _ => 256 };
+        int side=quality.RootSide;
         long budget=RootBudget(quality);
         while(side>32 && count*4L*side*side>budget)side/=2;
         return side;
     }
 
-    static long RootBudget(GraphicsQuality q)=>q.CacheMiB*(q.Level==QualityLevel.Ultra?4L:2L)*1024*1024;
+    static long RootBudget(GraphicsQuality q)=>(long)q.CacheMiB*q.RootBudgetMultiplier*1024*1024;
     // Use only the available space in the existing base budget. All cliff
     // pages in this match must fit together. No camera-driven substitutions.
     internal static bool CliffPagesFit(GraphicsQuality q,int count,int side,int cliffs)

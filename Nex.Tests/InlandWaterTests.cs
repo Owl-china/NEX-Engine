@@ -70,6 +70,7 @@ internal static class InlandWaterTests
             Ra2Game.InlandTour.All(s=>s.View is 184 or 185 or (>=193 and <=198)),
             "河湖巡览与原海洋、山脉取景编号不冲突");
         CheckBasins(t,preview);
+        CheckCoastSeams(t,preview);
         CheckPonds(t,preview);
         CheckCreek(t,preview);
         CheckWaterfront(t,preview);
@@ -77,6 +78,71 @@ internal static class InlandWaterTests
         t.Check(stone.Length==4*Alluvium.Side*Alluvium.Side && stone.SequenceEqual(Alluvium.Build()) &&
             Enumerable.Range(0,stone.Length/4).Count(i=>stone[i*4+1]>=120)>2000,
             "砂砾、卵石与反射细节固定生成，换局和镜头折返不重排");
+    }
+
+    private static void CheckCoastSeams(TestRunner t,InlandWater settings)
+    {
+        const int size=16;
+        var sea=new bool[size*size];
+        for(int y=0;y<size;y++)
+        for(int x=0;x<size;x++)sea[y*size+x]=x<5 || y<3 || x==7 && y==9;
+        var wet=new List<InlandField.SampleCell>();
+        var draw=new List<(int,int,int)>();
+        for(int y=0;y<size;y++)
+        for(int x=0;x<=6;x++)
+        {
+            wet.Add(new(x,y,16,0,x==0));
+            draw.Add((x,y,0));
+        }
+        wet.Add(new(8,8,1,0,false));
+        for(int y=7;y<=9;y++)
+        for(int x=7;x<=8;x++)draw.Add((x,y,0));
+        var field=InlandField.FromCells(settings,size,wet,draw.ToArray(),false,snow:true);
+        var strip=field.Get(7,8);
+        t.Check(strip.Active && !strip.Full && !field.EntireMap && !field.Get(6,8).Active &&
+            field.Get(8,8).Full && strip.A.W==0 && strip.B.W==1,
+            "雪岸一格窄滩的两端分别接海和池塘，保留两侧的水体分类");
+        int tx=WeatherLabMap.Center+110,ty=WeatherLabMap.Center+24;
+        var lake=new InlandField(settings,[(tx,ty,0),(tx+1,ty,0)],(x,y)=>x>tx);
+        var world=new GameWorld(size,size);
+        world.FillTerrain(0,0,7,size,TerrainType.Water);
+        var shore=new Shoreline(size,new byte[size*size],new int[256]);
+        for(int y=8;y<13;y++)shore.RegisterBank(7,y);
+        shore.Build(world);
+        var water=shore.Patch(6,8)!;
+        var bank=shore.Patch(7,8)!;
+        t.Check(water[Shoreline.N].Weight==0 && bank[0].WetBase==1 && bank[Shoreline.N].WetBase==0,
+            "潮汐遮罩结束时沿用同高共角的水膜，陆侧外缘不补水");
+        foreach(int n in new[]{4,8,16})
+        {
+            bool surf=true,mix=true;
+            for(int y=0;y<size;y++)
+            for(int x=0;x<size;x++)
+            {
+                var c=OuterShelf.SurfCorners(sea,size,x,y);
+                if(sea[y*size+x])surf&=c==Vector4.One;
+                for(int i=0;i<=n;i++)
+                {
+                    float f=i/(float)n;
+                    if(x+1<size)surf&=OceanMesh.SurfWeight(c,1,f)==
+                        OceanMesh.SurfWeight(OuterShelf.SurfCorners(sea,size,x+1,y),0,f);
+                    if(y+1<size)surf&=OceanMesh.SurfWeight(c,f,1)==
+                        OceanMesh.SurfWeight(OuterShelf.SurfCorners(sea,size,x,y+1),f,0);
+                }
+            }
+            for(int i=0;i<=n;i++)
+            {
+                float f=i/(float)n;
+                mix&=strip.Sample(0,f)==default && strip.Sample(1,f)==field.Get(8,8).Sample(0,f) &&
+                    strip.Sample(f,0)==field.Get(7,7).Sample(f,1) && strip.Sample(f,1)==field.Get(7,9).Sample(f,0) &&
+                    lake.Get(tx,ty).Sample(1,f)==lake.Get(tx+1,ty).Sample(0,f) &&
+                    Shoreline.Sample(water,1,f).WetBase==Shoreline.Sample(bank,0,f).WetBase;
+            }
+            t.Check(surf && OuterShelf.SurfCorners(sea,size,15,15)==Vector4.Zero,
+                $"拍岸抬升权重在凹岸、岛角和地图边缘连续，内陆不生浪（{n} 细分）");
+            t.Check(mix && !lake.Get(tx,ty).Full && lake.Get(tx+1,ty).Full,
+                $"海湖窄滩、淡水投影与水膜共边一致（{n} 细分）");
+        }
     }
 
     private static void CheckWaterfront(TestRunner t,InlandWater settings)

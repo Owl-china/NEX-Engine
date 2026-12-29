@@ -81,7 +81,11 @@ public static class UnitArtRules
         ["mtnk"] = "MTNK",
         ["ttnk"] = "TTNK",
         ["fv"] = "FV",
+#if NEX_BETA
+        ["harv"] = "CMIN",
+#else
         ["harv"] = "HARV",
+#endif
         ["mirage"] = "RTNK",
         ["prism"] = "SREF",
         ["robo"] = "ROBO",

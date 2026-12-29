@@ -56,8 +56,8 @@ namespace Nex.Engine
 
         // 同一张无缝噪声纹理供所有天气共用，使用固定大小的局部画幅。
         public void WeatherQuad(Texture noise, WeatherEffect effect, Vector4 rect, Vector4 settings,
-            Vector4 motion, Vector4 shape, Vector4 medium, Vector4 light)
-            => DrawList.WeatherQuad(noise.Id, effect, rect, settings, motion, shape, medium, light);
+            Vector4 motion, Vector4 shape, Vector4 medium, Vector4 light, Texture? regionMap = null)
+            => DrawList.WeatherQuad(noise.Id, effect, rect, settings, motion, shape, medium, light, regionMap?.Id);
     }
 }
 
@@ -90,11 +90,13 @@ namespace Nex.Engine.Native
         }
 
         internal void WeatherQuad(int id, WeatherEffect effect, Vector4 rect, Vector4 settings,
-            Vector4 motion, Vector4 shape, Vector4 medium, Vector4 light)
+            Vector4 motion, Vector4 shape, Vector4 medium, Vector4 light, int? regionMap)
         {
             Flush();
             // t2 is shared with the inland material. Rebind it after other scene passes.
-            if (effect is WeatherEffect.Column or WeatherEffect.Canopy or WeatherEffect.Lens)
+            if (effect == WeatherEffect.Fall)
+                _cmd.SetGraphicsRootDescriptorTable(5, _images[regionMap ?? id].View);
+            else if (effect is WeatherEffect.Column or WeatherEffect.Canopy or WeatherEffect.Lens)
                 _cmd.SetGraphicsRootDescriptorTable(5, _windReady ? _windSurface!.View : _images[id].View);
             var pose = new Pose(default, default, settings, motion, shape, medium, light);
             _cmd.SetGraphicsRoot32BitConstants(1, pose, 0);
@@ -708,6 +710,14 @@ namespace Nex.Engine.Native
         }
         float4 FallPS(Fragment i):SV_Target {
             float2 world=(i.pos.xy-motion.xy)*motion.z;
+            // Fall uses t2 for the static grid (level, climate + 1). Unmapped cells
+            // and out-of-bounds loads read zero. Flat single-climate maps skip it.
+            if(settings.z>0) {
+                float2 tile=world.y/30+float2(1,-1)*(world.x-30)/60;
+                float2 info=sceneWind.Load(int3(floor(tile),0));
+                if(info.x>0)info=sceneWind.Load(int3(floor(tile+round(info.x*255)*.5),0));
+                if(abs(info.y*255-settings.z)>.25)discard;
+            }
             float z=1/motion.z;
             float nearView=smoothstep(.82,2.37,z);
             float2 grid=motion.w==0 ? float2(34,63) : float2(39,43);

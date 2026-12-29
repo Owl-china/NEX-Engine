@@ -26,7 +26,7 @@ internal partial class Editor
         };
         WeatherBack.Click+=(_,_)=>Back();
         WeatherUndoButton.Click+=(_,_)=>RunAction(()=>{
-            Book.UndoPreset();
+            WeatherEdit("撤销导入",Book.UndoPreset);
             loading=true;Filter.Clear();loading=false;
             Render();
             Status.Text="已撤销本次天气导入，之前的改动已保留";
@@ -45,7 +45,16 @@ internal partial class Editor
     {
         if(Objects.SelectedItem==null)return;
         Objects.ScrollIntoView(Objects.SelectedItem);
-        if(module!=WeatherBook.Module)return;
+        if(module!=WeatherBook.Module)
+        {
+            if(FindScroll(Objects) is {ViewportHeight:>0} list)
+            {
+                double index=Objects.SelectedIndex;
+                if(index<list.VerticalOffset||index>=list.VerticalOffset+list.ViewportHeight)
+                    list.ScrollToVerticalOffset(Math.Max(0,index-3));
+            }
+            return;
+        }
         static ScrollViewer? FindScroll(DependencyObject root)
         {
             if(root is ScrollViewer viewer)return viewer;
@@ -62,11 +71,15 @@ internal partial class Editor
 
     void FitNavigation(double width)
     {
-        bool small=width<1090;
+        bool small=width<1120;
+        UndoEdit.Visibility=RedoEdit.Visibility=width<1030?Visibility.Collapsed:Visibility.Visible;
+        Multi.Visibility=width<1040?Visibility.Collapsed:Visibility.Visible;
+        Pins.Visibility=width<990?Visibility.Collapsed:Visibility.Visible;
+        Rules.Content=small?"规则":"⚙  规则";Art.Content=small?"图像":"▧  图像";
         Brand.Margin=new Thickness(0,0,small?12:28,0);
         foreach(var b in new[]{Rules,Art,AI,WeatherNav})b.Margin=new Thickness(0,2,small?12:17,0);
-        WeatherNav.Content="天气";
-        AI.Content=width<1000?"行为":"电脑行为";
+        WeatherNav.Content=small?"天气":"☁  天气";
+        AI.Content=width<1000?"行为":small?"电脑行为":"◎  电脑行为";
     }
     Page[] BrowseWeather(string q)
     {
@@ -125,7 +138,19 @@ internal partial class Editor
         if(Book.Profiles.TryGetValue(page.Code,out var p))
         {
             string sec="Weather."+page.Code+"/";
-            if(Book.Definitions.ContainsKey(sec+"Enabled"))
+            if(Book.HasSchedule)
+            {
+                var plan=Book.DraftSchedule();
+                var row=plan[Enum.Parse<Nex.Core.WeatherType>(page.Code)];
+                string sites=string.Join("、",Book.Current[sec+"Theaters"].Value.EnumerateArray().Select(x=>x.GetString()!)
+                    .Where(site=>plan.Weight(row.Type,Nex.Core.WeatherClimates.From(site),true,true)>0)
+                    .Select(code=>Book.Option("theaters",code)));
+                string state=!row.Enabled?"已停用":!plan.Settings.Enabled?"自动排程已关闭":
+                    sites.Length==0?"仅手动":sites;
+                caption=state+"    ·    "+Book.WindowLabel(row)+$"    ·    {row.MinSeconds}–{row.MaxSeconds} 秒";
+                if(row.Warn && plan.Settings.WarningSeconds>0)caption+=$"    ·    提前 {plan.Settings.WarningSeconds} 秒预警";
+            }
+            else if(Book.Definitions.ContainsKey(sec+"Enabled"))
             {
                 string V(string key)=>Book.Current[sec+key].Value.ToString();
                 string sites=string.Join("、",Book.Current[sec+"Theaters"].Value.EnumerateArray().Select(x=>Book.Option("theaters",x.GetString()!)));
@@ -136,13 +161,15 @@ internal partial class Editor
             }
             else if(page.Code=="Clear")caption="晴朗间隔    ·    云影从中档启用    ·    穿云光从高档启用";
             else caption="自动 "+p.GetProperty("minSeconds")+"–"+p.GetProperty("maxSeconds")+" 秒    ·    强度 "+
-                p.GetProperty("minIntensity")+"–"+p.GetProperty("maxIntensity")+"    ·    排程由代码控制";
+                p.GetProperty("minIntensity")+"–"+p.GetProperty("maxIntensity")+"    ·    请更新天气目录以编辑排程";
         }
+        else if(page.Code=="Schedule")caption="自动排程与地形    ·    「资料」可试算每种天气的出现概率";
         else caption+="    ·    "+page.Group+"    ·    "+(page.Group==WeatherBook.Weights?"右键恢复默认可沿用单位自身重量":"打开右侧资料查看说明");
         string term=Filter.Text.Trim().Length>0?Filter.Text.Trim():searchHint??"";
         if(term.Length>0)caption="「"+term+"」    "+weatherVisibleCount+" 项    ·    "+caption;
         WeatherSummary.Text=caption;
         WeatherSummary.ToolTip=caption;
+        refreshChance?.Invoke();
     }
     List<EditorEntry> EditorRows(Page? page,string q)
     {
@@ -193,7 +220,7 @@ internal partial class Editor
     }
     int ApplyWeatherPreset(string json)
     {
-        int n=Book.ImportForReview(json);
+        int n=0;WeatherEdit("天气预设",()=>n=Book.ImportForReview(json));
         if(n==0){Status.Text="预设与当前天气参数一致";return 0;}
         loading=true;preview=true;Filter.Clear();loading=false;
         Render();

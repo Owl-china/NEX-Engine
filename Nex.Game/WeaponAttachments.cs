@@ -79,6 +79,11 @@ public sealed partial class Ra2Game
                 var key=type+"@empty";
                 _unitArts[key]=unloaded;
                 _emptyRacks[type]=key;
+                var red=unloaded.WithPalette(_enemyVoxelColors);
+                red.PrebakeGroundShadow();
+                var redKey=EnemyArtKey(key);
+                _unitArts[redKey]=red;
+                _emptyRacks[EnemyArtKey(type)]=redKey;
             }
             catch(InvalidDataException){ /* Keep the normal model. */ }
         }

@@ -23,11 +23,7 @@ public sealed partial class Ra2Game
         {
             DrawOre();
             foreach(int i in _visibleDecorations)
-            {
-                var plant=_decorations[i];
-                if(plant.Sprite.IsGroundCover)DrawDecorationBody(plant);
-                else _drawOrder.Add(SceneItem.Point(plant.CellX+.8f,plant.CellY+.8f,i));
-            }
+                QueueDecoration(i);
         }
         QueueScenery();
         _sceneOrder.Sort(_drawOrder);

@@ -50,6 +50,26 @@ public sealed partial class Ra2Game
     private readonly Dictionary<string,(int Walk,int Fire)> _spriteVehicles=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string,UnitArt> _otherInfantry = new(StringComparer.OrdinalIgnoreCase);
 
+    // 共享 harv 操作的车型仍有独立的车体和部件，倒矿时才使用原版 UnloadingClass。
+    private readonly Dictionary<string,string> _unloadModels = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static string? UnloadModel(OriginalUnits data,string profile)
+    {
+        var id=MediaRules.Clean(data.FindType(profile)?.Effective.GetValueOrDefault("UnloadingClass"));
+        return id!=null && data.FindCode(id) is {Family:"VehicleTypes"} model ? model.Type : null;
+    }
+
+    private string ModelTypeOf(Unit unit)
+    {
+        if(unit.Type!="harv" || unit.ProfileType==unit.Type || !_unitArts.ContainsKey(unit.ProfileType))
+            return unit.Type;
+        if(!unit.IsDead && _unloadModels.TryGetValue(unit.ProfileType,out var empty) &&
+            _world.HarvestStatusOf(unit) is {Phase:GameWorld.HarvestPhase.Unloading,Interrupted:false} &&
+            _world.HarvesterCargoOf(unit)>0 && _unitArts.ContainsKey(empty))
+            return empty;
+        return unit.ProfileType;
+    }
+
     // 只为当前地图存在的额外体素烘焙各朝向。已有 mesh、序列图与手工校准的车体继续优先。
     private void BindMedia(Ra2AssetLibrary library, Palette friendly,Palette hostile)
     {
@@ -58,6 +78,17 @@ public sealed partial class Ra2Game
         if(_map!=null)
             foreach(var placed in _map.Units) wanted.Add(MapScenario.EngineName(placed.Type));
         foreach(var u in _world.Units) wanted.Add(u.Type);
+        // 矿厂赠车、战车工厂出车和地图预置都可能晚于加载。不能按玩家阵营推断车型。
+        _unloadModels.Clear();
+        if(OriginalUnits.Active is {} data && data.Sections.TryGetValue("NexUnitRoles",out var roles))
+            foreach(var (profile,role) in roles)
+            {
+                if(!role.Equals("harv",StringComparison.OrdinalIgnoreCase)) continue;
+                wanted.Add(profile);
+                if(UnloadModel(data,profile) is not {} empty) continue;
+                wanted.Add(empty);
+                _unloadModels[profile]=empty;
+            }
         // Trial vessels can include non-purchasable civilian craft; request only the chosen three.
         if (InFrontier && _frontierRules is {Gyre:true,Fleet:true,NavalTrials:true} cfg)
         {
@@ -121,15 +152,10 @@ public sealed partial class Ra2Game
             var file=WithArtExtension(stem,".vxl");
             if(!library.Contains(file)) continue;
             if(!_voxelSprites.ContainsKey(key)) LoadVoxelUnit(library,friendly,key,file);
-            if(!_voxelSprites.ContainsKey(EnemyArtKey(key)) && key!="harv")
-                LoadVoxelUnit(library,hostile,key,file,EnemyArtKey(key));
-            foreach(var (palette,variant) in new[]{(friendly,key),(hostile,EnemyArtKey(key))})
-            {
-                if(!_turretSprites.ContainsKey(variant) && library.Contains(stem+"tur.vxl"))
-                    LoadVoxelTurret(library,palette,key,stem+"tur.vxl",variant);
-                if(!_barrelSprites.ContainsKey(variant) && library.Contains(stem+"barl.vxl"))
-                    LoadVoxelBarrel(library,palette,key,stem+"barl.vxl",variant);
-            }
+            if(!_turretSprites.ContainsKey(key) && library.Contains(stem+"tur.vxl"))
+                LoadVoxelTurret(library,friendly,key,stem+"tur.vxl",key);
+            if(!_barrelSprites.ContainsKey(key) && library.Contains(stem+"barl.vxl"))
+                LoadVoxelBarrel(library,friendly,key,stem+"barl.vxl",key);
         }
     }
 

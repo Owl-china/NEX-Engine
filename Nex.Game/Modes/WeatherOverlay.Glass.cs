@@ -210,7 +210,8 @@ internal sealed partial class WeatherOverlay
                 new((float)view/height,0,0,dust?2:frost>0?1:0),default,tint,new(_cursorX,_cursorY,0,0));
         }
         if (_lensCount==0 || _glassWater<.002f) return;
-        bool refract=quality.Allows(QualityLevel.Medium);
+        // 残珠仍按模拟层已有规则保留，关闭折射只切换绘法，避免复制帧缓冲。
+        bool refract=quality.LensRefraction;
         float scale=height*.001f;
         float wet=power*MathF.Min(1,_glassWater*5.7f);
         int count=0;

@@ -319,6 +319,15 @@ public sealed partial class Ra2Game
         return mine ? BattlePointer.Attack : canMove ? BattlePointer.Move : BattlePointer.NoMove;
     }
 
+    private (float X,float Y) OrderAnchor(Unit unit)
+    {
+        if (_unitPicks.TryAnchor(unit,out var point)) return point;
+        // 视口外没有拾取几何。沿用插值脚点、舰体升沉和飞行高度。
+        var feet=FeetPosition(unit);
+        if (unit.IsAircraft) feet.Y-=AircraftHoverLift(unit);
+        return feet;
+    }
+
     private void DrawOrderLines()
     {
         float age = _elapsed - _lastOrderSeconds;
@@ -326,9 +335,7 @@ public sealed partial class Ra2Game
         foreach (var unit in _world.SelectedUnits)
         {
             if (unit.Owner != PlayerOwner || !PointerRules.ShowLine(unit,age,_skills.ActionLineFrames)) continue;
-            var (x,y) = unit.RenderPosition(_battleClock.Fraction);
-            var a = GroundPointOf(x,y);
-            if (unit.IsAircraft) a.Y -= AircraftHoverLift(unit);
+            var a = OrderAnchor(unit);
             var b = GroundPointOf(unit.GoalX,unit.GoalY);
             if (!batch) { Renderer.BeginLineBatch(); batch = true; }
             Renderer.AddLine(a.X,a.Y,b.X,b.Y,1,0,1,0,1);

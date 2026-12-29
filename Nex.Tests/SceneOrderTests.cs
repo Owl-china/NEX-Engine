@@ -8,6 +8,19 @@ internal static class SceneOrderTests
 {
     public static void Run(TestRunner t)
     {
+#if NEX_BETA
+        // 原图 (149,92) 崖后格心深度 242，前方 (150,93) 的四级台地投到 239。
+        t.Equal(239f, TerrainCover.Lip(0,243,4,242), "崖后低地按前面岩地的高度裁切");
+        t.Equal(239.5f, TerrainCover.Lip(-.5f,243,4,242), "崖沿投影随横向位置变化");
+        t.Check(float.IsPositiveInfinity(TerrainCover.Lip(1,243,4,242)), "投影列在菱形外");
+        t.Check(float.IsPositiveInfinity(TerrainCover.Lip(0,243,4,245)), "已走出崖脚的单位不被回挡");
+        var dem = new byte[256*256*2];
+        for(int i=127;i<=128;++i) dem[(130*256+i)*2+1]=32;
+        var ridge = new TerrainCover.Ridge(dem);
+        t.Check(ridge.Horizon(0,0)<-90 && ridge.Horizon(0,0)>-110, "山后沿视线采用前缘高度");
+        t.Check(float.IsPositiveInfinity(ridge.Horizon(0,20)), "越过山峰后不再受后方山体遮挡");
+        t.Check(float.IsPositiveInfinity(ridge.Horizon(100,0)), "山体旁边的空列保持开阔");
+#endif
         var sorter = new SceneOrder();
         var random = new System.Random(250);
         foreach (int count in new[] { 4096, 255, 256, 1200 })
@@ -39,6 +52,28 @@ internal static class SceneOrderTests
         }
 
         var factory = Building(2, 32, 32, BuildingCatalog.WarFactoryDef);
+        // 建筑约束要求先画工厂。基地车和树错在工厂左前角，但树根仍比车更近。
+        var mcv = new Unit(9, "amcv", 1, 32.02f, 35.16f, 1);
+        var vehicle = new SceneItem(mcv.X, mcv.Y, 0, 0, null, mcv, -1);
+        var pine = SceneItem.Point(31.8f, 35.8f, 77);
+        Before(vehicle, pine, "空地上树根在车前");
+        foreach (var permutation in new[] {
+            new[] { pine, factory, vehicle }, new[] { vehicle, pine, factory },
+            new[] { factory, vehicle, pine } })
+        {
+            items.Clear();
+            items.AddRange(permutation);
+            sorter.Sort(items);
+            t.Check(items[0]==factory && items[1]==vehicle && items[2]==pine,
+                "加入工厂不反转左前角的车与树");
+        }
+        // 左后锚点是工厂的真实前置条件。楼的优先级提升不能跳过这个条件。
+        var rear = SceneItem.Point(31.7f, 34.8f, 78);
+        items.Add(rear);
+        sorter.Sort(items);
+        t.Check(items[0]==rear && items[1]==factory && items[2]==vehicle && items[3]==pine,
+            "建筑优先级调整保留楼后树木的遮挡约束");
+
         foreach (int x in new[] { 30, 31, 32, 33 })
             Before(factory, Building(1, x, 35, BuildingCatalog.BarracksDef), $"兵营位于工厂侧前方 x={x}");
         foreach (var d in BuildingCatalog.All)
@@ -55,6 +90,11 @@ internal static class SceneOrderTests
         var dock = Building(3, 10, 10, BuildingCatalog.AirfieldDef);
         var jet = new Unit(5, "beag", 1, 11, 11, 1);
         jet.ConfigureAircraft(4, 2, 0);
+        jet.SetHomeAirfield(3);
+        t.Check(!SceneItem.OnPad(jet), "仅有母机场记录不沿用机场锚点");
+        jet.SetParkedPad(0);
+        t.Check(SceneItem.OnPad(jet), "真实停机位沿用机场锚点");
+        jet.SetParkedPad(-1);
         var parked = SceneItem.Building(dock.Structure!, jet);
         var tree = SceneItem.Point(10.2f, 12.1f, 0);
         items.Clear();
@@ -71,5 +111,14 @@ internal static class SceneOrderTests
         Before(mine, SceneItem.Building(mine.Structure!, harv), "矿车停在卸矿槽上方");
         Before(SceneItem.Point(2, 2, 4), SceneItem.Point(2, 2, 5), "同深度同类按固定编号排序");
         Before(SceneItem.Point(11, 11, 4), new SceneItem(11,11,0,0,null,harv,-1), "同一落点单位压过装饰");
+        foreach (var kind in new[] { EffectKind.Casing, EffectKind.WingShard })
+        {
+            var fragment = new Effect(kind, 10, 10, .1f, 1) { Altitude=.01f };
+            t.Check(!Ra2Game.SettledDebris(fragment), $"{kind} 在飞行中保留特效层");
+            fragment.Altitude=0;
+            t.Check(Ra2Game.SettledDebris(fragment), $"{kind} 落地转入地面层");
+        }
+        t.Check(!Ra2Game.SettledDebris(new Effect(EffectKind.Impact, 10, 10, .1f, 1)),
+            "地面命中特效不受残片排序影响");
     }
 }

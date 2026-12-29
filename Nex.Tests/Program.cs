@@ -8,6 +8,24 @@ internal static class Program
     {
         var runner = new TestRunner();
 #if NEX_BETA
+        if (Array.IndexOf(args, "--weather") >= 0)
+        {
+            RunSuite(runner, "环境天气与强度过渡", WeatherTests.Run);
+            RunSuite(runner, "地形、时钟与伴随天气", WeatherClimateTests.Run);
+            RunSuite(runner, "天气持续声与循环接缝", WeatherAudioTests.Run);
+            return runner.Report();
+        }
+        if (Array.IndexOf(args, "--quality") >= 0)
+        {
+            RunSuite(runner, "画质分级与配置迁移", GraphicsQualityTests.Run);
+            RunSuite(runner, "单位模型选取与高度", UnitPickingTests.Run);
+            return runner.Report();
+        }
+        if(Array.IndexOf(args,"--frontier-studio")>=0)
+        {
+            RunSuite(runner,"五境前哨实时调试隔离",FrontierStudioTests.Run);
+            return runner.Report();
+        }
         if (args.Length==2 && args[0]=="--studio")
         {
             RunSuite(runner,"调试台配置重读",t=>FlightTuningTests.ReadPanel(t,args[1]));
@@ -74,6 +92,7 @@ internal static class Program
         RunSuite(runner, "建造预览与网格吸附", BuildPlacementTests.Run);
 #if NEX_BETA
         RunSuite(runner, "单位模型选取与高度", UnitPickingTests.Run);
+        RunSuite(runner, "坡面接地阴影", VehicleShadowTests.Run);
 #endif
         RunSuite(runner, "低电力雷达", RadarPowerTests.Run);
         RunSuite(runner, "载具碾压步兵", CrushTests.Run);
@@ -117,6 +136,7 @@ internal static class Program
         RunSuite(runner, "火山流场与熔体覆盖物", VolcanoTests.Run);
         RunSuite(runner, "实弹落水", WaterImpactTests.Run);
         RunSuite(runner, "环境天气与强度过渡", WeatherTests.Run);
+        RunSuite(runner, "地形、时钟与伴随天气", WeatherClimateTests.Run);
         RunSuite(runner, "海面波浪与潮汐", SeaWaveTests.Run);
         RunSuite(runner, "天气鸟叫素材", AmbientBirdSoundTests.Run);
         RunSuite(runner, "天气持续声与循环接缝", WeatherAudioTests.Run);

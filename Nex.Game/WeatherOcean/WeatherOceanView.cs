@@ -59,7 +59,7 @@ public sealed partial class Ra2Game
         var floor = _oceanMesh.Laboratory=new OceanMesh.LabFloor(_waterDepth);
         var gravel=InlandField.BeginGravel(InlandWater.Config,GraphicsQuality.Active);
         if (InlandWater.Config.Enabled)
-            _oceanMesh.Fresh=new InlandField(InlandWater.Config,_waterCells,floor.Inland);
+            _oceanMesh.Fresh=new InlandField(InlandWater.Config,_waterCells,floor.InlandCorner);
         _sea.StormSounding = (x,y,u,v,depth) => floor.Inland(x,y) ? 0f : floor.Sounding(x,y,u,v,depth);
         IndexLabWater();
         PrepareIce();

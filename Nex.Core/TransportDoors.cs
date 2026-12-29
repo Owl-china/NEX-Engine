@@ -14,6 +14,7 @@ public sealed record TransportSettings
     public float Approach { get; init; } = .54f;
     public float Tolerance { get; init; } = .82f;
     public float TransferSeconds { get; init; } = .24f;
+    public float WalkSpeedScale { get; init; } = 1f;
     public float LoadFlashSeconds { get; init; } = .18f;
     public float LoadFlashStrength { get; init; } = .78f;
     public float CushionInterval { get; init; } = .135f;
@@ -28,6 +29,7 @@ public sealed record TransportSettings
         Approach=Read(row,"Approach",Approach,.25f,1.2f),
         Tolerance=Read(row,"Tolerance",Tolerance,.4f,1.2f),
         TransferSeconds=Read(row,"TransferSeconds",TransferSeconds,0,.35f),
+        WalkSpeedScale=Read(row,"WalkSpeedScale",WalkSpeedScale,.25f,3f),
         LoadFlashSeconds=Read(row,"LoadFlashSeconds",LoadFlashSeconds,0,.35f),
         LoadFlashStrength=Read(row,"LoadFlashStrength",LoadFlashStrength,0,1),
         CushionInterval=Read(row,"CushionInterval",CushionInterval,.07f,.6f)
@@ -45,7 +47,28 @@ public readonly record struct TransportDoor(Vector2 Center, Vector2 Normal, floa
     public static bool SideDoors(Unit host) =>
         (UnitRules.Get(host.Type)?.Door ?? (host.IsHelicopter ? DoorLayout.Sides : DoorLayout.Rear))==DoorLayout.Sides;
 
+    internal static TransportDoor Custom(Unit host,Vector3 p)
+    {
+        var (sn,cs)=MathF.SinCos(host.BodyAngle);
+        var local=new Vector2(cs*p.X-sn*p.Y,sn*p.X+cs*p.Y);
+        return new(new(host.X,host.Y),Vector2.Normalize(local),local.Length());
+    }
     public static TransportDoor For(Unit host, Vector2 from, bool opposite=false)
+    {
+        if(ModelLayout.For(host.ProfileType)?.Points[ModelLayout.Board] is {Count:>0} points)
+        {
+            var best=Custom(host,points[0]);float score=float.PositiveInfinity;
+            foreach(var p in points)
+            {
+                var d=Custom(host,p);
+                float dist=Vector2.DistanceSquared(from,d.Approach);
+                if(dist<score){score=dist;best=d;}
+            }
+            return best;
+        }
+        return Default(host,from,opposite);
+    }
+    internal static TransportDoor Default(Unit host,Vector2 from,bool opposite)
     {
         var center=new Vector2(host.X,host.Y);
         var (sin,cos)=MathF.SinCos(host.BodyAngle);
@@ -59,7 +82,9 @@ public readonly record struct TransportDoor(Vector2 Center, Vector2 Normal, floa
 
 public sealed partial class Unit
 {
-    private Vector2 _doorFrom, _doorTo, _hostStart;
+    private Vector2 _doorFrom, _doorTo, _portLocal;
+    public bool WalkingDoor => _transferLeft>0 && (ShowingEntry || !IsLoaded && !IsDead && _enteringHost==null);
+    public float DoorWalkTime => _transferTime-_transferLeft;
     private float _lastTransferStep;
     private float _transferLeft, _transferTime, _flashLeft;
     private Unit? _enteringHost;
@@ -88,7 +113,8 @@ public sealed partial class Unit
         var direction=landing-door.Center;
         if(Vector2.Dot(direction,door.Normal)>=.90f*direction.Length())return true;
         _turningRamp=true;
-        _bodyAngle=RotateTowards(_bodyAngle,MathF.Atan2(-direction.Y,-direction.X),_bodyStepRate*dt);
+        float delta=MathF.Atan2(direction.Y,direction.X)-MathF.Atan2(door.Normal.Y,door.Normal.X);
+        _bodyAngle=RotateTowards(_bodyAngle,_bodyAngle+delta,_bodyStepRate*dt);
         return false;
     }
 
@@ -96,24 +122,37 @@ public sealed partial class Unit
     internal void ThroughDoor(Unit host, TransportDoor door, Vector2 ground, bool entering)
     {
         if (entering) host._flashLeft=TransportSettings.Active.LoadFlashSeconds;
-        _transferTime=_transferLeft=TransportSettings.Active.Enabled?TransportSettings.Active.TransferSeconds:0;
-        _enteringHost=entering && _transferTime>0 ? host:null;
-        _hostStart=door.Center;
+        var cfg=TransportSettings.Active;
         _lastTransferStep=0;
+        var (sin,cos)=MathF.SinCos(host.BodyAngle);
+        _portLocal=Vector2.Transform(door.Port-door.Center,new Matrix3x2(cos,-sin,sin,cos,0,0));
         var port=door.Port;
         // 载具投影以格前角为锚，步兵以脚下为锚。
         if (!IsVehicle) port+=new Vector2(.5f);
         _doorFrom=entering?ground:port;
         _doorTo=entering?port:ground;
-        if (!entering && TransportSettings.Active.Enabled) SetBodyAngle(MathF.Atan2(door.Normal.Y,door.Normal.X));
+        // 以乘员本身的格速走完最后一段。卸载落点被同伴占用时，远一些的位置相应多走几步。
+        var path=_doorTo-_doorFrom;
+        float speed=Math.Max(.01f,_baseSpeed*RankSpeed*cfg.WalkSpeedScale);
+        _transferTime=_transferLeft=cfg.Enabled && cfg.TransferSeconds>0
+            ? Math.Max(cfg.TransferSeconds,path.Length()/speed) : 0;
+        _enteringHost=entering && _transferTime>0 ? host:null;
+        if(cfg.Enabled && path.LengthSquared()>1e-6f) SetBodyAngle(MathF.Atan2(path.Y,path.X));
     }
 
     private (float X,float Y) DoorPosition(float fraction)
     {
         float u=Math.Clamp(1-(_transferLeft+(1-fraction)*_lastTransferStep)/_transferTime,0,1);
-        var end=_enteringHost==null?new Vector2(X,Y):
-            _doorTo+new Vector2(_enteringHost.X,_enteringHost.Y)-_hostStart;
-        var p=Vector2.Lerp(_doorFrom,end,u*u*(3-2*u));
+        var end=_doorTo;
+        if(_enteringHost is {} host)
+        {
+            // 进舱期间载具可转向。出口一旦离车就固定在下车瞬间的位置。
+            var (x,y)=host.RenderPosition(fraction);
+            end=new Vector2(x,y)+Vector2.Transform(_portLocal,Matrix3x2.CreateRotation(host.BodyAngle));
+            if(!IsVehicle) end+=new Vector2(.5f);
+        }
+        var p=Vector2.Lerp(_doorFrom,end,u);
+        if(_enteringHost==null) p+=new Vector2(X,Y)-_doorTo;
         return (p.X,p.Y);
     }
 }
@@ -153,9 +192,11 @@ public sealed partial class GameWorld
         int n=p.IsVehicle?1:2, radius=BoardingSearchRadius*n;
         int cx=(int)host.X*n, cy=(int)host.Y*n;
         float best=float.PositiveInfinity;
-        for(int side=0;side<(sides?2:1);side++)
+        var custom=ModelLayout.For(host.ProfileType)?.Points[boarding?ModelLayout.Board:ModelLayout.Exit];
+        int total=custom is {Count:>0}?custom.Count:(sides?2:1);
+        for(int side=0;side<total;side++)
         {
-            var door=TransportDoor.For(host,from,side!=0);
+            var door=custom is {Count:>0}?TransportDoor.Custom(host,custom[side]):TransportDoor.Default(host,from,side!=0);
             var approach=door.Approach;
             for(int j=cy-radius;j<=cy+radius+n-1;j++)
             for(int i=cx-radius;i<=cx+radius+n-1;i++)

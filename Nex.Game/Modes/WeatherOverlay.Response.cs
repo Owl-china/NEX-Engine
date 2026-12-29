@@ -49,12 +49,12 @@ internal sealed partial class WeatherOverlay
         float flutter=.135f*MathF.Sin(phase*8+_time*5.63f);
         Vector2 force=_airDirection*(_windLoad*gust);
         force+=new Vector2(-_airDirection.Y,_airDirection.X)*(_windLoad*flutter);
-        if (_formed && WeatherEvents.Find(_skyType) is { Vortex: true } p)
+        if (_formed && WeatherEvents.Find(_vortexType) is { Vortex: true } p)
         {
             float local=LocalForce(x,y,_foot,p.ResponseRadius);
             var towards=new Vector2(ScreenX(_foot.X)-x,2*(ScreenY(_foot.Y)-y));
             var tangent=new Vector2(-towards.Y,towards.X)*MathF.Sign(p.Rotation);
-            force+=(towards*.63f+tangent)*(local*_intensity*p.Response/MathF.Max(12,towards.Length()));
+            force+=(towards*.63f+tangent)*(local*_columnPower*p.Response/MathF.Max(12,towards.Length()));
         }
         return Vector2.Clamp(force,new(-1.35f),new(1.35f));
     }
@@ -63,7 +63,7 @@ internal sealed partial class WeatherOverlay
 
     public void RegisterEventContact(float x,float y,int id)
     {
-        if (_feetCount<_eventContacts.Length && WeatherEvents.Find(_skyType)!=null)
+        if (_feetCount<_eventContacts.Length && (_formed || WeatherEvents.Find(_skyType)!=null))
             _eventContacts[_feetCount++]=(x,y,id);
     }
 
@@ -73,7 +73,7 @@ internal sealed partial class WeatherOverlay
         {
             var (x,y,id)=_eventContacts[i];
             float phase=Frac(_time*2.1f+id*.317f);
-            DrawEventContact(r,type,x,y,Math.Clamp(_zoom,.6f,2),phase,_intensity*MathF.Sin(phase*MathF.PI));
+            DrawEventContact(r,_formed?_vortexType:type,x,y,Math.Clamp(_zoom,.6f,2),phase,(_formed?_columnPower:_intensity)*MathF.Sin(phase*MathF.PI));
         }
         _feetCount=0;
     }

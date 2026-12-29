@@ -1,17 +1,55 @@
 #if NEX_BETA
 using System;
 using System.Linq;
+using System.IO;
+using System.Security.Cryptography;
 using Nex.App;
 
 namespace Nex.Tests;
 
 internal static class VirtualGroundTests
 {
+    private static void CheckBakeInputs(TestRunner t,DirectoryInfo folder)
+    {
+        var revision=GroundRootCache.BakeRevision;
+        t.Check(!string.IsNullOrWhiteSpace(revision) && revision.Split('|').All(s=>
+            s.Length==64 && s.All(Uri.IsHexDigit)),"Beta 构建包含地表烘焙源码摘要");
+        byte[] Stamp(string code="a") => GroundRootCache.SharedStamp(folder.FullName,code);
+        byte[] original=Stamp();
+        var rules=folder.CreateSubdirectory("rules");
+        File.WriteAllText(Path.Combine(rules.FullName,"rulesmd.beta.ini"),"[Frontier]\nCredits=51000");
+        var impacts=folder.CreateSubdirectory(Path.Combine("Assets",TemperatePack.Folder,"WaterImpacts"));
+        File.WriteAllBytes(Path.Combine(impacts.FullName,"impact.dds"),[1]);
+        t.Check(original.SequenceEqual(Stamp()),"非地表规则与水花素材不清空常驻页");
+        t.Check(!original.SequenceEqual(Stamp("b")),"地表烘焙版本变化使旧缓存失效");
+        var assets=folder.CreateSubdirectory(Path.Combine("Assets",TemperatePack.Folder,"tem"));
+        var material=Path.Combine(assets.FullName,"meadow.dds");
+        File.WriteAllBytes(material,[1]);
+        var added=Stamp();
+        File.SetLastWriteTimeUtc(material,File.GetLastWriteTimeUtc(material).AddMinutes(1));
+        t.Check(!original.SequenceEqual(added) && !added.SequenceEqual(Stamp()),
+            "新增或更新气候材质使旧缓存失效");
+        static byte[] Signature(CliffArt? art)
+        {
+            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            TemperateView.AppendCliffs(hash,art);
+            return hash.GetHashAndReset();
+        }
+        var settings=new CliffArt();
+        var key=Signature(settings);
+        t.Check(key.SequenceEqual(Signature(new CliffArt())) && !key.SequenceEqual(Signature(null)) &&
+            !key.SequenceEqual(Signature(settings with { Relief=80 })) &&
+            !key.SequenceEqual(Signature(settings with { FieldModels=false })) &&
+            !key.SequenceEqual(Signature(settings with { Style='B' })),
+            "按本局崖面参数分隔缓存，缺图回退与配置变化不会复用旧外观");
+    }
+
     private static void CheckRootCache(TestRunner t)
     {
         var folder=System.IO.Directory.CreateTempSubdirectory("NexGround-");
         try
         {
+            CheckBakeInputs(t,folder);
             var disk=new GroundRootCache(folder.FullName,new byte[32]);
             byte[] key=System.Security.Cryptography.SHA256.HashData("two pages"u8);
             byte[][] src=[new byte[16384],new byte[16384]];
@@ -55,6 +93,25 @@ internal static class VirtualGroundTests
     internal static void Run(TestRunner t)
     {
         CheckRootCache(t);
+        byte[] clearBank=[255,85,9,0,255,85,9,0,0,0,0,0,0,0,0,0];
+        t.Check(TemperateView.EmptyBank(clearBank,8) && TemperateView.EmptyBank(clearBank.AsSpan(0,8),8),
+            "空熔岩页允许复用，单层和双层采用相同标准");
+        bool distinct=true;
+        for(int k=0;k<clearBank.Length;k++)
+        {
+            clearBank[k]^=1;
+            distinct &= !TemperateView.EmptyBank(clearBank,8);
+            clearBank[k]^=1;
+        }
+        t.Check(distinct,"任意颜色或热度差异都必须保留独立岩岸页");
+        foreach(var level in Enum.GetValues<QualityLevel>())
+        {
+            if(level<QualityLevel.VeryLow || level>QualityLevel.Ultra)continue;
+            var q=GraphicsQuality.Resolve(level,16384,3840,2065);
+            int limit=q.CacheMiB*q.RootBudgetMultiplier*2;
+            t.Check(TemperateView.CanPinBanks(q,limit,8) && !TemperateView.CanPinBanks(q,limit+1,8) &&
+                TemperateView.CanPinBanks(q,2*limit,4),$"岩岸常驻预算同时计入颜色与热度 {level}");
+        }
         const long ample=16L*1024*1024*1024;
         t.Check(TemperateView.GroundBakeWorkers(1,ample)==1 &&
             TemperateView.GroundBakeWorkers(12,ample)==6 &&

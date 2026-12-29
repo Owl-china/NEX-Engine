@@ -9,6 +9,7 @@ internal partial class Editor
     int weatherInfoIndex;
     void DrawWeatherInfo(Page? page)
     {
+        refreshChance=null;
         bool open=showWeatherInfo && page!=null;
         LinkTools.Visibility=Visibility.Collapsed;
         Links.Visibility=open?Visibility.Visible:Visibility.Collapsed;
@@ -23,7 +24,10 @@ internal partial class Editor
         PreviewTitle.Text=open?"目录快照    /    只读":$"{count} 项参数    /    {current.Count} 行配置";
         Nodes.Children.Clear();
         if(!open)return;
-        var tabs=new ComboBox{ItemsSource=new[]{"当前页说明","画质与预算","局内操作","代码参考"},SelectedIndex=weatherInfoIndex,
+        string[] labels=Book.HasSchedule?["当前页说明","画质与预算","局内操作","代码参考","天气概率试算"]:
+            ["当前页说明","画质与预算","局内操作","代码参考"];
+        if(weatherInfoIndex>=labels.Length)weatherInfoIndex=0;
+        var tabs=new ComboBox{ItemsSource=labels,SelectedIndex=weatherInfoIndex,
             Height=32,FontSize=13,Margin=new Thickness(2,13,5,0)};
         Nodes.Children.Add(tabs);
         var body=new StackPanel{Margin=new Thickness(3,0,5,6)};
@@ -31,6 +35,13 @@ internal partial class Editor
         void Detail()
         {
             body.Children.Clear();
+            refreshChance=null;
+            PreviewTitle.Text=weatherInfoIndex==4?"当前编辑值    /    实时试算":"目录快照    /    只读";
+            if(weatherInfoIndex==4 && page!=null)
+            {
+                ProbabilityView(body,page);
+                return;
+            }
             void Text(string message,Brush ink,double size=12,int top=5)
             {
                 body.Children.Add(new TextBlock{Text=message,TextWrapping=TextWrapping.Wrap,Foreground=ink,FontSize=size,
@@ -55,7 +66,13 @@ internal partial class Editor
             if(weatherInfoIndex==0)
             {
                 if(page==null)return;
-                Text("资料取自导出时的快照。当前改动以中栏和配置预览为准。",Grey,12,12);
+                if(Book.HasSchedule)
+                {
+                    var calculate=new Button{Content="按地形和时间试算概率",Height=31,Margin=new(0,9,0,1)};
+                    calculate.Click+=(_,_)=>tabs.SelectedIndex=4;
+                    body.Children.Add(calculate);
+                }
+                Text("下方资料为导出快照。试算使用当前编辑值。",Grey,12,9);
                 if(Book.Profiles.TryGetValue(page.Code,out var p))
                 {
                     Section(rawView?page.Display+"    /    "+page.Code:page.Display);
@@ -66,8 +83,11 @@ internal partial class Editor
                     if(S(p,"minSeconds")!="")
                     {
                         Pair("自动持续",S(p,"minSeconds")+"–"+S(p,"maxSeconds")+" 秒");
-                        Pair("自动强度",S(p,"minIntensity")+"–"+S(p,"maxIntensity"));
-                        Pair("极端天气预警",Yes(p,"warn"));
+                        if(page.Code!="Clear")
+                        {
+                            Pair("自动强度",S(p,"minIntensity")+"–"+S(p,"maxIntensity"));
+                            Pair("极端天气预警",Yes(p,"warn"));
+                        }
                     }
                     Pair("视野惩罚",S(p,"sightPenalty"));
                     Pair("飞行受风系数",S(p,"flightWindFactor"),"风柱卷入、抛落另有独立的交互参数。");
@@ -99,17 +119,6 @@ internal partial class Editor
                         Pair("60 秒水位",S(surface,"pool60"));
                         Pair("地表反射",Yes(surface,"reflected"));
                     }
-                    if(page.Code!="Clear")
-                    {
-                        Section("自动抽取概率");
-                        Text("按地图同时具有陆地与水面时的票数计算。",Grey);
-                        foreach(var pool in root.GetProperty("pools").EnumerateArray().Where(x=>x.GetProperty("land").GetBoolean()&&x.GetProperty("water").GetBoolean()))
-                        {
-                            int total=pool.GetProperty("total").GetInt32();
-                            int n=pool.GetProperty("tickets").TryGetProperty(page.Code,out var v)?v.GetInt32():0;
-                            Pair(Book.Option("theaters",S(pool,"theater")),total==0?"无天气池":$"{n} / {total}    {100.0*n/total:0.#}%");
-                        }
-                    }
                 }
                 else
                 {
@@ -124,7 +133,7 @@ internal partial class Editor
                 }
                 Section("配置来源");
                 foreach(string file in Book.For(page).Select(d=>d.File).Distinct())Text(rawView?file:SourceName(System.IO.Path.GetFileName(file)),Pale);
-                Text("输出到 NEX 后重新构建测试版并开局。导出预设只会保存预设文件。",Grey);
+                Text("自动排程包含在 Beta 规则中。导出预设只保存文件。",Grey);
             }
             else if(weatherInfoIndex==1)
             {
@@ -142,7 +151,7 @@ internal partial class Editor
             }
             else if(weatherInfoIndex==2)
             {
-                Text("这些操作由游戏局内控制，调试板不会连接正在进行的对局。",Grey,12,12);
+                Text("以下是局内控制方式，自动排程使用游戏时钟。",Grey,12,12);
                 foreach(var entry in root.GetProperty("runtime").EnumerateArray())
                 {
                     Section(S(entry,"label"));

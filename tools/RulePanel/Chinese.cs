@@ -44,6 +44,20 @@ internal partial class Editor
         }
         if(f.Section.StartsWith("Weather.Weight.") || f.Section is "AlliedActors" or "NexUnitRoles")
             return ObjectWord(k,true)??Word(k)??k;
+        if(f.Section=="ShipWeights")return ObjectWord(k,true)??ObjectWord(k)??Word(k)??"舰船 "+k;
+        if(f.Section is "SeaGyre" or "ShipBreakup")
+        {
+            var parts=k.Split('.');
+            var prefix=parts[0] switch{"Small"=>"小型 · ","Medium"=>"中型 · ","Large"=>"大型 · ",_=>""};
+            return prefix+(parts[^1] switch{
+                "SplashScale"=>"水花高度倍率","SplashDelay"=>"水花延迟倍率","Limit"=>"同时解体上限",
+                "Variant"=>"外观款式","Seconds"=>"解体时长（秒）","Radius"=>f.Section=="SeaGyre"?"吸力半径（格）":"解体半径（格）",
+                "AffectHover"=>"影响气垫船","AffectSubmerged"=>"影响潜航单位","AffectDisabled"=>"影响瘫痪单位",
+                "MediumAt"=>"中型重量起点","LargeAt"=>"大型重量起点","Core"=>"计时内圈（格）","Capture"=>"全力捕获圈（格）",
+                "Orbit"=>"绕心距离（格）","Pull"=>"内吸速度（格/秒）","Swirl"=>"切向速度（格/秒）","Inertia"=>"重量指数",
+                "Response"=>"流速响应","Release"=>"受困时间消退率","Helm"=>"操舵抵消比例","Thrust"=>"核心保留动力",
+                "SinkAfter"=>"受困沉没时间（秒）","TurnRate"=>"随流转速（弧度/秒）",_=>Word(k)??k});
+        }
         if(f.Section=="NavalAudio" && k=="Air")return "排气";
         if(f.Section=="NexUnitTypes" || f.Section=="NexUnitSections" || f.Section=="NexUnitVariants" || f.Section=="NexSiteTypes")
             return ObjectWord(k)??Word(k)??k;
@@ -73,6 +87,19 @@ internal partial class Editor
 
     string Show(Field f,string raw)
     {
+        if(!rawView && f.Layout)
+        {
+            if(raw=="")return "沿用默认";
+            try{var m=Nex.Core.ModelLayout.Parse(raw);return $"自定 {m.Points.Sum(l=>l.Count)} 点 · {m.Cuts.Count} 处切割";}
+            catch(System.IO.InvalidDataException){return "操作图配置无效";}
+        }
+        if(!rawView && f.Simple)
+        {
+            if(raw=="")return "沿用默认";
+            if(f.Switch)return raw.ToLowerInvariant() switch{"1" or "yes" or "true"=>"是 · 开启","0" or "no" or "false"=>"否 · 关闭",_=>raw};
+            return raw;
+        }
+        if(!rawView && f.AutoTime!=null && raw.Length==0)return "自动 · "+f.DefaultText+" 秒";
         if(rawView)return f.Pending && raw==""?"（未设置）":raw;
         if(f.Weather is {} wx && raw.Length>0 && wx.Parts.Length==1 && raw==f.Value && wx.Parts[0] is {} descriptor && (descriptor.Kind is "list" or "choice" || descriptor.Codec=="weight") && raw.Any(char.IsAsciiLetter))
         {
@@ -166,8 +193,10 @@ internal partial class Editor
         IOException=>"读写文件失败，请检查文件是否被占用或路径是否有效。",
         _=>"无法完成操作，请检查配置格式和输入值。"};
 
+    float turnRadius,turnSpeed;
     void UpdateMotionSummary()
     {
+        turnRadius=turnSpeed=0;
         MotionSummary.Visibility=Visibility.Collapsed;
         if(preview || Objects.SelectedItem is not Page p)return;
         if(p.Group=="向量轨迹")
@@ -189,6 +218,7 @@ internal partial class Editor
         if(radius>0 && speed>0)angle=speed/radius*180f/MathF.PI;
         if(angle==0)angle=Math.Clamp(Read("ROT"),0,127)*360*hz/256;
         if(radius==0 && angle>0)radius=speed*180f/(angle*MathF.PI);
+        turnRadius=radius;turnSpeed=angle;
         MotionSummary.Text=$"基础速度 {speed:0.##} 格/秒"+(angle>0?$"    转向 {angle:0.##} 度/秒":"")+
             (p.Fields.Any(f=>f.Key=="Flight.TurnRate")?$"    转弯半径 {radius:0.##} 格":"");
         MotionSummary.Visibility=Visibility.Visible;

@@ -55,7 +55,8 @@ internal partial class Editor
         Check(HelpExample.Text.Contains("60%"),"复飞率案例");
         shot("weather-air",1366,840);
         var tabs=(ComboBox)Nodes.Children[0];
-        for(int i=1;i<4;i++)tabs.SelectedIndex=i;
+        for(int i=1;i<5;i++)tabs.SelectedIndex=i;
+        Check(refreshChance!=null && PreviewTitle.Text.Contains("试算"),"试算使用当前值");
         tabs.SelectedIndex=0;
         Scope("动物");
         Check(!weatherInputs[V+"AnimalHealth"].Input.IsEnabled,"保留项");
@@ -67,6 +68,15 @@ internal partial class Editor
             Scope(WeatherBook.All);
             Check(current.Count==Book.Pages.Single(p=>p.Code==w.Id).Fields.Count,"天气适用范围 "+w.Id);
         }
+        Go("Heat");
+        probabilityRegion=1;
+        ((ComboBox)Nodes.Children[0]).SelectedIndex=4;
+        Check(refreshChance!=null && weatherInputs.ContainsKey("Weather.Heat/Pair.DES.DustDevil"),"组合与概率页");
+        shot("weather-schedule",1480,940);
+        ((ComboBox)Nodes.Children[0]).SelectedIndex=0;
+        Go("Schedule");
+        Check(weatherInputs.ContainsKey("Weather.Schedule/OpenWaterCells"),"公共天气调度台");
+        shot("weather-terrain",1380,870);
         Go("Rain");shot("weather-rain",1260,810);
         Press(LinkTab);
         Go("ElectromagneticStorm");shot("weather-em",940,620);

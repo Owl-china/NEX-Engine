@@ -73,7 +73,7 @@ public sealed partial class GameWorld
         if(prism)
         {
             string? weapon=Media.DefenseWeapon(source.Type);
-            var emitter=Media.FirePort(source,target.CenterX,target.CenterY,Media.Weapon(weapon));
+            var emitter=Media.FirePort(source,target.CenterX,target.CenterY,Media.Weapon(weapon),firing:true);
             int count=0;
             foreach(var tower in _structures)
             {
@@ -83,7 +83,7 @@ public sealed partial class GameWorld
                 if(dx*dx+dy*dy>PrismRange*PrismRange)continue;
                 tower.DefenseCooldown=45f/WeaponTicks;
                 _prismRays.Add(new(tower,x,y,MatchSeconds,true)
-                    {From=Media.FirePort(tower,x,y,Media.Weapon(weapon)),To=emitter});
+                    {From=Media.FirePort(tower,x,y,Media.Weapon(weapon),firing:true),To=emitter});
                 if(!_charged.Remove(tower))PushSound(Media.Setting("TowerSound"),(tower.CenterX,tower.CenterY));
                 if(++count==8)break;
             }

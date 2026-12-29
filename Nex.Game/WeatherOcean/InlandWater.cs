@@ -179,6 +179,7 @@ internal sealed partial class InlandField
     internal bool Desert { get; }
     internal bool Snow { get; }
     internal int Count { get; private set; }
+    private bool _mixed;
     private InlandField(InlandWater rules,int size,bool urban=false,bool desert=false,bool snow=false)
     {
         Rules=rules;
@@ -191,18 +192,20 @@ internal sealed partial class InlandField
     {
         var page=_blocks[Block(x,y)]??=new Reach[Side*Side];
         page[Slot(x,y)]=r;
+        _mixed|=!r.Full;
         Count++;
     }
     internal InlandField(InlandWater rules,ReadOnlySpan<(int X,int Y,int Zone)> cells,
-        Func<int,int,bool> inland) : this(rules,WeatherLabMap.WorldSize)
+        Func<int,int,bool> inlandCorner) : this(rules,WeatherLabMap.WorldSize)
     {
         foreach (var (x,y,_) in cells)
         {
             int u=x-y,v=x+y-2*WeatherLabMap.Center-1;
             if (v+2<=8 || u>WeatherLabMap.East) continue;
-            bool lake=inland(x,y);
-            Reach r=new(ForestDrainage.At(u,v,lake,rules),ForestDrainage.At(u+1,v+1,lake,rules),
-                ForestDrainage.At(u-1,v+1,lake,rules),ForestDrainage.At(u,v+2,lake,rules));
+            Reach r=new(ForestDrainage.At(u,v,inlandCorner(x,y),rules),
+                ForestDrainage.At(u+1,v+1,inlandCorner(x+1,y),rules),
+                ForestDrainage.At(u-1,v+1,inlandCorner(x,y+1),rules),
+                ForestDrainage.At(u,v+2,inlandCorner(x+1,y+1),rules));
             if (!r.Active) continue;
             Put(x,y,r);
         }

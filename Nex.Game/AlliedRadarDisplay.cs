@@ -27,7 +27,7 @@ public sealed partial class Ra2Game
     {
         var grid=_powerMeter.Grid;
         _signal.Update(AlliedRadarRules.Active,dt,_radarPower,_sidebarRadarFrames.Length,
-            grid.Powered,grid.Production,grid.Load,_world.Weather,_avJammed);
+            grid.Powered,grid.Production,grid.Load,LocalWeather,_avJammed);
         _scopeReady=_signal.Online;
         if(!ReserveRadar)_lastRadarSample=-1;
         if(_scopeReady)return;

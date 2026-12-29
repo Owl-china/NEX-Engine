@@ -39,7 +39,7 @@ internal sealed partial class TemperateView
     internal void RequestView(float x,float y,float zoom,int width,int height)
     {
         _wanted=null;
-        if (_virtual!=null || failed || _tiles.Count==0 || frame==0) return;
+        if (volcanicGround!=null || _virtual!=null || failed || _tiles.Count==0 || frame==0) return;
         var bounds=Bounds(x,y,zoom,width,height);
         var (x0,y0,x1,y1,factor)=bounds;
         int need=0;
@@ -87,14 +87,15 @@ internal sealed partial class TemperateView
         }
         int dx = moving ? _directionX : 0, dy = moving ? _directionY : 0;
         int columns = x1 - x0 + 1, rows = y1 - y0 + 1;
-        int tileBytes = W * H * 4 * factor * factor;
+        int tileBytes = W * H * TileBytes * factor * factor;
         int budget = _quality.CacheMiB * MiB;
         int pad = preparing ? 0 : _quality.PrefetchRings;
         while (pad > 0 && (long)(columns + 2*pad)*(rows + 2*pad)*tileBytes > budget) pad--;
         int left = x0 - pad + Math.Min(dx, 0), right = x1 + pad + Math.Max(dx, 0);
         int top = y0 - pad + Math.Min(dy, 0), bottom = y1 + pad + Math.Max(dy, 0);
 
-        // 每分区每帧最多上传一张 1024² 或数张小图。积压时保留任务，绝不在绘制线程等像素。
+        // 每帧最多提交 4 MiB。岩岸的颜色和热度纹理可以跨帧分行上传。
+        if(volcanicGround!=null)RetireBankFades(now);
         _finished.Clear();
         int sent = 0;
         long firstUpload = 0;
@@ -104,10 +105,32 @@ internal sealed partial class TemperateView
             if (!job.Job.IsCompletedSuccessfully)
             {
                 Console.Error.WriteLine(job.Job.Exception);
+                if(volcanicGround!=null)
+                {
+                    // 可选细节失败时保留岩岸，不让底下的熔岩穿出。
+                    CancelBankUpload(key);
+                    _bankFailure=true;
+                    _finished.Add(key);
+                    continue;
+                }
                 failed = true;
                 break;
             }
-            if (key.X >= left && key.X <= right && key.Y >= top && key.Y <= bottom &&
+            if(volcanicGround!=null)
+            {
+                bool wanted=key.X>=left && key.X<=right && key.Y>=top && key.Y<=bottom && job.Factor==factor;
+                if(!wanted)CancelBankUpload(key);
+                else
+                {
+                    if(_bankUpload!=null && _uploadKey!=key)continue;
+                    int chunk=Math.Min(job.Job.Result.Length,4*MiB);
+                    if(sent>0 && (sent+chunk>4*MiB || Stopwatch.GetElapsedTime(firstUpload).TotalMilliseconds>=1))continue;
+                    if(sent==0)firstUpload=Stopwatch.GetTimestamp();
+                    sent+=chunk;
+                    if(!AdvanceBank(key,factor,job.Job.Result,now,chunk))continue;
+                }
+            }
+            else if (key.X >= left && key.X <= right && key.Y >= top && key.Y <= bottom &&
                 (job.Factor == factor || (!preparing && job.Factor < factor && !cache.ContainsKey(key))))
             {
                 int length = job.Job.Result.Length;
@@ -137,7 +160,14 @@ internal sealed partial class TemperateView
             if (!_tiles.ContainsKey(key)) continue;
             bool inside = i >= x0 && i <= x1 && j >= y0 && j <= y1;
             if (inside) visible++;
-            if (cache.TryGetValue(key, out var c))
+            cache.TryGetValue(key,out var c);
+            if(volcanicGround!=null)
+            {
+                if(inside)PaintBank(renderer,key,c,factor,x,y,size,now);
+                if(factor==1 || moving || _bankFailure)continue;
+                if(c?.Factor==factor){c.Frame=frame;continue;}
+            }
+            else if(c!=null)
             {
                 c.Frame = frame;
                 if (preparing)
@@ -147,7 +177,7 @@ internal sealed partial class TemperateView
                 else
                 {
                     if (inside) PaintSurface(renderer,c.Image,x,y,i,j,size);
-                    if (c.Factor == factor || (moving && !shrink && volcanicGround==null)) continue;
+                    if (c.Factor == factor || (moving && !shrink)) continue;
                 }
             }
             if (jobs.ContainsKey(key)) continue;
@@ -157,7 +187,7 @@ internal sealed partial class TemperateView
             if (!inside && moving && !ahead) continue;
             int priority = inside ? (c == null ? 0 : shrink ? -1 : 1) : 2;
             int rank = 1024 * priority + Math.Abs(2*i - aimX) + Math.Abs(2*j - aimY);
-            _requests.Add((rank, i, j, moving && volcanicGround==null ? 1 : factor));
+            _requests.Add((rank, i, j, moving ? 1 : factor));
         }
 
         if(preparing) _prepared=ready==visible;

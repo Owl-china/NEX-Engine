@@ -148,14 +148,14 @@ public sealed partial class Unit : IDamageable
     private float _threatY;
 
     private float _bodyStepRate;
-    private readonly FlightTuning _flight;
+    private FlightTuning _flight;
     private float BodyStepRate => IsAircraft ? _flight.AngularSpeed(Speed,_bodyStepRate) : _bodyStepRate;
 
-    private readonly float _turretStepRate;
+    private float _turretStepRate;
 
-    private readonly float _idleTurretStepRate;
+    private float _idleTurretStepRate;
 
-    private readonly bool _hasTurret;
+    private bool _hasTurret;
     private readonly bool _usesMotionRules;
 
     // 地面与海上单位在移动、换目标和待机时也继续装填。飞机仍用独立的飞行攻击流程。
@@ -175,13 +175,13 @@ public sealed partial class Unit : IDamageable
 
     private bool _shotReleased = true;
 
-    private readonly float _shotReleaseTime;
+    private float _shotReleaseTime;
 
-    private readonly float _baseRange;
+    private float _baseRange;
 
-    private readonly float _baseDamage;
+    private float _baseDamage;
 
-    private readonly float _baseCooldown;
+    private float _baseCooldown;
 
     // 飞机双武器的各自数值：切换武器时整套换过去，军衔加成统一在应用时乘上
     private float _groundWeaponRange;
@@ -1946,7 +1946,7 @@ public sealed partial class Unit : IDamageable
         }
     }
 
-    public float MaxHp { get; }
+    public float MaxHp { get; private set; }
 
     public float Hp { get; private set; }
 
@@ -2080,6 +2080,32 @@ public sealed partial class Unit : IDamageable
 
     public float CenterY => Y;
 
+    private void ConfigureMotionRates(UnitRule? rule,float turnRateDegPerSecond,float turretTurnRateDegPerSecond,float idleTurretTurnRateDegPerSecond)
+    {
+        _bodyStepRate = ((turnRateDegPerSecond > 0f) ? (turnRateDegPerSecond * (float)Math.PI / 180f) : float.MaxValue);
+        _hasTurret = _usesMotionRules ? turretTurnRateDegPerSecond > 0f : turnRateDegPerSecond > 0f;
+        _turretStepRate = ((turretTurnRateDegPerSecond > 0f) ? (turretTurnRateDegPerSecond * (float)Math.PI / 180f) : _bodyStepRate);
+
+        // 待机转头速度优先用 ini 里的 IdleTurretRot，没配就取炮塔转速的 45%；
+        // 没有独立炮塔转速的类型（如炮塔跟着车体转）就按车体转速折算
+        var baseTurretRate = turretTurnRateDegPerSecond > 0f ? turretTurnRateDegPerSecond : turnRateDegPerSecond;
+        var idleTurretRate = idleTurretTurnRateDegPerSecond > 0f
+            ? idleTurretTurnRateDegPerSecond
+            : baseTurretRate * IdleWatchTurnScale;
+        _idleTurretStepRate = idleTurretRate * (float)Math.PI / 180f;
+        _shotReleaseTime = (_usesMotionRules ? IsVehicle : _hasTurret) ? 0f : InfantryShotReleaseTime;
+#if NEX_BETA
+        if (rule is { MotionHz: > 0f, Aircraft: false })
+        {
+            _rollingAngle = rule.RollingTurnDegrees * MathF.PI / 180f;
+            FireOnMove = rule.FireOnMove && (_hasTurret && !rule.MustFaceTarget ||
+                rule.Naval && BattleRules.Active?.Field.Has("NavalOpportunityFire",true)==true);
+            _shotReleaseTime = rule.FireWindup ?? _shotReleaseTime;
+            _recovery = rule.FireRecovery;
+        }
+#endif
+    }
+
     public Unit(int id, string type, int owner, float x, float y, float speed, float maxHp = 100f, float attackRange = 4.5f, float attackDamage = 34f, float attackCooldown = 0.9f, float turnRateDegPerSecond = 0f, float turretTurnRateDegPerSecond = 0f, float idleTurretTurnRateDegPerSecond = 0f)
     {
         Id = id;
@@ -2111,28 +2137,7 @@ public sealed partial class Unit : IDamageable
         // 占格按碰撞框，碾压仍按真实车体。两个方向都放宽 Contains 容差后仍需包住四角。
         CellCenterMargin = 1f - (0.5f * MathF.Sqrt(
             CollisionWidth * CollisionWidth + CollisionLength * CollisionLength) + 2f * FootprintTolerance);
-        _bodyStepRate = ((turnRateDegPerSecond > 0f) ? (turnRateDegPerSecond * (float)Math.PI / 180f) : float.MaxValue);
-        _hasTurret = _usesMotionRules ? turretTurnRateDegPerSecond > 0f : turnRateDegPerSecond > 0f;
-        _turretStepRate = ((turretTurnRateDegPerSecond > 0f) ? (turretTurnRateDegPerSecond * (float)Math.PI / 180f) : _bodyStepRate);
-
-        // 待机转头速度优先用 ini 里的 IdleTurretRot，没配就取炮塔转速的 45%；
-        // 没有独立炮塔转速的类型（如炮塔跟着车体转）就按车体转速折算
-        var baseTurretRate = turretTurnRateDegPerSecond > 0f ? turretTurnRateDegPerSecond : turnRateDegPerSecond;
-        var idleTurretRate = idleTurretTurnRateDegPerSecond > 0f
-            ? idleTurretTurnRateDegPerSecond
-            : baseTurretRate * IdleWatchTurnScale;
-        _idleTurretStepRate = idleTurretRate * (float)Math.PI / 180f;
-        _shotReleaseTime = (_usesMotionRules ? IsVehicle : _hasTurret) ? 0f : InfantryShotReleaseTime;
-#if NEX_BETA
-        if (rule is { MotionHz: > 0f, Aircraft: false })
-        {
-            _rollingAngle = rule.RollingTurnDegrees * MathF.PI / 180f;
-            FireOnMove = rule.FireOnMove && (_hasTurret && !rule.MustFaceTarget ||
-                rule.Naval && BattleRules.Active?.Field.Has("NavalOpportunityFire",true)==true);
-            _shotReleaseTime = rule.FireWindup ?? _shotReleaseTime;
-            _recovery = rule.FireRecovery;
-        }
-#endif
+        ConfigureMotionRates(rule,turnRateDegPerSecond,turretTurnRateDegPerSecond,idleTurretTurnRateDegPerSecond);
         _baseRange = attackRange;
         _baseDamage = attackDamage;
         _baseCooldown = attackCooldown;
@@ -3153,8 +3158,11 @@ public sealed partial class Unit : IDamageable
         Y += MathF.Sin(_bodyAngle) * step;
 
         // 高度只在进近过程中按比例下降，避免还没对准机场就先贴地
-        Altitude = _landingStartAltitude
-            * Math.Clamp(distance / _landingStartDistance, 0f, 1f);
+        float remaining=Math.Clamp(distance/_landingStartDistance,0f,1f);
+        Altitude=_landingStartAltitude*remaining;
+#if NEX_BETA
+        if(IsStrikeCraft&&HomeCarrierId!=null&&BayHeight>0)Altitude+=BayHeight*(1-remaining);
+#endif
         AnimTime += dt;
     }
 

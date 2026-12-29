@@ -8,15 +8,14 @@ internal sealed partial class WeatherOverlay
 {
     // 和地砖使用同一投影原点。缓存按半格高对齐，镜头往返、缩放和高清块换入都不会改变地形。
     private const int ReliefPitch = 15;
-    private Func<int, byte[]>? _cloudRanges;
     private float[] _reliefPatch = [], _reliefView = [];
     private int _reliefX, _reliefY, _reliefWidth, _reliefHeight;
-    private (GameWorld World, bool[]? Cells, byte[]? Levels, WeatherLabSurface? Lab)? _reliefSource;
+    private (GameWorld World, bool[]? Cells, byte[]? Levels, WeatherLabSurface? Lab,
+             RangeFlightTerrain? Ranges, int Count)? _reliefSource;
     private (float Left, float Top, float Step, int Width, int Height)? _reliefViewKey;
 
-    internal void SetCloudRanges(Func<int, byte[]>? source)
+    internal void ClearCloudTerrain()
     {
-        _cloudRanges = source;
         _reliefSource = null;
         _reliefViewKey = null;
         _reliefPatch = [];
@@ -26,12 +25,14 @@ internal sealed partial class WeatherOverlay
     // 在主线程采样。后台仅访问当前云图自有的 output，不持有地形、世界或贴图引用。
     internal void SampleCloudTerrain(float left, float top, float step, int width, int height, float[] output)
     {
-        if (_surfaceWorld is not { } world || (_maxLevel == 0 && _cloudRanges == null && LabSurface == null))
+        // 调用处按 CloudRelief 分档。高度来自同一个世界的完整山体，无须另行传入地图坐标表。
+        var ranges = _surfaceWorld?.FlightTerrain as RangeFlightTerrain;
+        if (_surfaceWorld is not { } world || (_maxLevel == 0 && ranges == null && LabSurface == null))
         {
             Array.Clear(output, 0, width*height);
             return;
         }
-        var source = (world, _cells, WaterLevels ?? world.TileLevels, LabSurface);
+        var source = (world, _cells, WaterLevels ?? world.TileLevels, LabSurface, ranges, ranges?.Count ?? 0);
         var view = (left, top, step, width, height);
         int count = width*height;
         // 静止时只复制高程快照，不逐像素重复插值。线程池持有独立数组，移动时不会覆写旧任务。
@@ -51,7 +52,7 @@ internal sealed partial class WeatherOverlay
             _reliefY = y0-margin;
             _reliefWidth = x1-x0+2*margin;
             _reliefHeight = y1-y0+2*margin;
-            FillCloudRelief(world);
+            FillCloudRelief(world, ranges);
             _reliefSource = source;
         }
 
@@ -78,7 +79,7 @@ internal sealed partial class WeatherOverlay
         _reliefViewKey = view;
     }
 
-    private void FillCloudRelief(GameWorld world)
+    private void FillCloudRelief(GameWorld world, RangeFlightTerrain? ranges)
     {
         int count = _reliefWidth*_reliefHeight;
         if (_reliefPatch.Length < count) _reliefPatch = new float[count];
@@ -104,42 +105,42 @@ internal sealed partial class WeatherOverlay
             }
             _reliefPatch[y*_reliefWidth+x] = lift;
         }
-        if (_cloudRanges == null) return;
-        for (int i=0; i<LabRanges.Count; i++)
-        {
-            var (x,y) = LabRanges.Center(i);
-            int cx = 2*(x-y+1)-_reliefX, cy = x+y+1-world.LevelAt(x,y)-_reliefY;
-            ProjectCloudRange(i,cx,cy);
-        }
+        if (ranges == null) return;
+        for (int i = 0; i < ranges.Count; i++) ProjectCloudRange(ranges[i]);
     }
 
-    // 山体与火山的原始 DEM 和 RangeFlightTerrain 共用。沿投影列从前向后填充，
-    // 陡峭山脊挡住的背坡不会再覆盖前坡。所有距离都以未缩放的投影像素计。
-    private void ProjectCloudRange(int site, int cx, int cy)
+    // 沿投影列从前向后填充，保留遮住后坡的轮廓。地形和各座山取最高点，不重复叠加。
+    private void ProjectCloudRange(MountainPlacement site)
     {
-        const int size = 256;
-        const float spacing = 8.125f, center = size*.5f-.4f, scale = .8660254f/64;
-        int radius = (int)MathF.Ceiling(size*spacing/(2*ReliefPitch));
-        int bottom = (int)MathF.Floor((size-1-center)*spacing/(2*ReliefPitch));
-        if (cx+radius < 0 || cx-radius >= _reliefWidth || cy+bottom < 0 ||
-            cy-bottom-1-ushort.MaxValue*scale/ReliefPitch >= _reliefHeight) return;
-        var dem = _cloudRanges!(site);
-        if (dem.Length < size*size*2) return;
-        for (int x=Math.Max(cx-radius,0); x<=Math.Min(cx+radius,_reliefWidth-1); x++)
+        const int size = MountainAsset.Size;
+        const float center = MountainAsset.Center;
+        float cx = (site.ProjectedX + 30) / ReliefPitch - _reliefX;
+        float cy = (site.ProjectedY + 15) / ReliefPitch - _reliefY;
+        float dx = MountainAsset.Spacing * site.ScaleX;
+        float dy = MountainAsset.Spacing * .5f * site.ScaleY;
+        float radius = center * dx / ReliefPitch;
+        float bottom = (size - 1 - center) * dy / ReliefPitch;
+        float peak = ushort.MaxValue * MountainAsset.Projection * site.ScaleY / MountainAsset.Units;
+        if (cx + radius < 0 || cx - radius >= _reliefWidth || cy + bottom < 0 ||
+            cy - (center * dy + peak) / ReliefPitch >= _reliefHeight) return;
+        int first = Math.Max((int)MathF.Ceiling(cx - radius), 0);
+        int end = Math.Min((int)MathF.Floor(cx + radius), _reliefWidth - 1);
+        for (int x = first; x <= end; x++)
         {
-            float u = center+(x-cx)*ReliefPitch/spacing;
-            if (u < 0 || u >= size-1) continue;
-            float fx = u-(int)u, lastZ = 0, lastY = (bottom+1)*ReliefPitch;
-            int row = Math.Min(bottom,_reliefHeight-1-cy);
-            for (int v=size-1; v>=0 && cy+row>=0; v--)
+            float u = center + (x - cx) * ReliefPitch / dx;
+            if (u < 0 || u >= size - 1) continue;
+            float fx = u - (int)u, lastZ = 0, lastY = (size - center) * dy;
+            int row = Math.Min((int)MathF.Floor(cy + bottom), _reliefHeight - 1);
+            for (int v = size - 1; v >= 0 && row >= 0; v--)
             {
-                int k = 2*(v*size+(int)u);
-                float z = scale*float.Lerp(dem[k]+256*dem[k+1],dem[k+2]+256*dem[k+3],fx);
-                float y = (v-center)*spacing*.5f-z;
-                while (cy+row >= 0 && row*ReliefPitch >= y)
+                int k = v * size + (int)u;
+                float z = float.Lerp(site.Asset.Projected(k), site.Asset.Projected(k+1), fx) * site.ScaleY;
+                float y = (v - center) * dy - z;
+                while (row >= 0 && (row - cy) * ReliefPitch >= y)
                 {
-                    float h = float.Lerp(z,lastZ,(row*ReliefPitch-y)/(lastY-y));
-                    _reliefPatch[(cy+row)*_reliefWidth+x] += h;
+                    float h = float.Lerp(z, lastZ, ((row - cy) * ReliefPitch - y) / (lastY - y));
+                    int index = row * _reliefWidth + x;
+                    if (h > 0) _reliefPatch[index] = MathF.Max(_reliefPatch[index], site.BaseLevel * ReliefPitch + h);
                     row--;
                 }
                 lastZ = z;

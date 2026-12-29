@@ -120,9 +120,10 @@ namespace Nex.Engine
                 scale > 0 && rect.Z > 0 && rect.W > 0 &&
                 DrawList.LavaSea(material.Id, rect, new(rect.Z/scale, rect.W/scale, time, Math.Clamp(quality, 1, 5)), new(drift,0,0), activity, surface);
 
-        public bool DrawLavaBank(Texture terrain,Vector4 rect,Vector4 bounds,float time,float level,float light)
+        public bool DrawLavaBank(Texture terrain,Vector4 rect,Vector4 bounds,float time,float level,float light,
+            Texture? previous=null,float blend=1)
             => terrain.Id!=0 && rect.Z>0 && rect.W>0 && DrawList.LavaSea(terrain.Id,rect,
-                new(bounds.Z,bounds.W,time,0),new(bounds.X,bounds.Y,-1,0),new(level,light,0,0));
+                new(bounds.Z,bounds.W,time,0),new(bounds.X,bounds.Y,-1,0),new(level,light,previous==null?0:1-blend,0),previous:previous?.Id??0);
 
         // Same atlas, same blend and same pass. A vertical jet uses four
         // delayed pressure samples instead of the sea's advected coordinates.
@@ -155,7 +156,7 @@ namespace Nex.Engine.Native
             }
         }
 
-        internal bool LavaSea(int id, Vector4 rect, Vector4 parameters, Vector4 state, Vector4 activity, Vector4 surface = default)
+        internal bool LavaSea(int id, Vector4 rect, Vector4 parameters, Vector4 state, Vector4 activity, Vector4 surface = default, int previous = 0)
         {
             if (BlendMode != 0 || WaterPass != 0 || _windDebris ||
                 (_images[id].Sampler != 1 && !(state.Z<-.5f && _images[id].Sampler==2)))
@@ -166,7 +167,7 @@ namespace Nex.Engine.Native
                 ? (_windLavaReady ??= PrepareLavaSea(true))
                 : (_lavaReady ??= PrepareLavaSea(false));
             if (!ready) return false;
-            EffectQuad(id, Pass.LavaSea, rect, parameters, state, activity, surface);
+            EffectQuad(id, Pass.LavaSea, rect, parameters, state, activity, surface, previous==0?id:previous);
             return true;
         }
     }
@@ -229,6 +230,7 @@ namespace Nex.Engine.Native
         // The colour, coverage and depth come from the same orthographic bake.
         // A raised pool exposes a different part of each rock, without moving
         // the volcanic field or a vehicle standing on the dry bank.
+        Texture2D priorBank : register(t2);
         float4 LavaBank(float2 uv) {
             float2 tc=float2(uv.x,uv.y*.5);
             // Clamp independently to each half to keep neighbouring masks
@@ -239,6 +241,15 @@ namespace Nex.Engine.Native
             tc=clamp(tc,halfStep,float2(1,.5)-halfStep);
             float4 c=image.SampleLevel(sampling,tc,0);
             float4 m=image.SampleLevel(sampling,tc+float2(0,.5),0);
+            // 岩岸颜色和高度遮罩使用同一个过渡系数，避免潮线和石面分离。
+            [branch] if(params1.z>0) {
+                uint pw,ph;
+                priorBank.GetDimensions(pw,ph);
+                float2 stepP=.5/float2(pw,ph);
+                float2 prev=clamp(float2(uv.x,uv.y*.5),stepP,float2(1,.5)-stepP);
+                c=lerp(c,priorBank.SampleLevel(sampling,prev,0),params1.z);
+                m=lerp(m,priorBank.SampleLevel(sampling,prev+float2(0,.5),0),params1.z);
+            }
             if(m.a<.0001) return c;
             float2 p=uv*sunPower.xy+params0.xy;
             float t=sunPower.z;

@@ -18,31 +18,6 @@ static class Profiles
     static readonly string[] theaters=[..Settings.Theaters,"LUN"];
     static readonly string[] compass=["上","右上","右","右下","下","左下","左","左上"];
 
-    // 用原排程器取随机区间两端。在导出进程中替换这一个临时实例的随机数源。
-    // 单精度乘法会有末位误差，和声明数值对照后保留配置值或六位小数。
-    sealed class Endpoint(bool high):Random(0)
-    {
-        public override double NextDouble()=>high?Math.BitDecrement(1d):0;
-    }
-    static (float Seconds,float Intensity) Range(WeatherType type,bool high)
-    {
-        var sim=new WeatherScheduler(0);
-        var cls=typeof(WeatherScheduler);
-        cls.GetField("_random",Readers.Any)!.SetValue(sim,new Endpoint(high));
-        cls.GetField("_theater",Readers.Any)!.SetValue(sim,"TEM");
-        cls.GetField("_next",Readers.Any)!.SetValue(sim,type);
-        var req=sim.Update(.01f,"TEM")??sim.Update(WeatherScheduler.WarningSeconds+1,"TEM");
-        if(req?.Type!=type)throw new InvalidDataException("排程未返回预期天气 "+type);
-        float seconds=(float)cls.GetField("_eventLeft",Readers.Any)!.GetValue(sim)!;
-        if(WeatherEvents.Find(type) is {} p)
-        {
-            float want=high?p.MaxSeconds:p.MinSeconds,power=high?p.MaxIntensity:p.MinIntensity;
-            if(MathF.Abs(seconds-want)>.0001f || MathF.Abs(req.Value.Intensity-power)>.000001f)
-                throw new InvalidDataException("排程区间与配置不符 "+type);
-            return(want,power);
-        }
-        return(seconds,MathF.Round(req.Value.Intensity,6));
-    }
     static Dictionary<string,string[]> Names(Inputs inputs)
     {
         var code=inputs.Text("Nex.Game/Ra2Game.cs");
@@ -77,9 +52,8 @@ static class Profiles
             var cli=((WeatherType Type,float Intensity))Readers.Call(Readers.Game,"ParseWeather",id);
             if(cli.Type!=t || !names.ContainsKey(id))throw new InvalidDataException("缺少启动参数 "+t);
             int rain=WeatherRules.RainLevel(t),snow=WeatherRules.SnowLevel(t);
-            bool clear=t==WeatherType.Clear, enabled=p?.Enabled??true;
-            var low=clear?default:Range(t,false);
-            var high=clear?default:Range(t,true);
+            var timing=WeatherEvents.Schedule[t];
+            bool clear=t==WeatherType.Clear, enabled=timing.Enabled;
             var state=new WeatherState();
             state.Set(t,1);
             state.SnapToTarget();
@@ -88,10 +62,10 @@ static class Profiles
             WeatherAudioPlan.Collect(new WeatherAudioInput(t,state.Intensity),sounds);
             float Amount(string method,object v)=>(float)Readers.Call(overlay,method,v);
             string radar=(string)settings.Single(x=>x.Id=="AlliedRadar/"+t).Value!;
-            result.Add(new(id,choice.Label,(int)t,idx,enabled,p==null?null:"Weather."+t,
+            result.Add(new(id,choice.Label,(int)t,idx,enabled,"Weather."+t,
                 shortcut<0?null:shortcutLabels[shortcut],enabled?p?.Preview??choice.Intensity:null,
                 enabled?p?.Preview??cli.Intensity:0,names[id],
-                clear?null:low.Intensity,clear?null:high.Intensity,clear?null:low.Seconds,clear?null:high.Seconds,
+                clear?null:timing.MinIntensity,clear?null:timing.MaxIntensity,timing.MinSeconds,timing.MaxSeconds,
                 p is not {Vortex:true}?"any":p.Water?"water":"land",
                 WeatherRules.IsExtreme(t),WeatherRules.SightPenalty(t),clear?"Online":radar,
                 Tickets(t),rain,snow,rain<0?null:Amount("RainDensity",rain),rain<0?null:Amount("RainSpeed",t),
@@ -183,10 +157,6 @@ static class Profiles
         }
         const string core="Nex.Core/Weather.cs", view="Nex.Game/Modes/WeatherOverlay";
         Group(typeof(WeatherState),core,"天气过渡","IntensityRate,强度过渡速率,强度/秒|IdleThreshold,收晴阈值,比例");
-        Group(typeof(WeatherScheduler),core,"公共排程",
-            "FirstGapMin,首场最短等待,秒|FirstGapMax,首场最长等待,秒|GapMin,后续最短晴天间隔,秒|GapMax,后续最长晴天间隔,秒|"+
-            "DurationMin,常规天气最短时长,秒|DurationMax,常规天气最长时长,秒|SandstormDurationMin,沙尘暴最短时长,秒|"+
-            "SandstormDurationMax,沙尘暴最长时长,秒|WarningSeconds,极端天气预警时长,秒");
         Group(typeof(GameWorld),"Nex.Core/GameWorld.cs","满强度持续伤害",
             "AcidRainInfantryDamage,酸雨对未装载步兵,生命/秒|AcidRainStructureDamage,酸雨对建筑,生命/秒|"+
             "HailInfantryDamage,冰雹对未装载步兵,生命/秒|HailHelicopterDamage,冰雹对空中直升机,生命/秒");

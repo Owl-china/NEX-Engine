@@ -193,7 +193,7 @@ public sealed partial class Ra2Game
     private Texture? _unitBarAtlas;
 
     private UnitBarLayout LayoutUnitBar(Unit unit) => UnitBarStyle.Active.Place(unit,
-        unit.ExternallyLifted ? FeetPosition(unit) : RawFeetPosition(unit), Zoom, FlightHeight(unit), TileHeight);
+        unit.ExternallyLifted || unit.IsSubmarine ? FeetPosition(unit) : RawFeetPosition(unit), Zoom, FlightHeight(unit), TileHeight);
 
     private void DrawUnitBars()
     {

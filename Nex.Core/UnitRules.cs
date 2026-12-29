@@ -265,6 +265,7 @@ public static class UnitRules
     public static void ResetTransportDoors()
     {
         TransportSettings.Reset();
+        ModelLayout.Load(new());
         foreach(var rule in Rules.Values)
         {
             rule.Door=null;
@@ -803,6 +804,7 @@ public static class UnitRules
     public static void LoadFromSections(Dictionary<string, Dictionary<string, string>> sections)
     {
         TransportSettings.Load(sections);
+        if(sections.ContainsKey(ModelLayout.Section)||sections.ContainsKey("NexUnitTypes"))ModelLayout.Load(sections);
 #else
     {
         var sections = Parse(iniText);

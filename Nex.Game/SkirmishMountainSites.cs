@@ -10,13 +10,16 @@ namespace Nex.App;
 // sky outside its silhouette from producing dark fringes around the ridge.
 internal sealed class SkirmishMountainPeak
 {
+    internal readonly MountainAsset Asset;
     internal readonly int Width, Height;
     internal readonly byte[] Rgba;
     internal readonly (int U,int V)[][] Footprints;
     internal static readonly (int X,int Y)[] Offsets=[(0,4),(0,0),(-8,4),(8,4)];
 
-    internal SkirmishMountainPeak(byte[] source, int w, int h, int width)
+    internal SkirmishMountainPeak(MountainAsset asset, byte[] source, int width)
     {
+        Asset = asset;
+        int w = asset.PreviewWidth, h = asset.PreviewHeight;
         Width=Math.Clamp(width,56,160);
         Height=Math.Max(1,(h*Width+w/2)/w);
         Rgba=new byte[Width*Height*4];
@@ -63,7 +66,22 @@ internal static class SkirmishMountainSites
     // (X-Y)*30, (X+Y-Level)*15 project to (2X-Level,2Y-Level) on a half-cell
     // grid. A road or playable tile at ANY elevation vetoes the entire shared
     // area, including odd-level overlaps. Empty map corners are never eligible.
-    internal readonly record struct Site(MapTileEntry Cell,SkirmishMountainPeak Peak,int X,int Y);
+    internal readonly record struct Site(MapTileEntry Cell,SkirmishMountainPeak Peak,int X,int Y)
+    {
+        // 图块中心并非山脚。反解实际像素左上角，保留偏移、原图裁切、16 像素上缘和末行补齐。
+        internal MountainPlacement Placement
+        {
+            get
+            {
+                var asset = Peak.Asset;
+                float sx = Peak.Width / (4f * asset.PreviewWidth);
+                float sy = Peak.Height / (4f * asset.PreviewHeight);
+                float u = (X - Peak.Width/2 - asset.Left*sx) / 60f;
+                float v = (Y - Peak.Height/2 - asset.Top*sy) / 30f + Cell.Level*.5f;
+                return new(asset, v+u, v-u, sx, sy, Cell.Level);
+            }
+        }
+    }
     internal static List<Site> Find(
         GameWorld world, MapFile map, IReadOnlyList<SkirmishMountainPeak> peaks, int limit)
     {

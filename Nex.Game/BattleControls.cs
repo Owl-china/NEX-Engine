@@ -112,7 +112,7 @@ public sealed partial class Ra2Game
         for (var i = 0; i < steps && _world.Outcome == SkirmishOutcome.Ongoing; i++)
         {
             UpdateWeatherSchedule(BattleClock.Step);
-            if ((_weatherLab || preview) && WeatherEvents.Find(_world.Weather.Type) is {Vortex:true,Enabled:true} storm
+            if ((_weatherLab || preview) && WeatherEvents.Find(_world.ColumnWeather.ColumnType) is {Vortex:true,Enabled:true} storm
                 && (_weatherLab || storm.Impact.LabPlacement) && _weatherOverlay.NeedsLabSite(_world.Vortex,storm))
             {
                 var origin=TileToScreen(0,0);

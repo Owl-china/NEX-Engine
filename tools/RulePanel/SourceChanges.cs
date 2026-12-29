@@ -42,9 +42,9 @@ sealed partial class Source
         return new(this,prior.Bytes,edits);
     }
 
-    byte[] BuildChanges()
+    internal byte[] BuildChanges(Func<Field,bool>? include=null)
     {
-        var changed=Fields.Where(f=>f.Changed).ToArray();
+        var changed=Fields.Where(f=>f.Changed && (include==null || include(f))).ToArray();
         if(Restore is {} plan && plan.Edits.Count==changed.Length &&
             plan.Edits.All(e=>e.Field.Changed && e.Field.Value==e.Value && e.Field.Present==e.Present))
             return plan.Original;

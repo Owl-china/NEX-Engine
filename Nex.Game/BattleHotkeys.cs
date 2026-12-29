@@ -247,7 +247,7 @@ public sealed partial class Ra2Game
     {
         if(_route.Count==0 || _world.SelectedUnits.Count==0)return;
         var unit=_world.SelectedUnits[0];
-        var prev=GroundPointOf(unit.X,unit.Y);
+        var prev=OrderAnchor(unit);
         var g=new OpsCanvas(Input,Width,Height,Renderer,1);
         int n=0;
         foreach(var point in _route)

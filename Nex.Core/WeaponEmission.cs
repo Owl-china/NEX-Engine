@@ -37,7 +37,7 @@ public sealed partial class GameWorld
         }
         var style=Media.Weapon(id);
         float x=shell.TargetX,y=shell.TargetY;
-        var from=origin??Media.FirePort(platform,x,y,style,index,count,passenger,aa);
+        var from=origin??Media.FirePort(platform,x,y,style,index,count,passenger,aa,firing:true);
         var to=Media.TargetPoint(target,x,y);
         if(!Media.WeaponEffects)
         {
@@ -115,7 +115,7 @@ public sealed partial class GameWorld
         var carrier=Media.WeaponSetting("NuclearCarrier");
         if(!Media.WeaponEffects||carrier==null)return;
         missile.LaunchSite=source.Id;
-        missile.Port=Media.FirePort(source,missile.X,missile.Y,Media.Weapon(carrier));
+        missile.Port=Media.FirePort(source,missile.X,missile.Y,Media.Weapon(carrier),firing:true);
         missile.Launcher=Media.Weapon(carrier).Projectile??WeaponRules.Get(carrier)?.Projectile;
         missile.Payload??=Media.WeaponSetting("NuclearPayload");
         if(Media.Field("General","NukeTakeOff") is not {Length:>0} plume)return;

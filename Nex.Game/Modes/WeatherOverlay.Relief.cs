@@ -15,6 +15,7 @@ internal sealed partial class WeatherOverlay
     internal void ReleaseWeatherTextures()
     {
         ReleaseClouds();
+        ClearRegions();
         _weatherNoise?.Dispose();
         _weatherNoise = null;
         _relief?.Dispose();

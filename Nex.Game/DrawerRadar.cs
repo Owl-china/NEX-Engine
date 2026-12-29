@@ -201,7 +201,7 @@ public sealed partial class Ra2Game
                 for(float a=top;a<end;a+=12)g.Box(left+21,a,126,Math.Min(end-a,10*shutter),Lens,.55f);
             if(Dx.WeatherGlass)
             {
-                var kind=_world.Weather.Type;
+                var kind=LocalWeather.Type;
                 if(kind==WeatherType.Sandstorm)g.Box(left+4,45,160,end-45,(182,133,73),.086f);
                 if(kind==WeatherType.Storm||WeatherRules.RainLevel(kind)>0)
                     for(int i=0;i<19;i++)

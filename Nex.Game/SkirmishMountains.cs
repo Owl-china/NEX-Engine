@@ -13,7 +13,7 @@ internal sealed partial class TemperateView
     // Set once before the first bake. A shared TemperateHd can serve both a match and the lab.
     private SkirmishMountains? _skirmishMountains;
     internal int SkirmishPeakCount { get; private set; }
-    internal void UseSkirmishMountains(string climate, int strength, GameWorld world, MapFile map,
+    internal void UseSkirmishMountains(string climate, int strength, RangeFlightTerrain terrain, MapFile map,
         int peakLimit, int peakWidth)
     {
         if (!TemperatePack.Fourth) return;
@@ -21,10 +21,10 @@ internal sealed partial class TemperateView
             peakLimit > 0 ? peakWidth : 0);
         if (_skirmishMountains == null || peakLimit <= 0) return;
         // Insert before scenery registration. Ore, structures, units and all later art remain above it.
-        foreach (var site in SkirmishMountainSites.Find(world, map, _skirmishMountains.Peaks, peakLimit))
+        foreach (var site in SkirmishMountainSites.Find(terrain.World, map, _skirmishMountains.Peaks, peakLimit))
         {
             var peak = site.Peak;
-            var cell = site.Cell;
+            terrain.Place(site.Placement);
             int x = site.X - peak.Width/2;
             int y = site.Y - peak.Height/2;
             IndexSprite(_sprites,new Sprite(peak.Rgba,peak.Width,peak.Height,x,y));
@@ -34,7 +34,7 @@ internal sealed partial class TemperateView
 }
 
 // Project the four non-volcanic ranges of this climate onto a continuous rock material.
-// The lab's footprint, pathfinding stencil and aircraft height field never enter the match.
+// 只有实际放下的完整山峰登记高度。平铺岩壁纹理不叠加山体，也不改动通行格。
 internal sealed class SkirmishMountains
 {
     private const int Width = 1024, Height = 512;
@@ -55,16 +55,10 @@ internal sealed class SkirmishMountains
             try
             {
                 // The small BC7 silhouettes retain a full hill silhouette even at the lowest preset.
-                string[] rect = File.ReadAllText(asset($"{i}.txt")).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (rect.Length < 5 || rect[0] != "0" || !int.TryParse(rect[1], out int left) ||
-                    !int.TryParse(rect[2], out int top) || !int.TryParse(rect[3], out int w) ||
-                    !int.TryParse(rect[4], out int h) || w is < 1 or > 2048 || h is < 1 or > 1024 ||
-                    left is < -2048 or > 0 || top is < -1024 or > 0) continue;
-                w = (w + 3) / 4;
-                h = (h + 16 + 3) / 4;
-                var rgba = Bc7Dds.MaskedPanel(asset($"{i}.small.dds"),w,h).Rgba;
-                var dem = File.ReadAllBytes(asset($"{i}.dem"));
-                if (dem.Length != 256 * 256 * 2) continue;
+                var mountain = new MountainAsset(i, asset);
+                if (mountain.Vents.Length != 0) continue;
+                int w = mountain.PreviewWidth, h = mountain.PreviewHeight;
+                var rgba = mountain.ReadPreview();
                 result ??= new SkirmishMountains(strength);
                 if (peakWidth > 0)
                 {
@@ -72,11 +66,11 @@ internal sealed class SkirmishMountains
                     for(int step=4;step<=6;step++)
                     {
                         int size=basis*step/4;
-                        result.Peaks.Add(new SkirmishMountainPeak(rgba,w,h,size));
+                        result.Peaks.Add(new SkirmishMountainPeak(mountain,rgba,size));
                         if(size>=160) break;
                     }
                 }
-                ProjectRelief(rgba, dem, left, top - 16, w, h);
+                ProjectRelief(rgba, mountain);
                 peaks.Add((w, rgba));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -97,21 +91,23 @@ internal sealed class SkirmishMountains
 
     // Same 8.125 world pixels/sample and 1/64 height units as RangeFlightTerrain.
     // Rasterize each DEM column back to front so the visible hillside wins at overhangs.
-    private static void ProjectRelief(byte[] rgba, byte[] dem, int left, int top, int w, int h)
+    private static void ProjectRelief(byte[] rgba, MountainAsset mountain)
     {
+        int w = mountain.PreviewWidth, h = mountain.PreviewHeight;
+        int left = mountain.Left, top = mountain.Top;
         Span<float> heights = stackalloc float[h];
         for (int x = 0; x < w; x++)
         {
             heights.Clear();
-            float u = (left + 4 * x + 2) / 8.125f + 127.6f;
-            int col = Math.Clamp((int)u, 0, 254);
+            float u = (left + 4 * x + 2) / MountainAsset.Spacing + MountainAsset.Center;
+            int col = Math.Clamp((int)u, 0, MountainAsset.Size - 2);
             float t = Math.Clamp(u - col, 0, 1);
             float prev = 0, prevY = 0;
-            for (int row = 0; row < 256; row++)
+            for (int row = 0; row < MountainAsset.Size; row++)
             {
-                int k = (row * 256 + col) * 2;
-                float z = float.Lerp(dem[k] + 256 * dem[k+1], dem[k+2] + 256 * dem[k+3], t) / 64;
-                float y = ((row - 127.6f) * 4.0625f - .8660254f * z - top - 2) * .25f;
+                int k = row * MountainAsset.Size + col;
+                float z = float.Lerp(mountain.Elevation(k), mountain.Elevation(k+1), t);
+                float y = ((row - MountainAsset.Center) * (MountainAsset.Spacing * .5f) - MountainAsset.Projection * z - top - 2) * .25f;
                 if (row > 0 && y > prevY)
                 {
                     for (int j = Math.Max(0, (int)MathF.Ceiling(prevY)); j < h && j < y; j++)

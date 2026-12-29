@@ -9,7 +9,7 @@ namespace Nex.App;
 
 public sealed partial class Ra2Game
 {
-    private readonly Dictionary<int, VoxelUnitArt> _modeModels = new();
+    private readonly Dictionary<(string,int), VoxelUnitArt> _modeModels = new();
     private readonly Dictionary<(string, int), VoxelUnitArt> _stageModels = new();
     private readonly Dictionary<string, (VoxelSurface Low, VoxelSurface High, Matrix4x4 Local)> _splitModels = new();
     private readonly Dictionary<Unit, (Unit Ship, Vector3 Pad, float Scale, long Docked)> _departures = new();
@@ -48,6 +48,7 @@ public sealed partial class Ra2Game
         if(unit==_testTank && _expSoil!=null)lift+=Zoom*_lunarBounce;
 #endif
         var scale = AircraftDrawScale(unit);
+        if(_studio!=null)scale*=_studio.ModelRatio(unit.Type);
         var wind = unit.RenderVortexPose(_battleClock.Fraction);
         float pitch = 0, roll = 0;
         if (unit.IsAircraft)
@@ -174,15 +175,16 @@ public sealed partial class Ra2Game
 
     private static Matrix4x4 TurretMount(Unit unit)
     {
-        float pivot = BattleMedia.TurretPivot(unit.Type) * TileWidth * .5f;
-        return Matrix4x4.CreateRotationZ(unit.TurretAngle - unit.BodyAngle) * Matrix4x4.CreateTranslation(pivot,0,0);
+        var pivot=BattleMedia.TurretPosition(unit.Type)*(TileWidth*.5f);
+        return Matrix4x4.CreateRotationZ(unit.TurretAngle-unit.BodyAngle)*Matrix4x4.CreateTranslation(pivot);
     }
 
     private VoxelUnitArt? TurretModel(Unit unit)
     {
-        if (!_stageModels.TryGetValue((unit.Type, unit.TurretAnimationFrame), out var turret)
-            && !(unit.IsIfv && _modeModels.TryGetValue(unit.IfvMode, out turret)))
-            _turretArts.TryGetValue(PartArtKeyOf(unit, _turretSprites), out turret);
+        var key = PartArtKeyOf(unit, _turretSprites);
+        if (!_stageModels.TryGetValue((key, unit.TurretAnimationFrame), out var turret)
+            && !(unit.IsIfv && _modeModels.TryGetValue((key,unit.IfvMode), out turret)))
+            _turretArts.TryGetValue(key, out turret);
         return turret;
     }
 
@@ -201,6 +203,9 @@ public sealed partial class Ra2Game
             art.GetGroundShadow(VoxelFrameIndex(unit), unit.Facing) is not { } shadow) return;
         var anchor = slot != 0 && !unit.ExternallyLifted && !unit.HasJetpack && !unit.IsDockedOnCarrier
             ? _unitRows[slot].Feet : SurfaceFeetPosition(unit);
+        if (_maxTileLevel > 0 && _lunarGround == null && CliffTerrainRules.Active.ConformVehicleShadows &&
+            !unit.IsAircraft && !unit.IsNaval && !unit.IsHovering && !unit.ExternallyLifted && !unit.RightingAfterVortex &&
+            DrawSlopeShadow(unit, art, slot, shadow, anchor, alpha)) return;
         var fraction = unit.IsAircraft ? Math.Clamp(unit.Altitude / MathF.Max(unit.FlightAltitude, .01f), 0, 1) : 0f;
         var scale = !unit.IsAircraft ? Zoom : Zoom * (unit.IsHelicopter ? AircraftHelicopterShadowScale
             : float.Lerp(AircraftDockedShadowScale, AircraftCruiseShadowScale, fraction));
@@ -257,11 +262,12 @@ public sealed partial class Ra2Game
         var barrelKey = PartArtKeyOf(unit, _barrelSprites);
         if (_barrelArts.TryGetValue(barrelKey, out var barrel))
         {
+            var barrelOffset=AlliedPresentation.BarrelPosition(unit.Type)*(TileWidth*.5f);
             Matrix4x4 Recoil(float delay)
             {
                 var r = BarrelRecoil(unit, delay);
                 var back = -MathF.Sqrt(.5f * r.X * r.X + 2f * r.Y * r.Y);
-                return Matrix4x4.CreateTranslation(back, 0, 0) * mount;
+                return Matrix4x4.CreateTranslation(barrelOffset+new Vector3(back,0,0)) * mount;
             }
             if (_splitModels.TryGetValue(barrelKey, out var split))
             {

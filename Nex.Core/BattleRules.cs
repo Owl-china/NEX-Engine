@@ -53,6 +53,7 @@ public sealed class OriginalBuilding
     public bool Spyable { get; }
     public bool Repairable { get; }
     public float BuildMultiplier { get; }
+    internal float SecondsOverride { get; }
     public string? Primary => Data["Primary"];
     public string? Secondary => Data["Secondary"];
     public string? Prerequisite => Data["Prerequisite"];
@@ -81,6 +82,7 @@ public sealed class OriginalBuilding
         Spyable=Data.Has("Spyable");
         Capturable=Data.Has("Capturable");
         Repairable=Data.Has("Repairable",true);
+        SecondsOverride=ProductionClock.Read(Data[ProductionClock.Key]);
         BuildMultiplier=Data.Value("BuildTimeMultiplier",1,.001f);
     }
 }
@@ -137,9 +139,8 @@ public sealed class BattleRules
     public bool WeaponDefenses { get; }
     public bool SuperWeapons { get; }
     public bool Docks { get; }
-    private readonly int steps,minFrames,maxFrames;
-    private readonly double speed,frameScale,wallFactor;
-    private readonly float multipleFactory,powerPenalty,minPower,maxPower;
+    private readonly ProductionClock clock;
+    private readonly float powerPenalty,minPower,maxPower;
 
     internal static bool Flag(IReadOnlyDictionary<string,string> fields,string key,bool fallback=false) =>
         fields.TryGetValue(key,out var s) ? s.Equals("yes",StringComparison.OrdinalIgnoreCase) ||
@@ -180,16 +181,17 @@ public sealed class BattleRules
         WeaponDefenses=Options.Has("DefenseWeapons",true);
         SuperWeapons=Options.Has("SuperWeapons",true);
         Docks=Options.Has("AircraftDocks",true);
-        steps=Options.Int("ProductionSteps",54,1,10000);
-        minFrames=Options.Int("MinStepFrames",1,1,10000);
-        maxFrames=Math.Max(minFrames,Options.Int("MaxStepFrames",255,1,10000));
-        speed=General.Number("BuildSpeed",.7,.001,100);
-        frameScale=Options.Number("FramesPerCredit",.9,.001,100);
-        multipleFactory=Options.Has("FactoryBonus",true) ? General.Value("MultipleFactory",.8f,0,10) : 0;
+        var steps=Options.Int("ProductionSteps",54,1,10000);
+        var minFrames=Options.Int("MinStepFrames",1,1,10000);
+        var maxFrames=Math.Max(minFrames,Options.Int("MaxStepFrames",255,1,10000));
+        var speed=General.Number("BuildSpeed",.7,.001,100);
+        var frameScale=Options.Number("FramesPerCredit",.9,.001,100);
+        var multipleFactory=Options.Has("FactoryBonus",true) ? General.Value("MultipleFactory",.8f,0,10) : 0;
         powerPenalty=Options.Has("PowerPenalty",true) ? General.Value("LowPowerPenaltyModifier",1,0) : 0;
         minPower=General.Value("MinLowPowerProductionSpeed",.5f,.001f,1);
         maxPower=General.Value("MaxLowPowerProductionSpeed",.8f,minPower,1);
-        wallFactor=General.Number("WallBuildSpeedCoefficient",3,.001,100);
+        var wallFactor=General.Number("WallBuildSpeedCoefficient",3,.001,100);
+        clock=new(steps,minFrames,maxFrames,speed,frameScale,wallFactor,multipleFactory,UnitRules.LogicFramesPerSecond);
         foreach(var (name,type) in Row("NexSiteTypes").Fields) aliases[name]=type;
         foreach(string id in data["OriginalBuildingTypes"].Values)
         {
@@ -247,15 +249,11 @@ public sealed class BattleRules
         if(powerPenalty<=0 || drain<=0 || output>=drain) return 1;
         return Math.Clamp(1-(1-(float)output/drain)*powerPenalty,minPower,maxPower);
     }
-    public float Seconds(int cost,float multiplier,bool wall=false,float power=1,int factories=1)
-    {
-        double frames=Math.Truncate(cost*speed*frameScale);
-        frames=Math.Truncate(frames*multiplier);
-        frames=Math.Truncate(frames/Math.Max(.001f,power));
-        if(multipleFactory>0)
-            for(int i=1;i<factories && frames>0;i++)frames=Math.Truncate(frames*multipleFactory);
-        if(wall)frames=Math.Truncate(frames*wallFactor);
-        return (float)Math.Clamp(Math.Truncate(frames/steps),minFrames,maxFrames)*steps/UnitRules.LogicFramesPerSecond;
-    }
+    public float Seconds(int cost,float multiplier,bool wall=false,float power=1,int factories=1,float seconds=0) =>
+        clock.Seconds(cost,multiplier,wall,power,factories,seconds);
+    internal float SiteSeconds(OriginalBuilding site,float power=1,int factories=1) =>
+        Seconds(site.Cost,site.BuildMultiplier,site.Wall,power,factories,site.SecondsOverride);
+    internal float FallbackSeconds(string type,float fallback) =>
+        ProductionClock.Read(Row(type)[ProductionClock.Key]) is >0 and var value ? value : fallback;
 }
 #endif

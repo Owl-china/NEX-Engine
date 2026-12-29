@@ -140,10 +140,12 @@ internal sealed partial class WeatherOverlay
         }
     }
 
-    private void AdvanceVortex(WeatherType type, float dt)
+    private float _columnPower;
+    private void AdvanceVortex(WeatherType type,float power,float dt)
     {
+        _columnPower=power;
         if (_surfaceWorld is not {} world || WeatherEvents.Find(type) is not
-            { Enabled:true,Vortex:true } p || _intensity<=0)
+            { Enabled:true,Vortex:true } p || power<=0)
         {
             if (_formed || _previewField!=null) ClearVortex();
             return;
@@ -155,7 +157,7 @@ internal sealed partial class WeatherOverlay
             v.LimitTo(_cells);
             if (_restart || v.NeedsSite(p)) PlantVortex(p,v);
             _restart=false;
-            v.Step(world,type,_intensity,_windDirection,dt);
+            v.Step(world,type,power,_windDirection,dt);
         }
         _formed=v.Active && v.Type==type;
         if(!_formed)return;
@@ -188,7 +190,7 @@ internal sealed partial class WeatherOverlay
         if (!_formed || WeatherEvents.Find(_vortexType) is not { Enabled:true } p || _zoom<=0) return false;
         float ramp=MathF.Min(p.RiseSeconds,.45f*p.Lifetime);
         float tau=MathF.Min(_life,p.Lifetime-_life)/ramp;
-        float growth=Smooth(tau), a=_intensity*Smooth(tau*2.3f);
+        float growth=Smooth(tau), a=_columnPower*Smooth(tau*2.3f);
         if (a<=.002f) return false;
         int kind=_vortexType switch
         {

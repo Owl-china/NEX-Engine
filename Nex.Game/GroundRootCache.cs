@@ -4,12 +4,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
-using Nex.Core;
-using Nex.Engine;
 using Nex.Engine.Formats;
 
 namespace Nex.App;
@@ -23,34 +22,49 @@ internal sealed class GroundRootCache(string folder, byte[] stamp)
     private static bool Unavailable(Exception e)=>e is IOException or UnauthorizedAccessException
         or InvalidDataException or NotSupportedException or System.Security.SecurityException;
 
+    // Source hashes come from the Beta build. A custom host without the manifest
+    // can still render, but must never share unidentified CPU bake results.
+    internal static readonly string? BakeRevision = typeof(GroundRootCache).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a=>a.Key=="Nex.GroundBake")?.Value;
+
     internal static GroundRootCache? Open()
     {
-        if(Environment.GetEnvironmentVariable("NEX_VT_CACHE")=="0")return null;
+        if(Environment.GetEnvironmentVariable("NEX_VT_CACHE")=="0" || string.IsNullOrWhiteSpace(BakeRevision))return null;
         try
         {
             string root=AppContext.BaseDirectory;
             string dir=Path.Combine(root,"Cache","Ground-v1");
             Directory.CreateDirectory(dir);
-            using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            foreach(var type in new[]{typeof(TemperateView),typeof(Texture),typeof(GameWorld)})
-                h.AppendData(type.Module.ModuleVersionId.ToByteArray());
-            foreach(string name in new[]{"NEX_CLIFF_STYLE","NEX_CLIFF_V2","NEX_GROUND_DDS"})
-                h.AppendData(Encoding.UTF8.GetBytes(name+"="+Environment.GetEnvironmentVariable(name)+"\0"));
-            foreach(string part in new[]{"rules",Path.Combine("Assets",TemperatePack.Folder),
-                Path.Combine("Assets","GroundV4"),Path.Combine("Assets","LabMountains")})
-            {
-                var source=new DirectoryInfo(Path.Combine(root,part));
-                if(!source.Exists)continue;
-                foreach(var f in source.EnumerateFiles("*",SearchOption.AllDirectories).OrderBy(f=>f.FullName,StringComparer.Ordinal))
-                {
-                    h.AppendData(Encoding.UTF8.GetBytes(f.FullName[root.Length..]+"\0"));
-                    h.AppendData(BitConverter.GetBytes(f.Length));
-                    h.AppendData(BitConverter.GetBytes(f.LastWriteTimeUtc.Ticks));
-                }
-            }
-            return new(dir,h.GetHashAndReset());
+            return new(dir,SharedStamp(root,BakeRevision));
         }
         catch(Exception e) when(Unavailable(e)){return null;}
+    }
+
+    internal static byte[] SharedStamp(string root,string revision)
+    {
+        using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        h.AppendData("NEX-VT-ROOT-2\0"u8);
+        h.AppendData(Encoding.UTF8.GetBytes(revision));
+        // INI layers have already been resolved. Hash their actual effects in
+        // GroundStamp and BatchKey, not timestamps of all gameplay rules.
+        foreach(string name in new[]{"NEX_CLIFF_STYLE","NEX_CLIFF_V2","NEX_GROUND_DDS"})
+            h.AppendData(Encoding.UTF8.GetBytes(name+"="+Environment.GetEnvironmentVariable(name)+"\0"));
+        foreach(string part in new[]{TemperatePack.Folder,"GroundV4","LabMountains"})
+        {
+            var source=new DirectoryInfo(Path.Combine(root,"Assets",part));
+            if(!source.Exists)continue;
+            foreach(var f in source.EnumerateFiles("*",SearchOption.AllDirectories).OrderBy(f=>f.FullName,StringComparer.Ordinal))
+            {
+                // Scenery is already keyed by its registered pixels. UI, impact and urban
+                // art in sibling V3 directories do not participate in climate baking.
+                if(part==TemperatePack.Folder && f.DirectoryName!=source.FullName &&
+                    f.Directory?.Name is not ("des" or "tem" or "sno"))continue;
+                h.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(root,f.FullName)+"\0"));
+                h.AppendData(BitConverter.GetBytes(f.Length));
+                h.AppendData(BitConverter.GetBytes(f.LastWriteTimeUtc.Ticks));
+            }
+        }
+        return h.GetHashAndReset();
     }
 
     internal bool Contains(byte[] key)=>File.Exists(Path.Combine(folder,Convert.ToHexString(key)+".vtr"));
@@ -158,8 +172,15 @@ internal sealed partial class SkirmishLandscape
     {
         h.AppendData(BitConverter.GetBytes(Seed));
         h.AppendData(BitConverter.GetBytes(Strength));
+        h.AppendData(BitConverter.GetBytes(VolcanicSoil!=null));
+        if(VolcanicSoil!=null)
+        {
+            h.AppendData(BitConverter.GetBytes(FrontierMap.Volcano.X));
+            h.AppendData(BitConverter.GetBytes(FrontierMap.Volcano.Y));
+        }
         h.AppendData(MemoryMarshal.AsBytes(_soil.AsSpan()));
         h.AppendData(MemoryMarshal.AsBytes(_lakeEdge.AsSpan()));
+        if(backwater!=null)h.AppendData(backwater);
     }
 }
 
@@ -213,11 +234,28 @@ internal sealed partial class TemperateView
         }
     }
 
+    // CliffArt has internal properties. Its generated ToString does not serialize them.
+    internal static void AppendCliffs(IncrementalHash h,CliffArt? art)
+    {
+        if(art==null){ h.AppendData([0]); return; }
+        h.AppendData([1]);
+        ReadOnlySpan<int> settings=[art.Style,art.Relief,art.Shade,art.Margins,art.Debris,
+            art.Sandstone,art.SnowLedges,art.Temperate,art.Glacier,art.ModelStrength,
+            art.Definition,art.PinCliffDetail?1:0,art.FieldModels?1:0];
+        h.AppendData(MemoryMarshal.AsBytes(settings));
+    }
+
     private byte[] GroundStamp(byte[] shared,int side,bool soil)
     {
         using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         h.AppendData(shared);
-        h.AppendData(Encoding.UTF8.GetBytes($"{_atlas!.Climate}|{_quality.Level}|{side}|{soil}|{_atlas.HasDetailSet}|{transition!=null}|{_shore!=null}|{_skirmishMountains!=null}|{CliffArt.Loaded}"));
+        h.AppendData(Encoding.UTF8.GetBytes($"{_atlas!.Climate}|{_quality.Level}|{side}|{soil}|{_atlas.HasDetailSet}|{_shore!=null}"));
+        ReadOnlySpan<int> options=[_quality.CoverPercent,_quality.TerrainFactor,
+            _quality.FieldDetail?1:0,_quality.MountainShadows?1:0,_quality.VolcanicAshDetail?1:0,
+            transition?.West??int.MinValue,transition?.East??int.MinValue];
+        h.AppendData(MemoryMarshal.AsBytes(options));
+        h.AppendData(BitConverter.GetBytes(_skirmishMountains?.Strength??-1f));
+        AppendCliffs(h,_cliffs?.Settings);
         h.AppendData(_palette.RgbaTable);
         if(trackPalette!=null)h.AppendData(trackPalette.RgbaTable);
         if(LabSurface is {} lab)
@@ -231,7 +269,11 @@ internal sealed partial class TemperateView
             h.AppendData(MemoryMarshal.CreateReadOnlySpan(ref relief[0,0],relief.Length));
         if(iceCrown!=null)foreach(var sheet in iceCrown.All)sheet.AppendGround(h);
         Geography?.AppendGround(h);
-        if(Landscape!=null)h.AppendData("landscape"u8);
+        if(Landscape!=null)
+        {
+            h.AppendData("landscape"u8);
+            if(!ReferenceEquals(Landscape,Geography))Landscape.AppendGround(h);
+        }
         h.AppendData(MemoryMarshal.AsBytes(MapRamps.AsSpan()));
         foreach(var curtain in curtains)h.AppendData(Encoding.UTF8.GetBytes(curtain.ToString()));
         foreach(var (family,tmp) in _templates)
@@ -271,6 +313,7 @@ internal sealed partial class TemperateView
         h.AppendData(MemoryMarshal.AsBytes(batch.AsSpan()));
         foreach(var key in batch)
         {
+            h.AppendData(BitConverter.GetBytes(_wideCliffs.Contains(key)));
             var tiles=_tiles[key];
             h.AppendData(BitConverter.GetBytes(tiles.Count));
             h.AppendData(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(tiles)));

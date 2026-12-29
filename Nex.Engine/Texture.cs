@@ -64,12 +64,12 @@ public sealed class Texture : IDisposable
         => Upload(width, height, rgba, 0);
     private static Texture Upload(int width, int height, byte[] rgba, int sampler)
         => new(DxRenderer.Current.Upload(width, height, rgba, sampler), width, height, ComputeOpaqueBounds(width, height, rgba));
+    // UI and scaled sprites share clamped linear sampling in every configuration.
+    public static Texture FromLinearPixels(int width, int height, byte[] rgba)
+        => Upload(width, height, rgba, DxRenderer.LinearSprite);
 #if NEX_BETA
     public void SetMaterial(SceneMaterial kind,float weight) => _owner.SetMaterial(Id,kind,weight);
 
-    // 单位肖像等缩放素材采用双线性钳位，保留与点采样完全相同的透明边界。
-    public static Texture FromLinearPixels(int width, int height, byte[] rgba)
-        => Upload(width, height, rgba, DxRenderer.LinearSprite);
     // Baked ground has no picking bounds. Avoid scanning its full alpha plane on the render thread.
     public static Texture FromLinearGround(int width, int height, byte[] rgba)
         // A layer may also be drawn as an ordinary transparent sprite when its

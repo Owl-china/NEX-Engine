@@ -203,9 +203,10 @@ internal sealed unsafe partial class DxRenderer
     internal void LightQuad(int id, bool terrain, Vector4 rect, Vector4 view, Vector4 cloud, Vector4 sun)
         => EffectQuad(id, terrain ? Pass.CliffLight : Pass.Sunlight, rect, view, cloud, sun);
 
-    private void EffectQuad(int id, Pass pass, Vector4 rect, Vector4 view, Vector4 cloud, Vector4 sun, Vector4 surface = default)
+    private void EffectQuad(int id, Pass pass, Vector4 rect, Vector4 view, Vector4 cloud, Vector4 sun, Vector4 surface = default, int auxiliary = 0)
     {
         Flush();
+        if (auxiliary != 0) _cmd.SetGraphicsRootDescriptorTable(5, _images[auxiliary].View);
         var pose = new Pose(default,default,view,cloud,sun,surface,default);
         _cmd.SetGraphicsRoot32BitConstants(1,pose,0);
         float x=rect.X,y=rect.Y,r=x+rect.Z,b=y+rect.W;

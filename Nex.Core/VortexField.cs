@@ -63,7 +63,8 @@ public sealed class VortexField
     public bool OnMap(GameWorld w,Vector2 q)
         => w.IsInside(q.X,q.Y) && (_cells==null || _cells[(int)q.Y*w.Width+(int)q.X]);
     public bool Suitable(GameWorld w,Vector2 q,bool water) => OnMap(w,q) &&
-        (w.TerrainAt((int)q.X,(int)q.Y)==TerrainType.Water)==water;
+        (w.TerrainAt((int)q.X,(int)q.Y)==TerrainType.Water)==water &&
+        (w.Climates==null || w.Climates.CanPlace((int)q.X,(int)q.Y,water));
     public bool NeedsSite(WeatherEventProfile p) => _restart || Type!=p.Type || Age>=p.Lifetime;
     public bool Pending(WeatherType type) => _restart && type==_requestedType;
     public bool RequestSite(GameWorld w, WeatherType type, Vector2 point)
@@ -259,7 +260,8 @@ public sealed partial class GameWorld
     private void StepVortex(float dt)
     {
         HasWeatherSimulation=true;
-        Vortex.Step(this,_weather.Type,_weather.Intensity,WindDirection,dt);
+        var column=ColumnWeather;
+        Vortex.Step(this,column.ColumnType,column.ColumnIntensity,WindDirection,dt);
     }
 }
 #endif

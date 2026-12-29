@@ -200,10 +200,10 @@ internal static class WeatherTests
         t.Equal(-1, WeatherRules.RainLevel(WeatherType.Smog), "雾霾不是降雨");
         t.Equal(-1, WeatherRules.SnowLevel(WeatherType.Smog), "雾霾不是降雪");
 
-        // 极热：只有画面热浪折射，既不算降雨也不算降雪，温带不会出现
+        // 极热：只有画面热浪折射，既不算降雨也不算降雪，温带夏日也有低概率出现
         t.Equal(-1, WeatherRules.RainLevel(WeatherType.Heat), "极热不是降雨");
         t.Equal(-1, WeatherRules.SnowLevel(WeatherType.Heat), "极热不是降雪");
-        t.Check(!Allows(".tem", WeatherType.Heat), "温带没有极热");
+        t.Check(Allows(".tem", WeatherType.Heat), "温带有低概率极热");
 
         // 极光：雪地专属的极夜天象，既不是降雨也不是降雪，同样走类型切换 + 强度过渡
         weather.Set(WeatherType.Aurora, 0.9f);
@@ -272,7 +272,8 @@ internal static class WeatherTests
             {
                 desertStart = value;
                 t.Check(value.Type is WeatherType.Sandstorm or WeatherType.Heat or WeatherType.DustDevil
-                    or WeatherType.FireWhirl or WeatherType.ElectromagneticStorm, "沙漠不会排到海龙卷或降水");
+                    or WeatherType.FireWhirl or WeatherType.ElectromagneticStorm or WeatherType.Wind
+                    or WeatherType.LightRain or WeatherType.Rain, "沙漠可以有少量降雨，没有海龙卷和暴雨");
             }
             else if (value.Type == WeatherType.Clear)
             {
@@ -300,29 +301,36 @@ internal static class WeatherTests
     private static void ExtremeWarnings(TestRunner t)
     {
         var seen = new System.Collections.Generic.HashSet<WeatherType>();
-        foreach (var theater in new[] { ".tem", ".sno", ".des", ".lun" })
+        foreach (var theater in new[] { ".tem", ".sno", ".des", ".vol", ".lun" })
         {
             var schedule = new WeatherScheduler(42);
-            WeatherType? warned = null;
+            (WeatherType Main, WeatherType Companion)? warned = null;
             int ticks = 0;
+            WeatherRequest? previous=null;
             bool valid = true;
-            for (int i = 0; i < 60 * 12000; i++)
+            for (int i = 0; i < 60 * 28000; i++)
             {
-                var request = schedule.Update(1f / 60f, theater);
+                var request = schedule.Update(1f / 60f, theater, hour:14);
                 if (schedule.Warning is { } warning)
                 {
-                    warned ??= warning.Type;
-                    valid &= request is null && warning.Type == warned && warning.SecondsRemaining == 15 - ticks / 60;
+                    warned ??= (warning.Type,warning.Companion);
+                    valid &= request is null && (warning.Type,warning.Companion) == warned && warning.SecondsRemaining == 15 - ticks / 60;
                     ticks++;
                 }
                 else if (request is { } next)
                 {
-                    if (WeatherRules.IsExtreme(next.Type))
+                    // A shorter companion can finish without starting another storm.
+                    bool continued=previous is {} ongoing && ongoing.Type==next.Type &&
+                        ongoing.Companion!=WeatherType.Clear && next.Companion==WeatherType.Clear;
+                    if(continued)valid&=ticks==0 && previous!.Value.Intensity==next.Intensity;
+                    else if (WeatherRules.IsExtreme(next.Type) || WeatherRules.IsExtreme(next.Companion))
                     {
-                        valid &= ticks == 900 && warned == next.Type;
-                        seen.Add(next.Type);
+                        valid &= ticks == 900 && warned == (next.Type,next.Companion);
+                        if(WeatherRules.IsExtreme(next.Type))seen.Add(next.Type);
+                        if(WeatherRules.IsExtreme(next.Companion))seen.Add(next.Companion);
                     }
                     else valid &= ticks == 0;
+                    previous=next;
                     warned = null;
                     ticks = 0;
                 }

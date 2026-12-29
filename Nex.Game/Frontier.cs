@@ -10,6 +10,8 @@ namespace Nex.App;
 
 internal sealed record FrontierRules
 {
+    internal bool StudioLive {get;init;}
+    internal int StudioOpponentDistance {get;init;}=19;
     internal bool Base {get;init;}=true;
     internal bool Fleet {get;init;}=true;
     internal bool Gyre {get;init;}=true;
@@ -52,6 +54,8 @@ internal sealed record FrontierRules
             ? name.Trim().ToLowerInvariant() : old;
         return this with
         {
+            StudioLive=Flag(nameof(StudioLive),StudioLive),
+            StudioOpponentDistance=Read(nameof(StudioOpponentDistance),StudioOpponentDistance,12,28),
             Gyre=Flag(nameof(Gyre),Gyre), NavalTrials=Flag(nameof(NavalTrials),NavalTrials),
             GyreX=Read(nameof(GyreX),GyreX,1,FrontierMap.Width-2),
             GyreY=Read(nameof(GyreY),GyreY,1,FrontierMap.Width-2),
@@ -114,7 +118,7 @@ public sealed partial class Ra2Game
             view.Landscape=_matchLandscape;
             if(MatchArt.Mountains)
                 view.UseSkirmishMountains(zone switch {0=>"des",2=>"sno",_=>"tem"},
-                    MatchArt.MountainStrength,_world,_map!,0,MatchArt.PeakWidth);
+                    MatchArt.MountainStrength,MountainTerrain,_map!,0,MatchArt.PeakWidth);
         }
     }
 

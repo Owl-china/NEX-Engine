@@ -111,8 +111,15 @@ public sealed partial class Ra2Game
         }
     }
 
-    private void PrepareLabBuilding(Structure structure, BuildingArt art, V1Sprite sprite)
+    // 初次看见哨站时无需同步解码。仅准备素材，首次播放时刻仍由 DrawV1Idle 决定。
+    private void PrepareBuildingView(Structure structure)
     {
+        if(!_buildingArt.TryGetValue(structure.Type,out var art))return;
+        if(V1For(structure.Type,structure.Owner,structure.X,structure.Y) is not {} sprite)
+        {
+            _=art.TexturesFor(structure.Owner,PaletteFor(structure.Owner));
+            return;
+        }
         _ = sprite.Body;
         _ = sprite.Shadow;
         var (cx,bottom) = StructureAnchor(structure.X,structure.Y,structure.Width,structure.Height,art);

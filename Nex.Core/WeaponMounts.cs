@@ -16,6 +16,13 @@ public sealed partial class AlliedPresentation
         if(pivots.TryGetValue(type,out float known))return known;
         return pivots[type]=Math.Clamp(Scalar(MountField(type,"TurretOffset"))??0,-2048,2048)/256f;
     }
+    public System.Numerics.Vector3 TurretPosition(string type)
+    {
+        var original=new System.Numerics.Vector3(TurretPivot(type),0,0);
+        return ModelLayout.For(type)?.Mount(ModelLayout.Turret,original)??original;
+    }
+    public static System.Numerics.Vector3 BarrelPosition(string type)=>
+        ModelLayout.For(type)?.Mount(ModelLayout.Barrel)??default;
     public FirePoint SitePivot(Structure site)
     {
         var point=new FirePoint(site.CenterX-.5f,site.CenterY-.5f,0,0,site.CenterX,site.CenterY);
@@ -91,8 +98,15 @@ public sealed partial class AlliedPresentation
             : SettingNumber("VehicleImpactLift",14));
         return new(x,y,UnitBase(u)+Math.Clamp(lift,-128,512));
     }
+    // Preview and aim probes are read-only. Only real single launches advance a
+    // platform's own primary / secondary cursor. No lifetime extension for dead actors.
+    sealed class MuzzleCursor
+    {
+        public int Primary, Secondary;
+    }
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<IDamageable,MuzzleCursor> cursors=new();
     public FirePoint FirePort(IDamageable source, float tx, float ty, WeaponStyle weapon,
-        int shot=0,int count=1,int passenger=-1,bool secondary=false)
+        int shot=0,int count=1,int passenger=-1,bool secondary=false,bool firing=false,bool siteSecondary=false)
     {
         var unit=source as Unit;
         string type=source.Type;
@@ -102,6 +116,26 @@ public sealed partial class AlliedPresentation
         string slot=unit==null ? (secondary?"SecondaryFire":"PrimaryFire") : Slot(unit,weapon,secondary);
         var origin=unit!=null ? new FirePoint(unit.X,unit.Y,UnitBase(unit))
             : source is Structure site ? SitePivot(site) : new FirePoint(source.CenterX,source.CenterY);
+        // Explicit hardpoints replace the stock muzzle, not the ballistic origin.
+        bool alternate=slot=="SecondaryFire"||siteSecondary;
+        if(!seat && ModelLayout.For(unit?.ProfileType??type)?.Points[alternate?ModelLayout.Secondary:ModelLayout.Primary] is {Count:>0} points)
+        {
+            if(count==1&&points.Count>1&&shot==0)
+            {
+                if(firing)
+                {
+                    var cursor=cursors.GetValue(source,static _=>new());
+                    ref int next=ref (alternate?ref cursor.Secondary:ref cursor.Primary);
+                    shot=next;
+                    next=(next+1)%points.Count;
+                }
+                else if(cursors.TryGetValue(source,out var preview))
+                    shot=alternate?preview.Secondary:preview.Primary;
+            }
+            var point=points[Math.Max(0,shot)%points.Count];
+            float facing=unit==null?aim:unit.IsAircraft?unit.BodyAngle:unit.HasTurret?unit.TurretAngle:unit.BodyAngle;
+            return origin.Extend(facing,new FireOffset(point.X,point.Y,point.Z*SettingNumber("HeightPerCell",36.742f,1,256)));
+        }
         if(seat && source is Structure &&
             Pair(MountField(type,"MuzzleFlash"+passenger),out float px,out float py))
             return origin with {PixelX=px,Lift=SettingNumber("WindowLift",21,-256,512)-py};
@@ -140,8 +174,14 @@ public sealed partial class AlliedPresentation
                 ? unit.TurretAngle : aim;
         if(unit is {HasTurret:true} && !seat)
         {
-            float pivot=TurretPivot(type);
-            if(pivot!=0)origin=origin.Extend(unit.BodyAngle,new FireOffset(pivot,0,0));
+            var pivot=TurretPosition(type);
+            var barrel=BarrelPosition(type);
+            if(pivot!=default||barrel!=default)
+            {
+                float vertical=SettingNumber("HeightPerCell",36.742f,1,256);
+                origin=origin.Extend(unit.BodyAngle,new FireOffset(pivot.X,pivot.Y,pivot.Z*vertical));
+                origin=origin.Extend(unit.TurretAngle,new FireOffset(barrel.X,barrel.Y,barrel.Z*vertical));
+            }
         }
         return origin.Extend(angle,local);
     }

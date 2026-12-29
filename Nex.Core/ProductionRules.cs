@@ -98,31 +98,36 @@ public sealed partial class GameWorld
     // second factory changes the rate, not the paid fraction or the job's original price.
     public float ProductionSecondsFor(int owner,ProductDefinition product)
     {
-        if (BattleRules.Active is not {Timing:true} rules ||
-            ProductionProfile(owner,product.UnitType) is not {Cost:>0,Variant:false} actor) return product.Time;
+        if (ProductionProfile(owner,product.UnitType) is not {} actor)return product.Time;
+        if (BattleRules.Active is not {Timing:true} rules || actor is not {Cost:>0,Variant:false})
+            return actor.SecondsOverride>0 ? actor.SecondsOverride : product.Time;
         return rules.Seconds(actor.Cost.Value,actor.BuildTimeMultiplier,false,
-            ProductionPower(owner,rules),CompletedFactories(owner,product.FactoryType));
+            ProductionPower(owner,rules),CompletedFactories(owner,product.FactoryType),actor.SecondsOverride);
     }
 
     public float ConstructionSecondsFor(int owner,BuildingDefinition definition)
     {
         if(BattleRules.Active is not {Timing:true} rules || rules.Site(definition.Type) is not {} site)
             return definition.BuildSeconds;
-        return rules.Seconds(site.Cost,site.BuildMultiplier,site.Wall,
+        return rules.SiteSeconds(site,
             ProductionPower(owner,rules),CompletedFactories(owner,BuildingCatalog.ConstructionYard));
     }
 
     private float ProductionSpeed(int owner,ProductionJob job)
     {
-        if (BattleRules.Active is not {Timing:true} || job.CarrierUnitId>=0 ||
-            ProductCatalog.Get(job.UnitType) is not {} product) return SpeedFactorFor(owner);
+        if (ProductCatalog.Get(job.UnitType) is not {} product)return SpeedFactorFor(owner);
+        if (BattleRules.Active is not {Timing:true} || job.CarrierUnitId>=0)
+            return SpeedFactorFor(owner)*job.Total/Math.Max(.001f,ProductionSecondsFor(owner,product));
         return job.Total/Math.Max(.001f,ProductionSecondsFor(owner,product));
     }
 
     private float ConstructionSpeed(Structure s)
     {
-        if(BattleRules.Active is not {Timing:true} rules || rules.Site(s.Type)==null ||
-            BuildingCatalog.IsConstructionYard(s.Type)) return SpeedFactorFor(s.Owner);
+        if(BuildingCatalog.IsConstructionYard(s.Type))return SpeedFactorFor(s.Owner);
+        if(BattleRules.Active is not {Timing:true} rules || rules.Site(s.Type)==null)
+            return BuildingCatalog.Contains(s.Type)
+                ? SpeedFactorFor(s.Owner)*s.BuildSeconds/Math.Max(.001f,BuildingCatalog.Get(s.Type).BuildSeconds)
+                : SpeedFactorFor(s.Owner);
         return s.BuildSeconds/Math.Max(.001f,ConstructionSecondsFor(s.Owner,BuildingCatalog.Get(s.Type)));
     }
 

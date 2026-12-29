@@ -56,7 +56,7 @@ sealed class Settings(Inputs inputs)
 {
     public static readonly string[] All=Readers.Types.Select(t=>t.ToString()).ToArray();
     public static readonly string[] Active=All.Except(["Clear"]).ToArray();
-    public static readonly string[] Theaters=["TEM","URB","SNO","DES"];
+    public static readonly string[] Theaters=["TEM","URB","SNO","DES","VOL"];
     public const string Electric="ElectromagneticStorm";
     public const string FieldFile="tools/WeatherCatalog/fields.md";
     public const string Climate="Nex.Game/Assets/Volcanic/eruption-climate.ini";
@@ -94,7 +94,35 @@ sealed class Settings(Inputs inputs)
                 d.Family is "Electric" or "Thunder" : d.Family is "Vortex" or "Impact")))
                 bindings.Add((d,"Weather."+type,[type]));
         }
-        foreach(var d in defs.Where(d=>d.Family is not ("Event" or "Vortex" or "Impact" or "Electric" or "Thunder")))
+        EqualKeys(Readers.Keys(typeof(WeatherIntervals)),Keys("Weather.Schedule"),"WeatherIntervals");
+        foreach(var t in Readers.Types)
+        {
+            string type=t.ToString(),section="Weather."+type;
+            bool clear=t==WeatherType.Clear;
+            if(WeatherEvents.Find(t)==null)
+                foreach(var d in defs.Where(d=>d.Family=="Event" && d.Group=="自动排程"))
+                {
+                    if(clear && d.Key is not ("Theaters" or "Weight" or "MinSeconds" or "MaxSeconds"))continue;
+                    bindings.Add((d with { Family="Schedule", Gates=clear?[]:d.Gates },section,[type]));
+                }
+            foreach(var d in defs.Where(d=>d.Family=="Schedule"))
+            {
+                if(clear && !d.Key.StartsWith("Weight."))continue;
+                bindings.Add((clear?d with { Gates=[] }:d,section,[type]));
+            }
+            foreach(var pair in WeatherEvents.Schedule.Pairs.Where(p=>p.Main==t))
+            {
+                string location=pair.Climate switch {
+                    WeatherClimate.Desert=>"沙漠",WeatherClimate.Snow=>"雪地",WeatherClimate.Volcanic=>"火山",_=>"常温与城市"};
+                string name=pair.Companion switch{
+                    WeatherType.Aurora=>"极光",WeatherType.Tornado=>"龙卷风",WeatherType.FireWhirl=>"火龙卷",
+                    WeatherType.DustDevil=>"尘卷风",WeatherType.Waterspout=>"海龙卷",_=>pair.Companion.ToString()};
+                bindings.Add((new("Schedule","伴随天气",pair.Key,location+" · "+name,"%",
+                    "主天气出现后抽取一次。目标仍需满足时段、地表和开关，条件不符时空出此概率。同组总和超过 100 时按比例缩放。",
+                    ["Enabled"]),section,[type]));
+            }
+        }
+        foreach(var d in defs.Where(d=>d.Family is not ("Event" or "Schedule" or "Vortex" or "Impact" or "Electric" or "Thunder")))
         {
             string[] applies=d.Family switch{
                 "NexClouds"=>["Clear"],
@@ -136,6 +164,7 @@ sealed class Settings(Inputs inputs)
 
     static string Reader(string family) => family switch
     {
+        "Schedule" or "Weather.Schedule"=>"Nex.Core/WeatherTimetable.cs",
         "Impact" or "Thunder"=>Vortex,
         "Weight" or "Weather.TreeFall" or "Weather.WindLoad"=>Wind,
         "NexClouds"=>"Nex.Game/Modes/CloudSettings.cs",
@@ -203,6 +232,7 @@ sealed class Settings(Inputs inputs)
                 "integer" when d.Unit=="开关"=>"bit", _ when d.Family=="Weight"=>"weight", _=>"decimal"};
             bool numeric=kind is "integer" or "number";
             string? lower=key switch{
+                "FirstGapMax"=>"FirstGapMin","GapMax"=>"GapMin",
                 "MaxSeconds"=>"MinSeconds", "MaxIntensity"=>"MinIntensity", "LightningMax"=>"LightningMin", _=>null};
             string? upper=key=="CoreRadius"?"ForceRadius":null;
             string? reserved=key=="AnimalHealth"?"兼容字段。现有野生动物按单位生命值受伤。":

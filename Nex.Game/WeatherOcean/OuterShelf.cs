@@ -9,6 +9,21 @@ namespace Nex.App;
 // One signed, continuous field in the lab's physical u/v axes. The gradient always points offshore.
 public static class OuterShelf
 {
+    // A dry bank is excluded from the navigation flood fill. Its seaward corners
+    // still belong to the same wave surface as the adjoining ocean.
+    internal static bool SeaCorner(bool[] sea,int size,int x,int y)
+    {
+        int k=y*size+x;
+        return x<size && y<size && sea[k] || x>0 && y<size && sea[k-1] ||
+               x<size && y>0 && sea[k-size] || x>0 && y>0 && sea[k-size-1];
+    }
+
+    internal static Vector4 SurfCorners(bool[] sea,int size,int x,int y)
+    {
+        if(sea[y*size+x])return Vector4.One;
+        return new(SeaCorner(sea,size,x,y)?1:0,SeaCorner(sea,size,x+1,y)?1:0,
+                   SeaCorner(sea,size,x,y+1)?1:0,SeaCorner(sea,size,x+1,y+1)?1:0);
+    }
     static float Join(float x,float y,float radius)
     {
         float h=Max(radius-Abs(x-y),0);
@@ -110,6 +125,8 @@ internal sealed partial class OceanMesh
         }
         private bool[] _connected=null!;
         internal bool Inland(int x,int y)=>!_connected[x+y*Size];
+        internal bool InlandCorner(int x,int y)=>!OuterShelf.SeaCorner(_connected,Size,x,y);
+        internal Vector4 SurfCorners(int x,int y)=>OuterShelf.SurfCorners(_connected,Size,x,y);
         private readonly float[] _rim=new float[Stride*Stride];
         private readonly float[] _natural=new float[Stride*Stride];
         private readonly float[] _local=new float[Stride*Stride];

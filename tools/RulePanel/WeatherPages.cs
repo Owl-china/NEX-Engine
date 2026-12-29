@@ -71,6 +71,7 @@ sealed partial class WeatherBook
         foreach(var w in Current.Weather)
             Add(ByType,w.Label,w.Id,defs.Where(d=>d.AppliesTo.Contains(w.Id))
                 .OrderBy(d=>Rank(d,w.Id)));
+        Add(Shared,"自动排程与地形","Schedule",defs.Where(d=>d.Section=="Weather.Schedule"));
         Add(Shared,"风向与镜头","View",defs.Where(d=>d.Section=="Weather.View"));
         Add(Shared,"云影与穿云光","Clouds",defs.Where(d=>d.Section=="NexClouds"));
         Add(Shared,"风柱惯性与植被","WindLoad",defs.Where(d=>d.Section is "Weather.WindLoad" or "Weather.TreeFall"));

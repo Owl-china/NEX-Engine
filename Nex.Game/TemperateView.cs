@@ -367,12 +367,17 @@ internal sealed partial class TemperateView : IDisposable
     private void Upload((int X,int Y) key,int factor,byte[] pixels)
     {
         Drop(key);
+        var image=MakeSurface(factor,pixels);
+        cache[key]=new Cached(image,factor,frame);
+        bytes+=pixels.Length;
+    }
+    private Texture MakeSurface(int factor,byte[] pixels)
+    {
         int side=W*factor;
         var image=volcanicGround?.ThermalBanks==true
             ?Texture.FromLinearGround(side,2*side,pixels):Texture.FromGround(side,side,pixels);
         if (_atlas!=null && _city==null && volcanicGround==null) image.Styled(SceneMaterial.Ground);
-        cache[key]=new Cached(image,factor,frame);
-        bytes+=pixels.Length;
+        return image;
     }
 
     private Task<Dictionary<(int X,int Y),byte[]>>? _initial;
@@ -396,6 +401,7 @@ internal sealed partial class TemperateView : IDisposable
         if (CanUseVirtualGround) return;
         if(frame!=0 || _initial!=null)return;
         var (x0,y0,x1,y1,factor)=Bounds(x,y,zoom,width,height);
+        if(volcanicGround!=null){PrepareBanks(x0,y0,x1,y1,factor);return;}
         if((long)(x1-x0+1)*(y1-y0+1)*W*H*factor*factor*TileBytes>Math.Min(96,_quality.CacheMiB)*MiB)return;
         var keys=new List<(int X,int Y)>();
         for(int j=y0;j<=y1;j++)
@@ -443,6 +449,7 @@ internal sealed partial class TemperateView : IDisposable
     public void Draw(SpriteRenderer renderer,float x,float y,float zoom,int width,int height)
     {
         if (failed || _tiles.Count==0) return;
+        if(frame==0 && volcanicGround!=null)PrepareFirstView(x,y,zoom,width,height);
         frame++;
         var (x0,y0,x1,y1,factor)=Bounds(x,y,zoom,width,height);
         try
@@ -452,8 +459,9 @@ internal sealed partial class TemperateView : IDisposable
                 DrawVirtual(renderer,x,y,zoom,width,height);
                 return;
             }
-            if (frame==1) FirstView(x0,y0,x1,y1,factor);
-            else if(_city!=null || volcanicGround!=null) CompleteUrbanView(x0,y0,x1,y1,factor);
+            if(frame==1 && volcanicGround!=null)FinishBanks(factor);
+            else if (frame==1) FirstView(x0,y0,x1,y1,factor);
+            else if(_city!=null) CompleteUrbanView(x0,y0,x1,y1,factor);
             StreamGround(renderer,x,y,zoom,x0,y0,x1,y1,factor);
         }
         catch (AggregateException ex)
@@ -494,12 +502,14 @@ internal sealed partial class TemperateView : IDisposable
 
     private void Drop((int,int) key)
     {
+        if(volcanicGround!=null)EndBankFade(key);
         if(!cache.Remove(key,out var c))return;
         bytes-=4*c.Image.Width*c.Image.Height;
         c.Image.Dispose();
     }
     public void Dispose()
     {
+        DisposeBankPages();
         _virtual?.Dispose();
         _virtual=null;
         foreach(var c in cache.Values)c.Image.Dispose();

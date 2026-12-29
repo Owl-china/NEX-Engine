@@ -307,7 +307,15 @@ public sealed partial class Ra2Game
                 _underwaterModels.Add((ship,voyage));
         // 水下模板在第一次写入后清空。先画近水面的船，再画下沉的船体。
         if(_underwaterModels.Count>1)
-            _underwaterModels.Sort(static (a,b)=>b.Track.Motion.Current.Heave.CompareTo(a.Track.Motion.Current.Heave));
+            _underwaterModels.Sort(static (a,b)=>
+            {
+                int height=b.Track.Motion.Current.Heave.CompareTo(a.Track.Motion.Current.Heave);
+                if(height!=0) return height;
+                var p=a.Track.Position;
+                var q=b.Track.Position;
+                int depth=(q.X+q.Y).CompareTo(p.X+p.Y);
+                return depth!=0 ? depth : a.Ship.Id.CompareTo(b.Ship.Id);
+            });
         ulong bursts=VisibleBottomBursts();
         bool mask = _underwaterModels.Count != 0 || bursts!=0;
         if (mask) Renderer.BeginWaterMask();
@@ -335,6 +343,7 @@ public sealed partial class Ra2Game
             }
             var origin = TileToScreen(0, 0);
             float size = TileHeight * Zoom;
+            int firstUnderwater = _unitPicks.PartCount;
             foreach (var (ship,track) in _underwaterModels)
             {
                 if (!TryNavalPose(ship, ArtKeyOf(ship), out var art, out var model, out var projection)) continue;
@@ -353,6 +362,7 @@ public sealed partial class Ra2Game
                 art.DrawSolid(Renderer, VoxelFrameIndex(ship), model, projection, opacity, _world.AttackFlashOf(ship) * .4f,
                     light with { Direct = light.Direct * throughWater, Radiance = light.Radiance * throughWater }, _unitPicks.For(ship));
             }
+            _unitPicks.FinishUnderwater(firstUnderwater);
         }
         finally { if (mask) Renderer.EndWaterMask(); }
 

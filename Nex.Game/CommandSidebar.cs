@@ -18,13 +18,9 @@ public sealed partial class Ra2Game
     private float _refreshAt, _tipAt, _nextScroll, _fundsAlert;
     private int _heldArrow, _lastHover = -1;
     private bool _initialized;
-    private int Tab => (int)_tabs.Current;
     private List<Slot> Choices => _choices[Tab];
     private int First => _firstRow[Tab] * 2;
     private int MaxScroll => Math.Max(0, (Choices.Count + 1) / 2 - SidebarCameoRows);
-    private float ToolY => ToolbarTop + 6*SidebarScale;
-    private float TabsY => ToolbarTop + 39*SidebarScale;
-    private float TabX(int i) => SidebarLeft + (26 + 29 * i)*SidebarScale;
     private float ArrowX(int dir) => SidebarLeft + (dir < 0 ? 38 : 84)*SidebarScale;
 
     private void ResetSidebar()
@@ -156,18 +152,6 @@ public sealed partial class Ra2Game
         return Input.MouseX >= ArrowX(1) && Input.MouseX < ArrowX(1) + 46*SidebarScale ? 1 : 0;
     }
 
-    private int ToolAt() => Input.MouseY < ToolY || Input.MouseY >= ToolY + 31*SidebarScale ||
-        Input.MouseX < SidebarLeft + 21*SidebarScale || Input.MouseX >= SidebarLeft + 149*SidebarScale
-        ? -1 : Input.MouseX < SidebarLeft + 85*SidebarScale ? 0 : 1;
-
-    private int TabAt()
-    {
-        if (Input.MouseY >= TabsY && Input.MouseY < TabsY + 27*SidebarScale)
-            for (int i = 0; i < 4; i++)
-                if (Input.MouseX >= TabX(i) && Input.MouseX < TabX(i) + 28*SidebarScale) return i;
-        return -1;
-    }
-
     private int SlotAt()
     {
         if (Input.MouseX < SidebarLeft || Input.MouseY < SidebarCameoTop || Input.MouseY >= SidebarFooterTop) return -1;
@@ -211,6 +195,8 @@ public sealed partial class Ra2Game
 
     private bool TryClickTabBar()
     {
+        int branch = CommandBranchAt();
+        if (branch >= 0) { SwitchBranch(branch); return true; }
         int tab = TabAt();
         if (tab < 0) return false;
         SelectTab(tab);
@@ -374,6 +360,25 @@ public sealed partial class Ra2Game
         if (_sidebarRadarFrames.Length != 0)
             Renderer.Draw(_sidebarRadarFrames[_radarPower.FrameIndex(_sidebarRadarFrames.Length)],
                 x, SidebarRadarTop, 168, 110);
+        if (_playerFaction==Faction.Allied)
+            DrawAvKeys(new OpsCanvas(Input,Width,Height,Renderer,SidebarScale),x/SidebarScale);
+        else DrawClassicFactionKeys(x);
+        float y = SidebarCameoTop;
+        for (int i = 0; i < SidebarCameoRows; ++i, y += CameoCellHeight)
+            Renderer.Draw(_sidebarCameo, x, y, 168, 50);
+        if (y < SidebarFooterTop)
+            Renderer.DrawRegion(_spacer, 0, 0, 168, SidebarFooterTop - y, x, y, 168, SidebarFooterTop - y);
+        Renderer.Draw(_sidebarBottom, x, SidebarFooterTop, 168, 26);
+        if (MaxScroll > 0)
+        {
+            DrawArrow(_upArrow, -1, First > 0);
+            DrawArrow(_downArrow, 1, _firstRow[Tab] < MaxScroll);
+        }
+        DrawPowerRail();
+    }
+
+    private void DrawClassicFactionKeys(float x)
+    {
         Renderer.Draw(_sidebarTabs, x, ToolbarTop, 168, 69);
         int hover = ToolAt();
         Renderer.Draw(_repairMode || hover == 0 ? _repairLit : _sidebarRepairButton, x + 21, ToolY, 64, 31);
@@ -391,18 +396,6 @@ public sealed partial class Ra2Game
             Renderer.Draw(frames[Math.Min(frames.Length - 1, frame)], TabX(i), TabsY, 28, 27,
                 _choices[i].Count == 0 ? .42f : 1);
         }
-        float y = SidebarCameoTop;
-        for (int i = 0; i < SidebarCameoRows; ++i, y += CameoCellHeight)
-            Renderer.Draw(_sidebarCameo, x, y, 168, 50);
-        if (y < SidebarFooterTop)
-            Renderer.DrawRegion(_spacer, 0, 0, 168, SidebarFooterTop - y, x, y, 168, SidebarFooterTop - y);
-        Renderer.Draw(_sidebarBottom, x, SidebarFooterTop, 168, 26);
-        if (MaxScroll > 0)
-        {
-            DrawArrow(_upArrow, -1, First > 0);
-            DrawArrow(_downArrow, 1, _firstRow[Tab] < MaxScroll);
-        }
-        DrawPowerRail();
     }
 
     private void DrawArrow(Texture[] frames, int dir, bool enabled)
@@ -574,8 +567,11 @@ public sealed partial class Ra2Game
                 {Id:"dxTab",N:5} or {Id:"page",N:CashPage}=>6,
                 _=>-1
             };
-        if (DeckOn && DeckHit()==6)return 8;
-        if (Input.MouseY < SidebarHudHeight || DeckOn && DeckHit()==4) return 6;
+        int deckHit = DeckOn ? DeckHit() : 0;
+        int branch = CommandBranchAt();
+        if (branch >= 0) return 12 + branch;
+        if (deckHit == 6) return 8;
+        if (Input.MouseY < SidebarHudHeight || deckHit == 4) return 6;
         if (Input.MouseY >= SidebarCameoTop && Input.MouseY < SidebarFooterTop && Input.MouseX < SidebarLeft + 21*SidebarScale)
             return 7;
         return slot < 0 ? -1 : 100 * (Tab + 1) + slot;
@@ -587,7 +583,7 @@ public sealed partial class Ra2Game
         if(FlightUI && _lastHover==7)return;
         if(HasDrawer&&(_deckPage==DrawerPage||_dxPress!=PressKind.None))return;
         string text;
-        if (_lastHover < 12)
+        if (_lastHover < 15)
             text = _lastHover switch
             {
                 0 => $"维修 ({Bindings.Label("ToggleRepair")})"+(DeckOn&&DeckRules.RepairSweep?"   拖过多处建筑，松开维修":""),
@@ -596,9 +592,10 @@ public sealed partial class Ra2Game
                 7 => $"电力消耗 {_world.PowerUsageFor(PlayerOwner)} / 产量 {_world.PowerOutputFor(PlayerOwner)}"+
                     (DeckOn?"   按住查看电网，双击定位最大负载":""),
                 8 => "点击军徽进行设备自检",
+                >=12 and <=14 => BranchNames[_lastHover-12],
                 9 => _avWeatherFold?"展开天气与风力":"收起天气与风力",
                 10 => "选择进攻、防守或集结标记",
-                11 => $"{DeckWeather(_world.Weather.Type)}  {WindNames[_world.WindDirection]}风 {WindForces.Strength(_world.Weather.Type,_world.Weather.Intensity):0%}    点击查看气象观测",
+                11 => $"{SkyLabel(LocalWeather)}  {WindNames[_world.WindDirection]}风 {WindForces.Strength(LocalWeather.Type,LocalWeather.Intensity):0%}    点击查看气象观测",
                 _ => _tabTitles[_lastHover - 2]+" ("+Bindings.Label(TabCommands[_lastHover-2])+")"
             };
         else

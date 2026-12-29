@@ -56,14 +56,14 @@ public sealed partial class SkirmishAi
     private void Note(string kind,string text) => Trace?.Invoke(kind,text);
 
     // Resolve once per match. INI is the policy layer, never a replacement for game rule checks.
-    private static RuleRow ReadPolicy(Faction faction,AiDifficulty difficulty)
+    private static RuleRow ReadPolicy(Faction faction,AiDifficulty difficulty,string? policyText)
     {
         var row=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach (string root in new[]{Environment.CurrentDirectory,AppContext.BaseDirectory})
         {
             var path=Path.Combine(root,"rules","SkirmishAi.beta.ini");
-            if(!File.Exists(path))continue;
-            var data=UnitRules.ParseSections(File.ReadAllText(path));
+            if(policyText==null&&!File.Exists(path))continue;
+            var data=UnitRules.ParseSections(policyText??File.ReadAllText(path));
             void Merge(string name)
             {
                 if(data.TryGetValue(name,out var source))

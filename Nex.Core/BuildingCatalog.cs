@@ -19,7 +19,7 @@ public sealed record BuildingDefinition(
     float BuildSeconds,
     string? Requires = null,
     bool NeedsWater = false)
-#if NEX_BETA
+#if NEX_BETA && !NEX_STUDIO_CATALOG
 {
     // These records can be created before LoadRules. Keep the original fallback for Alpha
     // and for unconfigured scenarios, but never retain a row from a previous match.
@@ -56,8 +56,13 @@ public sealed record BuildingDefinition(
     private readonly float legacyBuildSeconds = BuildSeconds;
     public float BuildSeconds
     {
-        get => BattleRules.Active is {Timing:true} rules && rules.Site(Type) is {} site
-            ? rules.Seconds(site.Cost,site.BuildMultiplier,site.Wall) : legacyBuildSeconds;
+        get
+        {
+            if(BattleRules.Active is not {} rules)return legacyBuildSeconds;
+            if(rules.Site(Type) is not {} site)return rules.FallbackSeconds(Type,legacyBuildSeconds);
+            if(site.SecondsOverride>0)return site.SecondsOverride;
+            return rules.Timing ? rules.SiteSeconds(site) : legacyBuildSeconds;
+        }
         init => legacyBuildSeconds = value;
     }
     private readonly string? legacyRequires = Requires;
@@ -328,7 +333,7 @@ public static class BuildingCatalog
 
     /// <summary>是否围墙类建筑（混凝土墙）：占地一格、只能起阻挡作用。</summary>
     public static bool IsWall(string type) =>
-#if NEX_BETA
+#if NEX_BETA && !NEX_STUDIO_CATALOG
         BattleRules.For(type)?.Wall ??
 #endif
         type == ConcreteWall;

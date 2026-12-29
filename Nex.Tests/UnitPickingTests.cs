@@ -92,6 +92,31 @@ internal static class UnitPickingTests
         frame.Sprite(sub, atlas, 100, 150, 8, 8, 4, 0, 4, 4, flip: true);
         t.Check(At(102, 155) == sub && At(102, 152) == null, "翻转精灵按绘制方向拾取");
 
+        // 前景只遮住实际重叠的像素，且不能影响同帧稍后绘制的单位。
+        var opaque = new PixelCoverage(1, 1, [255, 255, 255, 255]);
+        frame.Begin(world);
+        frame.Occlude(soldier, [new Vector4(20, 20, 3, 4)]);
+        frame.Sprite(soldier, opaque, 20, 20, 4, 4);
+        t.Check(At(21, 21, 1) == null && At(22, 21, 1) == null && !In(soldier, 20, 20, 22, 23) &&
+                At(23, 21) == soldier && In(soldier, 20, 20, 23, 23), "悬崖裁切同步点选、容差和框选");
+        frame.CoverSprite(new(23, 20, 24, 24), opaque);
+        t.Check(At(23, 21) == null && !In(soldier, 10, 10, 30, 30), "前景树干遮住最后可见的步兵边缘");
+        frame.Sprite(plane, opaque, 20, 20, 4, 4);
+        t.Check(At(23, 21) == plane, "高空单位不受之前提交的树冠影响");
+        frame.Begin(world);
+        frame.Sprite(soldier, opaque, 20, 20, 4, 4);
+        frame.CoverMapProp(new(20, 20, 24, 24), [0, 0, 0, 255, 0, 0, 0, 0], 2, 1);
+        t.Check(At(20, 22) == null && At(22, 22) == soldier && !In(soldier, 20, 20, 21, 23),
+            "城市建筑不透明部分挡住后排，透明窗口仍能命中，上一帧裁切已清空");
+        frame.Begin(world);
+        frame.Sprite(sub, opaque, 40, 20, 4, 4);
+        frame.Sprite(hull, opaque, 42, 20, 4, 4);
+        frame.FinishUnderwater(0);
+        t.Check(At(43, 20) == sub && At(44, 20) == hull && !In(hull, 42, 20, 43, 23),
+            "水下模板先写入的艇身优先，框选不能穿透重叠区");
+        frame.Sprite(plane, opaque, 42, 20, 4, 4);
+        t.Check(At(43, 20) == plane, "水下命中顺序不影响后续空中单位");
+
         // 雾区、运输和世界切换都可能发生在显示帧和下一次输入之间。
         var foe = world.Spawn("cons", owner + 1, 88.5f, 88.5f, 1);
         frame.Begin(world);
@@ -110,6 +135,10 @@ internal static class UnitPickingTests
         limb.SetVoxel(0, 0, 0, 9, 0);
         limb.SetVoxel(4, 0, 0, 9, 0);
         var vox = new VoxelSurface(limb, Palette.Load(new byte[768]), null, 1);
+        frame.Begin(world);
+        frame.Occlude(hull, [new Vector4(0, 0, 200, 200)]);
+        frame.Solid(hull, vox, Matrix4x4.CreateTranslation(80, 20, 0));
+        t.Check(!In(hull, 0, 0, 199, 199), "全包围框选不会穿透山体选中体素车辆");
         foreach (float zoom in new[] { .5f, 1f, 1.7f, 4f })
         foreach (int height in new[] { 0, 1, 2, 3, 4, 8 })
         {

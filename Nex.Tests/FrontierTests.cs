@@ -13,6 +13,7 @@ internal static class FrontierTests
     internal static void Run(TestRunner t)
     {
         FrontierVolcanoTests.Run(t);
+        MountainBindingTests.Run(t);
         var defaults=new FrontierRules();
         var tuned=defaults.Apply(UnitRules.ParseSections("[Frontier]\nBase=no\nTanks=0\nFleet=0\nCredits=12345\nVolcanoScale=400\n"))
             .Apply(UnitRules.ParseSections("[Frontier]\nReveal=no\nLavaRate=-9\n"));

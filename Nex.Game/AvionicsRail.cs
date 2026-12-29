@@ -138,13 +138,13 @@ public sealed partial class Ra2Game
         if(reveal<=0)return;
 
         float row=24+_weatherSlide.Offset(3,g.S);
-        var weather=_world.Weather;
+        var weather=LocalWeather;
         string wind=$"{WindNames[_world.WindDirection]}风 {WindForces.Strength(weather.Type,weather.Intensity):0%}";
-        string name=DeckWeather(weather.Type);
+        string name=SkyLabel(weather);
         bool warn=_weatherSchedule.Warning!=null&&!_avManual;
         if(warn && _weatherSchedule.Warning is {} next)
         {
-            name=DeckWeather(next.Type);
+            name=SkyLabel(next);
             wind=$"{next.SecondsRemaining}秒后";
         }
         string summary=name+"  "+wind;
@@ -183,16 +183,7 @@ public sealed partial class Ra2Game
             g.Ring(x+84,99,22,22,AvRim,.28f);
             g.Text(_hadPower?"雷达待机":"供电中断",x+84,92,12,_hadPower?Mist:Amber,1,.5f);
         }
-        for(int i=0;i<2;i++)
-            AvButton(g,x+21+i*64,ToolY/s,63,30,i==0?"维修  "+Bindings.Label("ToggleRepair"):"出售  "+Bindings.Label("ToggleSell"),"-",lit:i==0?_repairMode:_sellMode,ink:Snow);
-        for(int i=0;i<4;i++)
-        {
-            bool ready=_flashUntil[i]>_elapsed||i==1&&_choices[1].Any(c=>c.Weapon?.IsSuperWeaponReady==true);
-            float a=TabX(i)/s;
-            AvButton(g,a,TabsY/s+2,27,23,Bindings.Label(TabCommands[i]),"-",lit:Tab==i,ink:ready?Amber:Snow,font:13);
-            if(ready)g.Dot(a+22,TabsY/s+6,2,Amber);
-        }
-        DrawBranches(g,x);
+        DrawAvKeys(g,x);
         g.Box(x+20,top-1,128,end-top+1,(5,11,18));
         for(int i=0;i<SidebarCameoRows*2;i++)
         {

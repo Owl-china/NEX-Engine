@@ -176,14 +176,22 @@ public sealed partial class GameWorld
     /// 建造厂 Buildup 动画（GACNSTMK，29 帧 × 0.05 秒 = 1.45 秒）的完整长度。
     /// 打包回基地车时倒放整段动画，用这个时长。
     /// </summary>
+#if NEX_BETA
+    private const float DeployBuildupSeconds = ProductionClock.DeployAnimation;
+#else
     private const float DeployBuildupSeconds = 1.45f;
+#endif
 
     /// <summary>
     /// 展开时跳过 Buildup 动画开头那段还看不出变化的等待（11 帧 = 0.55 秒）：
     /// 工期只剩 0.9 秒，动画仍按每帧 0.05 秒播放，只是从更靠后的帧起步，
     /// 播放速度不变，落地后立刻就能看到楼体成形。
     /// </summary>
+#if NEX_BETA
+    private const float DeployBuildupSkipSeconds = ProductionClock.DeploySkip;
+#else
     private const float DeployBuildupSkipSeconds = 0.55f;
+#endif
 
     private readonly List<Unit> _units = new();
     private readonly List<Structure> _structures = new();
@@ -837,7 +845,7 @@ public sealed partial class GameWorld
     public WeatherState Weather => _weather;
 
     /// <summary>切换环境天气。强度 0~1 控制降水量，切换类型时从零平滑淡入。</summary>
-    public void SetWeather(WeatherType type, float intensity = 1f) => _weather.Set(type, intensity);
+    public void SetWeather(WeatherType type, float intensity = 1f) => SetWeather(new WeatherRequest(type,intensity));
 
     /// <summary>
     /// 当前风向（8 向罗盘，0=上，顺时针一圈）。天气实验室点按钮时写入这里，
@@ -1322,7 +1330,6 @@ public sealed partial class GameWorld
 #endif
 
         // 射高上限：普通单位取主武器；飞机对空看副武器（对空导弹），对地炸弹不限制
-        var attackCeiling = weaponRule?.MaxAltitude;
 
         // 双管单位（天启）一次攻击打两发，弹数取自 rules 的 Salvo，武器段的 Burst 也认
         unit.ConfigureSalvo(Math.Max(vehicleRule?.Salvo ?? 1, weaponRule?.Burst ?? 1));
@@ -1383,58 +1390,7 @@ public sealed partial class GameWorld
                 unit.ConfigureHelicopter(true);
         }
 
-        unit.ConfigureWeapon(ProjectileRules.Get(weaponRule?.Projectile),
-            WarheadRules.Get(weaponRule?.Warhead));
-
-#if NEX_BETA
-        // 对空副武器（原版 Secondary=FlakTrackAAGun / FlakWeapon / MammothTusk）：
-        // 地面与水面单位打飞机时改用这一门炮。飞机自带的对空导弹走上面的双挂载逻辑，不在这里处理
-        if (vehicleRule is { Aircraft: false, AntiAirSecondary: true })
-            unit.BindAntiAir(vehicleRule.SecondaryWeapon);
-        else if (infantryRule is { AntiAirSecondary: true })
-            unit.BindAntiAir(infantryRule.SecondaryWeapon);
-#endif
-
-        // IFV 空车出厂：套上默认导弹档（0 号炮塔）；后续上下客再刷新
-        unit.RefreshIfvMode();
-
-        // 飞机两套武器：主武器对地、副武器对空，各自有伤害/射程/间隔与弹道
-        if (vehicleRule is { Aircraft: true })
-        {
-            var groundWeapon = WeaponRules.Get(vehicleRule.PrimaryWeapon);
-            var airWeapon = WeaponRules.Get(vehicleRule.SecondaryWeapon);
-
-            unit.ConfigureAircraftWeapons(
-                groundWeapon?.Damage ?? vehicleRule.Damage,
-                groundWeapon?.Range ?? vehicleRule.Range,
-                groundWeapon?.Cooldown ?? vehicleRule.Cooldown,
-                ProjectileRules.Get(groundWeapon?.Projectile),
-                WarheadRules.Get(groundWeapon?.Warhead),
-                airWeapon?.Damage ?? vehicleRule.Damage,
-                airWeapon?.Range ?? vehicleRule.Range,
-                airWeapon?.Cooldown ?? vehicleRule.Cooldown,
-                ProjectileRules.Get(airWeapon?.Projectile),
-                WarheadRules.Get(airWeapon?.Warhead));
-
-            attackCeiling = airWeapon?.MaxAltitude;
-        }
-
-        unit.ConfigureAttackAltitude(attackCeiling);
-
-        // 炮塔开火动画（光棱坦克的 sreftur1~3）：帧数来自美术规则，0 表示没有动画
-        unit.ConfigureTurretAnimation(UnitArtRules.Get(type)?.TurretAnimFrames ?? 0);
-
-        // 无炮塔、炮口朝前的单位（驱逐舰）：必须船头对准目标才能开炮
-        unit.ConfigureMustFaceTarget(vehicleRule?.MustFaceTarget ?? false);
-
-        // 飞机的盘旋 / 投弹 / 返航手感逐机型可调（鱼鹰这类小机体需要更小的盘旋圈）
-        unit.ConfigureAircraftFlight(
-            vehicleRule?.AircraftArriveRadius ?? 1.2f,
-            vehicleRule?.BombRunDistance ?? 3.2f,
-            vehicleRule?.BombReleaseCone ?? 0.45f,
-            vehicleRule?.LoiterSeconds ?? 8f);
-
-        unit.ConfigureArmor(vehicleRule?.ArmorTier ?? 0);
+        ConfigureLoadout(unit,type,weaponRule);
 
 #if NEX_BETA
         // 原版资料中的 SelfHealing 在 SetupTraining 中与晋升能力合并。
@@ -1611,6 +1567,65 @@ public sealed partial class GameWorld
     /// 按单位类型给出耐久、射程、伤害与开火间隔：载具优先取 UnitRules（rules(md).ini），
     /// 步兵取 InfantryRules（rules.ini），都没有的类型用通用兜底值。
     /// </summary>
+    private static void ConfigureLoadout(Unit unit,string type,WeaponRule? weaponRule)
+    {
+        var vehicleRule=UnitRules.Get(type);
+        var infantryRule=InfantryRules.Get(type);
+        var attackCeiling=weaponRule?.MaxAltitude;
+        unit.ConfigureWeapon(ProjectileRules.Get(weaponRule?.Projectile),
+            WarheadRules.Get(weaponRule?.Warhead));
+
+#if NEX_BETA
+        // 对空副武器（原版 Secondary=FlakTrackAAGun / FlakWeapon / MammothTusk）：
+        // 地面与水面单位打飞机时改用这一门炮。飞机自带的对空导弹走上面的双挂载逻辑，不在这里处理
+        if (vehicleRule is { Aircraft: false, AntiAirSecondary: true })
+            unit.BindAntiAir(vehicleRule.SecondaryWeapon);
+        else if (infantryRule is { AntiAirSecondary: true })
+            unit.BindAntiAir(infantryRule.SecondaryWeapon);
+#endif
+
+        // IFV 空车出厂：套上默认导弹档（0 号炮塔）；后续上下客再刷新
+        unit.RefreshIfvMode();
+
+        // 飞机两套武器：主武器对地、副武器对空，各自有伤害/射程/间隔与弹道
+        if (vehicleRule is { Aircraft: true })
+        {
+            var groundWeapon = WeaponRules.Get(vehicleRule.PrimaryWeapon);
+            var airWeapon = WeaponRules.Get(vehicleRule.SecondaryWeapon);
+
+            unit.ConfigureAircraftWeapons(
+                groundWeapon?.Damage ?? vehicleRule.Damage,
+                groundWeapon?.Range ?? vehicleRule.Range,
+                groundWeapon?.Cooldown ?? vehicleRule.Cooldown,
+                ProjectileRules.Get(groundWeapon?.Projectile),
+                WarheadRules.Get(groundWeapon?.Warhead),
+                airWeapon?.Damage ?? vehicleRule.Damage,
+                airWeapon?.Range ?? vehicleRule.Range,
+                airWeapon?.Cooldown ?? vehicleRule.Cooldown,
+                ProjectileRules.Get(airWeapon?.Projectile),
+                WarheadRules.Get(airWeapon?.Warhead));
+
+            attackCeiling = airWeapon?.MaxAltitude;
+        }
+
+        unit.ConfigureAttackAltitude(attackCeiling);
+
+        // 炮塔开火动画（光棱坦克的 sreftur1~3）：帧数来自美术规则，0 表示没有动画
+        unit.ConfigureTurretAnimation(UnitArtRules.Get(type)?.TurretAnimFrames ?? 0);
+
+        // 无炮塔、炮口朝前的单位（驱逐舰）：必须船头对准目标才能开炮
+        unit.ConfigureMustFaceTarget(vehicleRule?.MustFaceTarget ?? false);
+
+        // 飞机的盘旋 / 投弹 / 返航手感逐机型可调（鱼鹰这类小机体需要更小的盘旋圈）
+        unit.ConfigureAircraftFlight(
+            vehicleRule?.AircraftArriveRadius ?? 1.2f,
+            vehicleRule?.BombRunDistance ?? 3.2f,
+            vehicleRule?.BombReleaseCone ?? 0.45f,
+            vehicleRule?.LoiterSeconds ?? 8f);
+
+        unit.ConfigureArmor(vehicleRule?.ArmorTier ?? 0);
+    }
+
     private static (float MaxHp, float Range, float Damage, float Cooldown) GetCombatStats(string type)
     {
         if (UnitRules.Get(type) is { } vehicle)
@@ -1803,7 +1818,12 @@ public sealed partial class GameWorld
         // 展开不按建筑目录里的正常工期走：跳过动画开头那段静止等待，
         // 剩下的帧按原速播完的那一刻正好完工
         structure.SetBuildupSkipSeconds(DeployBuildupSkipSeconds);
-        structure.SetBuildSeconds(DeployBuildupSeconds - DeployBuildupSkipSeconds);
+        float duration=DeployBuildupSeconds - DeployBuildupSkipSeconds;
+#if NEX_BETA
+        float configured=ProductionClock.Read(BattleRules.For(type)?.Data[ProductionClock.DeployKey]);
+        if(configured>0)duration=configured;
+#endif
+        structure.SetBuildSeconds(duration);
         return true;
     }
 
@@ -5581,6 +5601,7 @@ public sealed partial class GameWorld
 #if NEX_BETA
         // 这一帧的风力与风向：与表现层同源，刮风类天气按强度折算，其余天气为 0。
         // 每架飞机再按自己的机头方向求夹角倍率，垂直风向时倍率正好是 1
+        var mixedWind = Climates?.Mixed==true;
         var windStrength = WindForces.Strength(_weather.Type, _weather.Intensity);
         var windDirection = _weather.WindDirection;
 
@@ -5617,7 +5638,7 @@ public sealed partial class GameWorld
                 // 只有真正飞在空中的飞机吃风：停在机场 / 甲板上、正在进近降落的都不算
                 if (unit.IsAircraft && unit.IsAirborne)
                     unit.SetWindSpeedFactor(
-                        WindForces.SpeedFactor(unit.BodyAngle, windDirection, windStrength));
+                        WindForces.SpeedFactor(unit.BodyAngle, windDirection, mixedWind?WindStrengthAt(unit.X,unit.Y):windStrength));
 #endif
 #if NEX_BETA
                 var wasDeployed = unit.IsDeployed;
@@ -5715,7 +5736,7 @@ public sealed partial class GameWorld
         UpdateWeatherStorms(dt);
 #if NEX_BETA
         // 环境天气的强度过渡：切换后两秒左右爬到目标值，表现层按强度增减降水粒子
-        _weather.Update(dt);
+        if(Climates is {} climate)climate.Update(dt);else _weather.Update(dt);
 #endif
         UpdatePendingNukes(dt);
         UpdateInvulnerabilities(dt);
@@ -7566,7 +7587,11 @@ public sealed partial class GameWorld
             // 停在航母甲板上：位置和机头都跟着母舰走，航母开动时甲板上的飞机一起被带走
             if (carrier is not null && !unit.IsLanding && unit.Altitude <= 0.01f && unit.ParkedPadIndex >= 0)
             {
-                var slot = CarrierPadPosition(carrier, unit.ParkedPadIndex);
+                var slot =
+#if NEX_BETA
+                    unit.IsStrikeCraft ? StrikePad(carrier,unit.StrikeSlot,true) :
+#endif
+                    CarrierPadPosition(carrier,unit.ParkedPadIndex);
                 if (_airPositionsReady && AirCell(unit.X, unit.Y) != AirCell(slot.X, slot.Y))
                     _airPositionsReady = false;
                 unit.SetPosition(slot.X, slot.Y);
@@ -7710,7 +7735,14 @@ public sealed partial class GameWorld
 
                 if (carrier is not null && unit.ParkedPadIndex >= 0)
                 {
-                    var slot = CarrierPadPosition(carrier, unit.ParkedPadIndex);
+                    var slot=CarrierPadPosition(carrier,unit.ParkedPadIndex);
+#if NEX_BETA
+                    if(unit.IsStrikeCraft)
+                    {
+                        slot=StrikePad(carrier,unit.StrikeSlot,true);
+                        unit.BayHeight=ModelLayout.Bay(carrier.Type,unit.StrikeSlot)!=null?slot.Height:0;
+                    }
+#endif
                     unit.UpdateLandingTarget(slot.X, slot.Y);
                 }
                 continue;
@@ -7770,7 +7802,8 @@ public sealed partial class GameWorld
 #if NEX_BETA
                 if (carrier!=null && unit.IsStrikeCraft)
                 {
-                    var landing=CarrierPadPosition(carrier,0);
+                    var landing=StrikePad(carrier,unit.StrikeSlot,true);
+                    unit.BayHeight=ModelLayout.Bay(carrier.Type,unit.StrikeSlot)!=null?landing.Height:0;
                     unit.BeginLanding(landing.X,landing.Y,landing.Index);
                     continue;
                 }
@@ -8022,7 +8055,7 @@ public sealed partial class GameWorld
             var sight = MathF.Max(4f, rule.Sight);
 #if NEX_BETA
             if (!mother.CanLaunchAsw) continue;
-            sight = mother.SensorRadius>0 ? mother.SensorRadius : _weather.UnitSight(sight);
+            sight = mother.SensorRadius>0 ? mother.SensorRadius : WeatherAt(mother.X,mother.Y).UnitSight(sight);
 #endif
             if (FindNearestEnemySubmarine(mother, sight) is not { } submarine)
                 continue;
@@ -8139,46 +8172,32 @@ public sealed partial class GameWorld
     /// </summary>
     private void ApplyWeatherDamage(float dt)
     {
-        var intensity = _weather.Intensity;
-        if (intensity <= 0.01f)
-            return;
-
-        if (_weather.Type == WeatherType.AcidRain)
+        if(Climates is {} map)
         {
-            var infantryDamage = AcidRainInfantryDamage * intensity * dt;
-            foreach (var unit in AllUnits)
+            if(!map.Damaging)return;
+        }
+        else if(_weather.Intensity<=.01f || _weather.Type is not (WeatherType.AcidRain or WeatherType.Hail))return;
+        foreach(var unit in AllUnits)
+        {
+            if(unit.IsDead || unit.IsLoaded)continue;
+            var sky=WeatherAt(unit.X,unit.Y);
+            if(sky.Intensity<=.01f)continue;
+            float exposure=sky.Intensity*dt;
+            if(sky.Type==WeatherType.AcidRain && !unit.IsVehicle)
+                DamageUnit(unit,AcidRainInfantryDamage*exposure,null,new DamageOrigin(DeathCause.AcidRain));
+            else if(sky.Type==WeatherType.Hail)
             {
-                // 只有血肉之躯怕酸雨：载具与飞机都密封着，不受影响
-                if (unit.IsDead || unit.IsLoaded || unit.IsVehicle)
-                    continue;
-
-                DamageUnit(unit, infantryDamage,null,new DamageOrigin(DeathCause.AcidRain));
-            }
-
-            var structureDamage = AcidRainStructureDamage * intensity * dt;
-            foreach (var structure in _structures)
-            {
-                if (structure.IsDead)
-                    continue;
-
-                structure.TakeDamage(structureDamage);
+                if(!unit.IsVehicle)DamageUnit(unit,HailInfantryDamage*exposure,null,new DamageOrigin(DeathCause.Hail));
+                else if(unit.IsHelicopter && unit.IsAirborne)
+                    DamageUnit(unit,HailHelicopterDamage*exposure,null,new DamageOrigin(DeathCause.Hail));
             }
         }
-        else if (_weather.Type == WeatherType.Hail)
+        foreach(var structure in _structures)
         {
-            var infantryDamage = HailInfantryDamage * intensity * dt;
-            var helicopterDamage = HailHelicopterDamage * intensity * dt;
-            foreach (var unit in AllUnits)
-            {
-                if (unit.IsDead || unit.IsLoaded)
-                    continue;
-
-                // 空地上的步兵躲不开冰粒；飞行中的直升机同样会被砸到，地面/甲板上的有遮挡
-                if (!unit.IsVehicle)
-                    DamageUnit(unit, infantryDamage,null,new DamageOrigin(DeathCause.Hail));
-                else if (unit.IsHelicopter && unit.IsAirborne)
-                    DamageUnit(unit, helicopterDamage,null,new DamageOrigin(DeathCause.Hail));
-            }
+            if(structure.IsDead)continue;
+            var sky=WeatherAt(structure.CenterX,structure.CenterY);
+            if(sky.Type==WeatherType.AcidRain && sky.Intensity>.01f)
+                structure.TakeDamage(AcidRainStructureDamage*sky.Intensity*dt);
         }
     }
 #endif
@@ -8395,6 +8414,9 @@ public sealed partial class GameWorld
         if (aircraft.HomeCarrierId is { } carrierId)
         {
             var carrier = FindCarrier(carrierId);
+#if NEX_BETA
+            if(carrier is {IsDead:false}&&aircraft.IsStrikeCraft&&ModelLayout.Bay(carrier.Type,aircraft.StrikeSlot)!=null)return true;
+#endif
             return carrier is not null && !carrier.IsDead && FindFreeCarrierPad(carrier) is not null;
         }
 

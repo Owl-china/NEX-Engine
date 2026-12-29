@@ -16,11 +16,21 @@ internal static class TransportDoorsTests
         w.OrderLoad([p],h);
         w.Update(.05f);
         t.Check(p.IsLoaded && h.LoadFlash>0 && p.ShowingEntry,"IFV 转向后从车尾进舱，载具闪白");
-        for(int i=0;i<8;i++)w.Update(.05f);
+        var first=p.RenderPosition(1);
+        w.Update(.05f);
+        var step=p.RenderPosition(1);
+        var distance=Vector2.Distance(new(first.X,first.Y),new(step.X,step.Y));
+        t.Check(p.WalkingDoor && distance>0 && distance<=p.Speed*.05f+.001f,"进舱最后一段按步速走向门口");
+        for(int i=0;i<60&&p.ShowingEntry;i++)w.Update(.05f);
         t.Check(h.LoadFlash==0 && !p.ShowingEntry,"入舱后结束闪白并隐藏乘员");
         w.OrderUnloadAll(h);
         for(int i=0;i<30 && p.IsLoaded;i++)w.Update(.05f);
         t.Check(!p.IsLoaded && p.Y<h.Y && p.RenderPosition(1).Y>p.Y,"IFV 乘员由车尾向外下车");
+        var startExit=p.RenderPosition(1);
+        w.Update(.05f);
+        var nextExit=p.RenderPosition(1);
+        t.Check(p.WalkingDoor && Vector2.Distance(new(startExit.X,startExit.Y),new(nextExit.X,nextExit.Y))<=p.Speed*.05f+.001f,
+            "下车从舱口步行至合法位置");
         var heli=w.Spawn("shad",0,9.5f,9.5f,2);
         heli.SetBodyAngle(0);
         var left=TransportDoor.For(heli,new(9,8));

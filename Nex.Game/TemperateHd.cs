@@ -828,7 +828,7 @@ internal sealed partial class TemperateHd
                         var vent=FrontierMap.Volcano;
                         float dx=(X+.5f)/factor-(vent.X-vent.Y)*30;
                         float dy=2*(Y+.5f)/factor-(vent.X+vent.Y)*30;
-                        float deposit=Smooth(710,370,MathF.Sqrt(dx*dx+dy*dy)+wobble*135+n.X*30);
+                        float deposit=Smooth(FrontierMap.AshEdge,FrontierMap.AshCore,MathF.Sqrt(dx*dx+dy*dy)+wobble*135+n.X*30);
                         if(deposit>0)color=Mix(color,ash.Sample(dx,dy*.5f),deposit);
                     }
                     if(routes && (features==null || features[k]==Feature.None))

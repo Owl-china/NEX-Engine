@@ -10,7 +10,7 @@ internal partial class Editor
     readonly Stack<Page> path=new();
     void SetUpLinks()
     {
-        LinkTab.Click+=(_,_)=>{if(CanLeave()){if(module==WeatherBook.Module)showWeatherInfo=!showWeatherInfo;else showLinks=!showLinks;DrawLinks();}};
+        LinkTab.Click+=(_,_)=>{if(CanLeave()){if(module==WeatherBook.Module)showWeatherInfo=!showWeatherInfo;else {showLinks=true;toolTab="";}DrawLinks();}};
         LinkFilter.TextChanged+=(_,_)=>{if(!loading && showLinks)DrawLinks();};
         GoBack.Click+=(_,_)=>Back();
         PreviewKeyDown+=(_,e)=>{
@@ -41,7 +41,8 @@ internal partial class Editor
         return basic+" · "+(parts[1] switch{"Assault"=>"正面强攻","Raid"=>"突袭","Flank"=>"侧翼","Siege"=>"攻城",
             "Hunter"=>"猎杀","Decoy"=>"诱敌","AntiAir"=>"防空","Cutoff"=>"截击",_=>parts[1]});
     }
-    void DrawLinks()
+    void DrawLinks(){BuildLinks();DrawInspector();}
+    void BuildLinks()
     {
         var p=Objects.SelectedItem as Page;
         LinkTools.Visibility=Visibility.Visible;

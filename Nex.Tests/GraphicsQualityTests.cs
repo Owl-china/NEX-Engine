@@ -327,6 +327,7 @@ internal static class GraphicsQualityTests
 
     public static void Run(TestRunner t)
     {
+        GraphicsProfileTests.Run(t);
         AlliedRadarTests.Run(t);
         PowerMeterTests.Run(t);
         PowerPresentationTests.Quality(t);

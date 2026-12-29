@@ -87,13 +87,13 @@ internal sealed partial class WeatherOverlay
     }
 
     private bool FieldTerrain(float x, float y, out TerrainType terrain) =>
-        MapTerrain(_fieldLeft + _fieldUnit*x, _fieldTop + _fieldUnit*y, out terrain);
+        MapTerrain(_fieldLeft + _fieldUnit*x, _fieldTop + _fieldUnit*y, out terrain,out _,true);
 
     // 与地形拾取一致，优先命中较高的地格，排除菱形地图外的空白。
     private bool MapTerrain(float x, float y, out TerrainType terrain) =>
         MapTerrain(x,y,out terrain,out _);
 
-    private bool MapTerrain(float x, float y, out TerrainType terrain, out int level)
+    private bool MapTerrain(float x, float y, out TerrainType terrain, out int level,bool local=false)
     {
         level=0;
         terrain = TerrainType.Clear;
@@ -105,6 +105,7 @@ internal sealed partial class WeatherOverlay
             int tx = (int)MathF.Floor(b + a + .5f*h), ty = (int)MathF.Floor(b - a + .5f*h);
             if ((uint)tx >= world.Width || (uint)ty >= world.Height ||
                 (_cells != null && !_cells[ty * world.Width + tx]) || world.LevelAt(tx,ty) != h) continue;
+            if(local && !ObservedTile(tx,ty))return false;
             level=h;
             terrain = world.TerrainAt(tx,ty);
             return true;
@@ -139,13 +140,14 @@ internal sealed partial class WeatherOverlay
             {
                 x = (_viewWidth * (.04f + .92f * _stormRandom.NextSingle()) - _originX) / _zoom;
                 y = (_viewHeight * (.15f + .81f * _stormRandom.NextSingle()) - _originY) / _zoom;
-                if (MapTerrain(x, y, out _)) return true;
+                if (MapTerrain(x, y, out _,out _,true)) return true;
             }
         }
 
         for (int attempt = 0; attempt < 24; ++attempt)
         {
             (x,y) = Site(_sites, _stormRandom);
+            if(_local!=null && !MapTerrain(x,y,out _,out _,true))continue;
             bool free = true;
             for (int j = 0; j < n; j++)
             {

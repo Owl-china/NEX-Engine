@@ -70,6 +70,7 @@ internal enum CliffTag:byte
 internal sealed class CliffKit
 {
     internal const int Border=56;
+    internal readonly CliffArt Settings;
     internal readonly char Style;
     internal readonly string Climate;
     internal readonly float Relief, Shade, Margins, Debris;
@@ -84,6 +85,7 @@ internal sealed class CliffKit
     };
     internal CliffKit(CliffArt a,GraphicsQuality quality,string climate,string? dir=null)
     {
+        Settings=a;
         Style=a.Style;Quality=quality;Climate=climate;
         PinCliffDetail=a.PinCliffDetail && a.FieldModels && a.ModelStrength>0;
         Snow=climate=="sno";Sand=climate=="des";City=climate is "urb" or "ubn";Lunar=climate=="lun";

@@ -8,7 +8,7 @@ using Ink=(byte R,byte G,byte B);
 namespace Nex.App;
 
 // The enhanced Allied skin shares the original sidebar's 168-unit coordinate
-// system. Buttons still use the game's SHP states, queues and selection logic.
+// system. The command bank is shared with the other Allied layouts.
 public sealed partial class Ra2Game
 {
     private Texture? _alliedMetal,_alliedSocket;
@@ -92,30 +92,7 @@ public sealed partial class Ra2Game
         g.Box(x+8,48,152,4,BlueSteel);g.Box(x+8,151,152,6,BlueSteel);
         g.Line(x+10,48,x+157,48,Frost,.96f);
         g.Line(x+10,156,x+157,156,Frost,.85f);
-        // Keep the curved tool buttons and backlit category icons in their familiar slots.
-        Renderer.Draw(_sidebarTabs,SidebarLeft,ToolbarTop,SidebarWidth,69*s);
-        int hover=ToolAt();
-        Renderer.Draw(_repairMode||hover==0?_repairLit:_sidebarRepairButton,SidebarLeft+21*s,ToolY+(DeckOn&&Input.LeftDown&&hover==0?KeyTravel*s:0),64*s,31*s);
-        Renderer.Draw(_sellMode||hover==1?_sellLit:_sidebarSellButton,SidebarLeft+85*s,ToolY+(DeckOn&&Input.LeftDown&&hover==1?KeyTravel*s:0),64*s,31*s);
-        for(int i=0;i<4;i++)
-        {
-            var frames=_sidebarTabFrames[i];
-            if(frames.Length==0)continue;
-            bool ready=_flashUntil[i]>_elapsed;
-            if(i==1)
-                foreach(var entry in _choices[1])
-                    if(entry.Weapon?.IsSuperWeaponReady==true){ready=true;break;}
-            bool blink=ready&&(!CommandSettings.Motion||(int)(_elapsed*4)%2==0);
-            int frame=i==Tab||blink?1:TabAt()==i?4:0;
-            Renderer.Draw(frames[Math.Min(frame,frames.Length-1)],TabX(i),TabsY,28*s,27*s,
-                _choices[i].Count==0?.52f:1);
-            if(i==Tab||ready)
-            {
-                float tx=TabX(i)/s;
-                g.Box(tx+3,TabsY/s+25,22,1.4f,ready?Amber:Ice);
-                g.Glow(tx+14,TabsY/s+25,12,ready?Amber:Ice,.25f);
-            }
-        }
+        DrawAvKeys(g,x);
         float bottom=SidebarFooterTop/s;
         float end=SidebarCameoTop/s+50*SidebarCameoRows;
         if(bottom-end>2)
@@ -138,7 +115,6 @@ public sealed partial class Ra2Game
         }
         int supply=_world.PowerOutputFor(PlayerOwner),load=_world.PowerUsageFor(PlayerOwner);
         float top=SidebarCameoTop/s+5,span=Math.Max(1,bottom-top-5);
-        if(DeckOn)DrawBranches(g,x);
         float capacity=Math.Max(500,(Math.Max(supply,load)/500+1)*500);
         var power=load>supply?Red:load>supply*.8f?Amber:((byte)69,(byte)248,(byte)165);
         g.Box(x+5,top-2,12,span+4,Lens);

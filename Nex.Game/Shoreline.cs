@@ -12,10 +12,11 @@ internal sealed class Shoreline
 {
     internal const int N = SeaWaves.Steps;
     internal readonly record struct Point(float Distance, float Weight, float Exposure = 0,
-        byte WallMask = 0, byte WaterMask = 0)
+        byte WallMask = 0, byte WaterMask = 0, byte BaseWater = 0)
     {
         public float Wall => WallMask / 255f;
         public float Water => WaterMask / 255f;
+        public float WetBase => BaseWater / 255f;
     }
     private readonly int _size;
     private readonly float[] _cover;
@@ -281,6 +282,7 @@ internal sealed class Shoreline
         float sum = 0;
         var beach = false;
         var fixedLand = false;
+        bool wetBase = false;
         bool wall = false;
         for (var j = -2; j <= 1; j++)
         for (var i = -2; i <= 1; i++)
@@ -295,13 +297,15 @@ internal sealed class Shoreline
             if (nearX && nearY)
             {
                 beach |= _shore[k];
+                wetBase |= _cover[k] == 1f;
                 wall |= _walls.Contains(k);
                 fixedLand |= !_shore[k] && _cover[k] == 0;
             }
             sum += (nearX ? 0.395f : 0.105f) * (nearY ? 0.395f : 0.105f) * _cover[k];
         }
         var distance = (sum - 0.49f) * 2.7f;
-        return new Point(distance, beach && !fixedLand ? 1f : 0f, WallMask:wall ? (byte)255 : (byte)0);
+        return new Point(distance, beach && !fixedLand ? 1f : 0f, WallMask:wall ? (byte)255 : (byte)0,
+            BaseWater:wetBase ? (byte)255 : (byte)0);
     }
 
     private static float Bilinear(float a, float b, float c, float d, float u, float v)
@@ -316,7 +320,8 @@ internal sealed class Shoreline
         var c = patch[p+N+1]; var d = patch[p+N+2];
         return new(Bilinear(a.Distance,b.Distance,c.Distance,d.Distance,x-i,y-j),
             Bilinear(a.Weight,b.Weight,c.Weight,d.Weight,x-i,y-j),
-            Bilinear(a.Exposure,b.Exposure,c.Exposure,d.Exposure,x-i,y-j));
+            Bilinear(a.Exposure,b.Exposure,c.Exposure,d.Exposure,x-i,y-j),
+            BaseWater:(byte)(Bilinear(a.BaseWater,b.BaseWater,c.BaseWater,d.BaseWater,x-i,y-j)+.5f));
     }
 
     // 均匀三次 B 样条在格界共用切向和曲率。端点沿用相同求和顺序，避免跨格舍入差。
@@ -447,8 +452,11 @@ internal sealed class Shoreline
                     dist = float.Lerp(dist, 1.32f*wet-.56f+erosion*.22f, amount);
                     weight = float.Lerp(weight, Clamp((wet-.12f)*3), amount);
                 }
+                // Where the tidal mask fades out, both sides must fall back to
+                // the same still water coverage, including a diagonal wet corner.
+                byte wetBase=(byte)(Bilinear(a.BaseWater,b.BaseWater,c.BaseWater,d.BaseWater,u,v)+.5f);
                 patch[j*(N+1)+i] = new Point(dist, weight, exposure,
-                    (byte)(wall*255+.5f),wall>0 ? (byte)(Channel(tx,ty,level)*255+.5f) : (byte)0);
+                    (byte)(wall*255+.5f),wall>0 ? (byte)(Channel(tx,ty,level)*255+.5f) : (byte)0,wetBase);
             }
         }
         return patch;

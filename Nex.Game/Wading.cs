@@ -49,6 +49,7 @@ public sealed partial class Ra2Game
         if(unit.ExternallyLifted)
         {
             float pivotY = feetY-Zoom*Math.Clamp(bodyPixels*.42f,3f,13f);
+            _unitPicks.Anchor(unit,feetX,pivotY);
             Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit),
                 unit.VortexTumble,feetX,pivotY);
             _unitPicks.Sprite(unit,tex.Coverage,left,top,width,height,sx,sy,sw,sh,unit.VortexTumble,feetX,pivotY);
@@ -58,6 +59,7 @@ public sealed partial class Ra2Game
         {
             float wave=MathF.Sin(_sea.Time*3.15f+unit.Id)*.65f;
             top+=wave*Zoom;
+            _unitPicks.Anchor(unit,feetX,feetY+(wave-bodyPixels*.5f)*Zoom);
             Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit));
             _unitPicks.Sprite(unit,tex.Coverage,left,top,width,height,sx,sy,sw,sh);
             if(!unit.IsDead)StepInWater(unit,feetX,feetY+(wave-BattleMedia.Number("SwimLift",4))*Zoom,1);
@@ -65,6 +67,7 @@ public sealed partial class Ra2Game
         }
         float wet=Immersion(unit);
         float waterline=FootWaterline(unit,feetY,wet);
+        float baseTop=top;
         if(wet>.01f)
         {
             float anchor=(feetY-top)/Zoom;
@@ -82,6 +85,8 @@ public sealed partial class Ra2Game
             height=above*Zoom;
             top=waterline-height;
         }
+        float torso=feetY-bodyPixels*.5f*Zoom+(top-baseTop);
+        _unitPicks.Anchor(unit,feetX,wet>.01f?Math.Min(torso,(top+waterline)*.5f):torso);
         Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit));
         _unitPicks.Sprite(unit,tex.Coverage,left,top,width,height,sx,sy,sw,sh);
         if(!unit.IsVehicle && wet>.01f) StepInWater(unit,feetX,waterline,wet);

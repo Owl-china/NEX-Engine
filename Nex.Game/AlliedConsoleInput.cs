@@ -11,7 +11,6 @@ public sealed partial class Ra2Game
 {
     private static AlliedConsoleRules DeckRules => AlliedConsoleRules.Active;
     private bool DeckOn => AlliedEnhanced && DeckRules.Enabled && !_observing && !TerrainPreview;
-    private bool SplitBranches => DeckOn && DeckRules.VehicleTabs;
     private float KeyTravel => DeckMotion ? DeckRules.TravelPx : 0;
     private float DeckScale => Math.Min(SkillScale,Math.Min(SidebarLeft/680f,Height/410f));
     private float DeckRight => SidebarLeft/DeckScale-12;
@@ -60,9 +59,6 @@ public sealed partial class Ra2Game
         foreach(var s in _choices[tab])if(!s.Locked)result++;
         return result;
     }
-
-    private static int BranchFor(BuildItem item) => item.FactoryType switch
-    { BuildingCatalog.NavalYard=>0,BuildingCatalog.Airfield=>2,_=>1 };
 
     private void SwitchBranch(int next)
     {
@@ -222,7 +218,8 @@ public sealed partial class Ra2Game
             }
             if(y<20)return CashPage;
             if(y<46)return 6;
-            if(SplitBranches&&Tab==3&&y>=227&&y<254&&x>=21&&x<147)return 10+(int)((x-21)/42);
+            int branch=CommandBranchAt();
+            if(branch>=0)return 10+branch;
             if(x<21&&Input.MouseY>=SidebarCameoTop&&Input.MouseY<SidebarFooterTop)return 5;
             return 0;
         }

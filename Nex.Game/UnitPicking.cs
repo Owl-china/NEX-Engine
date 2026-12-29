@@ -35,14 +35,20 @@ internal readonly struct UnitPickSink(UnitPickFrame? frame, Unit? actor)
 
 // 鼠标事件发生在下一次绘制之前。保存上一帧真正提交的姿态，避免输入阶段重做插值、
 // 水线、炮塔、相机抖动和动画。只在渲染线程登记主体，不收集阴影、选框或特效。
-internal sealed class UnitPickFrame
+internal sealed partial class UnitPickFrame
 {
     private readonly List<Part> _parts = new(256);
+    // 同一帧的行动线和锁定框共用主体投影。后画的炮管、旋翼等部件不能带走锚点。
+    private readonly Dictionary<Unit,(float X,float Y)> _anchors = new();
+    internal bool TryAnchor(Unit unit,out (float X,float Y) point) => _anchors.TryGetValue(unit,out point);
+    internal void Anchor(Unit unit,float x,float y) => _anchors.TryAdd(unit,(x,y));
     private GameWorld? _world;
 
     internal void Begin(GameWorld world)
     {
         _parts.Clear();
+        _anchors.Clear();
+        ResetCovers();
         _world = world;
     }
 
@@ -71,11 +77,12 @@ internal sealed class UnitPickFrame
             return mask.Hit((int)(source.X + p.X * source.Z), (int)(source.Y + p.Y * source.W));
         }
 
-        internal bool Intersects(int left, int top, int right, int bottom)
+        internal bool Intersects(UnitPickFrame frame, int index, int left, int top, int right, int bottom)
         {
             if (right + .5f < Bounds.X || bottom + .5f < Bounds.Y ||
                 left + .5f >= Bounds.Z || top + .5f >= Bounds.W) return false;
-            if (solid != null)
+            bool covered = frame.FindCovers(index, Bounds);
+            if (solid != null && !covered)
             {
                 if (left <= Bounds.X && top <= Bounds.Y && right + 1 >= Bounds.Z && bottom + 1 >= Bounds.W)
                     return true;
@@ -85,10 +92,11 @@ internal sealed class UnitPickFrame
             // 只查交集。序列帧可能完全透明，不能把整个图集单元视作实体。
             int x0 = Math.Max(left, (int)MathF.Floor(Bounds.X)), x1 = Math.Min(right, (int)Bounds.Z);
             int y0 = Math.Max(top, (int)MathF.Floor(Bounds.Y)), y1 = Math.Min(bottom, (int)Bounds.W);
-            if (Hit((x0 + x1) / 2, (y0 + y1) / 2)) return true;
+            int cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            if (Hit(cx, cy) && (!covered || !frame.Hidden(index, cx, cy, true))) return true;
             for (int y = y0; y <= y1; ++y)
             for (int x = x0; x <= x1; ++x)
-                if (Hit(x, y)) return true;
+                if (Hit(x, y) && (!covered || !frame.Hidden(index, x, y, true))) return true;
             return false;
         }
     }
@@ -99,6 +107,7 @@ internal sealed class UnitPickFrame
         var extents = surface.Extents;
         var half = (extents[7] - extents[0]) * .5f;
         var center = Vector3.Transform(extents[0] + half, model);
+        Anchor(unit,center.X,center.Y);
         float dx = Vector3.Dot(half, Vector3.Abs(new(model.M11, model.M21, model.M31)));
         float dy = Vector3.Dot(half, Vector3.Abs(new(model.M12, model.M22, model.M32)));
         _parts.Add(new(unit, new(center.X - dx, center.Y - dy, center.X + dx, center.Y + dy), surface, model));
@@ -153,7 +162,7 @@ internal sealed class UnitPickFrame
         for (int i = parts.Length - 1; i >= 0; --i)
         {
             ref readonly var part = ref parts[i];
-            if (part.Hit(mx, my) && Live(world, part.Unit, viewer)) return part.Unit;
+            if (part.Hit(mx, my) && Live(world, part.Unit, viewer) && !Hidden(i, mx, my)) return part.Unit;
         }
         if (padding == 0) return null;
         int best = padding * padding + 1;
@@ -162,13 +171,16 @@ internal sealed class UnitPickFrame
         {
             ref readonly var part = ref parts[i];
             var b = part.Bounds;
+            // 容差不能越过遮挡边缘，把落在建筑或崖面上的指针吸到旁边的可见像素。
             if (mx + padding + .5f < b.X || my + padding + .5f < b.Y ||
-                mx - padding + .5f >= b.Z || my - padding + .5f >= b.W || !Live(world, part.Unit, viewer)) continue;
+                mx - padding + .5f >= b.Z || my - padding + .5f >= b.W ||
+                !Live(world, part.Unit, viewer) || Hidden(i, mx, my)) continue;
             for (int dy = -padding; dy <= padding; dy++)
             for (int dx = -padding; dx <= padding; dx++)
             {
                 int d = dx * dx + dy * dy;
-                if (d == 0 || d >= best || !part.Hit(mx + dx, my + dy)) continue;
+                if (d == 0 || d >= best || !part.Hit(mx + dx, my + dy) ||
+                    Hidden(i, mx + dx, my + dy)) continue;
                 if (d == 1) return part.Unit;
                 best = d;
                 near = part.Unit;
@@ -181,11 +193,13 @@ internal sealed class UnitPickFrame
         float left, float top, float right, float bottom)
     {
         if (!ReferenceEquals(world, _world) || right < left || bottom < top) return;
-        foreach (ref readonly var part in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_parts))
+        var parts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_parts);
+        for (int i = 0; i < parts.Length; ++i)
         {
+            ref readonly var part = ref parts[i];
             var u = part.Unit;
-            if (u.Owner == owner && u.Selectable && !result.Contains(u) &&
-                part.Intersects((int)left, (int)top, (int)right, (int)bottom) && Live(world, u, viewer))
+            if (u.Owner == owner && u.Selectable && !result.Contains(u) && Live(world, u, viewer) &&
+                part.Intersects(this, i, (int)left, (int)top, (int)right, (int)bottom))
                 result.Add(u);
         }
     }

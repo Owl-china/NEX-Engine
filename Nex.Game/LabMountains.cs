@@ -71,7 +71,6 @@ public static class LabRanges
 public sealed partial class Ra2Game
 {
     private bool HasRanges => _weatherLab && _labStartSite>=0 && !_worldMap && _earth==null && _map!=null;
-    private const int FirstRange=-1000000;
     private readonly RangeArt?[] _ranges=new RangeArt?[LabRanges.Count];
     private const float MountainShadowOpacity=.34f;
     private int _rangeIndex=4,_rangeSnow=-1;
@@ -159,15 +158,14 @@ public sealed partial class Ra2Game
     {
         // Only the compact relief, fallback images and registration data are resident
         // for all sites. Never open files when a mountain crosses the culling margin.
-        for(int i=0;i<_ranges.Length;i++)_ranges[i]=new RangeArt(i);
+        var terrain = MountainTerrain;
+        for (int i=0; i<_ranges.Length; i++) _ranges[i]=new RangeArt(terrain,i,LabRanges.Center(i),1f);
         LabRanges.Block(_world, i => _ranges[i]!.Vents);
-        _world.SetFlightTerrain(new RangeFlightTerrain(_world, i => _ranges[i]!.Heights));
-        if (GraphicsQuality.Active.CloudRelief) _weatherOverlay.SetCloudRanges(i => _ranges[i]!.Heights);
     }
 
     private void ReleaseRanges()
     {
-        _weatherOverlay.SetCloudRanges(null);
+        _weatherOverlay.ClearCloudTerrain();
         ClearVents();
         for(int i=0;i<_ranges.Length;i++){_ranges[i]?.Dispose();_ranges[i]=null;}
         foreach(var stream in _rivers)stream.Dispose();
@@ -320,7 +318,8 @@ public sealed partial class Ra2Game
             }
             if(gap>0)continue;
             var (a,b)=LabRanges.Center(i);
-            _drawOrder.Add(SceneItem.Point(a,b,FirstRange-i));
+            DrawRange(i);
+            AddRidge(art,x,y,1,a+b+1);
         }
 
         // Keep a bounded return path instead of re-decoding on every short round trip.
@@ -489,52 +488,48 @@ public sealed partial class Ra2Game
     {
         internal RangeStream Body=new(true),Transition=new(true);
         internal readonly RangeStream Bare=new(true);
-        internal int Shape=>_id%4;
+        internal int Shape=>_asset.Id%4;
         private Texture? _preview;
         internal float LastSeen=-1;
-        internal readonly int Left,Top,Width,Height;
-        internal readonly (int X,int Y,int H,int R)[] Vents;
-        internal readonly (int X,int Y,int W,int H) River;
-        private readonly int _id;
-        private readonly int[] _rects;
-        private readonly byte[] _heights,_fallback;
-        internal byte[] Heights => _heights;
+        private readonly MountainAsset _asset;
+        private readonly byte[] _fallback;
+        internal int Left => _asset.Left;
+        internal int Top => _asset.Top;
+        internal int Width => _asset.Width;
+        internal int Height => _asset.Height;
+        internal (int X,int Y,int H,int R)[] Vents => _asset.Vents;
+        internal (int X,int Y,int W,int H) River => _asset.River;
+        internal byte[] Heights => _asset.Heights;
+        internal TerrainCover.Ridge? Horizon;
         private int _minute=-1,_requested;
         private Task? _sweep;
         private (Texture Top,Texture Bottom)? _shadow;
 
-        internal RangeArt(int id)
+        internal RangeArt(RangeFlightTerrain terrain, int id, (int X,int Y) point, float scale)
         {
-            _id=id;
-            _heights=File.ReadAllBytes(LabRanges.Asset($"{id}.dem"));
-            int[] values=Array.ConvertAll(File.ReadAllText(LabRanges.Asset($"{id}.txt")).Split(' '),int.Parse);
-            int n=0;
-            Vents=new (int,int,int,int)[values[n++]];
-            for(int j=0;j<Vents.Length;j++)Vents[j]=(values[n++],values[n++],values[n++],values[n++]);
-            if(Vents.Length>0)River=(values[n++],values[n++],values[n++],values[n++]);
-            _rects=values[n..];
-            Left=_rects[0];Top=_rects[1]-16;
-            Width=_rects[2];Height=_rects[3]+16;
-            _fallback=Bc7Dds.MaskedPanel(LabRanges.Asset($"{id}.small.dds"),(Width+3)/4,(Height+3)/4).Rgba;
+            _asset = new MountainAsset(id);
+            _fallback = _asset.ReadPreview();
+            terrain.Place(new(_asset, point.X, point.Y, scale, scale, terrain.World.LevelAt(point.X,point.Y)));
         }
 
         // Keep the quarter-resolution silhouette resident for a direct jump before prefetch completes.
-        internal Texture Preview()=>_preview??=Texture.FromGround((Width+3)/4,(Height+3)/4,_fallback).Styled(SceneMaterial.Mountain);
+        internal Texture Preview()=>_preview??=Texture.FromGround(_asset.PreviewWidth,_asset.PreviewHeight,_fallback).Styled(SceneMaterial.Mountain);
         internal void ReleasePreview(){_preview?.Dispose();_preview=null;}
         internal DecodedImage[] Surfaces(int level)=>[Surface(level,0),Surface(level,1)];
 
         // Cropped snow deltas only store pixels changed by the snow height and its shadows.
         private DecodedImage Surface(int level,int side)
         {
-            var image=Bc7Dds.MaskedPanel(LabRanges.Asset($"{_id}-0-{side}.dds"),Width,Height-16);
+            var image=Bc7Dds.MaskedPanel(LabRanges.Asset($"{_asset.Id}-0-{side}.dds"),Width,Height-16);
             int w=Width,h=Height;
             byte[] pixels=new byte[4*w*h];
             image.Rgba.CopyTo(pixels,16*w*4);
             if(level>0)
             {
+                var rects = _asset.Rects;
                 int q=(level*2+side)*4;
-                var cap=Bc7Dds.MaskedPanel(LabRanges.Asset($"{_id}-{level}-{side}.dds"),_rects[q+2],_rects[q+3]);
-                int x=_rects[q]-Left,y=_rects[q+1]-Top;
+                var cap=Bc7Dds.MaskedPanel(LabRanges.Asset($"{_asset.Id}-{level}-{side}.dds"),rects[q+2],rects[q+3]);
+                int x=rects[q]-Left,y=rects[q+1]-Top;
                 var src=System.Runtime.InteropServices.MemoryMarshal.Cast<byte,int>(cap.Rgba.AsSpan());
                 var dst=System.Runtime.InteropServices.MemoryMarshal.Cast<byte,int>(pixels.AsSpan());
                 for(int row=0;row<cap.Height;row++)
@@ -552,7 +547,7 @@ public sealed partial class Ra2Game
         // dominant solar axis, interpolating the incoming horizon between adjacent rays.
         // A soft threshold at grazing incidence gives a penumbra without an extra blur pass.
         private const int Span=464;
-        private const float Pitch=8.125f;
+        private const float Pitch=MountainAsset.Spacing;
         internal const float ShadowWidth=Span*Pitch;
         private readonly float[] _line=new float[Span+2];
         private readonly float[] _next=new float[Span+2];
@@ -601,7 +596,7 @@ public sealed partial class Ra2Game
             float fall=Pitch*(.332f+1.06f*altitude*altitude)/Abs(major);
             var prev=_line;var next=_next;
             Array.Clear(prev);
-            const int pad=(Span-256)/2;
+            const int pad=(Span-MountainAsset.Size)/2;
             for(int i=0;i<Span;i++)
             {
                 int along=major>0?Span-1-i:i;
@@ -611,10 +606,9 @@ public sealed partial class Ra2Game
                     float incoming=float.Lerp(prev[j+1],prev[j+1+adj],mix)-fall;
                     int u=x-pad,v=y-pad;
                     float elevation=0;
-                    if((uint)u<256 && (uint)v<256)
+                    if((uint)u<MountainAsset.Size && (uint)v<MountainAsset.Size)
                     {
-                        int p=2*(v*256+u);
-                        elevation=(_heights[p]+256*_heights[p+1])/64f;
+                        elevation=_asset.Elevation(v*MountainAsset.Size+u);
                     }
                     next[j+1]=Max(elevation,incoming);
                     float f=Math.Clamp((incoming-elevation)/32,0,1);

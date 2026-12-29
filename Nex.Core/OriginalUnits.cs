@@ -18,6 +18,7 @@ public sealed record OriginalUnit(string Id, string Type, string Section, string
         int.TryParse(raw,NumberStyles.Integer,CultureInfo.InvariantCulture,out var n) && n>=0 ? n : null;
     public int? BuildLimit { get; } = Effective.TryGetValue("BuildLimit",out var rawLimit) &&
         int.TryParse(rawLimit,NumberStyles.Integer,CultureInfo.InvariantCulture,out var limit) && limit>0 ? limit : null;
+    internal float SecondsOverride { get; } = ProductionClock.Read(Effective.GetValueOrDefault(ProductionClock.Key));
     public float BuildTimeMultiplier { get; } = Effective.TryGetValue("BuildTimeMultiplier",out var rawTime) &&
         float.TryParse(rawTime,NumberStyles.Float,CultureInfo.InvariantCulture,out var factor) &&
         float.IsFinite(factor) && factor>0 ? factor : 1f;
@@ -142,6 +143,7 @@ public sealed class OriginalUnits
         {
             var parent=FindCode(baseId)??throw new InvalidDataException("Unknown base unit "+baseId);
             var row=new Row(Sections[parent.Section],Names);
+            row.Remove(ProductionClock.Key); // A separate carrier queue has its own duration.
             if(local.TryGetValue(section,out var mod))Merge(row,mod);
             Register(section,section.ToLowerInvariant(),section,parent.Family,parent.Original,row,true);
         }

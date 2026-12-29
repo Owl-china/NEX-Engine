@@ -4,9 +4,24 @@
 
 |字段族|分组|键|显示名|单位|含义|前置条件|
 |---|---|---|---|---|---|---|
+|Weather.Schedule|自动排程|Enabled|自动安排天气|开关|关闭时自动天气逐渐收晴，仍可使用手动预览。||
+|Weather.Schedule|自动排程|FirstGapMin|首次最短等待|秒|第一次抽取最短等待，受预警时长约束。|Enabled|
+|Weather.Schedule|自动排程|FirstGapMax|首次最长等待|秒|首次等待上限，晴朗中签时延长晴天。|Enabled|
+|Weather.Schedule|自动排程|GapMin|最短晴天间隔|秒|天气结束至下一次抽取的最小间隔。|Enabled|
+|Weather.Schedule|自动排程|GapMax|最长晴天间隔|秒|天气结束至下一次抽取的最大间隔。|Enabled|
+|Weather.Schedule|自动排程|WarningSeconds|提前预警|秒|主天气或伴随天气任一需要预警即预报整组。0 关闭提醒。|Enabled|
+|Weather.Schedule|自动排程|Companions|允许伴随天气|开关|每次主天气最多搭配一种伴随天气。|Enabled|
+|Weather.Schedule|地形限制|VolcanicDry|火山地形禁降水|开关|阻止雨、雪、冰雹、酸雨、海龙卷，包括手动预览。关闭后仍须满足自动候选表。||
+|Weather.Schedule|地形限制|OpenWaterCells|海龙卷水格下限|格|以水格为中心的 3×3 范围内至少有多少个可用水格。|Enabled|
+|Schedule|自动排程|StartHour|开始时刻|时|当地游戏小时，含起始整点。开始大于结束时跨午夜。两者相同为全天。|Enabled|
+|Schedule|自动排程|EndHour|结束时刻|时|当地游戏小时，结束整点起关闭，24 表示当日结束。|Enabled|
+|Schedule|自动排程|AllDay.VOL|火山地形全天有效|开关|允许该天气在火山地形忽略时段限制，仍检查地形名单与票数。|Enabled|
+|Schedule|地形票数|Weight.DES|沙漠票数|票|−1 沿用基础票数，0 禁止在沙漠抽到。须先勾选 DES。|Enabled|
+|Schedule|地形票数|Weight.SNO|雪地票数|票|−1 沿用基础票数，0 禁止在雪地抽到。须先勾选 SNO。|Enabled|
+|Schedule|地形票数|Weight.VOL|火山票数|票|−1 沿用基础票数，0 禁止在火山地形抽到。须先勾选 VOL。|Enabled|
 |Event|自动排程|Enabled|启用天气|开关|关闭后退出随机池，命令行和天气预览按钮也会拦截该天气。||
-|Event|自动排程|Theaters|允许出现的剧场|剧场|以英文逗号分隔。TEM 温带、URB 城市、SNO 雪地、DES 沙漠。月面无随机天气。|Enabled|
-|Event|自动排程|Weight|抽取票数|票|0 不参加随机抽取。每个传统天气池条目折算为 4 票。|Enabled|
+|Event|自动排程|Theaters|允许出现的地形|地形|以英文逗号分隔。TEM 常温、URB 城市、SNO 雪地、DES 沙漠、VOL 火山。月面保持晴朗。|Enabled|
+|Event|自动排程|Weight|基础票数|票|0 关闭所有地形的自动抽取。每次在当时符合条件的天气中按票数占比分配，晴朗中签会延续晴天。|Enabled|
 |Event|自动排程|Warn|极端天气预警|开关|启用后会提前预告。预警时长由公共排程器决定。|Enabled|
 |Event|自动排程|MinSeconds|最短持续时间|秒|自动排程中单次天气的时长下界。|Enabled|
 |Event|自动排程|MaxSeconds|最长持续时间|秒|低于最短持续时间时按最短值处理。|Enabled|

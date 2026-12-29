@@ -174,7 +174,8 @@ internal sealed partial class TemperateView
             1=>low,2=>mid,4=>high,_=>throw new ArgumentOutOfRangeException(nameof(f))
         };
     }
-    void PaintSurface(SpriteRenderer renderer,Texture image,float x,float y,int i,int j,float size)
+    void PaintSurface(SpriteRenderer renderer,Texture image,float x,float y,int i,int j,float size,
+        Texture? previous=null,float blend=1)
     {
         float left=x+i*size,top=y+j*size;
         if(volcanicGround?.ThermalBanks!=true)
@@ -183,7 +184,7 @@ internal sealed partial class TemperateView
             return;
         }
         if(!volcanicGround.DrawBank(renderer,image,new(left,top,size,size),
-            new(i*W,j*H-volcanicGround.Origin,W,H)))
+            new(i*W,j*H-volcanicGround.Origin,W,H),previous,blend))
             renderer.DrawRegion(image,0,0,image.Width,image.Height/2,left,top,size,size);
     }
 }
@@ -192,10 +193,10 @@ internal sealed partial class VolcanicTerrain
 {
     internal CalderaRules.Site? SecondarySite=>caldera?.Anchor;
     internal bool ThermalBanks=>geology.Enabled && (geology.Bounce>0 || geology.Tide>0);
-    internal bool DrawBank(SpriteRenderer r,Texture image,Vector4 rect,Vector4 bounds)
+    internal bool DrawBank(SpriteRenderer r,Texture image,Vector4 rect,Vector4 bounds,Texture? previous,float blend)
     {
         float t=Activity.FlowTime;
-        return r.DrawLavaBank(image,rect,bounds,t,geology.Level(t),geology.Bounce*Luminosity);
+        return r.DrawLavaBank(image,rect,bounds,t,geology.Level(t),geology.Bounce*Luminosity,previous,blend);
     }
 
     internal float ActiveGlow=>geology.Enabled?Luminosity:0;

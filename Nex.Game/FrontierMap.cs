@@ -13,6 +13,17 @@ internal static class FrontierMap
     internal const string DisplayName = "五境前哨";
     internal const int Size=100, Center=Size-1, Width=2*Size-1;
     internal const int West=-34, East=34;
+    // Geometry of the ash-soil material in the 1x, vertically uncompressed projection.
+    // Weather and the ground baker share this footprint. No runtime emitter is involved.
+    internal const int AshEdge=710, AshCore=370;
+    internal static WeatherClimate Climate(int x,int y)
+    {
+        int zone=Zone(x,y);
+        if(zone==2)return WeatherClimate.Snow;
+        if(zone!=0)return WeatherClimate.Temperate;
+        int u=(x-y-(Volcano.X-Volcano.Y))*30,v=(x+y-(Volcano.X+Volcano.Y))*30;
+        return u*u+v*v<=AshEdge*AshEdge?WeatherClimate.Volcanic:WeatherClimate.Desert;
+    }
     internal static readonly (int X,int Y) City=(126,126);
     internal static readonly (int X,int Y) Volcano=(93,159);
     internal static readonly (int X,int Y) Mountain=(130,64);

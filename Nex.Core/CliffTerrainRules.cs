@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Frozen;
+using System.Globalization;
 
 namespace Nex.Core;
 
@@ -15,6 +16,8 @@ public sealed record CliffTerrainRules(bool SpecialCliffs = true, bool Connected
         "cliff,cliffa,cliffc,mclif,mclifa,mclifc,dcliff,wcliff,wclifa,wclifb,wclifc,mwclif,mwclfa,mwclfb,wcave,mwcave,ramp,clifx,mclfx,clifxl,cliffx,mclifx,wclifx,mwclfx,rmpx,rampx,crevas,w-a-,w-b-,w-c-,w-d-");
     // 首次加载 Active 时实例初始化器就需要 DefaultSets。
     public static CliffTerrainRules Active { get; set; } = new();
+    public bool ConformVehicleShadows { get; init; } = true;
+    public float VehicleShadowContact { get; init; } = .75f;
     public FrozenSet<string> CliffSets { get; init; } = DefaultSets;
     public bool IsCliffSet(string? name) => SpecialCliffs && name != null && CliffSets.Contains(name);
 
@@ -31,6 +34,10 @@ public sealed record CliffTerrainRules(bool SpecialCliffs = true, bool Connected
             int.TryParse(fields.GetValueOrDefault(nameof(ExitRadius)),out int steps) ? Math.Clamp(steps,0,16) : ExitRadius,
             Flag(nameof(PreserveBase),PreserveBase),Flag(nameof(SteepSlopes),SteepSlopes))
         {
+            ConformVehicleShadows = Flag(nameof(ConformVehicleShadows), ConformVehicleShadows),
+            VehicleShadowContact = float.TryParse(fields.GetValueOrDefault(nameof(VehicleShadowContact)),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out var weight) && float.IsFinite(weight)
+                ? Math.Clamp(weight, 0f, 1f) : VehicleShadowContact,
             CliffSets = fields.TryGetValue(nameof(CliffSets),out var names) ? ParseSets(names) : CliffSets
         };
     }

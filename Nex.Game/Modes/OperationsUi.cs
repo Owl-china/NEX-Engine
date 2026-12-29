@@ -1,4 +1,3 @@
-#if NEX_BETA
 using System;
 using Nex.Engine;
 using Ink = (byte R, byte G, byte B);
@@ -140,6 +139,7 @@ internal readonly struct OpsCanvas
     }
 }
 
+#if NEX_BETA
 internal static class OperationsArt
 {
     public static void Background(OpsCanvas g,ReliefCamera camera,float time,bool dim=false)

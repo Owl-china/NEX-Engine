@@ -12,8 +12,8 @@ namespace Nex.App;
 
 internal sealed partial class CalderaLandscape
 {
-    internal readonly record struct Relief(int W,int H,byte[] RockAtlas,byte[] MagmaAtlas,byte[] Water);
-    internal int Factor=>quality.Level==QualityLevel.Ultra?3:quality.TerrainFactor;
+    internal readonly record struct Relief(int W,int H,byte[] RockAtlas,byte[] MagmaAtlas,byte[] Water,ushort[] Heights);
+    internal int Factor=>Math.Min(3,quality.TerrainFactor);
     static bool Liquid(Rock kind)=>kind>=Rock.Water;
 
     internal static P WeatherMarks(P color,float x,float y,float height,float mark,float broad,float dust,float chips)
@@ -195,6 +195,7 @@ internal sealed partial class CalderaLandscape
         const int n=LavaSeaAtlas.Width;
         int start=LavaSeaAtlas.Coast*n*4;
         var water=new byte[Width*Height];
+        var heights=new ushort[Width*Height];
         var inside=new bool[n*n];
         for(int j=0;j<h;j++)
         {
@@ -204,6 +205,8 @@ internal sealed partial class CalderaLandscape
                 int k=j*w+i;
                 var hit=hits[k];
                 bool liquid=Liquid(hit.Kind);
+                if (i%f==f/2 && j%f==f/2 && !liquid && hit.Kind!=Rock.Ash && hit.Opacity>=128 && hit.Z>0)
+                    heights[(i/f)*Height+j/f]=(ushort)Math.Clamp(Round(hit.Z*32),1,ushort.MaxValue);
                 if(!liquid && (hit.Opacity==0 || rock[4*(k+w*h)]>59))continue;
                 int col=(int)((i+.5f)*(n-1)/w+.5f),u=row*n+col;
                 inside[u]=true;
@@ -234,7 +237,7 @@ internal sealed partial class CalderaLandscape
                 lava[p+3]=Math.Max(lava[p+3],Byte(pool*pool*255));
             }
         }
-        return new(w,h,rock,lava,water);
+        return new(w,h,rock,lava,water,heights);
     }
 }
 #endif

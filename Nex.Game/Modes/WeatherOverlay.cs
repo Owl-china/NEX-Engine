@@ -371,7 +371,8 @@ internal sealed partial class WeatherOverlay
         AdvanceSurface(dt, type);
         AdvanceResponse(type, dt);
         AdvanceFall(type, dt);
-        AdvanceVortex(type, dt);
+        var column=_observed==null?null:_surfaceWorld?.ColumnWeather;
+        AdvanceVortex(column?.ColumnType??type,column?.ColumnIntensity??_intensity,dt);
         var rainLevel = WeatherRules.RainLevel(type);
         if (rainLevel >= 0 || type == WeatherType.Hail)
             UpdateImpacts(intensity, rainLevel, dt);
@@ -420,8 +421,8 @@ internal sealed partial class WeatherOverlay
             DrawHazeBlur(renderer, width, height, _intensity);
 
         // 极光在天际，电磁风暴有独立的近地放电。
-        if (type == WeatherType.Aurora)
-            DrawAurora(renderer, width, height);
+        float aurora=type==WeatherType.Aurora?_intensity:_observed?.AuroraIntensity??0;
+        if(aurora>0)DrawAurora(renderer,width,height,aurora);
 
         // 极热：先把干净画面整屏拷下来做热浪折射，再压暖色。
         // 必须放在最前面，拷到的才是没有天气层的场景
@@ -1837,15 +1838,19 @@ internal sealed partial class WeatherOverlay
             if (patch.X < -rx || patch.X > _viewWidth+rx || patch.Y < -ry || patch.Y > height+1.5f*ry) continue;
             float fade = dry * MathF.Sin(MathF.PI * patch.Life / patch.MaxLife);
             if (fade <= .01f) continue;
-            if (!captured)
+            // 关闭扭曲仍绘制热尘、亮斑和升腾气流。
+            if (GraphicsQuality.Active.HeatDistortion)
             {
-                CaptureWeatherFrame(width,height);
-                captured = true;
-            }
+                if (!captured)
+                {
+                    CaptureWeatherFrame(width,height);
+                    captured = true;
+                }
 
-            renderer.WeatherQuad(_screenCopy!, WeatherEffect.Lens,
-                new(patch.X-rx,patch.Y-ry,rx*2,ry*2),Settings(strength*fade),
-                new(1f/width,1f/height,DetailScale,1),new(patch.Phase,0,0,0),default,default);
+                renderer.WeatherQuad(_screenCopy!, WeatherEffect.Lens,
+                    new(patch.X-rx,patch.Y-ry,rx*2,ry*2),Settings(strength*fade),
+                    new(1f/width,1f/height,DetailScale,1),new(patch.Phase,0,0,0),default,default);
+            }
             if (patch.Phase < 2.6f) DrawThermalDust(renderer, patch, fade * strength);
             renderer.FillGlow(patch.X, patch.Y, patch.RadiusX, patch.RadiusY * 0.75f,
                 1f, 0.85f, 0.58f, 0.06f * fade * strength);
@@ -1889,7 +1894,7 @@ internal sealed partial class WeatherOverlay
     private void DrawLensBlur(SpriteRenderer renderer, int width, int height,
         float radius, float strength)
     {
-        if (width <= 0 || height <= 0 || strength <= 0.001f)
+        if (!GraphicsQuality.Active.WeatherBlur || width <= 0 || height <= 0 || strength <= 0.001f)
             return;
 
         CaptureWeatherFrame(width,height);
