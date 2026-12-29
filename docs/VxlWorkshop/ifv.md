@@ -45,10 +45,12 @@ Hull 和所选上装根物体都有 Allied_Blue 属性。0 为贴近车身的炭
 ~~~powershell
 $work = 'D:/Codex编译测试/FV/work'
 python tools/VxlWorkshop/forge.py ifv --build $work --output D:/Codex编译测试/FV/project --images D:/Codex媒体/图片/FV --temp D:/Codex媒体/临时文件/FV
-python tools/VxlWorkshop/ifv/portfolio.py $work source draft angles photos boards framing
+python tools/VxlWorkshop/ifv/portfolio.py $work source draft angles photos boards framing swatches
+python tools/VxlWorkshop/runner.py -- $work ifv check_maps
+python tools/VxlWorkshop/runner.py -- $work ifv album
 ~~~
 
-可用 --ra2 指向包含 local、cache 的目录，--blender 指定程序。第一条命令依次读原件、建模、测间隙、展开 UV、烘焙、导出、重读、生成正交层。--stop-after 可选 source、shape、maps、export 或 check。第二条命令的步骤可独立执行。boards 依赖角度数据、主体渲染和成品正交层。film 另行输出 576 张 1920 × 1080 静帧，按 24 帧每秒播放。
+可用 --ra2 指向包含 local、cache 的目录，--blender 指定程序。第一条命令依次读原件、建模、测间隙、展开 UV、烘焙、导出、重读、生成正交层。--stop-after 可选 source、shape、maps、export 或 check。第二条命令的步骤可独立执行。swatches 在相同机位分别以棚内柔光与室外日光渲染四种构型的两套涂装。最后两条命令逐像素复查 PBR 通道与所属色并生成静态图册。boards 依赖角度数据、主体渲染和成品正交层。film 另行输出 576 张 1920 × 1080 静帧，按 24 帧每秒播放。
 
 同尺寸 UV 岛按几何位置排序，记录每张图集的角点坐标和 UV 对应摘要到 uv_layout.json。换用新几何或重新展开后应核对摘要再沿用旧贴图。4K 与 _1K 文件的三角面和关节完全相同，分辨率只影响纹理。
 

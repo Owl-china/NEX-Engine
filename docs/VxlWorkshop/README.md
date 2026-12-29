@@ -12,3 +12,9 @@
 ## 跨型号复建
 
 共用工具读取每个型号的装配规则，依次处理分件、轴心、独立 UV 区域、遮蔽烘焙、材质、交换文件和回读。同尺寸 UV 岛按几何位置处理并列项。构建目录内的 uv_layout.json 记录逐角点坐标与 UV 的对应摘要，比较相同输入的两次构建可以发现错位。只有同一套排布才可以互换贴图。灰熊最初的 V6 归档保持原样，使用归档模型时请搭配包内贴图。
+
+两个型号都可在完整构建后通过 runner.py 的 check_maps 步骤复查纹理。将示例中的 $work 换成对应构建目录，命令中的型号为 grizzly 或 ifv。输出工程的 Audit/TextureChecks.csv 列出图集、遮罩覆盖、变色范围和 UV 摘要。
+
+~~~powershell
+python tools/VxlWorkshop/runner.py -- $work grizzly check_maps
+~~~
