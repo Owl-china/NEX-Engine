@@ -203,7 +203,8 @@ public sealed class BattleRules
         minPower=General.Value("MinLowPowerProductionSpeed",.5f,.001f,1);
         maxPower=General.Value("MaxLowPowerProductionSpeed",.8f,minPower,1);
         var wallFactor=General.Number("WallBuildSpeedCoefficient",3,.001,100);
-        clock=new(steps,minFrames,maxFrames,speed,frameScale,wallFactor,multipleFactory,UnitRules.LogicFramesPerSecond);
+        clock=new ProductionClock(steps,minFrames,maxFrames,speed,frameScale,wallFactor,multipleFactory,UnitRules.LogicFramesPerSecond)
+            .WithDivisors(key=>Options[key]);
         foreach(var (name,type) in Row("NexSiteTypes").Fields) aliases[name]=type;
         foreach(string id in data["OriginalBuildingTypes"].Values)
         {
@@ -261,8 +262,8 @@ public sealed class BattleRules
         if(powerPenalty<=0 || drain<=0 || output>=drain) return 1;
         return Math.Clamp(1-(1-(float)output/drain)*powerPenalty,minPower,maxPower);
     }
-    public float Seconds(int cost,float multiplier,bool wall=false,float power=1,int factories=1,float seconds=0) =>
-        clock.Seconds(cost,multiplier,wall,power,factories,seconds);
+    public float Seconds(int cost,float multiplier,bool wall=false,float power=1,int factories=1,float seconds=0,bool infantry=false) =>
+        clock.Seconds(cost,multiplier,wall,power,factories,seconds,infantry);
     internal float SiteSeconds(OriginalBuilding site,float power=1,int factories=1) =>
         Seconds(site.Cost,site.BuildMultiplier,site.Wall,power,factories,site.SecondsOverride);
     internal bool TimesBuilding(string type) => Timing &&

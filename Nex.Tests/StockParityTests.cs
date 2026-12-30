@@ -198,29 +198,34 @@ internal static partial class StockParityTests
                     var b=BuildingCatalog.Get(id);
                     var site=rules.Site(id);
                     float expected=rules.Seconds(site?.Cost??b.Cost,site?.BuildMultiplier??1,site?.Wall??false);
-                    t.EqualFloat(expected,stock.NewSiteSeconds(b),side+" "+id+" 原版基础施工工期");
+                    t.EqualFloat(expected,stock.NewSiteSeconds(b),side+" "+id+" 自动施工工期");
                 }
                 else if(entry.ProductType is {} type)
                 {
                     var p=ProductCatalog.Get(type)!;
                     var actor=stock.ProductionProfile(0,type)!;
-                    float expected=rules.Seconds(actor.Cost??p.Cost,actor.BuildTimeMultiplier);
-                    t.EqualFloat(expected,stock.ProductionSecondsFor(0,p),side+" "+type+" 原版基础生产工期");
+                    float expected=rules.Seconds(actor.Cost??p.Cost,actor.BuildTimeMultiplier,infantry:tab==BuildTab.Infantry);
+                    t.EqualFloat(expected,stock.ProductionSecondsFor(0,p),side+" "+type+" 自动生产工期");
                     t.EqualFloat(expected,stock.PreviewProduct(type).Work,side+" "+type+" 侧栏基础工期");
                 }
             }
         }
         foreach(string id in new[]{"refinery","narefn","warfactory","naweap"})
-            t.EqualFloat(82.8f,BuildingCatalog.Get(id).BuildSeconds,id+" 原版施工阶段取整");
+            t.EqualFloat(27.6f,BuildingCatalog.Get(id).BuildSeconds,id+" 原版施工取整后除以三");
+        t.EqualFloat(3.6f,ProductCatalog.Gi.Time,"美国大兵按原版基础工期减半");
+        t.EqualFloat(1.8f,ProductCatalog.Conscript.Time,"最低生产阶段的动员兵也能减半");
+        t.EqualFloat(15.6f,ProductCatalog.Get("htnk")!.Time,"犀牛按原版工期除以三");
+        t.EqualFloat(16.8f,ProductCatalog.CarrierIntruder.Time,"舰载机沿用非步兵除数");
+        t.EqualFloat(3.6f,BuildingCatalog.ConcreteWallDef.BuildSeconds,"围墙先取整再除以三");
         var economy=World();
         Put(economy,BuildingCatalog.WarFactory,3,5);
         var tank=ProductCatalog.Grizzly;
         t.EqualFloat(.5f,economy.SpeedFactorFor(0),"空电时按原版下限");
-        t.EqualFloat(86.4f,economy.ProductionSecondsFor(0,tank),"断电灰熊完整工期");
+        t.EqualFloat(28.8f,economy.ProductionSecondsFor(0,tank),"断电灰熊完整工期");
         Put(economy,"power",10,5);
-        t.EqualFloat(43.2f,economy.ProductionSecondsFor(0,tank),"满电灰熊完整工期");
+        t.EqualFloat(14.4f,economy.ProductionSecondsFor(0,tank),"满电灰熊完整工期");
         Put(economy,BuildingCatalog.WarFactory,15,5);
-        t.EqualFloat(32.4f,economy.ProductionSecondsFor(0,tank),"多厂加速后按阶段取整");
+        t.EqualFloat(10.8f,economy.ProductionSecondsFor(0,tank),"多厂加速后按阶段取整");
         Put(economy,"naindp",24,7);
         t.Equal(525,economy.ProductionCostFor(0,tank),"工业工厂按车辆分类打折");
         t.Equal(375,economy.ProductionCostFor(0,ProductCatalog.Dolphin),"工业工厂同样影响海军单位");
@@ -387,7 +392,7 @@ internal static partial class StockParityTests
             Put(w,"barracks",10,12);
             t.Check(w.IsUnlocked(0,"power"),"重载后的前置可以满足");
             t.Check(w.OreValuePerUnit(0)==83 && BattleRules.Active!.RepairStep==25,"矿物和维修参数热加载");
-            t.Check(ProductCatalog.Grizzly.Time<43 && GameWorld.DefenseRadius("gapill")==9,"修改工期和防御范围");
+            t.Check(Math.Abs(ProductCatalog.Grizzly.Time-6f)<.001f && GameWorld.DefenseRadius("gapill")==9,"修改工期和防御范围");
             Put(w,"gapill",20,20);
             var u=w.Spawn("gi",1,28,20,1,2000);
             Advance(w,.1f);

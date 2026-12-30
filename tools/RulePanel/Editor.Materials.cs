@@ -120,8 +120,8 @@ internal partial class Editor
         {
             bool active=materialOpen?btn==MaterialNav:(btn==WeatherNav?WeatherBook.Module:btn.Name)==module;
             Brush accent=btn==MaterialNav?ThemeBrush("Mauve"):Blue;
-            btn.BorderBrush=active?accent:Brushes.Transparent;
-            btn.Foreground=active?accent:Grey;
+            btn.BorderBrush=active?ColorOf(btn==MaterialNav?"RailMaterial":"RailMarker"):Brushes.Transparent;
+            btn.Foreground=active?accent:ColorOf("RailText");
             btn.Background=active?ThemeBrush(btn==MaterialNav?"MaterialSurfaceBrush":"Selected"):Brushes.Transparent;
         }
     }

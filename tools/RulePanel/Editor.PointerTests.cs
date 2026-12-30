@@ -17,9 +17,7 @@ internal partial class Editor
         }
         void Layout()
         {
-            CanvasRoot.Measure(new Size(1360,730));
-            CanvasRoot.Arrange(new Rect(0,0,1360,730));
-            CanvasRoot.UpdateLayout();
+            ArrangeTestWorkspace(1360,730);
             Dispatcher.Invoke(()=>{},DispatcherPriority.ContextIdle);
             CanvasRoot.UpdateLayout();
         }

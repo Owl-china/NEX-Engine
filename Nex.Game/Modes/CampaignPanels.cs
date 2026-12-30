@@ -42,6 +42,7 @@ internal sealed partial class MapSelectScene
     {
         if(SelectedFaction==next)return;
         SelectedFaction=next;
+        labelCursor=0;
         hotMission=-1;
         Refilter();
     }
@@ -185,6 +186,32 @@ internal sealed partial class MapSelectScene
         return keys[13]||click&&l.Deploy.Hit(g)?Deploy():MapSelectAction.None;
     }
 
+    private readonly MenuLabels routeLabels=new();
+    private readonly MissionText nextBrief=new();
+    private float labelScale;
+    private int labelCursor;
+
+    // Compile the first page of one mission at a time. Queue chapter starts first,
+    // and keep just one outstanding worker. Neither selection nor map I/O is touched.
+    private void PrepareRouteLabels(OpsCanvas g,DeploymentLayout layout)
+    {
+        if(!routeLabels.Finish())return;
+        if(g.S!=labelScale){labelScale=g.S;labelCursor=0;}
+        var groups=routes!.Groups;
+        if(labelCursor>=visible.Count+groups.Count)return;
+        int step=labelCursor++;
+        int pos=step<groups.Count?groups[step].Start:step-groups.Count;
+        if(pos==index || step>=groups.Count && groups[routes.GroupAt(pos)].Start==pos)return;
+        int id=visible[pos];
+        nextBrief.Show(source[id]);
+        routeLabels.Begin(g,canvas=>
+        {
+            DrawCaption(canvas,layout.RouteCaption,id);
+            DrawMissionTitle(canvas,layout,pos);
+            DrawNarrative(canvas,layout,nextBrief);
+        });
+    }
+
     private void DrawCampaign(OpsCanvas g)
     {
         bool collecting=g.Labels!=null;
@@ -193,6 +220,8 @@ internal sealed partial class MapSelectScene
         if(fade<=0&&!collecting)return;
         var l=new DeploymentLayout(g,true,style,fade);
         g=g with {Opacity=fade};
+        if(!collecting && !leaving && fade>=1 && styleAge>=1 && visible.Count>0)
+            PrepareRouteLabels(g,l);
         DrawViewButtons(g,l);
         g=g with {Opacity=collecting?1:PanelAlpha};
         DrawRoutes(g,l);
@@ -394,7 +423,6 @@ internal sealed partial class MapSelectScene
             g.Text(groupInfo.Title,left.X+3,left.Y+525,16,Accent);
             g.Text(codes[id],left.X+left.W-3,left.Y+526,14,Pale,1,1);
         }
-        var caption=l.RouteCaption;
         for(int i=0;i<2;i++)
         {
             var b=l.Step(i==1);
@@ -403,9 +431,23 @@ internal sealed partial class MapSelectScene
             if(b.Hit(g)&&enabled)g.Box(b.X,b.Y,b.W,b.H,Accent,.11f);
             for(int k=-1;k<=1;k+=2)g.Line(x+4*s,y,x-4*s,y+9*k,enabled?Accent:Mist,enabled?1:.28f,2);
         }
+        DrawCaption(g,l.RouteCaption,id);
+    }
+
+    private void DrawCaption(OpsCanvas g,Cell caption,int id)
+    {
         g.Text(titles[id],caption.Mid,caption.Y+5,17,caption.Hit(g)?Accent:Snow,1,.5f,caption.W-4);
         string location=source[id].Mission is {Location.Length:>0} mission?mission.Location:orbit!.Region(id);
         g.Text(location,caption.Mid,caption.Y+35,13,Mist,1,.5f,caption.W-4);
+    }
+
+    private void DrawMissionTitle(OpsCanvas g,DeploymentLayout l,int pos)
+    {
+        int id=visible[pos];
+        float x=l.Right,y=l.TitleY,w=l.Inner;
+        g.Text(source[id].Mission?.Group??routes!.Groups[routes.GroupAt(pos)].Title,x,y,14,Accent,max:w-96);
+        g.Text(codes[id],x+w,y,14,Pale,1,1,93);
+        g.Text(titles[id],x-1,y+23,l.Style==PanelStyle.Minimal?34:30,Snow,max:w);
     }
 
     private void DrawMission(OpsCanvas g,DeploymentLayout l,MapEntry map)
@@ -426,11 +468,8 @@ internal sealed partial class MapSelectScene
                 g.Box(b.X,l.TitleY+3,3,65,Accent,.96f);
             }
         }
-        float x=l.Right,y=l.TitleY,w=l.Inner;
-        int id=visible[index];
-        g.Text(map.Mission?.Group??routes!.Groups[ActiveGroup].Title,x,y,14,Accent,max:w-96);
-        g.Text(codes[id],x+w,y,14,Pale,1,1,93);
-        g.Text(titles[id],x-1,y+23,style==PanelStyle.Minimal?34:30,Snow,max:w);
+        float x=l.Right,w=l.Inner;
+        DrawMissionTitle(g,l,index);
         var photo=l.Preview;
         Preview(g,map,photo.X,photo.Y,photo.W,photo.H,false);
         float u=photo.X+photo.W-26,v=photo.Y+22;
@@ -453,7 +492,7 @@ internal sealed partial class MapSelectScene
             g.Box(photo.X+5,top,103,26,Night,.87f);
             g.Text($"{map.Width} × {map.Height}",photo.X+56,top+3,14,Pale,1,.5f,96);
         }
-        DrawNarrative(g,l);
+        DrawNarrative(g,l,briefing);
         if(archive!=null && map.Mission!=null)Button(g,l.Archive,"完整简报",false,Accent,15);
         var external=l.Client;
         bool expansion=CampaignRoutes.Expansion(map);
@@ -473,7 +512,7 @@ internal sealed partial class MapSelectScene
         }
     }
 
-    private void DrawNarrative(OpsCanvas g,DeploymentLayout l)
+    private void DrawNarrative(OpsCanvas g,DeploymentLayout l,MissionText briefing)
     {
         var area=l.Narrative;
         Button(g,l.Tab(0),"简报",!briefing.Objectives,Accent,15);

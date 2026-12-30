@@ -12,6 +12,7 @@ internal static class MeshUnitProfileTests
     public static void Run(TestRunner t)
     {
         CheckSurface(t);
+        CheckMount(t);
         var legacy = MeshUnitProfile.Legacy;
         var profile = MeshUnitProfile.Parse(IniFile.ParseText(
             "[Mesh]\nFitBody=yes\nTurretPivot=yes\nMeasureTip=yes\nVisualScale=1.25\nNormalStrength=0.75"));
@@ -70,15 +71,75 @@ internal static class MeshUnitProfileTests
             .SequenceEqual(off.Pixels.Where((_,i)=>i%4==3)), "法线不改变覆盖与锚点");
     }
 
+    private static void CheckMount(TestRunner t)
+    {
+        var settings = MeshUnitProfile.Parse(IniFile.ParseText(
+            "[Mesh]\nDepthMount=yes\nRecoilSteps=4\nSurfaceMap=yes\nSkyContrast=0.40\nOcclusionStrength=.35\nBuildingLight=yes"));
+        t.Check(settings.DepthMount && settings.RecoilSteps == 4 && settings.SurfaceMap, "共深度炮组与表面贴图单独启用");
+        var bad = MeshUnitProfile.Parse(IniFile.ParseText(
+            "[Mesh]\nRecoilSteps=0\nSkyContrast=1.1\nOcclusionStrength=NaN"));
+        t.Equal(MeshUnitProfile.Legacy, bad, "无效采样档数和表面参数回退到旧资产配置");
+
+        var turret = MeshScene.Box("turret", -.6f,-.6f,0,.6f,.6f,1.2f,new MeshMaterial(.95f,0,0));
+        var inside = MeshScene.Box("barrel", -.1f,-.1f,.48f,.28f,.1f,.72f,new MeshMaterial(0,1,0));
+        var outer = MeshScene.Box("barrel", 0,-.09f,.48f,1.5f,.09f,.72f,new MeshMaterial(0,1,0));
+        MeshModel Mount(MeshPart tube,int samples,int workers) => new(new[]{tube,turret},1f,new MeshBounds(0,0,0,1.8f))
+            { DetailTexture=true, DetailSamples=samples, BakeWorkers=workers };
+        var a=Mount(inside,2,2).RenderSlidingDirections(MeshUnitProfile.IsTurret,MeshUnitProfile.IsBarrel,30,128,3,4);
+        bool hidden=true, stable=true, visible=true;
+        static bool Green(VoxelRaster v) => v.Pixels.Where((_,i)=>i%4==1).Any(x=>x!=0);
+        static bool SameCanvas(VoxelRaster x,VoxelRaster y) => x.Width==y.Width && x.Height==y.Height
+            && x.AnchorX==y.AnchorX && x.AnchorY==y.AnchorY;
+        var b=Mount(outer,1,1).RenderSlidingDirections(MeshUnitProfile.IsTurret,MeshUnitProfile.IsBarrel,30,128,3,4);
+        var c=Mount(outer,2,3).RenderSlidingDirections(MeshUnitProfile.IsTurret,MeshUnitProfile.IsBarrel,30,128,3,4);
+        bool consistent=true;
+        for (int f=0; f<128; f++)
+        for (int p=0; p<=4; p++)
+        {
+            var inner=a[p][f];
+            var actual=c[p][f];
+            hidden &= !Green(inner.Frame) && !Green(inner.Detail) && inner.Detail.Pixels.SequenceEqual(a[0][f].Detail.Pixels);
+            visible &= Green(actual.Detail);
+            stable &= SameCanvas(c[0][f].Frame,actual.Frame) && SameCanvas(c[0][f].Detail,actual.Detail)
+                && actual.Frame.Width*2==actual.Detail.Width && actual.Frame.Height*2==actual.Detail.Height
+                && actual.Frame.AnchorX*2==actual.Detail.AnchorX && actual.Frame.AnchorY*2==actual.Detail.AnchorY;
+            consistent &= actual.Frame.Pixels.SequenceEqual(b[p][f].Frame.Pixels);
+        }
+        t.Check(hidden,"内部炮管在 128 个朝向及所有后坐位置均被遮住");
+        t.Check(visible,"突出炮管在全方向均保留可见段");
+        t.Check(stable,"各档后坐不改变固定炮塔的锚点与边界");
+        t.Check(consistent,"并行度与显示采样不改变共深度拾取帧");
+        t.Check(!c[0][48].Detail.Pixels.SequenceEqual(c[4][48].Detail.Pixels),"后坐时炮口确实移动");
+
+        var lamp=new Vector3(-.56f,.19f,.81f);
+        var bright=new DecodedImage(1,1,new byte[]{255,122,140,255});
+        var dark=new DecodedImage(1,1,new byte[]{0,122,140,255});
+        t.Check(settings.Shading(lamp).Surface==null &&
+            (settings with {SurfaceMap=false}).Shading(lamp,surface:bright).Surface==null,
+            "缺失或未启用表面图时不影响原有受光");
+        var panel = new MeshPart("body",new float[]{0,0,0,1,0,0,0,1,0},new float[]{0,0,1,0,0,1,0,0,1},
+            new float[]{0,0,1,0,0,1},new[]{0,1,2},new MeshMaterial(.52f,.52f,.52f)
+            { NormalTexture = new DecodedImage(1,1,new byte[]{128,128,255,255}) })
+            { Tangents = new float[]{1,0,0,1,1,0,0,1,1,0,0,1} };
+        VoxelRaster Shade(DecodedImage surface) => new MeshModel(new[]{panel})
+            { NormalStrength=1f, Shading=settings.Shading(lamp,surface:surface) }.Render(_=>true,0,30);
+        var open=Shade(bright);
+        var shaded=Shade(dark);
+        t.Check(open.Pixels.Where((_,i)=>i%4==0).Max()>shaded.Pixels.Where((_,i)=>i%4==0).Max(),
+            "AO 只影响暗部填充");
+        t.Check(open.Pixels.Where((_,i)=>i%4==3).SequenceEqual(shaded.Pixels.Where((_,i)=>i%4==3)),
+            "表面照明不改车辆轮廓");
+    }
+
     private static void CheckSurface(TestRunner t)
     {
         var profile = MeshUnitProfile.Parse(IniFile.ParseText(
-            "[Mesh]\nBuildingLight=yes\nGroundShadow=yes\nShadowLength=0.4\nDetailTexture=yes\nDetailSamples=2\nFillLight=0.28\nKeyLight=0.75\nGloss=0.06\nTeamMask=yes\nUnlitMask=yes"));
+            "[Mesh]\nBuildingLight=yes\nGroundShadow=yes\nShadowLength=0.4\nDetailTexture=yes\nDetailSamples=2\nBakeWorkers=4\nFillLight=0.28\nKeyLight=0.75\nGloss=0.06\nTeamMask=yes\nUnlitMask=yes"));
         t.Check(profile.DetailSamples == 2 && MeshUnitProfile.Legacy.DetailSamples == 1,
             "增强采样需显式指定，旧资源保留单点显示采样");
         var lamp = new Vector3(-.6f, .25f, 1f);
         var basic = profile.Shading(lamp);
-        var invalid = MeshUnitProfile.Parse(IniFile.ParseText("[Mesh]\nFillLight=NaN\nKeyLight=3\nGloss=-1\nShadowLength=4\nDetailSamples=16"));
+        var invalid = MeshUnitProfile.Parse(IniFile.ParseText("[Mesh]\nFillLight=NaN\nKeyLight=3\nGloss=-1\nShadowLength=4\nDetailSamples=16\nBakeWorkers=100"));
         t.Equal(MeshUnitProfile.Legacy,invalid,"光照参数超出范围时回退");
         t.Check(profile.DetailTexture && profile.GroundShadow && profile.BuildingLight, "细节开关与受光独立接入");
         t.Check(MeshUnitProfile.Legacy.Shading(lamp).Sun==Vector3.Zero, "旧资产未改光向");
@@ -141,6 +202,20 @@ internal static class MeshUnitProfileTests
             "模型沿用旁文件输入的采样数");
         t.Check(aa.RenderFootprint(_=>true,0,36).Pixels.SequenceEqual(elevated.Pixels),
             "增强采样不改变接地阴影");
+        var concurrent = profile.Prepare(new[] {flat},1,basic).Model;
+        t.Check(concurrent.BakeWorkers == 4 && MeshUnitProfile.Legacy.BakeWorkers == 1,
+            "方向帧按旁文件限制并行度，旧配置默认串行");
+        t.Check(concurrent.DirectionWorkers == Math.Min(4, Environment.ProcessorCount),
+            "不会超出可用处理器数");
+        var pairs = concurrent.RenderDetailDirections(_=>true,36,9);
+        bool exact = pairs.Length == 9;
+        for (int i = 0; i < pairs.Length; i++)
+        {
+            var r = concurrent.RenderWithDetail(_=>true,MathF.PI*2f*i/pairs.Length,36,out var d);
+            exact &= EqualAlpha(r,pairs[i].Frame) && EqualAlpha(d,pairs[i].Detail)
+                && r.Pixels.SequenceEqual(pairs[i].Frame.Pixels) && d.Pixels.SequenceEqual(pairs[i].Detail.Pixels);
+        }
+        t.Check(exact, "串行与并行的索引、锚点、拾取帧和显示帧逐字节一致");
         model.RenderWithDetail(_=>false,0,36,out var none);
         t.Check(none.Width==0,"无可见网格时不生成增强纹理");
     }

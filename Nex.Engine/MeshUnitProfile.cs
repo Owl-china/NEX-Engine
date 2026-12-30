@@ -18,6 +18,12 @@ public sealed record MeshUnitProfile
     public bool DetailTexture { get; init; }
     /// <summary>增强显示帧每轴采样数。1 复用原始缓冲，2 独立生成抗锯齿显示帧。</summary>
     public int DetailSamples { get; init; } = 1;
+    public int BakeWorkers { get; init; } = 1;
+    public bool DepthMount { get; init; }
+    public int RecoilSteps { get; init; } = 6;
+    public bool SurfaceMap { get; init; }
+    public float SkyContrast { get; init; } = .25f;
+    public float OcclusionStrength { get; init; } = .25f;
     public bool BuildingLight { get; init; }
     public bool GroundShadow { get; init; }
     public bool TeamMask { get; init; }
@@ -56,6 +62,14 @@ public sealed record MeshUnitProfile
             DetailTexture = section.ReadBool("DetailTexture"),
             DetailSamples = int.TryParse(section.ReadString("DetailSamples"), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out var samples) && samples == 2 ? 2 : 1,
+            BakeWorkers = int.TryParse(section.ReadString("BakeWorkers"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var workers) && workers is >= 1 and <= 16 ? workers : 1,
+            DepthMount = section.ReadBool("DepthMount"),
+            RecoilSteps = int.TryParse(section.ReadString("RecoilSteps"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var steps) && steps is >= 1 and <= 8 ? steps : 6,
+            SurfaceMap = section.ReadBool("SurfaceMap"),
+            SkyContrast = Number("SkyContrast", .25f, 0f, 1f),
+            OcclusionStrength = Number("OcclusionStrength", .25f, 0f, 1f),
             BuildingLight = section.ReadBool("BuildingLight"),
             GroundShadow = section.ReadBool("GroundShadow"),
             TeamMask = section.ReadBool("TeamMask"),
@@ -69,7 +83,7 @@ public sealed record MeshUnitProfile
 
     /// <summary>由游戏层传入已有主光与调色板。烘焙一次后，帧循环无需读取贴图或全局配置。</summary>
     public MeshShading Shading(Vector3 sun, DecodedImage? mask = null, Palette? palette = null,
-        int start = 0, int count = 0)
+        int start = 0, int count = 0, DecodedImage? surface = null)
     {
         Vector3 direction = default, half = default;
         Vector2 cast = default;
@@ -95,7 +109,12 @@ public sealed record MeshUnitProfile
             }
         }
         return new MeshShading(direction, half, FillLight, KeyLight, Gloss, cast,
-            (ramp != null || UnlitMask) ? mask : null, ramp, UnlitMask);
+            (ramp != null || UnlitMask) ? mask : null, ramp, UnlitMask)
+        {
+            Surface = SurfaceMap && direction.Z > 0f ? surface : null,
+            SkyContrast = SkyContrast,
+            OcclusionStrength = OcclusionStrength
+        };
     }
 
     public static bool IsTurret(MeshPart p) => p.Name.Contains("turret", StringComparison.OrdinalIgnoreCase);
@@ -103,6 +122,7 @@ public sealed record MeshUnitProfile
         => !IsTurret(p) && (p.Name.Contains("barrel", StringComparison.OrdinalIgnoreCase)
             || p.Name.Contains("gun", StringComparison.OrdinalIgnoreCase)
             || p.Name.Contains("muzzle", StringComparison.OrdinalIgnoreCase));
+    public static bool IsMount(MeshPart p) => IsTurret(p) || IsBarrel(p);
     public static bool IsBody(MeshPart p) => !IsTurret(p) && !IsBarrel(p);
 
     /// <summary>统一解析基准，正常帧与残骸共用同一投影。碰撞继续取旧整车口径的车体尺寸。</summary>
@@ -142,7 +162,7 @@ public sealed record MeshUnitProfile
         var model = new MeshModel(parts, cells * VisualScale, bounds)
         {
             NormalStrength = NormalStrength, Shading = shading,
-            DetailTexture = DetailTexture, DetailSamples = DetailSamples
+            DetailTexture = DetailTexture, DetailSamples = DetailSamples, BakeWorkers = BakeWorkers
         };
         Vector3? tip = MeasureTip && barrel ? FrontCap(parts, bounds, cells * VisualScale) : null;
         return new MeshUnitProjection(model, bounds, filter, turret != null, barrel, mapped,
@@ -191,4 +211,9 @@ public sealed record MeshUnitProjection(MeshModel Model, MeshBounds Bounds, Pred
 
 /// <summary>单份方向帧的光照和材质输入。默认值保持旧版光照和贴图。</summary>
 public readonly record struct MeshShading(Vector3 Sun, Vector3 Half, float FillLight, float KeyLight,
-    float Gloss, Vector2 ShadowShift, DecodedImage? Mask, Vector3[]? TeamRamp, bool UnlitMask);
+    float Gloss, Vector2 ShadowShift, DecodedImage? Mask, Vector3[]? TeamRamp, bool UnlitMask)
+{
+    public DecodedImage? Surface { get; init; }
+    public float SkyContrast { get; init; }
+    public float OcclusionStrength { get; init; }
+}

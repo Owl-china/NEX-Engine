@@ -51,3 +51,4 @@ node_modules/
 /docs/Journal/frames/
 !/tools/RulePanel/Editor.xaml
 *_wpftmp.csproj
+!/tools/RulePanel/StudioTheme.xaml

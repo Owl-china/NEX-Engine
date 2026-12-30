@@ -45,7 +45,7 @@ public sealed record ProductDefinition(
         float seconds=actor?.SecondsOverride ?? 0;
         if(BattleRules.Active is {Timing:true} rules && cost>0 &&
             (actor is {Cost:>0,Variant:false} || rules.CatalogCostTiming))
-            return rules.Seconds(cost,multiplier,false,power,factories,seconds);
+            return rules.Seconds(cost,multiplier,false,power,factories,seconds,infantry:actor?.Family=="InfantryTypes");
         return seconds>0 ? seconds : baseSeconds*multiplier;
     }
     public int Cost

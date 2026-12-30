@@ -101,12 +101,9 @@ internal partial class Editor:Window
                     yield return(field,"共享 · "+related.Display+"   /   "+related.Code);
     }
 
-    static SolidColorBrush ColorOf(string hex)
-    {
-        var b=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));b.Freeze();return b;
-    }
-    static readonly Brush Gold=ColorOf("#EDC88D"),Grey=ColorOf("#9AAEC6"),Ink=ColorOf("#EDF3FC"),
-        Line=ColorOf("#26354A"),Pale=ColorOf("#7EDFC7"),Blue=ColorOf("#9FCBFF"),Deep=ColorOf("#0C1422");
+    static SolidColorBrush ColorOf(string role)=>StudioPalette.Brush(role);
+    static readonly Brush Gold=ColorOf("Gold"),Grey=ColorOf("Muted"),Ink=ColorOf("Ink"),
+        Line=ColorOf("Line"),Pale=ColorOf("Mint"),Blue=ColorOf("Blue"),Deep=ColorOf("Input");
     Store data;
     readonly string backups;
     string module="Rules";
@@ -118,7 +115,9 @@ internal partial class Editor:Window
     public Editor(Store store,string? previewRoot=null)
     {
         data=store;assets=new(previewRoot??data.Root);
+        LoadAppearance(previewRoot==null);
         InitializeComponent();SetupWorkspace();SetupMaterials();
+        SetupAppearance();
         var cards=(CardConverter)Resources["CardData"];
         cards.Get=Card;cards.Glyph=TypeMark;
         SetUpLinks();SetUpGuide();SetUpWeather();SetUpRows();SetUpSearch();SetUpStudio(previewRoot==null);SetUpTrial();
@@ -152,7 +151,7 @@ internal partial class Editor:Window
         Output.Click+=(_,_)=>RunAction(Save);
         Closing+=(_,e)=>{if(!Discard())e.Cancel=true;};
         PreviewKeyDown+=(_,e)=>{
-            if(Keyboard.Modifiers!=ModifierKeys.Control)return;
+            if(e.Handled||AppearancePopup.IsOpen||Keyboard.Modifiers!=ModifierKeys.Control)return;
             if(e.Key==Key.F&&!materialOpen){if(!BrowserOpen)TogglePane(true);Search.Focus();Search.SelectAll();e.Handled=true;}
             if(e.Key==Key.S){RunAction(Save);e.Handled=true;}
         };
@@ -369,7 +368,7 @@ internal partial class Editor:Window
         editors[f]=input;
         void StyleRow()
         {
-            input.BorderBrush=invalid.Contains(f)?ColorOf("#FFA1A6"):f.Changed?Gold:ColorOf("#323E48");
+            input.BorderBrush=invalid.Contains(f)?ColorOf("Invalid"):f.Changed?Gold:ColorOf("FieldEdge");
             difference.Text=f.Changed||preview?"原值  "+Show(f,f.Original):"";
             difference.Visibility=f.Changed||preview?Visibility.Visible:Visibility.Collapsed;
             SetResetState(reset,f.Changed||invalid.Contains(f));
@@ -514,8 +513,7 @@ internal partial class Editor:Window
         {
             if(folder==null)return;
             Directory.CreateDirectory(folder);
-            ArrangeWorkspace(w,h);
-            CanvasRoot.Measure(new Size(w,h));CanvasRoot.Arrange(new Rect(0,0,w,h));CanvasRoot.UpdateLayout();
+            ArrangeTestWorkspace(w,h);
             RevealSelection();CanvasRoot.UpdateLayout();
             var bmp=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);bmp.Render(CanvasRoot);
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bmp));
@@ -529,6 +527,7 @@ internal partial class Editor:Window
         TestWeatherUi(Shot);
         TestStudio(Shot,folder);
         TestWorkspace(Shot);
+        TestAppearance();
         TestMaterialWorkspace(Shot);
         TestPointerInput();
         Shot("rules",1300,820);

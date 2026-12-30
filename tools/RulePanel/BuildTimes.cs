@@ -32,9 +32,9 @@ static class BuildTimes
         ProductionClock Clock()
         {
             int min=Integer(Option("MinStepFrames"),1);
-            return new(Integer(Option("ProductionSteps"),54),min,Math.Max(min,Integer(Option("MaxStepFrames"),255)),
+            return new ProductionClock(Integer(Option("ProductionSteps"),54),min,Math.Max(min,Integer(Option("MaxStepFrames"),255)),
                 Number(Last(general,"BuildSpeed")?.Value,.7),Number(Option("FramesPerCredit"),.9),
-                Number(Last(general,"WallBuildSpeedCoefficient")?.Value,3),0,15);
+                Number(Last(general,"WallBuildSpeedCoefficient")?.Value,3),0,15).WithDivisors(Option);
         }
         void Add(string section,Func<float> automatic,bool deploy=false)
         {
@@ -49,6 +49,7 @@ static class BuildTimes
             f.AutoTime=automatic;
             f.Minimum=.1;f.Maximum=ProductionClock.Maximum;f.Tunable=true;
         }
+        var infantryCodes=origin["InfantryTypes"].Select(f=>f.Value).ToHashSet(Store.Eq);
         Func<float> Timer(string section,string code,float fallback,int catalogCost,bool building,bool variant=false)
         {
             var rows=origin[code].Concat(variant?local[Map("NexUnitSections",code)]:Enumerable.Empty<Field>()).Concat(local[section]).ToList();
@@ -62,7 +63,8 @@ static class BuildTimes
                     !extended && (variant || !building && cost==0 || code.Length==0))
                     return building?fallback:fallback*multiplier;
                 if(extended && price==null)cost=catalogCost;
-                return Clock().Seconds(cost,multiplier,building&&On(wall?.Value,false));
+                return Clock().Seconds(cost,multiplier,building&&On(wall?.Value,false),
+                    infantry:!building && infantryCodes.Contains(code));
             };
         }
         var products=ProductCatalog.All.ToDictionary(p=>p.UnitType,Store.Eq);

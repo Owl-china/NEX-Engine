@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading.Tasks;
 using Nex.Engine.Formats;
 
 namespace Nex.Engine;
@@ -18,9 +19,9 @@ namespace Nex.Engine;
 /// 模型会按整体 XY 包围盒缩放到 targetCells 格，中心落在原点、最低点贴地，
 /// 这样车体、炮塔、炮管三块部件共用同一个变换，转到炮塔时才不会错位。
 /// </summary>
-public sealed class MeshModel
+public sealed partial class MeshModel
 {
-    /// <summary>超采样倍率：2 倍就够把斜边磨平，再高只是白耗 CPU。</summary>
+    /// <summary>原始方向帧每轴的基础采样数，拾取与显示共用这一投影基准。</summary>
     private const int Supersample = 2;
 
     /// <summary>画布四周留的空白（超采样像素），避免贴边被裁掉。</summary>
@@ -60,6 +61,7 @@ public sealed class MeshModel
     public bool DetailTexture { get; init; }
     /// <summary>增强显示帧每轴采样数。1 复用原始缓冲，2 独立生成抗锯齿显示帧。</summary>
     public int DetailSamples { get; init; } = 1;
+    public int BakeWorkers { get; init; } = 1;
     public MeshShading Shading { get; init; }
 
     public IReadOnlyList<MeshPart> Parts => _parts;
@@ -68,21 +70,64 @@ public sealed class MeshModel
     public VoxelSprite[] Bake(Predicate<MeshPart> include, float cellWidth, int directions, float brightness = 1f)
     {
         var sprites = new VoxelSprite[Math.Max(1, directions)];
-        for (var i = 0; i < sprites.Length; i++)
+        if (DetailTexture && brightness == 1f)
         {
-            var angle = MathF.PI * 2f * i / sprites.Length;
-            if (DetailTexture && brightness == 1f)
+            // 与 VoxelSprite.BakeInto 一致，设备上传只能在调用线程上按朝向顺序做。
+            var frames = RenderDetailDirections(include, cellWidth, sprites.Length);
+            for (int i = 0; i < sprites.Length; i++)
             {
-                var frame = RenderWithDetail(include, angle, cellWidth, out var detailed);
-                var sprite = VoxelSprite.FromRaster(frame, brightness);
-                if (detailed.Width > 0)
-                    sprite.Detail = Texture.FromLinearPixels(detailed.Width, detailed.Height, detailed.Pixels);
-                sprites[i] = sprite;
+                sprites[i] = ToSprite(frames[i], brightness);
             }
-            else sprites[i] = VoxelSprite.FromRaster(Render(include, angle, cellWidth), brightness);
+        }
+        else
+        {
+            for (int i = 0; i < sprites.Length; i++)
+            {
+                var angle = MathF.PI * 2f * i / sprites.Length;
+                sprites[i] = VoxelSprite.FromRaster(Render(include, angle, cellWidth), brightness);
+            }
+        }
+        return sprites;
+    }
+
+    private static VoxelSprite ToSprite((VoxelRaster Frame, VoxelRaster Detail) pair, float brightness = 1f)
+    {
+        var sprite = VoxelSprite.FromRaster(pair.Frame, brightness);
+        var image = pair.Detail;
+        if (image.Width > 0)
+            sprite.Detail = Texture.FromLinearPixels(image.Width, image.Height, image.Pixels);
+        return sprite;
+    }
+
+    public int DirectionWorkers => Math.Min(Environment.ProcessorCount, Math.Clamp(BakeWorkers, 1, 16));
+
+    /// <summary>只读部件和材质，每个方向独占投影、深度及像素数组。并行时筛选器也应为纯函数。</summary>
+    public (VoxelRaster Frame, VoxelRaster Detail)[] RenderDetailDirections(
+        Predicate<MeshPart> include, float cellWidth, int directions)
+    {
+        var frames = new (VoxelRaster Frame, VoxelRaster Detail)[Math.Max(1, directions)];
+        void Draw(int i)
+        {
+            var angle = MathF.PI * 2f * i / frames.Length;
+            var frame = RenderWithDetail(include, angle, cellWidth, out var detail);
+            frames[i] = (frame, detail);
         }
 
-        return sprites;
+        ForDirections(frames.Length, Draw);
+        return frames;
+    }
+
+    private void ForDirections(int count, Action<int> draw)
+    {
+        var workers = Math.Min(count, DirectionWorkers);
+        if (workers == 1)
+        {
+            for (int i = 0; i < count; i++) draw(i);
+        }
+        else
+        {
+            Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = workers }, draw);
+        }
     }
 
     /// <summary>只做 CPU 光栅化，不创建纹理：便于单测和离线核对像素。</summary>
@@ -160,38 +205,8 @@ public sealed class MeshModel
         var cos = MathF.Cos(angle);
         var sin = MathF.Sin(angle);
 
-        // 第一遍：把选定部件的顶点投影一遍，只求画布范围
-        var minX = float.MaxValue;
-        var minY = float.MaxValue;
-        var maxX = float.MinValue;
-        var maxY = float.MinValue;
-        var any = false;
-
-        foreach (var part in _parts)
-        {
-            if (!include(part))
-                continue;
-
-            var positions = part.Positions;
-            for (var i = 0; i + 2 < positions.Length; i += 3)
-            {
-                Project(positions[i], positions[i + 1], positions[i + 2], cos, sin, scale, ground,
-                    out var screenX, out var screenY, out _);
-                minX = MathF.Min(minX, screenX);
-                maxX = MathF.Max(maxX, screenX);
-                minY = MathF.Min(minY, screenY);
-                maxY = MathF.Max(maxY, screenY);
-                any = true;
-            }
-        }
-
-        if (!any)
-            return new VoxelRaster(1, 1, new byte[4], 0f, 0f);
-
-        var left = MathF.Floor(minX) - Padding;
-        var top = MathF.Floor(minY) - Padding;
-        var width = Math.Max(1, (int)(MathF.Ceiling(maxX) - left) + Padding);
-        var height = Math.Max(1, (int)(MathF.Ceiling(maxY) - top) + Padding);
+        var (left, top, width, height) = Canvas(include, cos, sin, scale, ground);
+        if (width == 0) return new VoxelRaster(1, 1, new byte[4], 0f, 0f);
 
         var pixels = DrawParts(include, cos, sin, scale, left, top, width, height, ground);
         var frame = Downsample(width, height, pixels, left, top);
@@ -217,6 +232,63 @@ public sealed class MeshModel
             detail = new VoxelRaster(w,h,raw,frame.AnchorX * Supersample,frame.AnchorY * Supersample);
         }
         return frame;
+    }
+
+    private (float Left, float Top, int Width, int Height) Canvas(Predicate<MeshPart> include,
+        float cos, float sin, float scale, bool ground, Predicate<MeshPart>? moving = null, float travel = 0)
+    {
+        // 第一遍：把选定部件的顶点投影一遍，只求画布范围
+        var minX = float.MaxValue;
+        var minY = float.MaxValue;
+        var maxX = float.MinValue;
+        var maxY = float.MinValue;
+        var any = false;
+
+        foreach (var part in _parts)
+        {
+            if (!include(part))
+                continue;
+
+            bool slides = moving != null && moving(part);
+            var positions = part.Positions;
+            for (var i = 0; i + 2 < positions.Length; i += 3)
+            {
+                Project(positions[i], positions[i + 1], positions[i + 2], cos, sin, scale, ground,
+                    out var screenX, out var screenY, out _);
+                minX = MathF.Min(minX, screenX);
+                maxX = MathF.Max(maxX, screenX);
+                minY = MathF.Min(minY, screenY);
+                maxY = MathF.Max(maxY, screenY);
+                if (slides)
+                {
+                    Project(positions[i] - travel, positions[i + 1], positions[i + 2], cos, sin, scale, ground,
+                        out float endX, out float endY, out _);
+                    minX = MathF.Min(minX, endX);
+                    maxX = MathF.Max(maxX, endX);
+                    minY = MathF.Min(minY, endY);
+                    maxY = MathF.Max(maxY, endY);
+                }
+                any = true;
+            }
+        }
+
+        if (!any)
+            return default;
+
+        var left = MathF.Floor(minX) - Padding;
+        var top = MathF.Floor(minY) - Padding;
+        if (moving != null)
+        {
+            // 同一方向的全部滑动姿态共用整像素锚点，后坐时固定件不会跳动。
+            left = MathF.Floor(left / Supersample) * Supersample;
+            top = MathF.Floor(top / Supersample) * Supersample;
+            maxX = MathF.Ceiling(maxX / Supersample) * Supersample;
+            maxY = MathF.Ceiling(maxY / Supersample) * Supersample;
+        }
+        var width = Math.Max(1, (int)(MathF.Ceiling(maxX) - left) + Padding);
+        var height = Math.Max(1, (int)(MathF.Ceiling(maxY) - top) + Padding);
+
+        return (left, top, width, height);
     }
 
     private byte[] DrawParts(Predicate<MeshPart> include, float cos, float sin, float scale,
@@ -274,7 +346,7 @@ public sealed class MeshModel
     }
 
     private void RasterizePart(MeshPart part, float cos, float sin, float scale,
-        float left, float top, int width, int height, float[] depth, byte[] pixels, bool ground)
+        float left, float top, int width, int height, float[] depth, byte[] pixels, bool ground, float slide = 0f)
     {
         var count = part.VertexCount;
         if (count == 0 || part.Indices.Length < 3)
@@ -293,7 +365,7 @@ public sealed class MeshModel
 
         for (var i = 0; i < count; i++)
         {
-            var x = positions[i * 3] - _centerX;
+            var x = positions[i * 3] - _centerX - slide;
             var y = positions[i * 3 + 1] - _centerY;
             var z = positions[i * 3 + 2] - _groundZ;
 
@@ -393,7 +465,14 @@ public sealed class MeshModel
                         var v = w0 * part.Uvs[i0 * 2 + 1] + w1 * part.Uvs[i1 * 2 + 1] + w2 * part.Uvs[i2 * 2 + 1];
                         if (material.Texture is { } texture)
                             SampleTexture(texture, u, v, out red, out green, out blue);
-                        if (bump != 0f && material.NormalTexture is { } normal)
+                        if (Shading.Surface is { } surface && bump != 0f && material.NormalTexture is { } map)
+                        {
+                            SampleTexture(map, u, v, out float mx, out float my, out float mz);
+                            SampleTexture(surface, u, v, out float ao, out float roughness, out float metal);
+                            light = SurfaceLight(part, i0, i1, i2, w0, w1, w2, cos, sin,
+                                new Vector3(mx, my, mz), bump, light, ao, roughness, metal);
+                        }
+                        else if (bump != 0f && material.NormalTexture is { } normal)
                         {
                             SampleTexture(normal, u, v, out var nx, out var ny, out var nz);
                             light = MappedLight(part, i0, i1, i2, w0, w1, w2, cos, sin,
@@ -498,25 +577,10 @@ public sealed class MeshModel
     private float MappedLight(MeshPart part, int i0, int i1, int i2, float w0, float w1, float w2,
         float cos, float sin, Vector3 rgb, float strength, float baseline)
     {
-        var local = rgb * 2f - Vector3.One;
-        const float neutral = 1.001f / 255f;
-        if (MathF.Abs(local.X) <= neutral) local.X = 0f;
-        if (MathF.Abs(local.Y) <= neutral) local.Y = 0f;
-        if (local.Z <= 0f || (local.X == 0f && local.Y == 0f)) return baseline;
-
-        var n = Interpolate(part.Normals, 3, i0, i1, i2, w0, w1, w2);
-        var t = Interpolate(part.Tangents, 4, i0, i1, i2, w0, w1, w2);
-        if (n.LengthSquared() < 1e-10f) return baseline;
-        n = Vector3.Normalize(n);
-        t -= n * Vector3.Dot(n, t);
-        if (t.LengthSquared() < 1e-10f) return baseline;
-        t = Vector3.Normalize(t);
-        var b = Vector3.Cross(n, t) * part.Tangents[i0 * 4 + 3];
-        var perturbed = n * local.Z + (t * local.X + b * local.Y) * strength;
-        var length = perturbed.LengthSquared();
-        if (!float.IsFinite(length) || length < 1e-10f) return baseline;
+        if (!TryMappedNormal(part, i0, i1, i2, w0, w1, w2, rgb, strength,
+                out var n, out var mapped, out bool flat) || flat) return baseline;
         float Lit(Vector3 v) => LightFactor(cos * v.X - sin * v.Y, sin * v.X + cos * v.Y, v.Z);
-        float change = Lit(perturbed / MathF.Sqrt(length)) - Lit(n);
+        float change = Lit(mapped) - Lit(n);
         return Shading.Sun.Z > 0f
             ? Math.Clamp(baseline + change, Shading.FillLight, Shading.FillLight + Shading.KeyLight + Shading.Gloss)
             : Math.Clamp(baseline + change, .28f, 1.18f);

@@ -169,13 +169,13 @@ internal partial class Editor
             Ready=false;Menu.SelectedIndex=Index;Ready=true;
             Menu.ToolTip=Node.Name;
             solo.Content=Isolated?"显示全部":"单独显示";
-            solo.Background=Isolated?ColorOf("#1B395A"):Deep;solo.Foreground=Isolated?Blue:Ink;
+            solo.Background=Isolated?ColorOf("PartSelection"):Deep;solo.Foreground=Isolated?Blue:Ink;
             focus.IsEnabled=!Empty;
             Align.IsEnabled=!Empty&&Property>=Grip;
             Reset.IsEnabled=Modified(model);
             for(int i=0;i<modes.Length;i++)
             {
-                modes[i].Background=i==Property?ColorOf("#1B395A"):Deep;
+                modes[i].Background=i==Property?ColorOf("PartSelection"):Deep;
                 modes[i].Foreground=i==Property?Blue:Ink;
             }
             heading.Text="部件   /   "+Title;

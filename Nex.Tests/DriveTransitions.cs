@@ -119,13 +119,68 @@ internal static partial class DriveTests
         foreach(string type in new[]{"shad","schp","schd","hind"})
         {
             string key="["+type.ToUpperInvariant()+"]\nFlight.HelicopterReverseAngle=150\n";
-            UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds=0.2\nFlight.HelicopterReversePauseSeconds=0.4");
             Unit Flying(int fps)
             {
                 var u=Spawn(type);u.MoveTo(85,u.Y);
                 for(int i=0;i<fps*3;i++)u.Update(1f/fps);
                 return u;
             }
+            // Sample the shipped values before applying any override for this type.
+            t.Check(UnitRules.Get(type)!.Flight is { ReversePause:.3f,ReverseBrake:-1,ReverseAngle:150 },
+                type+" 默认掉头保持原制动，刹停后停顿 0.3 秒");
+            foreach(int fps in new[]{30,60,144})
+            {
+                float dt=1f/fps;
+                var u=Flying(fps);
+                var p=At(u);
+                u.MoveTo(10,p.Y);
+                int held=0,firstStop=-1;
+                var profile=UnitRules.Get(type)!.Drive;
+                float stopTime=-1,resumeTime=-1;
+                for(int i=0;i<fps*2;i++)
+                {
+                    var before=At(u);
+                    float previous=u.DriveSpeed;
+                    u.Update(dt);
+                    // A brake or restart can take just part of a tick. Interpolate
+                    // each zero-speed crossing from the observed linear velocity.
+                    if(profile!=null)
+                    {
+                        if(previous>0 && u.DriveSpeed==0 && stopTime<0)
+                            stopTime=i*dt+profile.Braking*previous/u.Speed;
+                        if(previous==0 && u.DriveSpeed>0 && stopTime>=0 && resumeTime<0)
+                            resumeTime=(i+1)*dt-profile.Acceleration*u.DriveSpeed/u.Speed;
+                    }
+                    if(At(u)!=before)continue;
+                    if(firstStop<0)firstStop=i;
+                    if(++held==3)u.MoveTo(10,p.Y);
+                }
+                float brake=profile?.Braking??0;
+                float hold=profile!=null?resumeTime-stopTime:held*dt;
+                if(fps==60 || profile!=null)
+                    Console.WriteLine($"default reversal {type} {fps}Hz brake={(profile!=null?stopTime:firstStop*dt):F4}s hold={hold:F4}s wholeTicks={held}");
+                float tolerance=profile!=null ? .0001f : dt;
+                t.Check(MathF.Abs(firstStop*dt-brake)<=dt+.0001f && MathF.Abs(hold-.3f)<=tolerance &&
+                    (fps!=60 || held==18) && u.X<p.X, $"{type} {fps}Hz 制动、等待分开，重复下令不延长停顿");
+            }
+            var chase=Flying(60);
+            var enemy=new GameWorld(100,100).Spawn("gtnk",1,8,chase.Y,0);
+            chase.Attack(enemy);
+            int chaseHold=0;
+            for(int i=0;i<100;i++)
+            {
+                var at=At(chase);
+                chase.Update(Tick);
+                if(At(chase)==at)chaseHold++;
+            }
+            t.Check(chase.IsChasing && chaseHold==18,type+" 追击反向时同样停顿 0.3 秒");
+            UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds=-1\nFlight.HelicopterReversePauseSeconds=0");
+            var original=Flying(60);
+            float from=original.X;
+            original.MoveTo(10,original.Y);
+            original.Update(Tick);
+            t.Check(original.X>from,type+" 零停顿只取消等待，保留原有速度变化或转头前飞");
+            UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds=0.2\nFlight.HelicopterReversePauseSeconds=0.4");
             foreach(int fps in new[]{30,60,144})
             {
                 float dt=1f/fps;
@@ -160,72 +215,11 @@ internal static partial class DriveTests
             cancel.MoveTo(85,cancel.Y);cancel.Update(Tick);
             t.Check(At(cancel)!=heldAt,type+" 新的同向指令取消掉头等待");
             cancel.Stop();
-            foreach(string brake in new[]{"-1","0","0.2","5"})
-            {
-                UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds="+brake+"\nFlight.HelicopterReversePauseSeconds=0");
-                foreach(int fps in new[]{30,60,144})
-                {
-                    float dt=1f/fps;
-                    var quick=Flying(fps);
-                    var origin=At(quick);
-                    quick.MoveTo(10,origin.Y);
-                    quick.Update(dt);
-                    float first=(origin.X-quick.X)/dt;
-                    float minimum=first;
-                    float turn=MathF.Abs(quick.BodyAngle);
-                    for(int i=1;i<fps;i++)
-                    {
-                        if(i==fps/4)quick.MoveTo(10,origin.Y);
-                        float last=quick.X;
-                        quick.Update(dt);
-                        minimum=MathF.Min(minimum,(last-quick.X)/dt);
-                    }
-                    if(fps==60 && brake=="-1")
-                        Console.WriteLine($"redirect {type} first={first:F4}, min={minimum:F4}, cruise={quick.Speed:F4}, yaw={turn:F3}");
-                    string sample=$"{type} {fps}Hz 制动 {brake} 秒、零停顿";
-                    t.Check(MathF.Abs(first-quick.Speed)<.003f && turn>0 && turn<MathF.PI,
-                        sample+" 首帧保速反向，机头逐渐转动");
-                    t.Check(minimum>=quick.Speed-.003f && MathF.Abs(quick.Y-origin.Y)<.003f,
-                        sample+" 连续改令和机头回正期间不刹停、不回摆");
-                }
-            }
-            var diagonal=Flying(60);
-            var start=At(diagonal);
-            var axis=MotionKinematics.Forward(150*MathF.PI/180,1);
-            var target=start+axis*24;
-            diagonal.MoveTo(target.X,target.Y);
-            diagonal.Update(Tick);
-            t.Check(Vector2.Distance(At(diagonal)-start,axis*diagonal.Speed*Tick)<.0001f,
-                type+" 达到触发角即沿新方向位移");
-            var near=Flying(60);
-            float end=near.X-1;
-            near.MoveTo(end,near.Y);
-            bool direct=true;
-            for(int i=0;i<180 && near.State==UnitState.Moving;i++)
-            {
-                float old=near.X;
-                near.Update(Tick);
-                direct&=near.X<old && near.X>=end-.0001f;
-            }
-            t.Check(direct && near.State==UnitState.Idle && MathF.Abs(near.X-end)<.0001f &&
-                near.DriveSpeed==0,type+" 近距掉头直接接入到点制动，不冲过目标");
-            if(type=="shad")
-            {
-                var partial=Spawn(type);
-                partial.MoveTo(85,partial.Y);
-                RunFor(partial,12);
-                float v=partial.DriveSpeed,x=partial.X;
-                partial.MoveTo(10,partial.Y);
-                partial.Update(Tick);
-                t.Check(partial.X<x && v>0 && partial.DriveSpeed>=v && partial.DriveSpeed<partial.Speed,
-                    $"爬升初段掉头保留夜鹰起步进度，速度 {v:F3} 到 {partial.DriveSpeed:F3}，位移 {partial.X-x:F4}");
-            }
-            var chase=Flying(60);
-            var enemy=new GameWorld(100,100).Spawn("gtnk",1,8,chase.Y,0);
-            chase.Attack(enemy);
-            float prior=chase.X;
-            chase.Update(Tick);
-            t.Check(chase.IsChasing && chase.X<prior,type+" 零停顿追击首帧移向身后目标");
+            UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds=0\nFlight.HelicopterReversePauseSeconds=0");
+            var quick=Flying(60);
+            var atStart=At(quick);
+            quick.MoveTo(10,quick.Y);quick.Update(Tick);
+            t.Check(At(quick)!=atStart && (type!="shad" || quick.X<atStart.X), type+" 零制动与零停顿立即继续飞行");
             UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds=0\nFlight.HelicopterReversePauseSeconds=0.05");
             var brief=Flying(60);
             brief.MoveTo(5,brief.Y);

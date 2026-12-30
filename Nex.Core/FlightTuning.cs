@@ -39,9 +39,9 @@ internal sealed class FlightTuning
         new("Flight.HelicopterTakeoffSpinSeconds",1f,0.01f,60f,"旋","起飞预转时间（秒）",""),
         new("Flight.HelicopterRotorStopDelaySeconds",1f,0f,60f,"旋","旋翼停转延迟（秒）",""),
         new("Flight.HelicopterRotorStopDecay",0.15f,0.01f,10f,"旋","旋翼减速率（每秒）",""),
-        new("Flight.HelicopterReverseAngle",150f,90f,180f,"旋","掉头触发角（度）","实际飞行方向与新方向的夹角达到此值时，按掉头停顿设置换向。"),
-        new("Flight.HelicopterReverseBrakeSeconds",-1f,-1f,5f,"旋","掉头制动时间（秒）","仅在掉头停顿大于 0 时生效。负值沿用原制动，0 立即刹停。"),
-        new("Flight.HelicopterReversePauseSeconds",0f,0f,5f,"旋","掉头停顿时间（秒）","0 立即转向飞行，跳过掉头制动。正值为刹停后的等待时间。机头仍可转动。"),
+        new("Flight.HelicopterReverseAngle",150f,90f,180f,"旋","掉头触发角（度）","从当前飞行方向量起，达到此角度才使用反向制动和停顿。"),
+        new("Flight.HelicopterReverseBrakeSeconds",-1f,-1f,5f,"旋","掉头制动时间（秒）","满速到停稳的时间。负值沿用原制动，0 立即消除反向速度。"),
+        new("Flight.HelicopterReversePauseSeconds",0.3f,0f,5f,"旋","掉头停顿时间（秒）","刹停后保持位置的时间，默认 0.3 秒。机头仍可转动，0 不额外停顿。"),
     ];
     internal static readonly FlightTuning Default = new(null);
     readonly float[] values=new float[Settings.Length];
@@ -61,7 +61,6 @@ internal sealed class FlightTuning
             }
             else values[i] = defaults?.values[i] ?? s.Default;
         }
-        ReverseThreshold = MathF.Cos(ReverseAngle * (MathF.PI / 180)) + 1e-6f;
         // A per-unit editor override selects the regular turn controls as a pair.
         ExplicitTurn = hasRate || hasRadius;
         if (defaults != null && ExplicitTurn)
@@ -102,8 +101,7 @@ internal sealed class FlightTuning
     internal float ReverseAngle => values[29];
     internal float ReverseBrake => values[30];
     internal float ReversePause => values[31];
-    internal float ReverseThreshold { get; }
-    internal static bool ImmediateReversal(double pauseSeconds) => pauseSeconds == 0;
+    internal bool TuneReversal => ReversePause > 0 || ReverseBrake >= 0;
     internal float Value(Setting setting) => values[Array.IndexOf(Settings,setting)];
     internal float BankLimit => BankDegrees * (MathF.PI/180f);
     internal float PitchLimit => PitchDegrees * (MathF.PI/180f);

@@ -21,7 +21,7 @@ static class FlightControls
         };
     }
     internal static bool On(string? s)=>s?.Trim().ToLowerInvariant() is "yes" or "true" or "1" or "on";
-    static string Text(float value)=>value.ToString("G8",CultureInfo.InvariantCulture);
+    static string Text(float value)=>value.ToString("R",CultureInfo.InvariantCulture);
     internal static void Attach(Source beta, ILookup<string,Field> local, List<Field> baseRows,
         string unit, string type, bool rotor, Func<FlightTuning.Setting,Field?> add)
     {

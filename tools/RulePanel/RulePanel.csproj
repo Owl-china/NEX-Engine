@@ -10,6 +10,7 @@
     <AssemblyName>Nex.RulePanel</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="StudioPalettes.tsv" LogicalName="Nex.StudioPalettes.tsv" />
     <Compile Include="..\..\Nex.Core\UnitArtRules.cs" Link="UnitArtRules.cs" />
     <Compile Include="..\..\Nex.Core\ModelLayout.cs" Link="ModelLayout.cs" />
     <Compile Include="..\..\Nex.Core\ModelParts.cs" Link="ModelParts.cs" />

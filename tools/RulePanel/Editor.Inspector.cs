@@ -142,13 +142,19 @@ internal partial class Editor
         var drawing=new DrawingGroup();
         using(var dc=drawing.Open())
         {
-            var glow=new RadialGradientBrush(Color.FromRgb(27,43,57),Color.FromRgb(13,20,28)){RadiusX=.69,RadiusY=.76};
+            var glow=new RadialGradientBrush{RadiusX=.69,RadiusY=.76};
+            foreach(var (role,offset) in new[]{("GraphCore",0d),("GraphEdge",1d)})
+            {
+                var stop=new GradientStop{Offset=offset};
+                System.Windows.Data.BindingOperations.SetBinding(stop,GradientStop.ColorProperty,StudioPalette.Role(role).Binding());
+                glow.GradientStops.Add(stop);
+            }
             dc.DrawRectangle(glow,null,new Rect(0,0,300,200));
-            var grid=new Pen(ColorOf("#184B728D"),.7);
+            var grid=new Pen(ColorOf("ChartGrid"),.7);
             for(int x=10;x<300;x+=20)dc.DrawLine(grid,new Point(x,0),new Point(x,200));
             for(int y=0;y<=200;y+=20)dc.DrawLine(grid,new Point(0,y),new Point(300,y));
         }
-        var brush=new DrawingBrush(drawing);brush.Freeze();return brush;
+        return new DrawingBrush(drawing);
     }
     Canvas Chart(double height)
     {
@@ -179,12 +185,12 @@ internal partial class Editor
             "Flight.HelicopterReverseAngle","Flight.HelicopterReverseBrakeSeconds","Flight.HelicopterReversePauseSeconds");
         double alt=Number(p,"FlightAltitude",Number(p,"JetHeight"));
         var y=flying?120-Math.Clamp(alt,0,8)*7:105;
-        Ring(c,150,171,99,ColorOf("#304454"),.24).Fill=ColorOf("#6803080C");
+        Ring(c,150,171,99,ColorOf("GroundEdge"),.24).Fill=ColorOf("GroundShade");
         foreach(int x in new[]{14,286})foreach(int edge in new[]{14,199})
         {
             if(edge==14&&x==14&&flying)continue;
-            Stroke(c,x,edge,x+(x==14?9:-9),edge,ColorOf("#536A7E"));
-            Stroke(c,x,edge,x,edge+(edge==14?9:-9),ColorOf("#536A7E"));
+            Stroke(c,x,edge,x+(x==14?9:-9),edge,ColorOf("ChartCorner"));
+            Stroke(c,x,edge,x,edge+(edge==14?9:-9),ColorOf("ChartCorner"));
         }
         if(flying)
         {
@@ -276,13 +282,9 @@ internal partial class Editor
             double angle=Number(p,"Flight.HelicopterReverseAngle");
             double stop=Number(p,"Flight.HelicopterReverseBrakeSeconds",-1);
             double pause=Number(p,"Flight.HelicopterReversePauseSeconds");
-            if(FlightTuning.ImmediateReversal(pause))
-                InspectorBody.Children.Add(Note($"掉头 ≥ {angle:0.#}°    停顿 0 秒，跳过制动，立即飞行",Pale));
-            else
-            {
-                if(stop<0)stop=active?Number(p,"BrakeSeconds"):0;
-                InspectorBody.Children.Add(Note($"满速掉头 ≥ {angle:0.#}°    制动 {stop:G5} 秒    停顿 {pause:G5} 秒",Pale));
-            }
+            if(stop<0 && pause==0 && !active)return;
+            if(stop<0)stop=active?Number(p,"BrakeSeconds"):0;
+            InspectorBody.Children.Add(Note($"满速掉头 ≥ {angle:0.#}°    制动 {stop:G5} 秒    停顿 {pause:G5} 秒",Pale));
         }
         else if(active)
         {
@@ -303,9 +305,9 @@ internal partial class Editor
         var label=Note(p.Display,Ink,15);label.FontWeight=FontWeights.SemiBold;
         label.Margin=new Thickness(0,13,0,4);InspectorBody.Children.Add(label);
         var c=Chart(204);
-        if(r>0)Ring(c,150,100,r*unit,Pale).Fill=ColorOf("#1183E2CF");
+        if(r>0)Ring(c,150,100,r*unit,Pale).Fill=ColorOf("AreaTint");
         if(min>0)Ring(c,150,100,min*unit,Blue).StrokeDashArray=new(){3,3};
-        if(blast>0)for(int n=3;n>0;n--)Ring(c,150,100,blast*unit*n/3,Gold).Fill=ColorOf("#20FFAA55");
+        if(blast>0)for(int n=3;n>0;n--)Ring(c,150,100,blast*unit*n/3,Gold).Fill=ColorOf("BlastTint");
         Ring(c,150,100,3,Ink).Fill=Ink;Stroke(c,10,186,10+unit,186,Grey,2);Stamp(c,"1 格",15+unit,176,Grey);
         if(gun)InspectorBody.Children.Add(Note($"射程 {r:0.##} 格    最小射程 {min:0.##} 格",min>r?Gold:Pale));
         if(min>r)InspectorBody.Children.Add(Note("请核对最小射程，当前已超过最大射程。",Gold));
@@ -343,7 +345,7 @@ internal partial class Editor
         Stroke(chart,32,133,98,83,Grey);Stamp(chart,"左",98,68,Blue);
         var curve=new Polyline{Stroke=Pale,StrokeThickness=2,Points=new(samples.Select(Project))};
         var radius=Number(p,"Motion.CollisionRadius");
-        if(radius>0)chart.Children.Add(new Polyline{Points=curve.Points,Stroke=ColorOf("#3083E2CF"),StrokeThickness=2*scale*radius});
+        if(radius>0)chart.Children.Add(new Polyline{Points=curve.Points,Stroke=ColorOf("PathTint"),StrokeThickness=2*scale*radius});
         chart.Children.Add(curve);
         var dot=Ring(chart,0,0,4,Gold);dot.Fill=Gold;
         var move=new TranslateTransform(curve.Points[0].X,curve.Points[0].Y);dot.RenderTransform=move;

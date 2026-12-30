@@ -12,15 +12,13 @@ public sealed partial class Unit
     {
         internal Vector2 Incoming, Exit;
         internal float Elapsed;
-        internal bool Busy, Handled, Aligning;
+        internal bool Busy, Handled;
     }
     private Reversal? _reversal;
 
     private void SampleRotorTravel(Vector3 from, float dt)
     {
-        // The ground-cell clearance threshold is unrelated to horizontal
-        // propulsion. A rotor can already be moving during the initial climb.
-        if (IsLanding || IsDead || _takeoffSpinUpLeft > 0 || (!IsAirborne && _altitudeTarget <= 0) ||
+        if (IsLanding || IsDead || !IsAirborne ||
             !(State == UnitState.Moving || IsChasing))
         {
             _reversal = null;
@@ -46,32 +44,13 @@ public sealed partial class Unit
     // flight driver receives any time left over and still owns arrival and combat.
     private bool ReverseRotor(float x, float y, ref float dt)
     {
-        if (_reversal is not {} r || dt <= 0 || Speed <= 0) return false;
+        if (_reversal is not {} r || !_flight.TuneReversal || dt <= 0 || Speed <= 0) return false;
         var offset = new Vector2(x - X, y - Y);
         float speed = r.Incoming.Length();
         if (speed == 0 || offset == default) return false;
         var incoming = r.Incoming / speed;
         var axis = Vector2.Normalize(offset);
         float dot = Vector2.Dot(incoming, axis);
-        // A zero hold redirects travel before the ordinary driver integrates this
-        // tick. Leave its arrival braking, speed cap, yaw and waypoint handling intact.
-        if (FlightTuning.ImmediateReversal(_flight.ReversePause))
-        {
-            r.Busy = false;
-            r.Exit = default;
-            if (dot <= _flight.ReverseThreshold)
-            {
-                if (_drive is {} drive)
-                {
-                    drive.Velocity = axis * MathF.Min(speed, Speed);
-                    drive.Remainder = default;
-                    drive.Sliding = false;
-                }
-                else r.Aligning = true;
-            }
-            return false;
-        }
-        r.Aligning = false;
         // A conventional rotor may still point away when a short pause ends.
         // Do not count the same U-turn again while it finishes slewing.
         if (r.Exit != default)
@@ -79,7 +58,7 @@ public sealed partial class Unit
             if (Vector2.Dot(r.Exit, axis) > 0 && dot < 0) return false;
             r.Exit = default;
         }
-        if (dot > _flight.ReverseThreshold)
+        if (dot > MathF.Cos(_flight.ReverseAngle * (MathF.PI / 180)) + 1e-6f)
         {
             r.Busy = false;
             return false;

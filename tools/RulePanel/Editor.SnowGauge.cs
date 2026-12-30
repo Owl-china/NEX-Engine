@@ -16,7 +16,7 @@ internal partial class Editor
         internal readonly StackPanel Panel=new(){Visibility=Visibility.Collapsed};
         internal readonly TextBox WidthInput=new(), BandInput=new();
         readonly TextBlock readout=Note("",Pale,14);
-        readonly Brush inner=ColorOf("#68D9F7");
+        readonly Brush inner=ColorOf("SnowGauge");
         Vector3 low,high;
         bool syncing;
         internal bool Dirty {get; private set;}

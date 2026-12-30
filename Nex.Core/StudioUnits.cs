@@ -53,8 +53,7 @@ public sealed partial class Unit
             }
             else if (_drive!=null)
                 _drive.Profile=rule.Drive!;
-            // Keep the incoming course when a live edit releases an active pause.
-            // ReverseRotor will resume on the next simulation tick.
+            if (!_flight.TuneReversal && _reversal is { Busy:true }) _reversal=null;
             ConfigureAircraftFlight(rule.AircraftArriveRadius, rule.BombRunDistance,
                 rule.BombReleaseCone, rule.LoiterSeconds);
             bool cruising=_altitudeTarget>=_flightAltitude-.001f&&!IsLanding;

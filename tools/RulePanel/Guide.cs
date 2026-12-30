@@ -10,7 +10,7 @@ internal partial class Editor
     readonly Dictionary<Field,Nex.Tools.Weather.WeatherField> weatherHelp=new();
     Field? activeHelp;
     bool pinned,largeHelp;
-    static readonly Brush HoverBackground=ColorOf("#1F3450");
+    static readonly Brush HoverBackground=ColorOf("RowHover");
     Border? highlighted;
     Field? hovered;
     bool helpQueued;
@@ -137,7 +137,7 @@ internal partial class Editor
     void GuideError(Field f,string message)
     {
         FoldGuide(false);PinGuide(false);ExplainField(f,true);
-        HelpBody.Text=message;HelpBody.Foreground=ColorOf("#FFAC97");
+        HelpBody.Text=message;HelpBody.Foreground=ColorOf("GuideWarning");
         if(HelpScroll.VerticalOffset!=0)HelpScroll.ScrollToTop();
     }
     void ExplainField(Field f,bool force=false)
@@ -149,7 +149,7 @@ internal partial class Editor
         var (body,sample)=Usage(f);
         HelpTitle.Text=Caption(f)+"  ·  用法";
         HelpTitle.ToolTip=HelpTitle.Text;
-        HelpBody.Foreground=Brushes.White;
+        HelpBody.Foreground=ColorOf("HelpInk");
         HelpBody.Text=body;
         HelpExample.Visibility=sample.Length>0?Visibility.Visible:Visibility.Collapsed;
         AlignHelp();
@@ -247,8 +247,8 @@ internal partial class Editor
             "Weight"=>("抵抗爆炸掀翻的重量。数值越高，越不容易被爆炸掀翻。",""),
             "Hover"=>("启用贴地悬浮移动。具体可通行范围仍受地形和其他移动规则限制。",""),
             "Flight.HelicopterReverseAngle"=>("按实际飞行方向与新目标方向的夹角判断掉头，范围 90 到 180 度。","填 150，直角转向沿用普通飞行逻辑。"),
-            "Flight.HelicopterReverseBrakeSeconds"=>("掉头停顿大于 0 时，控制满速刹停时间。范围 -1 到 5 秒，负值沿用原制动，0 立即刹停。","制动填 0.2、停顿填 0.4，满速掉头时先刹车 0.2 秒，再等待 0.4 秒。"),
-            "Flight.HelicopterReversePauseSeconds"=>("范围 0 到 5 秒。填 0 直接向新目标飞行，跳过掉头制动，机头边飞边转。正值为刹停后的等待时间。","填 0 即可立即换向，制动值可以保留。填 0.4 则刹停后等待 0.4 秒。"),
+            "Flight.HelicopterReverseBrakeSeconds"=>("从满速刹停所需的时间，范围 -1 到 5 秒。负值沿用原制动，0 立即消除余速。","制动填 0.2、停顿填 0.3，满速掉头时先刹车 0.2 秒，再等待 0.3 秒。"),
+            "Flight.HelicopterReversePauseSeconds"=>("刹停后在原位等待的时间，范围 0 到 5 秒，默认 0.3 秒。停顿期间机头继续转动。","填 0.4，刹停后等待 0.4 秒。填 0 只取消等待，保留原来的制动。"),
             "BombRunDistance"=>("投弹后保持平飞的距离，单位为格。数值越大，越晚掉头。","从 3 改成 5，投弹后再多飞 2 格才脱离。"),
             "BombReleaseCone"=>("投弹允许的机头偏角，单位为弧度。数值越大，对正目标的要求越宽松。","0.45 弧度约等于 25.8 度。"),
             "LoiterSeconds"=>("空中待命时允许盘旋的秒数，超过时限后按返航规则处理。",""),

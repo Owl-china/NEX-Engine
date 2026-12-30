@@ -136,7 +136,9 @@ internal partial class Editor
         if(aircraft&&plan.Voxel)plan.RegisterFragments(pieces);
         var rig=new PartTools(plan);
         bool InDegrees()=>mode==Rig&&rig.Angle;
-        Brush[] colors=StudioAssets.Plan.Colors.Select(x=>(Brush)ColorOf("#"+x.ToString("X6"))).ToArray();
+        // Debris colours encode actual model groups, independent of the surrounding UI.
+        Brush[] colors=StudioAssets.Plan.Colors.Select(x=>(Brush)new SolidColorBrush(
+            Color.FromRgb((byte)(x>>16),(byte)(x>>8),(byte)x))).ToArray();
         var defaults=Enumerable.Range(0,4).Select(i=>LayoutDefaults(p,f,i)).ToList();
         defaults.Add([plan.DefaultPivot]);defaults.Add([Vector3.Zero]);
         defaults.Add([Vector3.Zero]);defaults.Add(deckBase);
@@ -857,7 +859,7 @@ internal partial class Editor
                 help.Text="选择部件，在俯视图逐点单击。完成后，轮廓内整列体素归入该部件。";
                 for(int i=0;i<5;i++)
                 {
-                    parts[i].Background=i==part?ColorOf("#354353"):Line;
+                    parts[i].Background=i==part?ColorOf("PartActive"):Line;
                     parts[i].Content=(i==part?"●   ":"    ")+pieces[i]+"     "+counts[i].ToString("N0")+" 体素";
                 }
                 complete.IsEnabled=polygon.Count>=3;

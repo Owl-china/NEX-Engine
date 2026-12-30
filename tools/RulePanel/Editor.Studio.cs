@@ -198,7 +198,7 @@ internal partial class Editor
             if(!folded.Add(group))folded.Remove(group);
             Render(true);ScrollGroup(group,top);
         });
-        b.Background=ColorOf("#192A40");b.Foreground=Pale;b.BorderThickness=new Thickness(0);
+        b.Background=ColorOf("Bookmark");b.Foreground=Pale;b.BorderThickness=new Thickness(0);
         b.Margin=new Thickness(6,3,6,0);b.Padding=new Thickness(10,5,6,5);
         b.HorizontalContentAlignment=HorizontalAlignment.Left;b.FontSize=13;
         groupButtons[group]=b;UpdateGroup(group,b);Fields.Children.Add(b);

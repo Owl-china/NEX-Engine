@@ -19,37 +19,42 @@ public sealed partial class Ra2Game
 {
 #if NEX_BETA
     private readonly Dictionary<string, VoxelSprite[]> _meshGroundShadows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, VoxelSprite[][]> _meshMountPoses = new(StringComparer.Ordinal);
+
 #endif
 
     private MeshUnitProjection BakeMeshUnit(string type, string path, MeshUnitProfile profile,
         MeshScene scene, Palette palette, float cellWidth)
     {
 #if NEX_BETA
-        var mask = profile.TeamMask || profile.UnlitMask ? LoadMeshSidecarTexture(type+".mask",path) : null;
-        if (mask.HasValue)
+        DecodedImage? Map(string suffix)
         {
+            var image = LoadMeshSidecarTexture(type + suffix, path);
+            if (image == null) return null;
             bool matched = false;
             foreach (var part in scene.Parts)
             {
                 if (part.Material.Texture is not { } texture) continue;
-                if (texture.Width != mask.Value.Width || texture.Height != mask.Value.Height)
+                if (texture.Width != image.Value.Width || texture.Height != image.Value.Height)
                 {
-                    matched = false;
-                    break;
+                    WriteMeshInfo($"{type}{suffix} 贴图尺寸不匹配，已回退");
+                    return null;
                 }
                 if (part.Uvs.Length == part.VertexCount*2) matched = true;
             }
-            if (!matched) mask = null;
+            return matched ? image : null;
         }
+        var mask = profile.TeamMask || profile.UnlitMask ? Map(".mask") : null;
+        var surface = profile.SurfaceMap ? Map(".orm") : null;
         var sun = CivicMesh.BuildingLightDirection;
         MeshShading SelectPalette(Palette colors)
-            => profile.Shading(sun, mask, colors, PlayerColorStart, PlayerColors.Length);
+            => profile.Shading(sun, mask, colors, PlayerColorStart, PlayerColors.Length, surface);
         var shading = SelectPalette(palette);
         var unit = profile.Prepare(scene.Parts, MeshTargetCells, shading);
 #else
         var unit = profile.Prepare(scene.Parts, MeshTargetCells);
 #endif
-        BakeMeshFrames(type, unit, cellWidth);
+        BakeMeshFrames(type, unit, cellWidth, profile);
 #if NEX_BETA
         VoxelSprite[]? shadows = null;
         if (profile.GroundShadow)
@@ -66,20 +71,39 @@ public sealed partial class Ra2Game
         {
             string enemy = EnemyArtKey(type);
             var red = profile.Prepare(scene.Parts, MeshTargetCells, SelectPalette(_enemyVoxelColors));
-            BakeMeshFrames(enemy, red, cellWidth);
+            BakeMeshFrames(enemy, red, cellWidth, profile);
             if (shadows != null) _meshGroundShadows[enemy] = shadows;
         }
+        if (profile.DepthMount || profile.SurfaceMap)
+        {
+            var poses = _meshMountPoses.GetValueOrDefault(type);
+            WriteMeshInfo(FormattableString.Invariant($"{type} depthMount={poses != null} phases={poses?.Length ?? 0} facings={poses?[0].Length ?? 0} orm={shading.Surface.HasValue} ao={profile.OcclusionStrength:F3} sky={profile.SkyContrast:F3}"));
+        }
         if (profile.DetailTexture || profile.BuildingLight || profile.GroundShadow || profile.TeamMask || profile.UnlitMask)
-            WriteMeshInfo(FormattableString.Invariant($"{type} light=({shading.Sun.X:F4},{shading.Sun.Y:F4},{shading.Sun.Z:F4}) fill={shading.FillLight:F3} key={shading.KeyLight:F3} gloss={shading.Gloss:F3} detail={_voxelSprites[type][0].DisplayTexture.Width / _voxelSprites[type][0].Texture.Width}x samples={(profile.DetailTexture ? profile.DetailSamples : 1)} ground={shadows?.Length ?? 0} cast=({shading.ShadowShift.X:F3},{shading.ShadowShift.Y:F3}) mask={mask.HasValue} teams={(shading.TeamRamp is null ? 1 : 2)} unlit={shading.UnlitMask && mask.HasValue}"));
+            WriteMeshInfo(FormattableString.Invariant($"{type} light=({shading.Sun.X:F4},{shading.Sun.Y:F4},{shading.Sun.Z:F4}) fill={shading.FillLight:F3} key={shading.KeyLight:F3} gloss={shading.Gloss:F3} detail={_voxelSprites[type][0].DisplayTexture.Width / _voxelSprites[type][0].Texture.Width}x samples={(profile.DetailTexture ? profile.DetailSamples : 1)} workers={(profile.DetailTexture ? unit.Model.DirectionWorkers : 1)} ground={shadows?.Length ?? 0} cast=({shading.ShadowShift.X:F3},{shading.ShadowShift.Y:F3}) mask={mask.HasValue} teams={(shading.TeamRamp is null ? 1 : 2)} unlit={shading.UnlitMask && mask.HasValue}"));
 #endif
         return unit;
     }
 
-    private void BakeMeshFrames(string key, MeshUnitProjection unit, float cellWidth)
+    private void BakeMeshFrames(string key, MeshUnitProjection unit, float cellWidth, MeshUnitProfile profile)
     {
         var model = unit.Model;
         _voxelSprites[key] = model.Bake(unit.Body, cellWidth, Unit.Facings);
         _wreckSprites[key] = MeshWreck(model, unit.Body, cellWidth, Unit.Facings);
+#if NEX_BETA
+        if (profile.DepthMount && unit.HasTurret && unit.HasBarrel)
+        {
+            var poses = model.BakeSliding(MeshUnitProfile.IsTurret, MeshUnitProfile.IsBarrel,
+                cellWidth, Unit.TurretFacings, RecoilDistance, profile.RecoilSteps);
+            _meshMountPoses[key] = poses;
+            _turretSprites[key] = poses[0];
+            _wreckTurrets[key] = MeshWreck(model, MeshUnitProfile.IsMount, cellWidth, Unit.TurretFacings);
+            // 完整炮组只提交一次。不得再从旧资源叠画一根独立炮管。
+            _barrelSprites.Remove(key);
+            _wreckBarrels.Remove(key);
+            return;
+        }
+#endif
         if (unit.HasTurret)
         {
             _turretSprites[key] = model.Bake(MeshUnitProfile.IsTurret, cellWidth, Unit.TurretFacings);

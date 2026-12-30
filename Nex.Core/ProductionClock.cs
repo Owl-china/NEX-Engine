@@ -5,7 +5,7 @@ namespace Nex.Core;
 
 // The editor links this code and the two production catalogs. No second set of times.
 internal readonly record struct ProductionClock(int Steps,int MinFrames,int MaxFrames,
-    double Speed,double FrameScale,double WallFactor,float MultipleFactory,float Hz)
+    double Speed,double FrameScale,double WallFactor,float MultipleFactory,float Hz,int ProductionTimeDivisor=1,int InfantryTimeDivisor=1)
 {
     internal const string Key="BuildTimeSeconds";
     internal const string DeployKey="DeploySeconds";
@@ -15,8 +15,19 @@ internal readonly record struct ProductionClock(int Steps,int MinFrames,int MaxF
         float.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out float n)
         && n>=Minimum && n<=Maximum ? n : 0;
 
+    internal ProductionClock WithDivisors(Func<string,string?> read)
+    {
+        int Divisor(string key) => int.TryParse(read(key),NumberStyles.Integer,
+            CultureInfo.InvariantCulture,out int n) ? Math.Clamp(n,1,100) : 1;
+        return this with
+        {
+            ProductionTimeDivisor=Divisor(nameof(ProductionTimeDivisor)),
+            InfantryTimeDivisor=Divisor(nameof(InfantryTimeDivisor))
+        };
+    }
+
     // Full power, one factory. An explicit duration already includes the wall coefficient.
-    internal float Seconds(int cost,float multiplier,bool wall,float power=1,int factories=1,float seconds=0)
+    internal float Seconds(int cost,float multiplier,bool wall,float power=1,int factories=1,float seconds=0,bool infantry=false)
     {
         if(seconds>0)
         {
@@ -31,7 +42,9 @@ internal readonly record struct ProductionClock(int Steps,int MinFrames,int MaxF
         if(MultipleFactory>0)
             for(int i=1;i<factories && frames>0;i++)frames=Math.Truncate(frames*MultipleFactory);
         if(wall)frames=Math.Truncate(frames*WallFactor);
-        return (float)Math.Clamp(Math.Truncate(frames/Steps),MinFrames,MaxFrames)*Steps/Hz;
+        // Divide only after stock stage rounding, including the minimum for inexpensive infantry.
+        double stockFrames=Math.Clamp(Math.Truncate(frames/Steps),MinFrames,MaxFrames)*Steps;
+        return (float)(stockFrames/Hz/(infantry ? InfantryTimeDivisor : ProductionTimeDivisor));
     }
 }
 #endif

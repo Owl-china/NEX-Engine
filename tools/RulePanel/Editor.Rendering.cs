@@ -163,12 +163,7 @@ internal partial class Editor
     }
     void TestLongPage(Field turn)
     {
-        void Layout()
-        {
-            CanvasRoot.Measure(new Size(1280,800));
-            CanvasRoot.Arrange(new Rect(0,0,1280,800));
-            CanvasRoot.UpdateLayout();
-        }
+        void Layout()=>ArrangeTestWorkspace(1280,800);
         static IEnumerable<TextBlock> TextBlocks(DependencyObject root)
         {
             if(root is TextBlock block)yield return block;

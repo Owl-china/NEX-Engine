@@ -22,24 +22,12 @@ public sealed partial class Unit
         }
 #endif
         _bodyAngle = RotateTowards(_bodyAngle, bearing, BodyStepRate * dt);
-        float course = _bodyAngle;
-#if NEX_BETA
-        // Conventional rotors normally fly nose-first. During an immediate
-        // reversal the fuselage catches up to the new course while in motion.
-        if (_reversal is { Aligning: true } rotor)
-        {
-            course = bearing;
-            rotor.Aligning = !IsAligned(bearing);
-        }
-#endif
-        FlyAlong(course, Speed * dt, dt);
+        FlyForward(Speed * dt, dt);
     }
 
-    private void FlyForward(float distance, float dt) => FlyAlong(_bodyAngle, distance, dt);
-
-    private void FlyAlong(float course, float distance, float dt)
+    private void FlyForward(float distance, float dt)
     {
-        var delta = MotionKinematics.Forward(course, distance);
+        var delta = MotionKinematics.Forward(_bodyAngle, distance);
 #if NEX_BETA
         if (_drive != null && dt > 0) _drive.Velocity = delta / dt;
 #endif
@@ -321,8 +309,8 @@ public sealed partial class Unit
     }
 
     /// <summary>
-    /// 常规直升机通常沿机头方向飞行，零停顿掉头时可以先换航向再转正机头。
-    /// 动力悬停单独控制速度方向。两者都在到达目标后悬停。
+    /// 直升机悬停移动：像固定翼一样始终沿机头方向前进，但转弯半径很小，
+    /// 因此会绕着一个小圆把机头切到目标方向，再直线飞过去；抵达后停在原地悬停。
     /// </summary>
     private void UpdateHoverFlight(float dt)
     {

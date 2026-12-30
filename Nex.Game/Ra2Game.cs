@@ -14368,13 +14368,8 @@ public sealed partial class Ra2Game : GameHost
             }
             else
             {
-                // 车体、炮塔、炮管是三层独立体素，但炮塔是装在车顶上的，
-                // 无论炮塔朝哪边，它在屏幕上都盖在车体顶面之上。
-                // 之前按朝向判断「炮塔在远侧就先画」，车体随后画上来会把整个炮塔糊掉，
-                // 所以这里固定按 车体 → 炮塔 → 炮管 的顺序叠加
-                var turret = TurretSprite(unit, frameIndex);
-                var barrel = PartSprite(_barrelArts, _barrelSprites, PartArtKeyOf(unit, _barrelSprites), frameIndex,
-                    unit.TurretFacing);
+                // 共深度炮组只绘制一个合成精灵。其余载具保留既有分件与双管后坐路径。
+                var turret = TurretSprite(unit, frameIndex, recoil, out bool combinedMount);
 
 #if NEX_BETA
                 _unitPicks.Sprite(unit, sprite.Texture.Coverage, flashLeft, topY, flashWidth, flashHeight,
@@ -14387,19 +14382,24 @@ public sealed partial class Ra2Game : GameHost
                     Renderer.Draw(sprite.DisplayTexture, flashLeft, topY, flashWidth, flashHeight, unitAlpha,
                         crashFlip);
                 DrawVoxelSprite(turret, originX, originY, scale, 0f, 0f, tiltScale, unitAlpha, unit);
-                if (_barrelHalves.TryGetValue(PartArtKeyOf(unit,_barrelSprites), out var barrelHalves))
+                if (!combinedMount)
                 {
-                    // 双管：左右两根炮管各用自己的一套精灵与后坐位移，先开火的那根先退
-                    var (lowRecoil, highRecoil) = SalvoRecoils(unit, scale);
-                    DrawVoxelSprite(barrelHalves.Low[unit.TurretFacing], originX, originY, scale,
-                        lowRecoil.X, lowRecoil.Y, tiltScale, unitAlpha, unit);
-                    DrawVoxelSprite(barrelHalves.High[unit.TurretFacing], originX, originY, scale,
-                        highRecoil.X, highRecoil.Y, tiltScale, unitAlpha, unit);
-                }
-                else
-                {
-                    DrawVoxelSprite(barrel, originX, originY, scale, recoil.X * scale, recoil.Y * scale,
-                        tiltScale, unitAlpha, unit);
+                    if (_barrelHalves.TryGetValue(PartArtKeyOf(unit,_barrelSprites), out var barrelHalves))
+                    {
+                        // 双管：左右两根炮管各用自己的一套精灵与后坐位移，先开火的那根先退
+                        var (lowRecoil, highRecoil) = SalvoRecoils(unit, scale);
+                        DrawVoxelSprite(barrelHalves.Low[unit.TurretFacing], originX, originY, scale,
+                            lowRecoil.X, lowRecoil.Y, tiltScale, unitAlpha, unit);
+                        DrawVoxelSprite(barrelHalves.High[unit.TurretFacing], originX, originY, scale,
+                            highRecoil.X, highRecoil.Y, tiltScale, unitAlpha, unit);
+                    }
+                    else
+                    {
+                        var barrel = PartSprite(_barrelArts, _barrelSprites, PartArtKeyOf(unit, _barrelSprites),
+                            frameIndex, unit.TurretFacing);
+                        DrawVoxelSprite(barrel, originX, originY, scale, recoil.X * scale, recoil.Y * scale,
+                            tiltScale, unitAlpha, unit);
+                    }
                 }
             }
         }
@@ -14608,9 +14608,21 @@ public sealed partial class Ra2Game : GameHost
     /// 炮塔精灵：正在播放开火动画时按当前帧取 sreftur1~3 对应的一套，否则用静态炮塔。
     /// 动画帧没有对应精灵时（素材缺失）自动退回静态炮塔。
     /// </summary>
-    private VoxelSprite? TurretSprite(Unit unit, int frameIndex)
+    private VoxelSprite? TurretSprite(Unit unit, int frameIndex, (float X, float Y) recoil, out bool combinedMount)
     {
+        combinedMount = false;
         var key = PartArtKeyOf(unit,_turretSprites);
+#if NEX_BETA
+        if (_meshMountPoses.TryGetValue(key, out var poses))
+        {
+            combinedMount = true;
+            // 逆变换等距投影，复用实际后坐量。炮塔转向与车身方向相互独立。
+            float back = MathF.Sqrt(.5f * recoil.X * recoil.X + 2f * recoil.Y * recoil.Y);
+            int last = poses.Length - 1;
+            int index = Math.Clamp((int)MathF.Round(back / RecoilDistance * last), 0, last);
+            return poses[index][unit.TurretFacing];
+        }
+#endif
         if (unit.TurretAnimationFrame >= 0
             && _turretAnimSprites.TryGetValue(key, out var stages)
             && unit.TurretAnimationFrame < stages.Length)
@@ -14737,6 +14749,8 @@ public sealed partial class Ra2Game : GameHost
         return ((index % directions) + directions) % directions;
     }
 
+    private const float RecoilDistance = 3f;
+
     /// <summary>
     /// 炮管后坐位移：原版载具打出炮弹后炮管先退再回位。位移方向取炮口方向的反向，
     /// 再按等距投影的比例（横向 1、纵向 0.5）换算成屏幕像素。
@@ -14745,7 +14759,6 @@ public sealed partial class Ra2Game : GameHost
     private static (float X, float Y) BarrelRecoil(Unit unit, float delay = 0f)
     {
         const float RecoilDuration = 0.15f;
-        const float RecoilDistance = 3f;
 
         // 只在真正出弹后才后坐：开火动画在冷却一开始就从 0 计时，那一段并没有炮弹
         var elapsed = unit.TimeSinceShot - delay;

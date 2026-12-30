@@ -168,7 +168,7 @@ internal partial class Editor
         {
             Camera=new(angle,plan);Hits=plan.Voxel?new int[800*540]:[];
             var content=new DockPanel();
-            var header=new DockPanel{Background=ColorOf("#1B2B40"),LastChildFill=false};
+            var header=new DockPanel{Background=ColorOf("ViewHeader"),LastChildFill=false};
             Caption=Note("",Orbit?Pale:Ink,14);Caption.VerticalAlignment=VerticalAlignment.Center;
             Caption.FontWeight=FontWeights.SemiBold;Caption.Margin=new Thickness(10,5,0,5);
             Info=Note("",Grey,13);Info.Margin=new Thickness(0,6,11,5);Info.VerticalAlignment=VerticalAlignment.Center;
@@ -220,7 +220,7 @@ internal partial class Editor
             GridLines.Children.Clear();
             for(int x=0;x<800;x+=50)Stroke(GridLines,x,0,x,540,Line);
             for(int y=20;y<540;y+=50)Stroke(GridLines,0,y,800,y,Line);
-            var axis=ColorOf("#516983");
+            var axis=ColorOf("ViewAxis");
             Stroke(GridLines,0,origin.Y,800,origin.Y,axis,1.5);
             Stroke(GridLines,origin.X,0,origin.X,540,axis,1.5);
         }

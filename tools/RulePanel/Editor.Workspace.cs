@@ -111,7 +111,7 @@ internal partial class Editor
             MenuPop.IsOpen=false;More.Focus();e.Handled=true;
         };
         PreviewKeyDown+=(_,e)=>{
-            if(e.Handled)return;
+            if(AppearanceShortcut(e))return;
             if(MaterialShortcut(e)){e.Handled=true;return;}
             if(Keyboard.Modifiers==ModifierKeys.None && e.Key==Key.F1)
             {
@@ -244,6 +244,7 @@ internal partial class Editor
         ToggleLibrary.Background=left?ThemeBrush("Raised"):Brushes.Transparent;
         ToggleInspector.Background=right?ThemeBrush("Raised"):Brushes.Transparent;
         BrandName.Visibility=ShowIf(width>=910);
+        Appearance.Content=width<1030?null:"风格";
         Brand.Margin=new Thickness(0,0,width<910?9:20,0);
         SetSymbol(Mode,width<962?null:"Code");SetSymbol(Review,width<962?null:"Changes");
         SetSymbol(Output,width<880?null:"Export");
@@ -282,7 +283,7 @@ internal partial class Editor
             ("切换规则、图像、电脑行为、天气","Ctrl + 1 / 2 / 3 / 4"),
             ("素材操作图","Ctrl + 5"),("搜索对象或素材","Ctrl + F"),("筛选当前属性","Ctrl + Shift + F"),
             ("显示或收起对象栏","Ctrl + B"),("检查栏或操作图参数","Ctrl + J"),
-            ("恢复默认布局","Ctrl + 0"),("返回关联对象","Alt + ←"),
+            ("切换界面风格","Ctrl + ,"),("恢复默认布局","Ctrl + 0"),("返回关联对象","Alt + ←"),
             ("撤销 / 重做","Ctrl + Z / Y"),("微调数值","↑ ↓  或  Ctrl + 滚轮"),
             ("拖动数值箭头","Shift 加速 · Esc 取消"),("操作图平移与复位","中键拖动 · 双击中键"),
             ("还原输入或返回上一层","Esc"),("核对改动后输出","Ctrl + S")})

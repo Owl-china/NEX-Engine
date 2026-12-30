@@ -27,15 +27,16 @@ internal partial class Editor
     static extern int DwmSetWindowAttribute(nint hwnd,uint attribute,ref int value,int bytes);
 
     // Preserve Windows caption controls, snapping and the user's high-contrast mode.
-    static void UseStudioCaption(Window window)
+    static void UseStudioCaption(Window window)=>window.SourceInitialized+=(_,_)=>UpdateStudioCaption(window);
+    static void UpdateStudioCaption(Window window)
     {
-        window.SourceInitialized+=(_,_)=>{
-            if(SystemParameters.HighContrast||!OperatingSystem.IsWindowsVersionAtLeast(10,0,19041))return;
-            const uint immersiveDarkMode=20;
-            int enabled=1;
-            // Older DWM builds may decline this hint. The native frame stays usable.
-            _=DwmSetWindowAttribute(new WindowInteropHelper(window).Handle,immersiveDarkMode,ref enabled,sizeof(int));
-        };
+        if(SystemParameters.HighContrast||!OperatingSystem.IsWindowsVersionAtLeast(10,0,19041))return;
+        var hwnd=new WindowInteropHelper(window).Handle;
+        if(hwnd==0)return;
+        const uint immersiveDarkMode=20;
+        int enabled=StudioPalette.Current.Light?0:1;
+        // Older DWM builds may decline this hint. The native frame stays usable.
+        _=DwmSetWindowAttribute(hwnd,immersiveDarkMode,ref enabled,sizeof(int));
     }
 
     // Occupy three quarters of the work area while preserving the display aspect ratio.

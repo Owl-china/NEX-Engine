@@ -7,6 +7,15 @@ namespace Nex.Tools;
 
 internal partial class Editor
 {
+    // The live window sizes the host, which in turn lays out its content. Keep the same
+    // root in off-screen tests, including after colour changes invalidate older drawings.
+    void ArrangeTestWorkspace(int width,int height)
+    {
+        ArrangeWorkspace(width,height);
+        LayoutHost.Measure(new Size(width,height));
+        LayoutHost.Arrange(new Rect(0,0,width,height));
+        LayoutHost.UpdateLayout();
+    }
     void TestWorkspace(Action<string,int,int> shot)
     {
         static void Check(bool assertion,string message)
@@ -22,18 +31,15 @@ internal partial class Editor
         }
         void Arrange(int width,int height)
         {
-            ArrangeWorkspace(width,height);
-            CanvasRoot.Measure(new Size(width,height));
-            CanvasRoot.Arrange(new Rect(0,0,width,height));
-            CanvasRoot.UpdateLayout();
+            ArrangeTestWorkspace(width,height);
             Check(EditorPane.ActualWidth+1>=MinEditor&&Rows.ViewportHeight>=38,$"编辑区不足 {width}×{height} · {EditorPane.ActualWidth} / {Rows.ViewportHeight}");
-            foreach(var b in new[]{More,UndoEdit,RedoEdit,Mode,Review,Output,Shortcuts,LaunchTrial,ToggleLibrary,ToggleInspector})
+            foreach(var b in new[]{More,UndoEdit,RedoEdit,Appearance,Mode,Review,Output,Shortcuts,LaunchTrial,ToggleLibrary,ToggleInspector})
             {
                 var p=b.TranslatePoint(new Point(),CanvasRoot);
                 Check(b.ActualWidth>0&&p.X>=-1&&p.Y>=-1&&p.X+b.ActualWidth<=width+1&&p.Y+b.ActualHeight<=height+1,b.Name+" 在窗口外");
             }
             var right=RedoEdit.TranslatePoint(new Point(RedoEdit.ActualWidth,0),CanvasRoot);
-            Check(right.X<=ToggleLibrary.TranslatePoint(new Point(),CanvasRoot).X+1,"标题栏命令重叠");
+            Check(right.X<=Appearance.TranslatePoint(new Point(),CanvasRoot).X+1,"标题栏命令重叠");
             if(BrowserOpen)Check(Side.ActualWidth>=MinBrowser-1&&Objects.ActualHeight>=64,"对象栏无法操作");
             if(InspectorOpen)Check(CodeCol.ActualWidth>=MinInspector-1,"检查栏无法操作");
         }

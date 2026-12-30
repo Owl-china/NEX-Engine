@@ -28,11 +28,8 @@ internal partial class Editor
         void Arrange(int w=1570,int h=865)
         {
             width=w;height=h;
-            ArrangeWorkspace(w,h);
             for(int pass=0;pass<2;pass++)
-            {
-                CanvasRoot.Measure(new Size(w,h));CanvasRoot.Arrange(new Rect(0,0,w,h));CanvasRoot.UpdateLayout();
-            }
+                ArrangeTestWorkspace(w,h);
         }
         T Find<T>(string name) where T:FrameworkElement=>
             WalkUI<T>(MaterialSurface).FirstOrDefault(i=>i.Name==name)??throw new InvalidDataException("素材控件丢失 "+name);
@@ -44,13 +41,13 @@ internal partial class Editor
             Verify(MaterialView.ActualWidth>=width-Rail.ActualWidth-2,"材料页没有使用整块区域");
             var nav=MaterialNav.TranslatePoint(new Point(0,MaterialNav.ActualHeight),CanvasRoot);
             Verify(nav.Y<=Shortcuts.TranslatePoint(new Point(),CanvasRoot).Y+1,"导航栏上下越界");
-            foreach(var button in new[]{ReturnFromMaterial,ChooseMaterial,ToggleMaterialControls,Output,Review,MaterialNav,B("MaterialCommit")})
+            foreach(var button in new[]{Appearance,ReturnFromMaterial,ChooseMaterial,ToggleMaterialControls,Output,Review,MaterialNav,B("MaterialCommit")})
             {
                 var pt=button.TranslatePoint(new Point(),CanvasRoot);
                 Verify(button.ActualWidth>0&&pt.X>=-1&&pt.Y>=-1&&pt.X+button.ActualWidth<=width+1&&pt.Y+button.ActualHeight<=height+1,
                     $"窗口外 {button.Name} {pt} @ {width}x{height}");
             }
-            Verify(ChooseMaterial.TranslatePoint(new Point(ChooseMaterial.ActualWidth,0),CanvasRoot).X<=ReturnFromMaterial.TranslatePoint(new Point(),CanvasRoot).X+1,"顶部按钮重叠");
+            Verify(ChooseMaterial.TranslatePoint(new Point(ChooseMaterial.ActualWidth,0),CanvasRoot).X<=Appearance.TranslatePoint(new Point(),CanvasRoot).X+1,"顶部按钮重叠");
             Verify(Find<UniformGrid>("MaterialViews").ActualHeight>=185,"画布高度不足");
         }
         void ChangeAxis(int index,float delta)
@@ -102,6 +99,13 @@ internal partial class Editor
         Axis(0).Text=previous;Click(B("MaterialSet"));Arrange();Verify(!PendingMaterials,"相同坐标不应标为编辑");
         ChangeAxis(0,.02f);
         var session=material;
+        var point=Axis(0);
+        string coord=point.Text;
+        foreach(var look in new[]{StudioPalette.All[^1],StudioPalette.Classic})
+        {
+            ChooseAppearance(look);Arrange();
+            Verify(material==session&&ReferenceEquals(point,Axis(0))&&point.Text==coord&&PendingMaterials&&hf.Value==initial,"切换风格影响未应用的操作点");
+        }
         Click(Rules);Arrange();
         Verify(!materialOpen&&PendingMaterials&&hf.Value==initial&&ReferenceEquals(oldInput,editors[tank.Fields.Single(f=>f.Key=="Strength")]),"关闭画布时丢失工作状态");
         Click(Art);Click(MaterialNav);Arrange();

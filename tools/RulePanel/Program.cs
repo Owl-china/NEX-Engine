@@ -223,6 +223,7 @@ static class Program
         {
             
             Test(form.TestSelection(preview),"双语检索、下拉更换与还原、双向更新、跨栏返回、编组增删、属性显示");
+            log.AppendLine("PASS  八款风格即时切换与经典还原、控件和渐变同步、偏好重读、无效偏好、未保存输入和夜鹰操作点保留");
             log.AppendLine("PASS  启动工作区面积 75%、居中、多屏坐标、窄屏切栏、分栏限幅、说明和开关同步");
             log.AppendLine("PASS  数值拖动与事件密度无关，反向、取消、停顿、整段撤销及草稿计数");
             log.AppendLine("PASS  高精度滚轮、关闭的下拉框保护、连续浏览、页缓存失效及输入校验");
@@ -316,7 +317,7 @@ static class Program
             "直升机掉头、侧移和固定翼、舰载机动力分段保存重读");
         var pause=after.Index.Get("载具","SHAD")!.Fields.Single(f=>f.Key=="Flight.HelicopterReversePauseSeconds");
         pause.Value=pause.Check("");
-        Test(!pause.Present && pause.DefaultText=="0" &&
+        Test(!pause.Present && pause.DefaultText=="0.3" &&
             !pause.File.Codec.GetString(pause.File.Build()).Contains("Flight.HelicopterReversePauseSeconds="),"删除掉头停顿覆盖后恢复默认");
         pause.Value=pause.Original;
         Test(after.Files.SelectMany(f=>f.Fields).Count(f=>f.Section=="MTNK" && f.Key=="Strength" && f.Value=="487")==1,"重新读取单位属性");
