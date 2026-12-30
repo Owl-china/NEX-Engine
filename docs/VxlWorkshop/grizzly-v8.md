@@ -1,6 +1,6 @@
 # 灰熊坦克 GTNK / 08
 
-[图文记录](../Journal/index.html#t/e3f0aaebb58d551b)　·　[检视台](review.md)　·　[工作流](README.md)　·　[灰熊 V6 构型记录](grizzly.md)
+[图文记录](illustrations.md#灰熊-v8)　·　[检视台](review.md)　·　[工作流](README.md)　·　[灰熊 V6 构型记录](grizzly.md)
 
 灰熊 V8 的两个版本共用后段开口、轮系和炮塔。车号仍为 06–114。打开 Vehicle_Review.html，在「部件范围」点选左右后悬挂。双击画面恢复全景。关闭精细配件仅用于检查主体轮廓，会同时隐藏支架和小零件。
 

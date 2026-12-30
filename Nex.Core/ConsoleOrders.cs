@@ -17,14 +17,13 @@ public sealed partial class GameWorld
         result.Clear();
         _seenConsoleLines.Clear();
         if(_production.Count==0)return;
-        float rate=SpeedFactorFor(owner);
         for (int i=0;i<_production.Count;i++)
         {
             var j=_production[i];
             bool first=_seenConsoleLines.Add((j.StructureId,j.CarrierUnitId));
             if (j.Bill is not {} bill || JobOwner(j)!=owner) continue;
             result.Add(new(bill,j.UnitType,j.StructureId,j.CarrierUnitId,
-                Math.Max(0,j.Remaining)/Math.Max(.001f,Drawer!=null?ProductionSpeed(owner,j):rate),first));
+                JobSeconds(owner,j),first));
         }
     }
 

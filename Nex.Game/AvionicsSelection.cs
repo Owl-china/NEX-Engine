@@ -14,6 +14,35 @@ public sealed partial class Ra2Game
     private readonly List<(string Title,string Action,object? Subject,bool Lit,Ink? Color)> _avActions=new();
     private readonly List<(string Type,int Count)> _avTypes=new();
 
+    // 与选中统计同一遍扫描。只合计实际安装并显示的弹仓，避免把无武装运输机计作空弹。
+    internal record struct SelectionReadout
+    {
+        internal int Returning, Injured, Reloading, Armed;
+        internal int Ground, GroundLimit, Air, AirLimit, Torpedoes, TorpedoLimit, Infinite;
+        internal void Include(Unit u)
+        {
+            if (u.IsAircraft && u.IsAirborne) Returning++;
+            if (IsInjured(u)) Injured++;
+            if (u.ReloadLeft>.05f) Reloading++;
+            if (u.AttackDamage>0) Armed++;
+            if (!u.IsAircraft || !u.HasAmmoReadout) return;
+            if (u.InfiniteAmmo) { Infinite++; return; }
+            if (u.AntiSubOnly) { Torpedoes+=u.GroundAmmo; TorpedoLimit+=u.GroundAmmoMax; }
+            else { Ground+=u.GroundAmmo; GroundLimit+=u.GroundAmmoMax; }
+            Air+=u.AirAmmo; AirLimit+=u.AirAmmoMax;
+        }
+        internal readonly string Summary()
+        {
+            string text="";
+            if (GroundLimit>0) text+=$"地 {Ground}/{GroundLimit}  ";
+            if (AirLimit>0) text+=$"空 {Air}/{AirLimit}  ";
+            if (TorpedoLimit>0) text+=$"潜 {Torpedoes}/{TorpedoLimit}  ";
+            if (Infinite>0) text+=$"无限 ×{Infinite}  ";
+            if (text.Length>0) return text.TrimEnd();
+            return Reloading>0 ? $"装填中 {Reloading}" : Armed>0 ? $"武器就绪 {Armed}" : "指令待命";
+        }
+    }
+    private SelectionReadout _avReadout;
     private void AvAbility(OpsCanvas g,float x,float y,float w,Unit u,FieldAbility ability)
     {
         float left=Math.Max(0,u.AbilityReadyAt-_world.MatchSeconds);
@@ -40,7 +69,12 @@ public sealed partial class Ra2Game
             if(!selectedNow){_avActions.Clear();_avTypes.Clear();_avStats=default;}
         }
         Glass(g,x,b,311,45);
-        AvButton(g,x+3,b+4,46,37,_avTeamPage==0?"编队":"6–0","teams",flat:true);
+        int other=0;
+        for (int i=1+(1-_avTeamPage)*5;i<=5+(1-_avTeamPage)*5;i++)
+            if (_world.HasControlGroup(i)) other++;
+        AvButton(g,x+3,b+4,46,37,"","teams");
+        g.Text(_avTeamPage==0?"1/2  ›":"‹  2/2",x+26,b+5,12,Snow,1,.5f,42);
+        g.Text((_avTeamPage==0?"6–0":"1–5")+" · "+other,x+26,b+22,10,other>0?AvBlue:Mist,1,.5f,42);
         for(int i=0;i<5;i++)
         {
             int n=i+1+_avTeamPage*5;
@@ -61,14 +95,17 @@ public sealed partial class Ra2Game
             {
                 _avActions.Clear();_avTypes.Clear();
                 hp=max=0;kills=0;total=_skillUnits.Count;transport=DetailHost!=null;
+                _avReadout=default;
                 foreach(var u in _skillUnits)
                 {
+                    _avReadout.Include(u);
                     hp+=u.Hp;max+=u.MaxHp;kills+=u.Kills;
                     int i=0;
                     while(i<_avTypes.Count&&_avTypes[i].Type!=u.Type)i++;
                     if(i==_avTypes.Count)_avTypes.Add((u.Type,1));
                     else _avTypes[i]=(u.Type,_avTypes[i].Count+1);
                 }
+                if (_avTypes.Count>1) _avTypes.Sort(static (a,b)=>string.CompareOrdinal(a.Type,b.Type));
                 _avStats=(hp,max,kills,total,transport);
             }
             var normal=g;
@@ -116,14 +153,17 @@ public sealed partial class Ra2Game
                         Action(site.SiteHeld?"恢复":"暂停","siteHold",site,site.SiteHeld);
                         if(AvRules.AllowWithdraw)Action("撤销施工","sale",site);
                     }
-                    g.Text($"工期 {site.BuildSeconds:0.#}s    设备上线 {AvRules.OnlineMs*.001f:0.#}s",x+14,y+118,12,Mist);
+                    float online=_world.OnlineSecondsLeft(site);
+                    string detail=online>0 ? $"施工剩余 {_world.WorkSecondsLeft(site):0.#}s    设备上线 {online:0.#}s" :
+                        site.CommissionCost>=0 && AvRules.AllowWithdraw ? $"撤销返还 ${_world.SellRefund(site):N0}" : "完成后自动上线";
+                    g.Text(detail,x+14,y+118,12,Mist,max:w-28);
                 }
                 else if(!site.IsPacking)
                 {
-                    if(site.Type==BuildingCatalog.WarFactory&&AvRules.Upgrade)
+                    if(site.Type==BuildingCatalog.WarFactory&&_world.FactoryUpgradeEnabled)
                     {
                         bool busy=site.UpgradeLeft>0;
-                        string text=site.Upgraded?"二级工厂    已开放 "+DeckTitle(AvRules.UpgradeUnit):
+                        string text=site.Upgraded?"二级工厂 · 已满足升级要求":
                             busy?(!_hadPower?"升级暂停 · 供电不足":$"升级中    {site.UpgradeLeft:0.0}s"):
                             $"升级 II    ${AvRules.UpgradeCost}   /   {AvRules.UpgradeMs*.001f:0.#}s";
                         AvButton(g,x+12,y+112,w-24,29,text,busy||site.Upgraded?"":"upgrade",data:site,ink:site.Upgraded?Online:AvPale);
@@ -169,7 +209,15 @@ public sealed partial class Ra2Game
                 float v=y+h-83;
                 var gauge=AmmoGauge.For(first,first.WeaponKind,UnitBarStyle.Active.Payload);
                 g.Box(x+13,v,w-26,29,AvRim,.13f);
-                if (gauge.Visible)
+                if (total>1)
+                {
+                    float room=_avReadout.Returning>0 ? w-165 : w-112;
+                    g.Text(_avReadout.Summary(),x+20,v+6,12,AvPale,max:room);
+                    if (_avReadout.Returning>0)
+                        AvButton(g,x+w-139,v,63,29,"返航 "+_avReadout.Returning,"home",ink:Online,flat:true);
+                    AvButton(g,x+w-76,v,63,29,"伤员 "+_avReadout.Injured,"injured",flat:true);
+                }
+                else if (gauge.Visible)
                 {
                     string kind=first.AntiSubOnly ? "反潜" : first.WeaponKind==AircraftWeaponKind.Air ? "对空" : "对地";
                     g.Text(kind,x+21,v+6,12,AvPale);
@@ -187,9 +235,12 @@ public sealed partial class Ra2Game
                         first.AttackDamage>0 ? "武器就绪" : "指令待命";
                     g.Text(state,x+21,v+6,12,AvPale,max:200);
                 }
-                if(first.IsAircraft)AvButton(g,x+w-90,v,77,29,"返航","home",ink:Online,flat:true);
-                else AvButton(g,x+w-101,v,88,29,"筛选伤员","injured",flat:true);
-                if(first.ReloadLeft>0)Meter(g,x+14,v+28,w-28,1-first.ReloadLeft/Math.Max(.01f,first.AttackCooldown),AvBlue,2);
+                if (total==1)
+                {
+                    if(_avReadout.Returning>0)AvButton(g,x+w-90,v,77,29,"返航","home",ink:Online,flat:true);
+                    else AvButton(g,x+w-101,v,88,29,"筛选伤员","injured",flat:true);
+                    if(first.ReloadLeft>0)Meter(g,x+14,v+28,w-28,1-first.ReloadLeft/Math.Max(.01f,first.AttackCooldown),AvBlue,2);
+                }
             }
             if(transport && first!=null && first.CargoCapacity>0 && AvRules.AllowBoarding)
                 Action("登载","board",first,_avPickHost==first&&!_avStrike);

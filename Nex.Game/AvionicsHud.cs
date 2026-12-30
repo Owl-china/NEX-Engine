@@ -16,7 +16,7 @@ public sealed partial class Ra2Game
     private float AvBottom=>Height/AvScale-16;
     private string SiteStatus(Structure s)=>s.SiteHeld?"施工暂停":s.CommissionLeft>0?
         $"等待上线   {s.CommissionLeft:0.0}s":
-        $"{DeckRules.ConstructionStage(s.BuildProgress*100)}   {s.BuildProgress:0%}   {(1-s.BuildProgress)*s.BuildSeconds/_world.SpeedFactorFor(s.Owner):0.0}s";
+        $"{DeckRules.ConstructionStage(s.BuildProgress*100)}   {s.BuildProgress:0%}   {_world.WorkSecondsLeft(s):0.0}s";
     private static float ChargeTime(Structure s)=>(1-s.SuperWeaponCharge)*GameWorld.SuperWeaponChargeSecondsFor(s.Type);
 
     // 临时提示避开乘员卡和调序按钮，保留原点击位置与绘制位置的一致性。
@@ -151,9 +151,16 @@ public sealed partial class Ra2Game
                 g.Box(16,v,224,35,(39,30,29),.93f);g.Box(16,v,2,35,Amber);
                 g.Text("◆  "+title,26,v+8,13,Amber);
                 g.Text(DeckTime(MathF.Ceiling(seconds)),121,v+6,16,Amber);
-                g.Text("定位",198,v+9,12,Snow);
-                bool launch=silo!=null && (incoming==null||incoming.LaunchSite==silo.Id);
-                Area(g,16,v,224,35,"focus",1,launch?(silo!.CenterX,silo.CenterY):(incoming!.X,incoming.Y));v+=43;
+                g.Text(incoming==null?"来源":"落点",198,v+9,12,Snow);
+                Area(g,16,v,224,35,"focus",1,incoming!=null?(incoming.X,incoming.Y):(silo!.CenterX,silo.CenterY));
+                if (incoming!=null && silo!=null && incoming.LaunchSite==silo.Id &&
+                    !IsHiddenFromPlayer(silo) && BattleRules.Active?.Support.Has("ShowLaunchSource",true)!=false)
+                {
+                    g.Box(244,v,54,35,Night,.93f);
+                    g.Text("来源",257,v+9,12,Snow);
+                    Area(g,244,v,54,35,"focus",2,(silo.CenterX,silo.CenterY));
+                }
+                v+=43;
             }
         }
         float fade=MessageReveal(ref _reportSlide,_avToastAt);

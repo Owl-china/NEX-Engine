@@ -176,7 +176,7 @@ public sealed partial class Ra2Game
         {
             bool work=sell.IsUnderConstruction;
             g.Text((work?"撤销施工   ":"出售   ")+DeckTitle(sell.Type),x+16,y+54,16,Snow);
-            g.Text($"返还   ${(work?_world.Withdrawal(sell):_world.SellRefund(sell)):N0}",x+16,y+84,15,Amber);
+            g.Text($"返还   ${_world.SellRefund(sell):N0}",x+16,y+84,15,Amber);
             if(HasDrawer)DrawSaleRisk(g,x,y,sell);
             AvButton(g,x+14,y+h-49,180,35,"取消","close");
             AvButton(g,x+199,y+h-49,186,35,work?"确认撤销":"确认出售","confirm",ink:Amber);

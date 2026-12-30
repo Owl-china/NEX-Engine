@@ -1639,12 +1639,14 @@ public sealed partial class Ra2Game : GameHost
 
     /// <summary>
     /// 是否显示步兵占地框架（调试用，默认关闭）。这个菱形框是核对精灵脚底与格心用的，
-    /// 不是点选范围；需要检查时按 G 键打开。
+    /// 不是点选范围。Beta 在实验室使用可选的 NexFootprint 绑定。
     /// </summary>
     private bool _showInfantryFootprint = false;
 
-    /// <summary>G 键的上一次状态，保证切换只触发一次。</summary>
+#if !NEX_BETA
+    /// <summary>旧版 G 键的上一次状态。</summary>
     private bool _footprintKeyHeld;
+#endif
 
 #if !NEX_BETA
     /// <summary>X 键的上一次状态，保证甲板轮盘的开关只触发一次。</summary>
@@ -1746,7 +1748,7 @@ public sealed partial class Ra2Game : GameHost
     private Structure? _superWeaponTargeting
     {
         get=>_targetFacility;
-        set { _chronoOrigin=null; _targetFacility=value; }
+        set { _chronoOrigin=null; _chronoConsent=null; _targetFacility=value; }
     }
 #else
     private Structure? _superWeaponTargeting;
@@ -2370,6 +2372,7 @@ public sealed partial class Ra2Game : GameHost
                 "citygallery" => "城市展区",
                 _ => _flatPerf ? "性能测试" : "战术沙盘"
             });
+        _briefingTitle = mapTitle;
         var loading=new MapLoading(Window,Renderer,mapTitle);
         loading.Show(MapLoadStep.Archives);
         if (weatherOcean) Renderer.StartSeafloor();
@@ -2401,6 +2404,7 @@ public sealed partial class Ra2Game : GameHost
                     _wildlifeShadowStrength=Math.Clamp(percent,0,350)/100f;
                 if (InFrontier || layout!=null) _frontierRules=_frontierRules.Apply(sections);
             });
+            _world.Experience = PlayerExperience.Active;
             ScenePalette.Begin();
             // Resolve preview weather after the simulation terrain and climate map exist.
             if(layout!=null)_frontierRules=_frontierRules.Apply(layout.Sections);
@@ -3340,6 +3344,7 @@ public sealed partial class Ra2Game : GameHost
         UnitDetailStyle.Active = new();
         AlliedConsoleRules.Active = new();
         AvionicsRules.Active = new();
+        PlayerExperience.Active = new();
         AlliedRadarRules.Active = new();
         PowerMeterRules.Active = new();
         DrawerRules.Active = new();
@@ -3462,6 +3467,7 @@ public sealed partial class Ra2Game : GameHost
         UnitBarStyle.Active = UnitBarStyle.Active.Apply(sections);
         UnitDetailStyle.Active = UnitDetailStyle.Active.Apply(sections);
         AvionicsRules.Active = AvionicsRules.Active.Apply(sections);
+        PlayerExperience.Active = PlayerExperience.Active.Apply(sections);
         AlliedRadarRules.Active = AlliedRadarRules.Active.Apply(sections);
         PowerMeterRules.Active = PowerMeterRules.Active.Apply(sections);
         DrawerRules.Active = DrawerRules.Active.Apply(sections);
@@ -4583,9 +4589,18 @@ public sealed partial class Ra2Game : GameHost
             return;
         }
 #endif
-        // 分出胜负后战场冻结：镜头与指令都不再响应，只留 Esc 返回主菜单
+        // Review moves only the camera. No battle input or world ticks after the outcome.
         if (_matchOver)
+        {
+#if NEX_BETA
+            if (ReviewingResult)
+            {
+                PanBattleCamera(delta,true);
+                ClampCamera();
+            }
+#endif
             return;
+        }
 
         if (_crashShotDirectory != null) { UpdateSimulation(delta); return; }
         if (!_observing) UpdateBattleInput(delta);
@@ -4604,14 +4619,10 @@ public sealed partial class Ra2Game : GameHost
 
     private void UpdateBattleInput(float delta)
     {
-        var speed = 600f * Zoom * delta;
-
 #if NEX_BETA
-        if (PanKey(Key.Left)) _cameraX -= speed;
-        if (PanKey(Key.Right)) _cameraX += speed;
-        if (PanKey(Key.Up)) _cameraY -= speed;
-        if (PanKey(Key.Down)) _cameraY += speed;
+        PanBattleCamera(delta,false);
 #else
+        var speed = 600f * Zoom * delta;
         if (Input.IsKeyDown(Key.Left) || Input.IsKeyDown(Key.A))
             _cameraX -= speed;
 
@@ -4710,12 +4721,12 @@ public sealed partial class Ra2Game : GameHost
 #endif
 
         // G 键切换步兵占地框架，核对图像与体积位置时打开，确认完关掉即可
+#if !NEX_BETA
         var footprintKeyDown = Input.IsKeyDown(Key.G);
         if (footprintKeyDown && !_footprintKeyHeld)
             _showInfantryFootprint = !_showInfantryFootprint;
         _footprintKeyHeld = footprintKeyDown;
 
-#if !NEX_BETA
         // X 键先关闭现有轮盘，再按所选单位切换潜深或打开专属面板。
         var deckKeyDown = Input.IsKeyDown(Key.X);
         if (deckKeyDown && !_deckKeyHeld)
@@ -4806,6 +4817,7 @@ public sealed partial class Ra2Game : GameHost
         UpdateBattleAudio(delta);
         UpdateSiteAudio();
         UpdateStructureDamageSounds();
+        UpdateOpeningHints();
         if(DeckOn)RefreshConsoleOrders();
         UpdateAmbientSound();
 #endif
@@ -4817,6 +4829,9 @@ public sealed partial class Ra2Game : GameHost
             _matchOver = true;
 #if NEX_BETA
             _victoryClock=_elapsed;
+            _displayCredits=_world.Credits;
+            _creditRoll=_world.Credits;
+            _noticeTime=0;
             LeaveObserver();
             FadeBattleSources();
 #endif
@@ -5370,7 +5385,7 @@ public sealed partial class Ra2Game : GameHost
             && TryHandleMirageDisguiseClick(tile.X, tile.Y))
             return;
 
-        // 维修 / 出售光标模式只认自己的建筑。开发版可连续操作，右键退出。
+        // 维修 / 出售光标模式只认自己的建筑，右键退出。
         // 点到空地留在模式里方便继续找目标，右键随时取消
         if (CursorModeActive)
         {
@@ -5402,9 +5417,13 @@ public sealed partial class Ra2Game : GameHost
                     _sellMode = false;
 #endif
 #if NEX_BETA
+                    _sellMode = BattleRules.Active?.Economy.Has("ContinuousSell") == true;
                     PlayAt("SellBuilding", target.CenterX, target.CenterY, 0.8f);
 #endif
                 }
+#if NEX_BETA
+                else Notice(target.IsInvulnerable ? "受保护设施无法出售" : "当前设施无法出售或撤销");
+#endif
             }
             else if (target is not null)
                 _placementDeniedLeft = PlacementDeniedSeconds;
@@ -5491,7 +5510,11 @@ public sealed partial class Ra2Game : GameHost
 
         _boxSelecting = true;
         // 连点期间提高拖动阈值，仍可主动框选下一队。
-        _boxLocked = _elapsed - _lastOrderSeconds <= OrderClickBoxLockSeconds;
+        _boxLocked =
+#if NEX_BETA
+            Bindings.RecentOrderDragGuard &&
+#endif
+            _elapsed - _lastOrderSeconds <= OrderClickBoxLockSeconds;
 #if !NEX_BETA
         _boxBlockedBySelection = HasOwnSelectedUnits();
 #endif
@@ -5981,23 +6004,40 @@ public sealed partial class Ra2Game : GameHost
             && target.Owner == PlayerOwner
             && attackers.Exists(unit => unit != target && !unit.IsNaval))
         {
-            _world.OrderLoad(attackers, target);
+            var speaker = _world.TryOrderLoad(attackers, target);
+#if NEX_BETA
+            if(speaker==null)
+            {
+                if(_world.Experience.OrderFeedback) Notice("无法登乘，请检查舱位、机型和降落状态");
+                return true;
+            }
+#endif
             _lastOrderSeconds = _elapsed;
 
 #if NEX_BETA
             // 上船同样是移动指令，回一句「收到」
-            PlayUnit(UnitSounds.Move(_world.VoiceTypeOf(attackers[0])), attackers[0], 0.85f);
+            PlayUnit(UnitSounds.Move(_world.VoiceTypeOf(speaker)), speaker, 0.85f);
 #endif
             return true;
         }
 
         if (target is not null && (forceAttack || target.Owner != PlayerOwner))
         {
-            _world.OrderAttack(attackers, target);
+#if NEX_BETA
+            if (RejectAttackInput(attackers,target,target.X,target.Y)) return true;
+#endif
+            var speaker = _world.TryOrderAttack(attackers, target);
+#if NEX_BETA
+            if(speaker==null)
+            {
+                if(_world.Experience.OrderFeedback) Notice("所选单位无法攻击该目标");
+                return true;
+            }
+#endif
             _lastOrderSeconds = _elapsed;
 
 #if NEX_BETA
-            PlayUnit(_world.AttackVoice(attackers[0]), attackers[0], 0.85f);
+            PlayUnit(_world.AttackVoice(speaker), speaker, 0.85f);
 #endif
             return true;
         }
@@ -6026,8 +6066,13 @@ public sealed partial class Ra2Game : GameHost
                 u.CanRepairBuilding && (structure.Hp<structure.MaxHp || _world.HasCharge(structure)));
             if (entering.Count!=0)
             {
-                _world.OrderAttack(entering,structure);
-                PlayUnit(BattleMedia.Cue(_world.VoiceTypeOf(entering[0]),"VoiceSpecialAttack"),entering[0],.85f);
+                var speaker=_world.TryOrderAttack(entering,structure);
+                if(speaker==null)
+                {
+                    if(_world.Experience.OrderFeedback) Notice("当前不能进入该建筑");
+                    return true;
+                }
+                PlayUnit(BattleMedia.Cue(_world.VoiceTypeOf(speaker),"VoiceSpecialAttack"),speaker,.85f);
                 _lastOrderSeconds=_elapsed;
                 return true;
             }
@@ -6035,11 +6080,21 @@ public sealed partial class Ra2Game : GameHost
 #endif
         if (structure is not null && (forceAttack || structure.Owner != PlayerOwner))
         {
-            _world.OrderAttack(attackers, structure);
+#if NEX_BETA
+            if (RejectAttackInput(attackers,structure,structure.CenterX,structure.CenterY)) return true;
+#endif
+            var speaker = _world.TryOrderAttack(attackers, structure);
+#if NEX_BETA
+            if(speaker==null)
+            {
+                if(_world.Experience.OrderFeedback) Notice("所选单位无法攻击该建筑");
+                return true;
+            }
+#endif
             _lastOrderSeconds = _elapsed;
 
 #if NEX_BETA
-            PlayUnit(_world.AttackVoice(attackers[0],building:true), attackers[0], 0.85f);
+            PlayUnit(_world.AttackVoice(speaker,building:true), speaker, 0.85f);
 #endif
             return true;
         }
@@ -6050,12 +6105,20 @@ public sealed partial class Ra2Game : GameHost
             // 空地强制射击与地表探针共用格心和高度，贴岸射击不会错到邻格。
             tile = SurfacePointAt(Input.MouseX,Input.MouseY);
             if (!_world.IsInside(tile.X,tile.Y)) return false;
-            _world.OrderAttackGround(attackers, tile.X, tile.Y);
+            if (RejectAttackInput(attackers,null,tile.X,tile.Y)) return true;
+            var speaker = _world.TryOrderAttackGround(attackers, tile.X, tile.Y);
+#if NEX_BETA
+            if(speaker==null)
+            {
+                if(_world.Experience.OrderFeedback) Notice("所选单位无法向此处开火");
+                return true;
+            }
+#endif
             FlashMoveTarget(tile.X, tile.Y);
 
 #if NEX_BETA
             // 强制开火（Ctrl + 点空地）也算攻击指令，回应同一句语音
-            PlayUnit(_world.AttackVoice(attackers[0]), attackers[0], 0.85f);
+            PlayUnit(_world.AttackVoice(speaker), speaker, 0.85f);
 #endif
             return true;
         }
@@ -6638,14 +6701,15 @@ public sealed partial class Ra2Game : GameHost
         foreach(var unit in _world.Units)
         {
             if(unit.Owner!=PlayerOwner || unit.IsLoaded) continue;
-            if(_radarHp.TryGetValue(unit.Id,out float hp) && unit.Hp<hp){ _radarEvent=(unit.X,unit.Y); if(DeckOn) DeckAlarm(unit.X,unit.Y,unit.Type,false,unit.Id); }
+            if(_radarHp.TryGetValue(unit.Id,out float hp) && unit.Hp<hp){ RememberAttack(unit.X,unit.Y); if(DeckOn) DeckAlarm(unit.X,unit.Y,unit.Type,false,unit.Id); }
             if(unit.IsDead)_radarHp.Remove(unit.Id);
             else _radarHp[unit.Id]=unit.Hp;
         }
         foreach (var structure in _world.Structures)
         {
             if(DeckOn)ObserveConstruction(structure);
-            if (structure.IsDead || structure.IsUnderConstruction)
+            if (structure.IsDead || structure.IsPacking || (structure.IsUnderConstruction &&
+                (structure.Owner!=PlayerOwner || !_world.Experience.SiteAlerts)))
             {
                 _structureHealth[structure.Id] = structure.Hp;
                 continue;
@@ -6653,7 +6717,15 @@ public sealed partial class Ra2Game : GameHost
 
             if (_structureHealth.TryGetValue(structure.Id, out var previous) && structure.Hp < previous - 0.5f)
             {
-                if(structure.Owner==PlayerOwner) { _radarEvent=(structure.CenterX,structure.CenterY); if(DeckOn) DeckAlarm(structure.CenterX,structure.CenterY,structure.Type,true,structure.Id); }
+                if(structure.Owner==PlayerOwner)
+                {
+                    bool fresh = RememberAttack(structure.CenterX,structure.CenterY);
+                    if(DeckOn) DeckAlarm(structure.CenterX,structure.CenterY,structure.Type,true,structure.Id);
+                    if(structure.IsUnderConstruction && !_observing && (_warnedSites.Add(structure.Id) || fresh))
+                    {
+                        Notice(DeckTitle(structure.Type)+"工地遇袭   ·   "+CommandHint("CenterOnRadarEvent","定位"));
+                    }
+                }
                 var heavy = structure.Hp <= structure.MaxHp * 0.5f;
                 PlayAt(heavy ? UnitSounds.BuildingMetalDamaged : UnitSounds.BuildingDamaged,
                     structure.CenterX, structure.CenterY, 0.55f);
@@ -7960,7 +8032,20 @@ public sealed partial class Ra2Game : GameHost
 
         if (_crashShotDirectory != null) return;
 #if NEX_BETA
-        if (FlightUI && _avHidden && !_matchOver) return;
+        if (FlightUI && _avHidden && !_matchOver)
+        {
+            if (!_wasHidden) _hiddenSince=_elapsed;
+            _wasHidden=true;
+            if(_elapsed-_hiddenSince < _world.Experience.HideNoticeSeconds)
+            {
+                var gHidden=new OpsCanvas(Input,Width,Height,Renderer);
+                gHidden.Box(gHidden.W/2-190,28,380,38,(5,14,21),.88f);
+                gHidden.Text((_avPaused?"已暂停":"战斗继续")+"   ·   Esc / "+AvKeyName(AvRules.KeyHide)+" 恢复界面",
+                    gHidden.W/2,35,16,(195,228,216),1,.5f,360);
+            }
+            return;
+        }
+        _wasHidden=false;
 #endif
         if (BuildType is not null)
             DrawBuildGhost();
@@ -7995,12 +8080,17 @@ public sealed partial class Ra2Game : GameHost
         if(DeckOn && !FlightUI)DrawDeckOverlay();
         if(ShowFrontierBar)DrawFrontierBar();
         DrawSidebarTip();
+        DrawCombatGuidance();
         if (_noticeTime>0 || _saving!=null)
         {
             string message=_saving!=null?"正在保存录像…":_notice;
-            float width=UiText.Measure(message,17).Width+32;
-            Renderer.Fill((Width-width)/2,18,width,38,.022f,.054f,.066f,.9f);
-            UiText.Draw(Renderer,message,(Width-width)/2+16,25,17,(188,225,210));
+            float available=Math.Max(120,SidebarLeft);
+            float x=available/2f;
+            float top=FlightUI?Math.Max(82,86*AvScale):62;
+            float width=Math.Min(available,UiText.Measure(message,17).Width+32);
+            Renderer.Fill(x-width*.5f,top,width,38,.022f,.054f,.066f,.94f);
+            var overlay=new OpsCanvas(Input,Width,Height,Renderer,1);
+            overlay.Text(message,x,top+7,17,(188,225,210),1,.5f,width-20);
         }
 #endif
 #if !NEX_BETA
@@ -8030,6 +8120,12 @@ public sealed partial class Ra2Game : GameHost
     }
 
 
+    private BattleReport CurrentBattleReport() => new(_world,DifficultyLabel,FactionLabel
+#if NEX_BETA
+        ,_briefingTitle
+#endif
+    );
+
     /// <summary>
     /// 遭遇战结算：压暗整屏并居中显示「任务完成 / 任务失败」，
     /// 下面列出阵营、难度、用时、双方战损与剩余资金，最后提示按 Esc 回主菜单重开一局。
@@ -8039,7 +8135,10 @@ public sealed partial class Ra2Game : GameHost
         if (!_matchOver)
             return;
 
-        var report = new BattleReport(_world, DifficultyLabel, FactionLabel);
+#if NEX_BETA
+        if(ReviewingResult) return;
+#endif
+        var report = CurrentBattleReport();
         var victory = report.Victory;
 
         Renderer.Fill(0f, 0f, Width, Height, 0f, 0f, 0f, 0.58f);
@@ -8080,6 +8179,10 @@ public sealed partial class Ra2Game : GameHost
         }
 
         var hint = "按 Esc 返回主菜单";
+#if NEX_BETA
+        if (_world.Experience.ReviewKey is >0 and var review)
+            hint = "按住 "+KeyBindings.Format(review)+" 回看战场   ·   方向键移动镜头   ·   "+hint;
+#endif
         const float hintSize = 18f;
         var (hintWidth, _) = UiText.Measure(hint, hintSize);
         var hintTop = statTop + stats.Count * 30f + 26f;
@@ -8101,14 +8204,14 @@ public sealed partial class Ra2Game : GameHost
     /// </summary>
     private void SaveBattleReport()
     {
-        var report = new BattleReport(_world, DifficultyLabel, FactionLabel);
+        var report = CurrentBattleReport();
         try
         {
             var directory = Path.Combine(AppContext.BaseDirectory, "reports");
             Directory.CreateDirectory(directory);
 
             var now = DateTime.Now;
-            var path = Path.Combine(directory, $"battle-report-{now:yyyyMMdd-HHmmss}.txt");
+            var path = Path.Combine(directory, $"battle-report-{now:yyyyMMdd-HHmmss-fff}.txt");
             File.WriteAllText(path, report.ToText(now.ToString("yyyy-MM-dd HH:mm:ss")));
             _battleReportPath = path;
         }
@@ -9792,20 +9895,16 @@ public sealed partial class Ra2Game : GameHost
         if (source is null)
             return;
 
+#if NEX_BETA
+        if (IsPointerOverInterface()) return;
+        var tile = SurfacePointAt(Input.MouseX, Input.MouseY);
+        if (_world.IsInside(tile.X,tile.Y)) DrawSupportArea(source,tile.X,tile.Y);
+#else
         var tile = ScreenToTile(Input.MouseX, Input.MouseY);
         if (!_world.IsInside(tile.X, tile.Y))
             return;
 
         var (cr, cg, cb) = SuperWeaponColor(source.Type);
-#if NEX_BETA
-        if (GameWorld.SupportFor(source.Type)?["Type"] == "IronCurtain" || _world.RequiresChronoSource(source))
-        {
-            int cells = GameWorld.SupportCellWidth(source.Type);
-            DrawFootprint((int)tile.X - cells / 2, (int)tile.Y - cells / 2, cells, cells,
-                cr, cg, cb, .12f, .72f);
-            return;
-        }
-#endif
         var radius = GameWorld.SuperWeaponRadiusFor(source.Type);
 
         var (sx, sy) = TileToScreen(tile.X, tile.Y);
@@ -9833,6 +9932,7 @@ public sealed partial class Ra2Game : GameHost
         Renderer.AddLine(cx - 10f, cy, cx + 10f, cy, 1.5f, cr, cg, cb, 0.95f);
         Renderer.AddLine(cx, cy - 6f, cx, cy + 6f, 1.5f, cr, cg, cb, 0.95f);
         Renderer.EndLineBatch();
+#endif
     }
 
     /// <summary>
@@ -13110,11 +13210,11 @@ public sealed partial class Ra2Game : GameHost
 
         if (textures.BuildupFrames is { Length: > 0 } buildup)
         {
-            // 动画按固定帧率播放，不再和建造进度线性绑定：25 帧的 Buildup 约 1.2 秒播完，
-            // 之后楼体停在末帧，等建造时间走完才真正完工。
-            // 工期取建筑自己登记的值：基地车展开出来的主建筑会跳过动画开头的静止帧，
-            // 从更靠后的帧起步，播完的同一刻正好完工
+#if NEX_BETA
+            var builtSeconds = BuildFrameTime(structure,buildup.Length);
+#else
             var builtSeconds = progress * structure.BuildSeconds + structure.BuildupSkipSeconds;
+#endif
             var index = BuildupIndex(builtSeconds, buildup.Length);
 
             // Buildup 也有预裁阴影，和本体一样先铺阴影再铺楼
@@ -14387,7 +14487,11 @@ public sealed partial class Ra2Game : GameHost
             DrawVehicleWash(unit, feetX, feetY);
 #endif
         // 步兵占地框架（G 键开关）：核对精灵脚底与逻辑格心是否对齐
-        if (_showInfantryFootprint && UnitCatalog.IsInfantry(unit.Type))
+        if (_showInfantryFootprint &&
+#if NEX_BETA
+            _weatherLab &&
+#endif
+            UnitCatalog.IsInfantry(unit.Type))
             DrawInfantryFootprint(unit, feetX, feetY);
 
         if (unit.IsDead)
@@ -14699,7 +14803,7 @@ public sealed partial class Ra2Game : GameHost
 
         // 吸附与判定和落子共用同一份逻辑：预览显示绿框的位置，点击一定放得下
 #if NEX_BETA
-        var tile = SurfacePointAt(Input.MouseX,Input.MouseY);
+        var tile = DrawerBuildPoint();
 #else
         var tile = ScreenToTile(Input.MouseX, Input.MouseY);
 #endif
@@ -17043,7 +17147,12 @@ public sealed partial class Ra2Game : GameHost
         if (Input.MouseX >= SidebarLeft && Input.MouseY < SidebarUiBottom)
             return;
 
+#if NEX_BETA
+        if (IsPointerOverInterface()) return;
+        var tile = SurfacePointAt(Input.MouseX, Input.MouseY);
+#else
         var tile = ScreenToTile(Input.MouseX, Input.MouseY);
+#endif
         if (!_world.IsInside(tile.X, tile.Y))
             return;
 
@@ -17058,6 +17167,8 @@ public sealed partial class Ra2Game : GameHost
                 Notice("选择传送目的地，右键取消");
                 return;
             }
+            var preview = _world.PreviewAreaLanding(_superWeaponTargeting,src.X,src.Y,tile.X,tile.Y);
+            if (!AcceptTransferRisk(tile.X,tile.Y,preview.Hazard)) return;
             if(_world.FireChronoFrom(_superWeaponTargeting,src.X,src.Y,tile.X,tile.Y))
                 _superWeaponTargeting=null;
             return;
@@ -17073,8 +17184,10 @@ public sealed partial class Ra2Game : GameHost
                 else Notice("请先点选己方地面部队");
                 return;
             }
+            if (FilterTransferSelection()) return;
             if (!_world.LandingClear(_teleportGroup,tile.X,tile.Y))
-            { Notice("落点受阻或处于迷雾中");return; }
+            { _chronoConsent=null; Notice("落点受阻或处于迷雾中");return; }
+            if (!AcceptTransferRisk(tile.X,tile.Y,System.Linq.Enumerable.Count(_teleportGroup,GameWorld.ChronoHazard))) return;
         }
 #endif
         if (_world.FireSuperWeapon(_superWeaponTargeting, tile.X, tile.Y))

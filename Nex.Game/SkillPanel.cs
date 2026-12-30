@@ -147,7 +147,7 @@ public sealed partial class Ra2Game
                 !ProductCatalog.CanProduce(s.Type,type)) continue;
             if (!_productButtons.TryGetValue(type, out var button))
             {
-                button = new(Produce, Title(item), "左键生产，Shift 连下五单，右键撤销最后一单",
+                button = new(Produce, Title(item), PauseSingleProduct?"左键生产或继续，右键暂停最后一单，再按撤销":"左键生产，Shift 批量，右键撤销尾单",
                     i < ProductKeys.Length ? ProductKeys[i] : 0, Produce, type);
                 _productButtons[type] = button;
             }
@@ -229,7 +229,7 @@ public sealed partial class Ra2Game
         int i = SkillHover();
         if (i >= 0 && _skillCells[i].Button.Product is string type &&
             _skillBuilding is { IsDead:false } s && s == _world.SelectedStructure && s.Owner == PlayerOwner)
-            _world.CancelProduction(s,type);
+            CancelProductGesture(type,s);
     }
 
     private void ActivateSkill(PanelCell cell)
@@ -256,7 +256,7 @@ public sealed partial class Ra2Game
             case Launch: _superWeaponTargeting = oldWeapon == _skillBuilding ? null : _skillBuilding; break;
             case Produce when _skillBuilding is {} s && cell.Button.Product is string type:
                 if (_world.ActiveBill(s,type) is { Held:true } bill) bill.Held = false;
-                else for (int i = 0; i < (Input.LeftPressed && Input.IsKeyDown(Key.Shift) ? 5 : 1); i++)
+                else for (int i = 0; i < (Input.LeftPressed && Input.IsKeyDown(Key.Shift) ? ProductionBatch : 1); i++)
                     if (!_world.QueueSidebarUnit(s,type)) break;
                 break;
             case MotionSkill: case Move: case Attack: case Rally: case Pack: case Capture: case Infiltrate:
@@ -327,7 +327,7 @@ public sealed partial class Ra2Game
                     cmd == Capture && site.Owner != PlayerOwner && !GameWorld.CanCapture(site))) return;
                 if (target == null)
                 {
-                    if (!force) return;
+                    if (!force || RejectAttackInput(units,null,x,y)) return;
                     _world.OrderAttackGround(units,x,y);
                 }
                 else
@@ -335,6 +335,7 @@ public sealed partial class Ra2Game
                     if (target.IsDead || (!force && target.Owner == PlayerOwner && cmd!=Capture) ||
                         target is Unit tu && IsHiddenFromPlayer(tu) ||
                         target is Structure ts && IsHiddenFromPlayer(ts)) return;
+                    if (cmd == Attack && RejectAttackInput(units,target,x,y)) return;
                     _world.OrderAttack(units,target);
                 }
             }

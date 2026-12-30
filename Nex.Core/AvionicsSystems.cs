@@ -32,17 +32,12 @@ public sealed partial class GameWorld
     }
 
     public int Withdrawal(Structure s) =>
-        (int)((long)Math.Max(0, s.CommissionCost) * (Avionics?.CancelRefund ?? 0) / 100);
+        (int)((long)Math.Max(0, s.CommissionCost) * (Avionics ?? AvionicsRules.Active).CancelRefund / 100);
 
     public bool WithdrawSite(Structure s)
     {
         if (!OwnSite(s) || Avionics?.AllowWithdraw != true || s.CommissionCost < 0 || !s.IsUnderConstruction) return false;
-        s.TakeDamage(s.Hp);
-        if (!s.IsDead) return false;
-        _dismantled.Add(s.Id);
-        AddCredits(s.Owner, Withdrawal(s), LedgerEntry.Refund);
-        RemoveDestroyedStructures();
-        return true;
+        return Sell(s);
     }
 
     public bool ToggleLine(Structure s)
@@ -55,9 +50,13 @@ public sealed partial class GameWorld
     public static bool ProductionSite(string type) =>
         ProductCatalog.ForFactory(BuildingCatalog.FactoryKind(type)).Length > 0;
 
+    public bool FactoryUpgradeEnabled =>
+        Avionics is { Enabled:true, Upgrade:true } &&
+        BattleRules.Active?.Options.Has("ExtraUpgradeGate",false)!=false;
+
     public bool UpgradeFactory(Structure s)
     {
-        if (!OwnSite(s) || Avionics is not { Upgrade:true } cfg || s.Type != BuildingCatalog.WarFactory ||
+        if (!FactoryUpgradeEnabled || !OwnSite(s) || Avionics is not { Upgrade:true } cfg || s.Type != BuildingCatalog.WarFactory ||
             s.Disconnected || s.IsUnderConstruction || s.Upgraded || s.UpgradeLeft > 0 || !HasPower(s.Owner) ||
             !TrySpendCredits(s.Owner, cfg.UpgradeCost)) return false;
         s.UpgradeLeft = cfg.UpgradeMs * .001f;
@@ -66,7 +65,7 @@ public sealed partial class GameWorld
 
     public bool NeedsUpgrade(int owner, string type)
     {
-        if (BattleRules.Active?.Options.Has("ExtraUpgradeGate",false)==false) return false;
+        if (!FactoryUpgradeEnabled) return false;
         if (owner != Scenario.PlayerOwner || Avionics is not { Enabled:true, Upgrade:true } cfg ||
             !string.Equals(type, cfg.UpgradeUnit, StringComparison.OrdinalIgnoreCase)) return false;
         foreach (var s in _structures)
@@ -82,9 +81,7 @@ public sealed partial class GameWorld
         {
             var p = ChronoPoint(i, x, y);
             var u = group[i];
-            if (cfg.VisibilityCheck && !Fog.IsVisible(p.X, p.Y)) return false;
-            if (!IsPassable((int)p.X, (int)p.Y, u.CanCrushDecorations, u.IsHovering, u.IsNaval) ||
-                HasUnitAt((int)p.X, (int)p.Y)) return false;
+            if (SelectedLanding(u,p.X,p.Y,cfg.VisibilityCheck) != LandingRisk.Clear) return false;
         }
         return group.Count != 0;
     }

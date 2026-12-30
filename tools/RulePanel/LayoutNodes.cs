@@ -146,22 +146,70 @@ sealed partial class StudioAssets
                 foreach(var p in Seats)Collect(Aircraft,p);
             return float.IsFinite(low.X)?(low,high):(Low,High);
         }
-        internal int HitNode(int index)=>sections?fragmentStart+Indices[index]:Samples[index].Node;
         internal bool FacePose(Face f,out Matrix4x4 matrix,out bool accent)
         {
-            int i=Samples[f.Index].Node;
+            return ResolvePose(Samples[f.Index].Node,sections?Indices[f.Index]:0,out matrix,out accent);
+        }
+        bool ResolvePose(int i,int section,out Matrix4x4 matrix,out bool accent)
+        {
             accent=false;
             if(raw){matrix=Matrix4x4.Identity;return true;}
             matrix=draw[i];
             if(sections)
             {
-                int fragment=fragmentStart+Indices[f.Index];
+                int fragment=fragmentStart+section;
                 matrix*=World[fragment];
                 accent=fragment==selection;
             }
             else if(selection>=0)
                 accent=i==selection||nodes[i].Parent==nodes[selection].Key&&nodes[i].Key.Length>1;
             return !solo||accent;
+        }
+
+        // Only the completed mesh and immutable per-cut arrays can be shared with a
+        // render worker. Resolve the mutable pose, selection and deck rotation on
+        // the dispatcher once per node, instead of once per face per camera.
+        internal readonly struct FaceState(Matrix4x4 pose,int id,bool visible,bool accent)
+        {
+            internal readonly Matrix4x4 Pose=pose;
+            internal readonly int Id=id;
+            internal readonly bool Visible=visible,Accent=accent;
+        }
+        internal sealed class Surface
+        {
+            internal readonly List<Face> Faces;
+            internal readonly List<Face>? Caps;
+            internal readonly List<Sample> Samples;
+            internal readonly int[]? Colors;
+            readonly int[]? indices;
+            readonly FaceState[] states;
+            readonly int stride;
+            internal Surface(Plan p,bool cuts,Matrix4x4? deck=null)
+            {
+                Faces=p.Faces;Samples=p.Samples;
+                Caps=p.ShowCaps?p.Caps:null;
+                Colors=cuts||p.sections?p.partColors:null;
+                indices=p.sections?p.Indices:null;
+                stride=p.sections?p.nodes.Count-p.fragmentStart:1;
+                states=new FaceState[p.nodes.Count*stride];
+                for(int i=0;i<p.nodes.Count;i++)
+                for(int j=0;j<stride;j++)
+                {
+                    bool visible=p.ResolvePose(i,j,out var pose,out bool accent);
+                    if(deck.HasValue)pose*=deck.Value;
+                    int id=deck.HasValue?-1:p.sections?p.fragmentStart+j:i;
+                    states[i*stride+j]=new(pose,id,visible,accent);
+                }
+            }
+            internal ref readonly FaceState State(int node,int sample)=>
+                ref states[node*stride+(indices==null?0:indices[sample])];
+        }
+        internal sealed class Scene(Plan plan,bool cuts)
+        {
+            internal readonly Surface Hull=new(plan,cuts);
+            internal readonly Surface? Aircraft=plan.Aircraft==null?null:new(plan.Aircraft,cuts,plan.SeatOrientation);
+            internal readonly Vector3[] Seats=plan.Seats;
+            internal readonly bool Cuts=cuts;
         }
     }
 }

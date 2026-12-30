@@ -18,6 +18,7 @@ internal partial class Editor
             var m=new ContextMenu{PlacementTarget=line,Placement=PlacementMode.MousePoint};
             m.Items.Add(Item(library.Pins.Contains(f.Key)?"取消收藏此参数":"收藏此参数",()=>{
                 if(!library.Pins.Add(f.Key))library.Pins.Remove(f.Key);
+                InvalidateRows();
                 RefreshStar();if(pinsOnly)Render();
             }));
             m.Items.Add(Item("锁定 / 解锁说明",()=>ToggleGuide(f)));
@@ -73,22 +74,57 @@ internal partial class Editor
                 ? f.Maximum switch { <=1=>.001, <=16=>.01, _=>.1 } : .1;
             return Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?step*10:step;
         }
-        void Adjust(double delta)
+        void Adjust(double delta,string? originalText=null)
         {
             if(!Numeric(box.Text,out var n)){if(box.Text!="")return;n=f.AutoTime?.Invoke()??start;}
-            var v=FormatNumber(Math.Clamp(n+delta,f.Minimum??double.MinValue,f.Maximum??double.MaxValue))+suffix;
+            double next=Math.Clamp(n+delta,f.Minimum??double.MinValue,f.Maximum??double.MaxValue);
+            var v=FormatNumber(next)+suffix;
+            if(originalText!=null)
+            {
+                double originalValue=Numeric(originalText,out var value)?value:f.AutoTime?.Invoke()??start;
+                if(Math.Abs(next-originalValue)<.0000005)v=originalText;
+            }
             try{box.Text=f.Check(v);box.CaretIndex=box.Text.Length;}
             catch(ArgumentException ex){Status.Text=ex.Message;}
         }
         box.PreviewKeyDown+=(_,e)=>{if(e.Key is Key.Up or Key.Down){Adjust(e.Key==Key.Up?Step():-Step());e.Handled=true;}};
-        box.PreviewMouseWheel+=(_,e)=>{if(box.IsKeyboardFocused&&Keyboard.Modifiers.HasFlag(ModifierKeys.Control)){Adjust(Math.Sign(e.Delta)*Step());e.Handled=true;}};
-        var grip=new Thumb{Width=18,Height=26,Cursor=Cursors.SizeWE,Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Right,
-            Margin=new Thickness(0,0,6,0),ToolTip="左右拖动微调 · ↑ ↓ 或 Ctrl + 滚轮 · Shift 加速",Style=(Style)FindResource("AdjustGrip")};
-        double carry=0;
-        grip.DragStarted+=(_,_)=>{carry=0;Inspect(f);mergeNext=false;};
-        grip.DragDelta+=(_,e)=>{carry+=e.HorizontalChange;int units=(int)(carry/6);if(units==0)return;carry-=units*6;Adjust(units*Step());};
-        grip.DragCompleted+=(_,_)=>mergeNext=false;
-        box.Padding=new Thickness(9,5,25,5);
+        var grip=new Thumb{Width=27,Height=32,Focusable=false,IsTabStop=false,Cursor=Cursors.SizeWE,Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Right,
+            Margin=new Thickness(0,0,2,0),ToolTip="左右拖动微调 · Shift 加速 · Esc 取消拖动",Style=(Style)FindResource("AdjustGrip")};
+        int wheelCarry=0;
+        void Wheel(object sender,MouseWheelEventArgs e)
+        {
+            if(!box.IsKeyboardFocused||(Keyboard.Modifiers&ModifierKeys.Control)==0)return;
+            e.Handled=true;
+            int ticks=WheelTicks(ref wheelCarry,e.Delta);
+            if(ticks!=0)Adjust(ticks*Step());
+        }
+        box.PreviewMouseWheel+=Wheel;grip.PreviewMouseWheel+=Wheel;
+        box.LostKeyboardFocus+=(_,_)=>wheelCarry=0;
+        int priorStep=0;
+        string initial="";
+        void CancelGesture(object sender,KeyEventArgs e)
+        {
+            if(e.Key!=Key.Escape||!grip.IsDragging)return;
+            e.Handled=true;grip.CancelDrag();
+        }
+        grip.DragStarted+=(_,_)=>{
+            initial=box.Text;priorStep=0;Inspect(f);mergeNext=false;
+            dragField=f;PreviewKeyDown+=CancelGesture;
+        };
+        grip.DragDelta+=(_,e)=>{
+            // A stationary WPF Thumb reports displacement from mouse-down, not
+            // distance since the last packet. Every position represents one step.
+            int current=(int)(e.HorizontalChange/6);
+            if(current==priorStep)return;
+            Adjust((current-priorStep)*Step(),current==0?initial:null);
+            priorStep=current;
+        };
+        grip.DragCompleted+=(_,e)=>{
+            PreviewKeyDown-=CancelGesture;
+            if(e.Canceled)box.Text=initial;
+            dragField=null;mergeNext=false;
+        };
+        box.Padding=new Thickness(9,5,29,5);
         Grid.SetColumn(grip,1);row.Children.Add(grip);
         if(suffix=="%"||f.Key.EndsWith("Percent")||f.Key.EndsWith("Ratio"))
         {

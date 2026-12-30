@@ -197,8 +197,8 @@ internal partial class Editor
         int activeView=plan.Voxel?-1:0;
         bool showMarkers=true;
         var toggleMarkers=Tool("隐藏标记");
-        var renderer=new StudioAssets.LayoutRenderer();
         var main=panes[0];
+        var pointerFrame=new PointerFrame(body);
         bool partitionDirty=true,lastCuts=false;
         var tabs=new UniformGrid{Rows=1};
         var tabButtons=new Dictionary<int,Button>();
@@ -261,8 +261,7 @@ internal partial class Editor
         double fit=spr==null?150:
             Math.Min(345/Math.Max(40,Math.Max(-plan.SpriteX,plan.SpriteX+spr.PixelWidth)),
                      213/Math.Max(36,Math.Max(-plan.SpriteY,plan.SpriteY+spr.PixelHeight)));
-        double scale=1;
-        double Zoom()=>scale*fit;
+        double Zoom()=>main.Camera.Scale*fit;
         double lift=Math.Clamp(LayoutNumber(LayoutSetting("rulesmd.beta.ini","WeaponPresentation","HeightPerCell"),36.742f),1,256);
         double pivotX=0,pivotY=p.Group=="步兵"?15:0;
         if(p.Group=="建筑"&&LayoutSetting("rulesmd.beta.ini","WeaponSiteMounts",f.Key).Split(',') is [var px,var py])
@@ -279,10 +278,12 @@ internal partial class Editor
         var siteImage=new Image{Stretch=Stretch.Fill,IsHitTestVisible=false};
         var composite=plan.SiteTurret==null?null:new LayoutCamera(LayoutAngle.Top,plan.SiteTurret);
         double lastCompositeZoom=-1;
+        Point? compositeOrigin=null;
         int[] compositeHits=plan.SiteTurret==null?[]:new int[800*540];
         if(composite!=null)main.Frame.Children.Insert(2,siteImage);
-        Point Project(Vector3 v)=>plan.Voxel?main.Camera.Project(v):spr==null?new(400+v.X*Zoom(),270+v.Y*Zoom()):
-            new(400+(pivotX+30*(v.X-v.Y))*Zoom(),270+(15*(v.X+v.Y)-pivotY-lift*v.Z)*Zoom());
+        Point Project(Vector3 v)=>plan.Voxel?main.Camera.Project(v):main.Camera.Origin+
+            (spr==null?new System.Windows.Vector(v.X,v.Y):
+                new System.Windows.Vector(pivotX+30*(v.X-v.Y),15*(v.X+v.Y)-pivotY-lift*v.Z))*Zoom();
         Vector3 Local(LayoutPane pane,Point q,Vector3 prior)
         {
             if(plan.Voxel)
@@ -303,7 +304,8 @@ internal partial class Editor
                 var d=q-a;
                 return new((float)Math.Round((d.X*v.Y-d.Y*v.X)/det,5),(float)Math.Round((u.X*d.Y-u.Y*d.X)/det,5),z);
             }
-            double x=(q.X-400)/Zoom(),y=(q.Y-270)/Zoom();
+            var offset=q-main.Camera.Origin;
+            double x=offset.X/Zoom(),y=offset.Y/Zoom();
             if(spr!=null){x-=pivotX;y+=pivotY+lift*z;(x,y)=(x/60+y/30,y/30-x/60);}
             return new((float)Math.Round(x,4),(float)Math.Round(y,4),z);
         }
@@ -474,6 +476,7 @@ internal partial class Editor
             if(expand)Dispatcher.InvokeAsync(()=>tips.BringIntoView(),System.Windows.Threading.DispatcherPriority.Loaded);
         };
         side.Children.Add(new Border{BorderBrush=Line,BorderThickness=new Thickness(0,1,0,0),Child=toggleTips,Margin=new Thickness(0,6,0,0)});
+        tips.Children.Add(Note("中键拖动平移当前视图，双击中键复位。",Blue,13));
         side.Children.Add(tips);
         void ResetPart(bool all)
         {
@@ -588,6 +591,7 @@ internal partial class Editor
         }
         void Draw()
         {
+            pointerFrame.Cancel();
             NotifyEdit();
             StudioAssets.Plan? plane=null;
             if((mode is Deck or Hangar)&&craftMenu.SelectedIndex>0&&plan.Voxel)
@@ -613,8 +617,14 @@ internal partial class Editor
                 foreach(var pane in panes)pane.Dirty=true;
             }
             UpdateNodes();
+            PaintViews(false);
+        }
+        void PaintCameras()=>PaintViews(true);
+        void PaintViews(bool dirtyOnly)
+        {
+            if(plan.Voxel)LayoutPane.Rasterize(panes,plan,mode==Cuts);
             foreach(var pane in panes)
-                if(pane.Tile.Visibility==Visibility.Visible)PaintPane(pane);
+                if(pane.Tile.Visibility==Visibility.Visible&&(!dirtyOnly||pane.Dirty))PaintPane(pane);
         }
         void PaintPane(LayoutPane pane)
         {
@@ -622,29 +632,32 @@ internal partial class Editor
             var art=pane.Art;
             layer.Children.Clear();
             bool small=activeView<0;
-            if(plan.Voxel)pane.Paint(plan,renderer,mode==Cuts,small);
+            if(plan.Voxel)pane.Paint(small);
             else
             {
+                pane.Dirty=false;
+                pane.RedrawGrid();
                 if(spr!=null)
                 {
                     art.Source=spr;art.HorizontalAlignment=HorizontalAlignment.Left;art.VerticalAlignment=VerticalAlignment.Top;
                     art.Width=spr.PixelWidth*Zoom();art.Height=spr.PixelHeight*Zoom();
-                    art.RenderTransform=new TranslateTransform(400+plan.SpriteX*Zoom(),270+plan.SpriteY*Zoom());
+                    art.RenderTransform=new TranslateTransform(main.Camera.Origin.X+plan.SpriteX*Zoom(),main.Camera.Origin.Y+plan.SpriteY*Zoom());
                 }
                 bool showTurret=siteImage.Visibility==Visibility.Visible&&plan.SiteTurret!=null;
                 if(plan.SiteTurret is {} gun&&composite!=null&&showTurret)
                 {
                     var changed=gun.Sync(model,false,-1,false);
-                    if(changed||lastCompositeZoom!=Zoom()||siteImage.Source==null)
+                    if(changed||lastCompositeZoom!=Zoom()||compositeOrigin!=main.Camera.Origin||siteImage.Source==null)
                     {
                         lastCompositeZoom=Zoom();
+                        compositeOrigin=main.Camera.Origin;
                         composite.AlignToSprite(Project(default),(float)Zoom());
-                        siteImage.Source=renderer.Render(gun,siteImage.Source as System.Windows.Media.Imaging.WriteableBitmap,
+                        siteImage.Source=main.Raster.Render(gun,siteImage.Source as System.Windows.Media.Imaging.WriteableBitmap,
                             composite,false,compositeHits);
                     }
                 }
                 Place(layer,Note(showTurret?"底图与炮塔  ·  装配参考":spr!=null?"二维原帧  ·  前方 ↘":"未找到图像  ·  坐标参考 →",Blue,16),18,10);
-                Place(layer,Note(scale.ToString("0%"),Grey,16),726,10);
+                Place(layer,Note(main.Camera.Scale.ToString("0%"),Grey,16),726,10);
             }
             if(!showMarkers&&mode!=Cuts)return;
             if(mode==Rig){rig.Paint(pane,model,small);return;}
@@ -710,18 +723,20 @@ internal partial class Editor
             }
         }
 
-        void LoadInputs()
+        void LoadInputs(bool valuesOnly=false)
         {
             updating=true;
-            Vector3 v=selected>=0?Shown()[selected]:default;
+            Vector3 v=selected<0?default:mode==Rig?rig.Value(model):Shown()[selected];
             for(int i=0;i<3;i++)
             {
+                string text=v[i].ToString("0.######",Invariant);
+                if(inputs[i].Text!=text)inputs[i].Text=text;
+                if(valuesOnly)continue;
                 System.Windows.Automation.AutomationProperties.SetName(inputs[i],InDegrees()?angles[i]+"角度":names[i]+"位置");
                 axes[i].Text=InDegrees()?angles[i]+"  ·  °":names[i]+"  ·  格";
-                inputs[i].Text=v[i].ToString("0.######",Invariant);
                 inputs[i].IsEnabled=selected>=0&&(mode>=2||i!=2)&&(mode!=Rig||!rig.Empty);
             }
-            foreach(var item in steps)
+            if(!valuesOnly)foreach(var item in steps)
             {
                 item.Button.IsEnabled=inputs[item.Axis].IsEnabled;
                 item.Button.ToolTip=InDegrees()?"微调 1°，按住 Shift 调整 10°":"微调 0.01 格，按住 Shift 调整 0.1 格";
@@ -899,6 +914,12 @@ internal partial class Editor
             if(selected<0||FixedSlots())return;
             history.Push(SnapshotLayout());Materialize().RemoveAt(selected);Refresh();
         }
+        void PaintMovement()
+        {
+            if(mode==Gauge)gauge.Display(GaugeValue());
+            else LoadInputs(true);
+            Draw();
+        }
         bool Put(Vector3 v,bool add,bool moving=false,bool force=false)
         {
             if((mode is Deck or Hangar)&&v.Z<0){message.Text="舰载机高度不能低于零。";return false;}
@@ -910,18 +931,18 @@ internal partial class Editor
             if(mode==Rig)
             {
                 if(rig.Empty)return false;
-                var old=SnapshotLayout();
+                var old=moving?default:SnapshotLayout();
                 try{rig.Set(model,v);}
                 catch(InvalidDataException ex){message.Text=ex.Message;return false;}
                 if(!moving&&ChangedSince(old))history.Push(old);
-                if(moving){UpdateNodes();LoadInputs();Draw();}else Refresh();
+                if(moving)pointerFrame.Request(PaintMovement);else Refresh();
                 return true;
             }
             if(!moving)history.Push(SnapshotLayout());
             var list=Materialize();
             if(add){selected=list.Count;list.Add(v);}
             else list[selected]=v;
-            if(moving){LoadInputs();Draw();}else Refresh();
+            if(moving)pointerFrame.Request(PaintMovement);else Refresh();
             return true;
         }
         bool ApplyCoordinates()
@@ -959,6 +980,7 @@ internal partial class Editor
             return found;
         }
         LayoutEdit? dragStart=null;Point start=default;
+        bool movedPoint=false;
         Matrix4x4 dragInverse=default;
         Vector3 dragHandle=default;
         float priorAngle=0,turn=0;
@@ -975,7 +997,8 @@ internal partial class Editor
         }
         void Left(LayoutPane pane,Point q,bool pickOnly=false)
         {
-            start=q;orbitDrag=false;
+            pointerFrame.Flush();
+            start=q;orbitDrag=false;movedPoint=false;
             if(mode==Rig&&pickOnly)
             {
                 if(ApplyCoordinates()&&pane.Pick(q) is int hit&&hit>=0)rig.Menu.SelectedIndex=hit;
@@ -1041,7 +1064,7 @@ internal partial class Editor
             {
                 if(!orbitDrag)return;
                 pane.Camera.Rotate(yaw-delta.X*.40,pitch+delta.Y*.35);
-                pane.Dirty=true;PaintPane(pane);return;
+                pane.Dirty=true;pointerFrame.Request(PaintCameras);return;
             }
             if(mode==Rig&&dragStart!=null)
             {
@@ -1063,21 +1086,23 @@ internal partial class Editor
                 }
                 return;
             }
-            if(dragStart!=null&&delta.Length>1)
+            if(dragStart!=null&&(movedPoint||delta.Length>1))
             {
+                movedPoint=true;
                 Vector3 moved=Local(pane,ProjectIn(pane,anchor)+delta,anchor);
                 if(mode==Gauge)
                 {
                     var value=gauge.Move(GaugeValue(),gaugeHandle,moved.Y);
                     if(value==GaugeValue())return;
                     model.SnowTracks=value;
-                    gauge.Display(value);Draw();
+                    pointerFrame.Request(PaintMovement);
                 }
                 else Put(moved,false,true);
             }
         }
         void EndDrag()
         {
+            pointerFrame.Flush();
             orbitDrag=false;
             if(dragStart==null)return;
             if(ChangedSince(dragStart.Value))history.Push(dragStart.Value);
@@ -1089,29 +1114,80 @@ internal partial class Editor
             // The perspective drag and wheel cover the full tile. Orthographic
             // coordinates still refer to the unscaled 800 × 540 model frame.
             var surface=pane.Viewport;
+            bool panning=false;
+            Point previous=default;
+            void Pan(Point current)
+            {
+                if(current==previous)return;
+                pane.Camera.Pan(current-previous);
+                previous=current;
+                pane.Dirty=true;pointerFrame.Request(PaintCameras);
+            }
+            surface.MouseDown+=(_,e)=>{
+                if(e.ChangedButton!=MouseButton.Middle||surface.IsMouseCaptured)return;
+                e.Handled=true;
+                if(e.ClickCount==2)
+                {
+                    pane.Camera.Reset();pane.Dirty=true;
+                    pointerFrame.Request(PaintCameras);return;
+                }
+                previous=e.GetPosition(layer);
+                panning=surface.CaptureMouse();
+                if(panning){surface.Cursor=Cursors.SizeAll;surface.ForceCursor=true;}
+            };
+            surface.MouseUp+=(_,e)=>{
+                if(!panning||e.ChangedButton!=MouseButton.Middle)return;
+                Pan(e.GetPosition(layer));e.Handled=true;surface.ReleaseMouseCapture();
+            };
             surface.MouseLeftButtonDown+=(_,e)=>{
+                if(panning)return;
                 var q=e.GetPosition(layer);
                 if(!pane.Orbit&&(q.X<0||q.X>=800||q.Y<0||q.Y>=540))return;
                 Left(pane,q,Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
-                if(orbitDrag||dragStart!=null)surface.CaptureMouse();
+                previous=q;
+                if((orbitDrag||dragStart!=null)&&!surface.CaptureMouse())EndDrag();
             };
             surface.MouseMove+=(_,e)=>{
-                if(surface.IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed)Drag(pane,e.GetPosition(layer));
+                if(!surface.IsMouseCaptured)return;
+                if(panning){Pan(e.GetPosition(layer));return;}
+                if(e.LeftButton==MouseButtonState.Pressed)
+                {
+                    var current=e.GetPosition(layer);
+                    if(previous!=current)Drag(pane,current);
+                    previous=current;
+                }
             };
-            surface.MouseLeftButtonUp+=(_,_)=>surface.ReleaseMouseCapture();
-            surface.LostMouseCapture+=(_,_)=>EndDrag();
+            surface.MouseLeftButtonUp+=(_,e)=>{
+                if(panning||!surface.IsMouseCaptured)return;
+                var current=e.GetPosition(layer);
+                if(previous!=current)Drag(pane,current);
+                surface.ReleaseMouseCapture();
+            };
+            surface.LostMouseCapture+=(_,_)=>{
+                if(panning)
+                {
+                    panning=false;surface.ForceCursor=false;
+                    surface.Cursor=pane.Orbit?Cursors.Hand:null;
+                }
+                EndDrag();
+            };
             surface.MouseRightButtonDown+=(_,e)=>{
-                if(dragStart!=null||pane.Orbit||FixedSlots()||!showMarkers&&mode!=Cuts)return;
+                if(panning||dragStart!=null||pane.Orbit||FixedSlots()||!showMarkers&&mode!=Cuts)return;
+                pointerFrame.Flush();
                 if(mode==Cuts){if(pane.Top)Remove();return;}
                 int index=Hit(pane,e.GetPosition(layer));
                 if(index>=0){selected=index;Remove();}
             };
             surface.MouseWheel+=(_,e)=>{
-                if(surface.IsMouseCaptured)return;
-                double factor=Math.Pow(1.12,e.Delta/120.0);
-                if(plan.Voxel)pane.Camera.Wheel(e.GetPosition(layer),factor);
-                else scale=Math.Clamp(scale*factor,.12,4);
-                pane.Dirty=true;PaintPane(pane);e.Handled=true;
+                e.Handled=true;
+                if(surface.IsMouseCaptured||e.Delta==0)return;
+                var prev=pane.Camera.Scale;
+                var at=e.GetPosition(layer);
+                double factor=Math.Pow(1.12,(double)e.Delta/Mouse.MouseWheelDeltaForOneLine);
+                if(plan.Voxel)pane.Camera.Wheel(at,factor);
+                else pane.Camera.Wheel(at,factor,.12,4);
+                if(prev==pane.Camera.Scale)return;
+                pane.Dirty=true;pointerFrame.Request(PaintCameras);
             };
         }
         Refresh();
@@ -1151,6 +1227,13 @@ internal partial class Editor
                 if(composite!=null&&(!compositeHits.Any(x=>x>=0)||
                     (composite.Project(probe)-Project(probe)).Length>.05))throw new InvalidDataException("炮塔与底图叠加坐标偏移");
                 if(Vector3.Distance(Local(main,ProjectIn(main,probe),probe),probe)>.001f)throw new InvalidDataException("原帧投影往返失败");
+                main.Camera.Pan(new System.Windows.Vector(51,-26));
+                var at=Project(probe);main.Camera.Wheel(at,1.4,.12,4);
+                main.Dirty=true;PaintCameras();
+                if((Project(probe)-at).Length>.01||Vector3.Distance(Local(main,ProjectIn(main,probe),probe),probe)>.001f||
+                    composite!=null&&(composite.Project(probe)-Project(probe)).Length>.05)
+                    throw new InvalidDataException("原帧平移缩放后炮塔或拾取坐标偏移");
+                main.Camera.Reset();main.Dirty=true;PaintCameras();
                 Left(main,Project(new(.5f,.2f,0)));
                 checkView(p.Code);
                 return;

@@ -55,6 +55,14 @@ public sealed class Structure : IDamageable
 
     /// <summary>施工进度（0~1），1 表示已完工。</summary>
     public float BuildProgress { get; private set; } = 1f;
+#if NEX_BETA
+    internal float DeploymentIntegrity { get; private set; } = 1f;
+    internal void InheritDeploymentHealth(float ratio)
+    {
+        DeploymentIntegrity = Math.Clamp(ratio, 0f, 1f);
+        Hp *= DeploymentIntegrity;
+    }
+#endif
 
     /// <summary>
     /// 施工总时长（秒）。放置时从建筑目录抄一份；
@@ -222,6 +230,16 @@ public sealed class Structure : IDamageable
         var previous = BuildProgress;
         BuildProgress = MathF.Min(1f, BuildProgress + delta / MathF.Max(0.01f, totalSeconds));
 
+#if NEX_BETA
+        // 按已建比例重新计算耐久上限，保留施工期间尚未修复的伤害。
+        if (DeploymentIntegrity < 1f || BattleRules.Active?.Options.Has("KeepConstructionDamage",true) != false)
+        {
+            float constructionHp = MaxHp * DeploymentIntegrity;
+            float missing = Math.Max(0f, constructionHp * (.1f + .9f * previous) - Hp);
+            Hp = Math.Clamp(constructionHp * (.1f + .9f * BuildProgress) - missing, 0f, MaxHp);
+            return;
+        }
+#endif
         Hp = MathF.Min(MaxHp, Hp + MaxHp * (BuildProgress - previous) * 0.9f);
 
         // 完工那一刻补满，之后才计入电力与生产

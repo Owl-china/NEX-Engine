@@ -1,6 +1,6 @@
 # 超时空矿车 CMIN / CMON · 01
 
-[图文记录](../Journal/index.html#t/ef1c603efb245331)　·　[检视台](review.md)　·　[工作流](README.md)
+[图文记录](illustrations.md#超时空矿车)　·　[检视台](review.md)　·　[工作流](README.md)
 
 ## 两套原件，共用底盘
 

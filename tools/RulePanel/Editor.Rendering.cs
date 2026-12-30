@@ -53,21 +53,73 @@ internal partial class Editor
             viewer.ScrollToTop();
     }
 
-    // Keep controls for the current object's filters only. Never reuse them
-    // across a new store, a navigation, a mode switch, or a changes review.
-    readonly Dictionary<Field,(Border Row,Control Input)> reusableRows=new();
-    void PrepareRows(bool filtering)
+    // Keep at most three recent short, unfiltered pages attached but collapsed.
+    // A page stores its own row identities, never a binding to another object's
+    // field with a similar key. An edit invalidates all inactive pages.
+    StackPanel Fields=new();
+    sealed record RowPage(Page Page,StackPanel Panel,List<EditorEntry> Entries,
+        Dictionary<Field,Control> Editors,Dictionary<Field,Border> Guides,
+        Dictionary<string,Button> Groups,int Shown,Button? More);
+    readonly List<RowPage> recentTables=[];
+    Page? tableOwner;
+    void ClearRecentTables()
+    {
+        foreach(var entry in recentTables)FieldHost.Children.Remove(entry.Panel);
+        recentTables.Clear();
+    }
+    readonly Dictionary<Field,(Border Row,Control Input)> reusableRows=new(ReferenceEqualityComparer.Instance);
+    (Store Data,bool Raw,bool Trial,int Opponent)? rowScope;
+    bool rowsEdited;
+    void InvalidateRows()
+    {
+        rowsEdited=true;
+        reusableRows.Clear();
+        ClearRecentTables();
+    }
+    bool PrepareRows(bool filtering,List<EditorEntry> entries,Page? page)
     {
         hovered=null;Highlight(null);
-        if(!filtering || preview || module==WeatherBook.Module || reusableRows.Count+editors.Count>128)
+        (Store,bool,bool,int)? scope=preview||module==WeatherBook.Module?null:(data,rawView,trialMode,TrialAi.SelectedIndex);
+        bool compatible=scope!=null&&rowScope==scope;
+        if(!compatible)
+            ClearRecentTables();
+        if(!compatible || reusableRows.Count+editors.Count>144)
             reusableRows.Clear();
-        else
+        bool save=compatible&&!filtering&&!rowsEdited&&tableOwner!=null&&page!=tableOwner&&
+            rowsShown<=28&&Fields.Children.Count!=0&&weatherInputs.Count==0;
+        if(save)
+        {
+            Fields.Visibility=Visibility.Collapsed;
+            recentTables.Add(new(tableOwner!,Fields,rowsToShow,new(editors),new(guideRows),new(groupButtons),rowsShown,moreRows));
+        }
+        else if(compatible && (!rowsEdited||filtering) && editors.Count<=144)
             foreach(var (field,input) in editors)
-                if(guideRows.TryGetValue(field,out var row))
-                {
+                if(field.Weather==null&&guideRows.TryGetValue(field,out var row))
                     reusableRows[field]=(row,input);
-                }
-        guideRows.Clear();weatherHelp.Clear();Fields.Children.Clear();editors.Clear();invalid.Clear();
+        rowScope=scope;rowsEdited=false;
+        guideRows.Clear();weatherHelp.Clear();editors.Clear();invalid.Clear();groupButtons.Clear();
+        if(!save)Fields.Children.Clear();
+        tableOwner=scope!=null&&!movement&&!pinsOnly&&kindFilter==0&&folded.Count==0&&
+            Filter.Text.Length==0&&entries.All(e=>e.Weather==null)?page:null;
+        RowPage? saved=tableOwner==null?null:recentTables.Find(t=>ReferenceEquals(t.Page,tableOwner));
+        if(saved!=null)recentTables.Remove(saved);
+        if(recentTables.Count>3){FieldHost.Children.Remove(recentTables[0].Panel);recentTables.RemoveAt(0);}
+        if(saved!=null&&saved.Entries.SequenceEqual(entries))
+        {
+            if(!save)FieldHost.Children.Remove(Fields);
+            Fields=saved.Panel;
+            foreach(var item in saved.Editors)editors.Add(item.Key,item.Value);
+            foreach(var item in saved.Guides)guideRows.Add(item.Key,item.Value);
+            foreach(var item in saved.Groups)groupButtons.Add(item.Key,item.Value);
+            rowsShown=saved.Shown;moreRows=saved.More;
+            Fields.Visibility=Visibility.Visible;
+            return true;
+        }
+        if(saved!=null)FieldHost.Children.Remove(saved.Panel);
+        if(save)Fields=new();
+        if(Fields.Parent==null)FieldHost.Children.Add(Fields);
+        rowsShown=0;moreRows=null;
+        return false;
     }
 
     List<EditorEntry> rowsToShow=[];
@@ -149,12 +201,31 @@ internal partial class Editor
         TestHover();
     }
 
+    bool rowPrefetchQueued;
+    bool NeedsRows()=>Rows.ScrollableHeight-Rows.VerticalOffset<=Math.Clamp(Rows.ViewportHeight*.75,250,650)
+        && (Rows.VerticalOffset>0||Rows.ScrollableHeight<=100);
+    void QueueRows()
+    {
+        if(rowPrefetchQueued||moreRows==null||!Rows.IsVisible||Rows.ViewportHeight<=0||!NeedsRows())return;
+        rowPrefetchQueued=true;
+        var source=rowsToShow;
+        Dispatcher.InvokeAsync(()=>{
+            rowPrefetchQueued=false;
+            if(!Rows.IsVisible||moreRows==null||loading)return;
+            if(source==rowsToShow && NeedsRows())AppendRows(4);
+            // Extent changes schedule the next batch after WPF measures this one.
+            else if(source!=rowsToShow)QueueRows();
+        },System.Windows.Threading.DispatcherPriority.ContextIdle);
+    }
     void SetUpRows()
     {
+        Rows.IsVisibleChanged+=(_,_)=>QueueRows();
         Rows.ScrollChanged+=(_,args)=>{
             if(loading || args.OriginalSource!=Rows || moreRows==null || Rows.ViewportHeight<=0)return;
-            if(Rows.ScrollableHeight-Rows.VerticalOffset<210 && (args.VerticalChange>0 || args.ViewportHeightChange>0))
-                AppendRows(8);
+            // An abrupt jump to the end still reveals more without a second click.
+            if(Rows.ScrollableHeight-Rows.VerticalOffset<90 && (args.VerticalChange>0 || args.ViewportHeightChange>0))
+                AppendRows(2);
+            QueueRows();
         };
     }
 }

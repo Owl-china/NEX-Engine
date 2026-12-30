@@ -251,6 +251,7 @@ public sealed partial class Ra2Game
                 int added = 0;
                 while (added < count && OrderUnit(unit)) ++added;
                 if (added > 0) _sound?.Play(Tab == 2 ? "EVA_Training" : "EVA_Building", .8f);
+                if(added<count)Notice((added>0?$"已加入 {added} 单 · ":"")+LineMessage(_world.PreviewProduct(unit)));
             }
         }
         return true;
@@ -258,21 +259,7 @@ public sealed partial class Ra2Game
 
     private bool OrderUnit(string unit)
     {
-        if(HasDrawer&&Dx.Orders)return _world.DispatchProduct(unit)!=null;
-        if (ProductCatalog.IsCarrierDeckVariant(unit))
-        {
-            foreach (var carrier in _world.Units)
-                if (carrier.Owner == PlayerOwner && !carrier.IsDead && GameWorld.IsCarrier(carrier) &&
-                    _world.QueueSidebarUnit(carrier, unit)) return true;
-        }
-        else
-        {
-            foreach (var producer in _world.Structures)
-                if (producer.Owner == PlayerOwner && !producer.IsDead && !producer.IsUnderConstruction &&
-                    ProductCatalog.CanProduce(producer.Type, unit))
-                    return _world.QueueSidebarUnit(producer, unit);
-        }
-        return false;
+        return HasDrawer&&Dx.Orders ? _world.DispatchProduct(unit)!=null : _world.OrderFromSidebar(unit)!=null;
     }
 
     private bool TryCancelProduct()
@@ -281,23 +268,7 @@ public sealed partial class Ra2Game
         if (index < 0) return false;
         var slot = Choices[index];
         if (slot.Item.ProductType is not { } unit) return false;
-        int queued = _world.QueuedCountFor(PlayerOwner, unit);
-        if (queued == 0) return false;
-        var bill = _world.ActiveBill(PlayerOwner, unit);
-        if (Input.IsKeyDown(Key.Shift))
-        {
-            for (int n = 0; n < Math.Min(DeckOn?DeckRules.Batch:5, queued); ++n) _world.CancelProduction(PlayerOwner, unit);
-        }
-        else if (bill == null || queued > 1) _world.CancelProduction(PlayerOwner, unit);
-        else if (bill.Held) _world.CancelActiveBill(PlayerOwner, unit);
-        else
-        {
-            bill.Held = true;
-            _sound?.Play("EVA_OnHold", .85f);
-            return true;
-        }
-        _sound?.Play("EVA_Canceled", .85f);
-        return true;
+        return CancelProductGesture(unit);
     }
     private Texture _creditFrame = null!, _repairLit = null!, _sellLit = null!, _spacer = null!;
     private Texture[] _upArrow = null!, _downArrow = null!, _clockMasks = null!;
@@ -618,6 +589,11 @@ public sealed partial class Ra2Game
                 };
                 int sec = (int)Math.Ceiling((1 - weapon.SuperWeaponCharge) * GameWorld.SuperWeaponChargeSecondsFor(weapon.Type));
                 text = ability + (!_world.SupportPowered(weapon) ? "  电力不足" : weapon.IsSuperWeaponReady ? "  就绪" : $"  {sec / 60:D2}:{sec % 60:D2}");
+            }
+            else if (ShowProductionTimes)
+            {
+                DrawProductionTip(item,slot.Locked);
+                return;
             }
             else
             {

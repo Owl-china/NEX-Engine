@@ -278,8 +278,7 @@ public sealed partial class Ra2Game
         if(group>0)TeamCommand(action,group);
         else if(action=="CenterOnRadarEvent")
         {
-            if(_radarEvent is {} ev)FocusHotkey(ev.X,ev.Y);
-            else Notice("暂无雷达事件");
+            FocusRecentAttack();
         }
         else ToggleTool(action=="ToggleRepair"?0:1);
     }

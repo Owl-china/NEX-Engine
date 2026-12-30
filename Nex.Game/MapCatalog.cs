@@ -40,6 +40,7 @@ internal sealed class MapEntry
     }
 
     private MapFile.Summary Info => _summary;
+    internal string? BriefingName { get; set; }
     internal string Theater => Info.Theater;
     internal int Width => Info.Width;
     internal int Height => Info.Height;
@@ -77,6 +78,7 @@ internal sealed class MapEntry
         get
         {
 #if NEX_BETA
+            if (BriefingName != null) return BriefingName;
             if (Volcano!=null) return FrontierVolcano.Name;
 #endif
             var kind = Campaign ? "战役地图" : "遭遇战地图";

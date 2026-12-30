@@ -89,15 +89,14 @@ public sealed partial class GameWorld
     {
         var config=SupportFor(source.Type)!;
         int r=SupportCellRadius(source.Type);
-        float seconds=shield ? rules.General.Frames("ForceShieldDuration") : rules.Combat.Frames("IronCurtainDuration");
-        bool anyOwner=!shield && rules.Support.Has("CurtainAllSides",true);
+        float seconds=ProtectionSeconds(shield,rules);
+        bool anyOwner=ProtectsBothSides(shield,rules);
         if(!shield)
         {
             foreach(var u in _units)
             {
-                if(u.IsDead||u.IsLoaded||AirborneTarget(u)||!anyOwner && u.Owner!=source.Owner||
-                    !InSquare(x,y,u.X,u.Y,r))continue;
-                if(rules.Support.Has("CurtainKillsOrganic",true) && Organic(u,rules))
+                if(!InGroundArea(u,x,y,r) || !anyOwner && u.Owner!=source.Owner)continue;
+                if(CurtainHarms(u,rules))
                     DamageUnit(u,u.MaxHp,source);
                 else
                 {
@@ -109,7 +108,7 @@ public sealed partial class GameWorld
         foreach(var b in _structures)
         {
             if(b.IsDead||!anyOwner&&b.Owner!=source.Owner)continue;
-            if(shield ? DistanceToStructure(x,y,b)>rules.General.Value("ForceShieldRadius",4,0) : !InSquare(b,x,y,r))continue;
+            if(!InProtectionArea(b,x,y,r,shield,rules))continue;
             ProtectSite(b,seconds,shield);
         }
         if(shield)
@@ -132,7 +131,7 @@ public sealed partial class GameWorld
         if(!IsInside(sx,sy))return false;
         int radius=SupportCellRadius(source.Type);
         foreach(var u in _units)
-            if(!u.IsDead && !u.IsLoaded && !AirborneTarget(u) && InSquare(sx,sy,u.X,u.Y,radius))return true;
+            if(InGroundArea(u,sx,sy,radius))return true;
         return false;
     }
 
@@ -145,16 +144,12 @@ public sealed partial class GameWorld
         int dx=(int)x-(int)sx,dy=(int)y-(int)sy;
         foreach(var u in _units)
         {
-            if(u.IsDead||u.IsLoaded||AirborneTarget(u)||!InSquare(sx,sy,u.X,u.Y,radius))continue;
+            if(!InGroundArea(u,sx,sy,radius))continue;
             if(ChronoKills(source,u,rules))continue;
             float tx=u.X+dx,ty=u.Y+dy;
-            if(!IsInside(tx,ty))continue;
-            if(!CanStandAt(u,tx,ty))
-            {
-                if((TerrainAt((int)tx,(int)ty)==TerrainType.Water)!=u.IsNaval)DamageUnit(u,u.MaxHp,source);
-                continue;
-            }
-            TransferUnit(source,u,tx,ty);
+            var result = AreaLanding(u,tx,ty);
+            if (result == LandingRisk.Hazard) DamageUnit(u,u.MaxHp,source);
+            else if (result == LandingRisk.Clear) TransferUnit(source,u,tx,ty);
         }
         PowerDischarged(source);
         ClearHouseCharge(source);
@@ -164,8 +159,7 @@ public sealed partial class GameWorld
 
     private bool ChronoKills(Structure source,Unit u,BattleRules rules)
     {
-        if(!rules.Support.Has("ChronoKillsOrganic",true)||!Organic(u,rules)||
-            rules.Actor(u.ProfileType).Has("Teleporter"))return false;
+        if(!ChronoHarms(u,rules))return false;
         DamageUnit(u,u.MaxHp,source);
         return true;
     }
@@ -219,8 +213,7 @@ public sealed partial class GameWorld
 
     private bool NuclearPayload(int owner,float x,float y,string? name,float factor,Structure? source,BattleRules rules)
     {
-        if(name==null || WeaponRules.Get(name) is not {Damage:{} amount} gun ||
-            WarheadRules.Get(gun.Warhead) is not {} head)return false;
+        if(PayloadHead(name,out var amount) is not {} head)return false;
         float damage=amount*factor;
         float radius=head.CellSpread;
         // Reactor explosions retain their own media. Only a launched payload owns the new cloud.

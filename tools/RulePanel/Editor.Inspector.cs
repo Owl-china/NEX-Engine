@@ -43,9 +43,19 @@ internal partial class Editor
         bool soviet=owner.Split(',').Any(x=>x is "Russians" or "Arabs" or "Confederation" or "Africans");
         return (allies&&soviet?"共用 · ":allies?"盟军 · ":soviet?"苏军 · ":"")+(materialOpen?MaterialClass(p):GroupName(p.Group));
     }
-    void QueueInspector()
+    // Diagrams track the fields they read. Comparison and trajectory pages use
+    // whole records (including referenced plans) and retain full invalidation.
+    HashSet<Field>? diagramFields;
+    void Watch(Page p,params string[] keys)
+    {
+        if(diagramFields==null)return;
+        foreach(var f in p.Fields)if(keys.Contains(f.Key,Store.Eq))diagramFields.Add(f);
+    }
+    void QueueInspector(Field? changed=null)
     {
         if(queued||Inspector.Visibility!=Visibility.Visible)return;
+        if(changed!=null && diagramFields!=null && !diagramFields.Contains(changed) &&
+            changed.Section is not ("NexUnitTypes" or "NexSiteTypes" or "HvaUnitsPerVoxel"))return;
         queued=true;
         Dispatcher.InvokeAsync(()=>{
             queued=false;
@@ -55,6 +65,7 @@ internal partial class Editor
     }
     void DrawInspector()
     {
+        diagramFields=null;
         var p=Objects.SelectedItem as Page;
         bool weather=module=="Weather"&&!preview;
         bool links=Links.Visibility==Visibility.Visible;
@@ -79,8 +90,9 @@ internal partial class Editor
         Inspector.ScrollToTop();
         PreviewTitle.Text=p!.Display+"    /    "+(diff?"同类对比":"参数预览");
         if(diff){ComparePages(p);return;}
-        if(p.Fields.Any(f=>f.Key=="Motion.Mode"))Trajectory(p);
-        else if(p.Group is "武器" or "弹头")Ranges(p);
+        if(p.Fields.Any(f=>f.Key=="Motion.Mode")){Trajectory(p);return;}
+        diagramFields=new(ReferenceEqualityComparer.Instance);
+        if(p.Group is "武器" or "弹头")Ranges(p);
         else ModelView(p);
     }
     void ComparePages(Page p)
@@ -157,9 +169,12 @@ internal partial class Editor
     static void Stamp(Canvas c,string text,double x,double y,Brush color)=>Place(c,new TextBlock{Text=text,FontSize=12,Foreground=color},x,y);
     void ModelView(Page p)
     {
+        Watch(ArtOf(p),"Image","Cameo");
+        Watch(p,"Primary","FootprintWidth","FootprintLength","Image","Cameo");
         string id=ArtId(p);
         var c=Chart(213);
         bool flying=p.Fields.Any(f=>f.Key is "FlightAltitude" or "Flight.TurnRadius" or "JetHeight");
+        if(flying)Watch(p,"FlightAltitude","JetHeight","Speed","ROT","Flight.BankDegrees","Flight.PitchDegrees","Flight.TurnRadius","Flight.TurnRate");
         double alt=Number(p,"FlightAltitude",Number(p,"JetHeight"));
         var y=flying?120-Math.Clamp(alt,0,8)*7:105;
         Ring(c,150,171,99,ColorOf("#304454"),.24).Fill=ColorOf("#6803080C");
@@ -208,7 +223,9 @@ internal partial class Editor
             var dock=new DockPanel();var read=Note("朝向 "+heading.ToString("0")+"°   ",Blue);read.Width=88;
             dock.Children.Add(read);
             var slider=new Slider{Minimum=0,Maximum=360,Value=heading,Style=(Style)FindResource("WeatherSlider")};
-            slider.ValueChanged+=(_,_)=>{heading=slider.Value;read.Text="朝向 "+heading.ToString("0")+"°";Paint();};
+            var frame=new PointerFrame(slider);
+            slider.ValueChanged+=(_,_)=>{heading=slider.Value;read.Text="朝向 "+heading.ToString("0")+"°";frame.Request(Paint);};
+            slider.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((_,_)=>frame.Flush()));
             dock.Children.Add(slider);InspectorBody.Children.Add(dock);
         }
         if(LayoutField(p) is {} layout)
@@ -243,6 +260,8 @@ internal partial class Editor
     {
         bool gun=p.Group=="武器";
         var head=gun?data.Index.Out(p).FirstOrDefault(e=>e.Key=="Warhead")?.To:p;
+        if(gun)Watch(p,"Warhead","Range","MinimumRange");
+        if(head!=null)Watch(head,"CellSpread","PercentAtMax");
         var r=Math.Clamp(Number(p,"Range"),0,10000);
         var min=Math.Clamp(Number(p,"MinimumRange"),0,10000);
         var blast=head==null?0:Math.Clamp(Number(head,"CellSpread"),0,10000);

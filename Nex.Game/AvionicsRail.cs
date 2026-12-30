@@ -20,6 +20,8 @@ public sealed partial class Ra2Game
     {
         Key.Alt=>"Alt",13=>"↵",_=>KeyBindings.Format(code)
     };
+    private static string CompactAvKey(int code) => code==0 ? "" :
+        KeyBindings.Format(code).Replace("Shift+","⇧").Replace("Ctrl+","^").Replace("Alt+","⌥");
     private void UpdateUnlocks()
     {
         bool need=_world.NeedsUpgrade(PlayerOwner,AvRules.UpgradeUnit);
@@ -110,7 +112,7 @@ public sealed partial class Ra2Game
         float reveal=_weatherSlide.Reveal;
         void KeyCell(float left,string label,int key,string action,int page,bool active)
         {
-            string shortcut=AvKeyName(key);
+            string shortcut=AvRules.TacticalKeys?CompactAvKey(key):"";
             AvButton(g,left,4,30,39,"",action,page,lit:active);
             bool hot=g.Hit(left,4,30,39);
             float mid=left+15,dy=hot&&Input.LeftDown?KeyTravel:0;
@@ -213,7 +215,7 @@ public sealed partial class Ra2Game
             Area(g,x+148,top,16,span,"rail");
         }
         AvButton(g,x+7,end+2,27,22,"∧","arrow",-1,ink:First>0?Snow:AvRim);
-        AvButton(g,x+35,end+2,98,22,"调度  "+AvKeyName(AvRules.KeyQueue)+"   "+(_deckOrders.Count+_avSites), "page",OrderPage,lit:_deckPage==OrderPage);
+        AvButton(g,x+35,end+2,98,22,"调度 "+(AvRules.TacticalKeys?CompactAvKey(AvRules.KeyQueue):"")+" "+(_deckOrders.Count+_avSites), "page",OrderPage,lit:_deckPage==OrderPage);
         AvButton(g,x+134,end+2,27,22,"∨","arrow",1,ink:_firstRow[Tab]<MaxScroll?Snow:AvRim);
     }
     private void DrawAvScope()
@@ -225,7 +227,7 @@ public sealed partial class Ra2Game
         if(!_hadPower)g.Box(SidebarLeft/s,0,168,g.H,Night,.22f);
         if(UseAlliedSignal)DrawAlliedSignal(g,x,y,w,h);
         else if(_avJammed&&_scopeReady)StaticNoise(g,x,y,w,h);
-        AvButton(g,x+w-21,y+1,20,18,AvKeyName(AvRules.KeyRadar) is {Length:>0} m?m:"+","page",RadarPage,lit:_deckPage==RadarPage,font:11);
+        AvButton(g,x+w-21,y+1,20,18,AvRules.TacticalKeys && CompactAvKey(AvRules.KeyRadar) is {Length:>0} m?m:"+","page",RadarPage,lit:_deckPage==RadarPage,font:11);
         if(_avJammed&&(!UseAlliedSignal||_signal.Feed==RadarFeed.Jammed))AvButton(g,x+4,y+h-23,w-8,21,"干扰   "+AvKeyName(AvRules.KeyJam)+"  校准","radar",ink:Amber);
         if(DeckLayers>=3 && (!UseAlliedSignal||_scopeReady) && !_avJammed && g.Hit(x,y,w,h))
             for(int i=0;i<10;i++)

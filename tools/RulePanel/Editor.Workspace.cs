@@ -80,14 +80,22 @@ internal partial class Editor
         };
         void Resize(Thumb grip,bool browser)
         {
-            double total=0;
-            grip.DragStarted+=(_,_)=>total=(browser?Side:CodeCol).ActualWidth;
-            grip.DragDelta+=(_,e)=>{
-                total+=browser?e.HorizontalChange:-e.HorizontalChange;
-                if(browser)browserRequest=total;else inspectorRequest=total;
+            var resizeFrame=new PointerFrame(grip);
+            // The grip itself moves with the column. Base each packet on the
+            // last arranged position and apply the newest request once per frame.
+            double requested=0;
+            void ApplyWidth()
+            {
+                if(browser)browserRequest=requested;else inspectorRequest=requested;
                 ArrangeWorkspace(workspaceWidth,workspaceHeight,browser);
+            }
+            grip.DragDelta+=(_,e)=>{
+                requested=browser?Side.ActualWidth+e.HorizontalChange:CodeCol.ActualWidth-e.HorizontalChange;
+                resizeFrame.Request(ApplyWidth);
             };
+            grip.DragCompleted+=(_,_)=>resizeFrame.Flush();
             grip.MouseDoubleClick+=(_,e)=>{
+                resizeFrame.Cancel();
                 if(browser)browserRequest=null;else inspectorRequest=null;
                 ArrangeWorkspace(workspaceWidth,workspaceHeight,browser);e.Handled=true;
             };
@@ -276,6 +284,7 @@ internal partial class Editor
             ("显示或收起对象栏","Ctrl + B"),("检查栏或操作图参数","Ctrl + J"),
             ("恢复默认布局","Ctrl + 0"),("返回关联对象","Alt + ←"),
             ("撤销 / 重做","Ctrl + Z / Y"),("微调数值","↑ ↓  或  Ctrl + 滚轮"),
+            ("拖动数值箭头","Shift 加速 · Esc 取消"),("操作图平移与复位","中键拖动 · 双击中键"),
             ("还原输入或返回上一层","Esc"),("核对改动后输出","Ctrl + S")})
         {
             var row=new DockPanel{Margin=new Thickness(0,6,0,6)};

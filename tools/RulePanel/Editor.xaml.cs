@@ -131,6 +131,7 @@ internal partial class Editor:Window
             movement=!movement;loading=true;Filter.Clear();loading=false;Render();
         };
         UseStudioCaption(this);
+        EnablePointerScroll(this);
         SourceInitialized+=(_,_)=>PlaceStartupWindow();
         Project.Text="NEX 测试版    ·    "+data.Files.Count+" 份配置";
         Project.ToolTip=data.Root;Title="NEX 调试台    /    "+data.Root;
@@ -219,7 +220,7 @@ internal partial class Editor:Window
         if(problemCount==0&&retryTrial)QueueTrial();
         WeatherScope.IsEnabled=WeatherImport.IsEnabled=WeatherExport.IsEnabled=Objects.IsEnabled=Groups.IsEnabled=Search.IsEnabled=Filter.IsEnabled=problemCount==0;
         RefreshStudio();
-        int count=data.Changes.Count();
+        int count=editedFields.Count;
         Review.Content=preview&&!materialOpen?"返回编辑":count==0?"查看改动":$"改动   {count}";
         Review.Foreground=count>0||preview?Gold:Ink;
         Mode.Foreground=rawView?Gold:Ink;
@@ -258,10 +259,10 @@ internal partial class Editor:Window
         Star.Visibility=ShowIf(!preview&&page!=null);
         Pins.Background=pinsOnly?ThemeBrush("Selected"):Brushes.Transparent;
         current=entries.DistinctBy(e=>e.F).Select(e=>(e.F,e.Tag)).ToList();
+        bool restored=PrepareRows(filtering,entries,page);
         weatherInputs.Clear();weatherInvalid.Clear();
-        PrepareRows(filtering);
-        rowsToShow=entries;rowsShown=0;moreRows=null;spans.Clear();
-        AppendRows(!preview && page?.SourceName==Nex.Core.VolcanoTuning.FileName ? entries.Count : module=="Weather"?16:12);
+        rowsToShow=entries;spans.Clear();
+        if(!restored)AppendRows(!preview && page?.SourceName==Nex.Core.VolcanoTuning.FileName ? entries.Count : module=="Weather"?16:12);
         RenderPreview();
         UpdateEmptyState(page);
         Rows.ScrollToTop();
@@ -271,6 +272,7 @@ internal partial class Editor:Window
             RefreshWeatherSummary();
         }
         if(!filtering||Inspector.Visibility!=Visibility.Visible)DrawLinks();
+        QueueRows();
         SourceTitle.Text=SourceName(current.FirstOrDefault().F?.File.Name??"");
         Tip.ToolTip=null;SourceTitle.ToolTip=null;
         Tip.Text=preview?"核对改动后，点击输出到 NEX。":module switch{
@@ -297,6 +299,20 @@ internal partial class Editor:Window
         Tip.Text=(used.Length>0?used+"  ":"")+(info.Length>0?info+"  ":"")+"原值    "+Show(f,f.Original);
         Tip.ToolTip=Tip.Text;
         if(CodeScroll.Visibility==Visibility.Visible && spans.TryGetValue(f,out var line))CodeScroll.ScrollIntoView(line);
+    }
+    readonly Dictionary<(string[] Codes,bool Raw),Choice[]> choiceLabels=new();
+    Choice[] ChoicesFor(Field f,string[] options)
+    {
+        if(options.Length==0)return [];
+        // Weapon and projectile pickers have the same stable catalog across units.
+        // Unknown or differently cased authored IDs must still round-trip.
+        bool share=options.Length>12 && f.Menu==null && f.Weather==null && !f.Boolean &&
+            Store.Link(f.Key)!=null && !options.Contains("") &&
+            options.Contains(f.Original) && options.Contains(f.Value);
+        if(share && choiceLabels.TryGetValue((options,rawView),out var choices))return choices;
+        choices=options.Append(f.Original).Append(f.Value).Distinct().Select(id=>new Choice(id,Show(f,id))).ToArray();
+        if(share&&choiceLabels.Count<48)choiceLabels[(options,rawView)]=choices;
+        return choices;
     }
     void AddField(Field f)
     {
@@ -342,10 +358,8 @@ internal partial class Editor:Window
             return;
         }
         var options=data.Options(f);
-        var choices=options.Length==0?Array.Empty<Choice>():options.Append(f.Original).Append(f.Value).Distinct().Select(id=>{
-            return new Choice(id,Show(f,id));
-        }).ToArray();
-        Control input=options.Length>0?new ComboBox{ItemsSource=choices,SelectedValuePath="Code",SelectedValue=f.Value}:
+        var choices=ChoicesFor(f,options);
+        Control input=options.Length>0?new ComboBox{ItemsSource=choices,IsSynchronizedWithCurrentItem=false,SelectedValuePath="Code",SelectedValue=f.Value}:
             new TextBox{Text=f.Value,Tag=Show(f,""),FontFamily=new FontFamily("Consolas, Microsoft YaHei UI")};
         input.Height=34;input.FontSize=14;
         System.Windows.Automation.AutomationProperties.SetName(input,alias);
@@ -510,6 +524,7 @@ internal partial class Editor:Window
         TestStudio(Shot,folder);
         TestWorkspace(Shot);
         TestMaterialWorkspace(Shot);
+        TestPointerInput();
         Shot("rules",1300,820);
         if(!Contents().Contains("生命值 = ")||Contents().Contains("Strength ="))throw new Exception("中文预览失败");
         Mode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

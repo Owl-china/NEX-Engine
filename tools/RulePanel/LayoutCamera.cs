@@ -23,12 +23,18 @@ internal sealed class LayoutCamera
     float distance;
     bool framed;
     internal Vector3 Eye=>pivot+Depth*distance;
+    internal LayoutCamera Snapshot()=>(LayoutCamera)MemberwiseClone();
     internal bool InFront(Vector3 p)=>!Perspective||Vector3.Dot(p-pivot,Depth)<distance*.96f;
     internal void Focus(Vector3 at)
     {
         pivot=at;origin=new(400,270,0);
     }
     Vector3 origin;
+    internal Point Origin=>new(origin.X,origin.Y);
+    internal void Pan(System.Windows.Vector shift)
+    {
+        origin+=new Vector3((float)shift.X,(float)shift.Y,0);
+    }
     float Zoom=>(float)Scale*fit;
     internal LayoutCamera(LayoutAngle angle,StudioAssets.Plan plan)
     {
@@ -105,11 +111,12 @@ internal sealed class LayoutCamera
         Right=new(1,-1,0);Down=new(.5f,.5f,-Nex.Core.ModelLayout.Vertical);
         Depth=Vector3.Normalize(new(1,1,1/Nex.Core.ModelLayout.Vertical));
     }
-    internal void Wheel(Point at,double factor)
+    internal void Wheel(Point at,double factor,double min=.1,double max=6)
     {
-        double next=Math.Clamp(Scale*factor,.1,6);
+        double next=Math.Clamp(Scale*factor,min,max);
+        if(next==Scale)return;
         var focus=new Vector3((float)at.X,(float)at.Y,0);
-        origin=next<=1?new(400,270,0):focus+(origin-focus)*(float)(next/Scale);
+        origin=focus+(origin-focus)*(float)(next/Scale);
         Scale=next;
     }
     internal Vector3 Axis(Vector3 v)=>new(Vector3.Dot(Right,v)*Zoom,Vector3.Dot(Down,v)*Zoom,Vector3.Dot(Depth,v));
@@ -141,11 +148,15 @@ internal partial class Editor
         internal readonly Border Tile;
         internal readonly Canvas Overlay=new(){Background=Brushes.Transparent};
         internal readonly Border Viewport=new(){Background=Brushes.Transparent};
-        internal readonly Image Art=new(){Stretch=Stretch.Fill};
+        internal readonly Image Art=new(){Stretch=Stretch.Fill,IsHitTestVisible=false};
         internal readonly TextBlock Caption,Info;
         internal readonly Button Expand=new(){Width=27,Height=25,Padding=new Thickness(5),Margin=new Thickness(0,2,4,2)};
         bool compactHeader;
-        internal readonly Canvas GridLines=new();
+        Point? lastGridCenter;
+        (double Yaw,double Pitch)? lastAxes;
+        StudioAssets.LayoutRenderer? raster;
+        internal StudioAssets.LayoutRenderer Raster=>raster??=new();
+        internal readonly Canvas GridLines=new(){IsHitTestVisible=false};
         internal readonly Grid Frame;
         internal readonly List<Point> Labels=[];
         internal readonly int[] Hits;
@@ -189,9 +200,11 @@ internal partial class Editor
         }
         internal void RedrawGrid()
         {
-            GridLines.Children.Clear();
             if(Orbit)
             {
+                if(lastAxes==(Camera.Yaw,Camera.Pitch))return;
+                lastAxes=(Camera.Yaw,Camera.Pitch);
+                GridLines.Children.Clear();
                 // A fixed square grid would imply a parallel projection.
                 foreach(var (axis3,brush,tag) in new[]{(Vector3.UnitX,Gold,"前"),(Vector3.UnitY,Pale,"右"),(Vector3.UnitZ,Blue,"上")})
                 {
@@ -202,20 +215,42 @@ internal partial class Editor
                 return;
             }
             var origin=Camera.Project(Vector3.Zero);
+            if(lastGridCenter==origin)return;
+            lastGridCenter=origin;
+            GridLines.Children.Clear();
             for(int x=0;x<800;x+=50)Stroke(GridLines,x,0,x,540,Line);
             for(int y=20;y<540;y+=50)Stroke(GridLines,0,y,800,y,Line);
             var axis=ColorOf("#516983");
             Stroke(GridLines,0,origin.Y,800,origin.Y,axis,1.5);
             Stroke(GridLines,origin.X,0,origin.X,540,axis,1.5);
         }
-        internal void Paint(StudioAssets.Plan plan,StudioAssets.LayoutRenderer renderer,bool cuts,bool small)
+        // Capture all WPF state on the dispatcher. Each worker gets only CPU
+        // buffers and value data. Present the image and its hit map in one frame.
+        readonly record struct Job(StudioAssets.LayoutRenderer Buffer,LayoutCamera Camera,int[] Hits);
+        internal static void Rasterize(LayoutPane[] panes,StudioAssets.Plan plan,bool cuts)
         {
+            List<Job>? batch=null;
+            foreach(var pane in panes)
+                if(pane.Dirty&&pane.Tile.Visibility==Visibility.Visible)
+                    (batch??=new(panes.Length)).Add(new(pane.Raster,pane.Camera.Snapshot(),pane.Hits));
+            if(batch==null)return;
+            var scene=new StudioAssets.Plan.Scene(plan,cuts);
+            void PaintView(int index)
+            {
+                var job=batch[index];
+                job.Buffer.Rasterize(scene,job.Camera,job.Hits);
+            }
+            if(batch.Count==1)PaintView(0);
+            else Parallel.For(0,batch.Count,PaintView);
+        }
+        internal void Paint(bool small)
+        {
+            Caption.FontSize=small?13:15;
             if(!Dirty)return;
             Dirty=false;
             RedrawGrid();
-            Art.Source=renderer.Render(plan,Art.Source as WriteableBitmap,Camera,cuts,Hits);
+            Art.Source=Raster.Present(Art.Source as WriteableBitmap);
             Describe();
-            Caption.FontSize=small?13:15;
         }
         void Describe()
         {

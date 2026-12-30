@@ -26,7 +26,7 @@ public sealed partial class Ra2Game
             float edge=AvRight+15;
             Glass(g,edge-27,y,27,92);
             AvButton(g,edge-27,y,27,92,"","dxTab",_dxPage,flat:true);
-            g.Text(AvKeyName(Dx.KeyDrawer),edge-13,y+8,11,AvBlue,1,.5f,24);
+            g.Text(CompactAvKey(Bindings["NexAvDrawer"]),edge-13,y+8,11,AvBlue,1,.5f,24);
             g.Text("副",edge-13,y+29,14,Snow,1,.5f);g.Text("屏",edge-13,y+49,14,Snow,1,.5f);
             g.Line(edge-10,y+74,edge-16,y+79,AvBlue);g.Line(edge-16,y+79,edge-10,y+84,AvBlue);
             if(_dxReady.Count>0)AvButton(g,edge-182,y+27,150,33,DeckTitle(_dxReady[0])+"  可用","dxGo",0,_dxReady[0],ink:Online);
@@ -98,7 +98,14 @@ public sealed partial class Ra2Game
         else g.Text(DeckTitle(id),x+40,y+22,12,AvPale,1,.5f,76);
         g.Corners(x,y,80,64,AvRim,6);
         g.Text(DeckTitle(id),x+94,y+2,18,Snow,max:177);
-        g.Text($"$ {DxCost(i):N0}   /   "+(DxAvailable(i)?"可用":Needs(i)),x+94,y+36,12,AvPale,max:180);
+        g.Text($"$ {DxCost(i):N0}   /   "+(DxAvailable(i)?"可用":Needs(i)),x+94,y+27,12,AvPale,max:180);
+        if(ShowProductionTimes)
+        {
+            string time=i.ProductType is {} product?_world.PreviewProduct(product) is var line?
+                $"{line.Work:0.#}s  "+LineMessage(line):"":
+                $"施工 {_world.NewSiteSeconds(BuildingCatalog.Get(id)):0.#}s + 上线 {_world.SiteOnlineSeconds:0.#}s";
+            g.Text(time,x+94,y+47,11,Ice,max:180);
+        }
         if(Dx.Favorites)AvButton(g,x+280,y,112,29,_dxStars.Contains(id)?"取消常用":"加入常用","dxStar",data:id,lit:_dxStars.Contains(id));
         if(Dx.Alerts && restriction==null)AvButton(g,x+280,y+34,112,30,_dxReady.Contains(id)?"已就绪 · 清除":_dxAlerts.Contains(id)?"取消提醒":"解锁及资金提醒","dxAlert",data:id,lit:_dxAlerts.Contains(id));
         bool unit=i.ProductType!=null;
@@ -115,10 +122,12 @@ public sealed partial class Ra2Game
             {
                 var v=UnitRules.Get(type);var f=InfantryRules.Get(type);
                 float speed=v?.Speed??f?.Speed??0,damage=v?.Damage??f?.Damage??0,range=v?.Range??f?.Range??0;
-                var wh=WarheadRules.Get(WeaponRules.Get(v?.PrimaryWeapon??f?.PrimaryWeapon)?.Warhead);
+                var weapon=WeaponRules.Get(v?.PrimaryWeapon??f?.PrimaryWeapon);
+                var wh=WarheadRules.Get(weapon?.Warhead);
+                string reach=range<=0?"—":weapon is {MinimumRange:>0} ? $"{weapon.MinimumRange:0.#}–{range:0.#}" : $"{range:0.#}";
                 g.Text($"{DeckTitle(type)}   ${DxCost(_dxCatalog[type].Item)}",l,y+114,14,Snow,max:188);
                 g.Text($"耐久 {v?.MaxHp??f?.MaxHp??0:0}    装甲 {v?.ArmorTier??1}",l,y+142,12,AvPale);
-                g.Text($"速度 {speed:0.#}    火力 {damage:0.#}    射程 {range:0.#}",l,y+165,12,AvPale,max:188);
+                g.Text($"射程 {reach}   火力 {damage:0.#}   速度 {speed:0.#}",l,y+165,12,AvPale,max:188);
                 g.Text(wh==null?"特殊武器 / 无常规弹头":$"弹头倍率  甲1 {wh.ModifierFor(1):0%}    甲3 {wh.ModifierFor(3):0%}",l,y+188,11,AvBlue,max:188);
             }
             Stats(id,x);
@@ -132,8 +141,8 @@ public sealed partial class Ra2Game
         {
             if(!unit)
             {
-                var d=BuildingCatalog.Get(id);int balance=_world.PowerFor(PlayerOwner)+d.Power;
-                g.Text($"占地 {d.Width} × {d.Height}    电力 {d.Power:+0;-0;0} MW    建成后余量 {balance} MW",x,y+118,14,balance<0?Amber:Snow,max:392);
+                var d=BuildingCatalog.Get(id);int balance=_world.PreviewGrid(d).Reserve;
+                g.Text($"占地 {d.Width} × {d.Height}    电力 {d.Power:+0;-0;0} MW    含在建余量 {balance} MW",x,y+118,14,balance<0?Amber:Snow,max:392);
                 g.Text("战损记录   /   点击预览原址",x,y+153,12,AvBlue);
                 int n=0;
                 foreach(var loss in _world.Ruins.AsEnumerable().Reverse().Take(6))
@@ -181,9 +190,10 @@ public sealed partial class Ra2Game
         {
             float v=y+105+row++*41;
             AvButton(g,x,v,195,35,"","dxOrder",data:j,flat:true);
-            g.Text($"#{(j.Carrier>=0?j.Carrier:j.Building)}   "+DeckTitle(j.Type)+(j.Bill.Team>0?$"  G{j.Bill.Team}":j.Bill.Destination!=null?"  →":""),x+3,v+5,13,Snow,max:115);
+            g.Text($"#{(j.Carrier>=0?j.Carrier:j.Building)}   "+DeckTitle(j.Type)+(j.Bill.Team>0?$"  G{j.Bill.Team}":j.Bill.Destination!=null?"  →":""),x+3,v,12,Snow,max:115);
             g.Text(OrderStatus(j),x+188,v+6,12,j.Bill.Waiting?Amber:AvBlue,1,1,70);
-            Meter(g,x+3,v+29,184,j.Bill.Progress,j.Bill.Held?Amber:AvBlue);
+            g.Text($"已付 ${j.Bill.Paid:N0}   待付 ${j.Bill.Outstanding:N0}",x+3,v+15,10,Mist,max:184);
+            Meter(g,x+3,v+31,184,j.Bill.Progress,j.Bill.Held?Amber:AvBlue);
             if(Dx.Orders)AvButton(g,x+200,v,59,33,"插队","dxFirst",data:j);
             AvButton(g,x+263,v,60,33,j.Bill.Held?"继续":"暂停","dxHold",data:j);
             if(Dx.Track)AvButton(g,x+327,v,65,33,"跟拍","dxWatch",data:j,lit:j.Bill.Watched);

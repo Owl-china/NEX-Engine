@@ -189,7 +189,7 @@ public sealed partial class Ra2Game
             return false;
         }
         if(SkillModal||_avHidden||_deckPage is SalePage or RadioPage)return false;
-        if(b==BattleButton.Hotkey&&Dx.KeyDrawer!=0&&Input.EventChord==Dx.KeyDrawer)
+        if(b==BattleButton.Hotkey&&Bindings["NexAvDrawer"]!=0&&Input.EventChord==Bindings["NexAvDrawer"])
         {
             if(_deckPage==DrawerPage)AvOpen(0);else DrawerOpen(_dxPage);
             return true;
@@ -211,7 +211,7 @@ public sealed partial class Ra2Game
                 if(TryClickBuildPanel())
                 {
                     if(resuming||_world.QueuedCountFor(PlayerOwner,_dxPressed)>oldCount)DrawerPulse(_dxPressed);
-                    else Notice("检查产线容量、科技与停机位");
+                    else Notice(LineMessage(_world.PreviewProduct(_dxPressed)));
                     RefreshConsoleOrders();
                 }
             }
@@ -272,7 +272,15 @@ public sealed partial class Ra2Game
             switch(a.Id)
             {
                 case "dxOrder":FocusOrder(j);break;
-                case "dxFirst":_world.Expedite(j.Bill);break;
+                case "dxFirst":
+                    var previous=_deckOrders.FirstOrDefault(k=>k.AtFront&&k.Building==j.Building&&k.Carrier==j.Carrier);
+                    if(_world.Expedite(j.Bill))
+                    {
+                        string next=previous.Bill==null||previous.Bill==j.Bill?"":" · 下一单 "+DeckTitle(previous.Type);
+                        var first=j with {AtFront=true};
+                        Notice($"{DeckTitle(j.Type)} · 已付 ${j.Bill.Paid:N0} · {OrderStatus(first)}"+next);
+                    }
+                    break;
                 case "dxWatch":j.Bill.Watched=!j.Bill.Watched;break;
                 case "dxHold":j.Bill.Held=!j.Bill.Held;break;
             }

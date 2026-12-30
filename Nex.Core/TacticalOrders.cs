@@ -29,10 +29,13 @@ public sealed partial class GameWorld
                 _plans[u]=new Plan{Nodes=route,Engage=attackMove};
     }
 
+    public static bool CanGuard(Unit u,Unit? escort) =>
+        !u.IsDead && !u.IsLoaded && !u.InMotion && !u.IsAircraft && !u.IsDeployTransactional &&
+        u!=escort && (escort==null || escort.Owner==u.Owner);
+
     public void OrderGuard(Unit u,Unit? escort,float radius)
     {
-        if(u.IsDead || u.IsLoaded || u.InMotion || u.IsAircraft || u.IsDeployTransactional || u==escort ||
-            escort!=null && escort.Owner!=u.Owner)return;
+        if(!CanGuard(u,escort))return;
         OrderStop(u);
         u.ScanDelay=0;
         u.PlayerStopped=false;

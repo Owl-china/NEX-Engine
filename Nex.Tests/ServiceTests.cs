@@ -98,6 +98,9 @@ internal static partial class StockParityTests
         t.Check(jet.ParkedPadIndex>=0 && jet.GroundAmmo==0,"入侵者完成攻击并返航停稳");
         Advance(air,17.7f);
         t.Check(jet.GroundAmmo==0 && air.RearmProgressOf(jet,AircraftWeaponKind.Ground)>.95f,"机场不提前补弹");
+        air.OrderAttack(new[]{jet},aim);
+        t.Check(jet.ParkedPadIndex>=0 && !jet.IsAirborne && air.RearmProgressOf(jet,AircraftWeaponKind.Ground)>.95f,
+            "空弹仓点名拒绝，不中断停机补给");
         Advance(air,.6f);
         t.Equal(1,jet.GroundAmmo,"机场 18 秒后补满");
         var carrier=sea.Spawn("dest",0,44,44,1);

@@ -39,7 +39,17 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     public string[]? Menu;
     public double? Minimum,Maximum;
     public bool Vector;
-    public bool? RestorePresence;
+    bool? restorePresence;
+    public bool? RestorePresence
+    {
+        get=>restorePresence;
+        set
+        {
+            if(restorePresence==value)return;
+            restorePresence=value;
+            File.Edited?.Invoke(this);
+        }
+    }
     public string SimpleGroup="", SimpleHelp="", SimpleTitle="";
     public bool Whole,Switch;
     public bool InStudio=>!Store.Eq.Equals(Section,"SnowTracks");
@@ -230,6 +240,7 @@ sealed class Store
     public static readonly StringComparer Eq=StringComparer.OrdinalIgnoreCase;
     public readonly Dictionary<string,Page> References=new(Eq);
     public readonly Dictionary<string,string[]> Lists=new(Eq);
+    readonly Dictionary<string,string[]> linkedCodes=new(Eq);
     static readonly Dictionary<string,string> Titles=new(Eq)
     {
         ["GyreSpawn"]="漩涡随机刷新",["GyreDrift"]="漩涡移动与停留",["GyreAudio"]="漩涡音效",
@@ -377,7 +388,12 @@ sealed class Store
         if(f.Key=="Sequence" && f.File.Name!="artmd.ini")return [];
         if(f.Key=="Warhead" && f.Original.Contains(','))return [];
         if(f.Boolean)return f.Choices().Append(f.Original).Distinct().ToArray();
-        if(Link(f.Key) is {} group && f.File.Name!="rulesmd.ini")return References.Values.Where(p=>p.Group==group).Select(p=>p.Code).Append("none").Append(f.Original).Distinct(Eq).Order().ToArray();
+        if(Link(f.Key) is {} group && f.File.Name!="rulesmd.ini")
+        {
+            if(!linkedCodes.TryGetValue(group,out var ids))
+                linkedCodes[group]=ids=References.Values.Where(p=>p.Group==group).Select(p=>p.Code).Append("none").Distinct(Eq).Order().ToArray();
+            return ids.Contains(f.Original,Eq)?ids:ids.Append(f.Original).Order().ToArray();
+        }
         return Lists.GetValueOrDefault(f.Key)??[];
     }
 

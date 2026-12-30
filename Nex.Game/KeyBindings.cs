@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Nex.Core;
 using Nex.Engine;
 using Nex.Engine.Formats;
 
@@ -24,7 +25,18 @@ internal sealed class KeyBindings
     internal static KeyBindings Load(string path)
     {
         string Read(string file) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"rules",file));
-        var keys = new KeyBindings(Read("keyboardmd.ini"), Read("KeyCommands.ini"));
+        // 设置界面可能早于首局打开。沿用引擎的 INI 解析器和本地覆盖顺序。
+        var av = new AvionicsRules();
+        var drawer = new DrawerRules();
+        foreach (string name in new[]{"rulesmd.ini","rulesmd.beta.ini"})
+        {
+            var file=Path.Combine(AppContext.BaseDirectory,"rules",name);
+            if (!File.Exists(file)) continue;
+            var sections=UnitRules.ParseSections(File.ReadAllText(file));
+            av=av.Apply(sections);
+            drawer=drawer.Apply(sections);
+        }
+        var keys = new KeyBindings(Read("keyboardmd.ini"), Read("KeyCommands.ini"), av, drawer);
         try { if (File.Exists(path)) keys.Restore(File.ReadAllText(path)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         { keys.Warning = "无法读取个人配置，已使用默认键位"; }
@@ -47,7 +59,8 @@ internal sealed class KeyBindings
         return !control ? SelectionChange.Replace : box ? SelectionChange.Add : SelectionChange.Toggle;
     }
     internal string Warning { get; private set; } = "";
-    internal KeyBindings(string original,string config)
+    internal readonly bool PageAtSidebar, RecentOrderDragGuard, ProtectEmptyTeam;
+    internal KeyBindings(string original,string config,AvionicsRules? av=null,DrawerRules? drawer=null)
     {
         var extras = IniFile.ParseText(config);
         Battle = extras.GetSection("Battle")!;
@@ -67,6 +80,36 @@ internal sealed class KeyBindings
                 var label = labels.ReadString(stem.TrimEnd('_'),"开发调试|"+id)!.Split('|');
                 Items.Add(new(id,label[0],label[1]+(n==0?"":" "+(n==10 && id.StartsWith("Team")?0:n)),section.ReadInt(id),n));
             }
+        PageAtSidebar=Battle.ReadBool("PageAtSidebar",true);
+        RecentOrderDragGuard=Battle.ReadBool("RecentOrderDragGuard",false);
+        ProtectEmptyTeam=Battle.ReadBool("ProtectEmptyTeam",true);
+        av??=new();
+        drawer??=new();
+        var used=Items.Where(i=>i.Default!=0).Select(i=>i.Default).ToHashSet();
+        var modifiers=Battle.ReadString("AvFallbackModifiers","256,512,1024,1536")!.Split(',')
+            .Select(s=>int.TryParse(s,out int n)?n:0).Where(n=>n is 256 or 512 or 1024 or 768 or 1280 or 1536 or 1792).Prepend(0).ToArray();
+        void AddAv(string action,int key)
+        {
+            string id="NexAv"+action;
+            var label=labels.ReadString(id,"盟军航电|"+action)!.Split('|');
+            int code=key==0 ? 0 : modifiers.Select(mask=>key|mask).FirstOrDefault(v=>Allowed(v)&&!used.Contains(v));
+            if (code!=0) used.Add(code);
+            Items.Add(new(id,label[0],label[1],code,0));
+        }
+        AddAv("Menu", av.KeyMenu);
+        AddAv("Radar", av.KeyRadar);
+        AddAv("Jam", av.KeyJam);
+        AddAv("Hide", av.KeyHide);
+        AddAv("Pause", av.KeyPause);
+        AddAv("Overlay", av.KeyOverlay);
+        AddAv("Mark", av.KeyMark);
+        AddAv("Comms", av.KeyComms);
+        AddAv("Queue", av.KeyQueue);
+        AddAv("Weather", av.KeyWeather);
+        AddAv("Weapon", av.KeyWeapon);
+        AddAv("Storm", av.KeyStorm);
+        AddAv("Chrono", av.KeyChrono);
+        AddAv("Drawer", drawer.KeyDrawer);
         Apply(Defaults());
     }
 
@@ -77,8 +120,39 @@ internal sealed class KeyBindings
     internal KeyEntry? Resolve(int code) => actions.GetValueOrDefault(code);
     internal bool Pressed(InputState input,string id) => this[id]!=0 && input.PressedChord==this[id];
 
+    // 供既有航电 HUD 和按键处理共用。换局重读规则或保存个人改键后再生成一次。
+    private AvionicsRules? avSource, avMapped;
+    internal AvionicsRules Avionics(AvionicsRules source)
+    {
+        if (ReferenceEquals(avSource,source) && avMapped!=null) return avMapped;
+        avSource=source;
+        return avMapped=source with
+        {
+            KeyMenu=this["NexAvMenu"],
+            KeyRadar=this["NexAvRadar"],
+            KeyJam=this["NexAvJam"],
+            KeyHide=this["NexAvHide"],
+            KeyPause=this["NexAvPause"],
+            KeyOverlay=this["NexAvOverlay"],
+            KeyMark=this["NexAvMark"],
+            KeyComms=this["NexAvComms"],
+            KeyQueue=this["NexAvQueue"],
+            KeyWeather=this["NexAvWeather"],
+            KeyWeapon=this["NexAvWeapon"],
+            KeyStorm=this["NexAvStorm"],
+            KeyChrono=this["NexAvChrono"],
+        };
+    }
+    internal bool PageKeyEnabled(int chord,bool overScrollableBar) =>
+        !PageAtSidebar || (chord&255) is not (Key.Left or Key.Right or Key.Up or Key.Down) || overScrollableBar;
+    internal bool BlocksPan(int chord,bool overScrollableBar) =>
+        Resolve(chord) is {} entry && (entry.Id is not ("SidebarPageUp" or "SidebarPageDown") ||
+            PageKeyEnabled(chord,overScrollableBar));
+    internal bool CanStoreTeam(int selectedCount) => !ProtectEmptyTeam || selectedCount>0;
+
     private void Apply(Dictionary<string,int> draft)
     {
+        avSource=avMapped=null;
         codes.Clear();
         actions.Clear();
         foreach (var item in Items)
@@ -97,6 +171,12 @@ internal sealed class KeyBindings
         foreach (var item in Items)
             if (section.ReadString(item.Id) is {} value && int.TryParse(value,out int code) &&
                 Allowed(code) && (code!=0 || item.Id!="Options")) draft[item.Id]=code;
+        // 新增动作不能让已保存的个人键位整表失效。旧存档占用的新默认键仅解绑新动作。
+        foreach(var item in Items)
+            if ((item.Id.StartsWith("NexAv",StringComparison.Ordinal) || item.Id.StartsWith("TeamClear_",StringComparison.Ordinal)) &&
+                item.Default!=0 && section.ReadString(item.Id)==null &&
+                Items.Any(i=>i!=item && draft[i.Id]==item.Default && section.ReadString(i.Id)!=null))
+                draft[item.Id]=0;
         if (Unique(draft)) Apply(draft);
         else Warning = "个人配置中有重复绑定，已加载默认键位";
     }

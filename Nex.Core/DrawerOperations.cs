@@ -143,30 +143,8 @@ public sealed partial class GameWorld
         if(Drawer is not {} cfg||ProductCatalog.Get(type)==null||
            destination is {} p&&(!cfg.DragDeploy||!IsInside(p.X,p.Y))||
            team!=0&&(!_rosters.ContainsKey(team)||!cfg.Reinforce))return null;
-        if(ProductCatalog.IsCarrierDeckVariant(type))
-        {
-            var carrier=_units.Where(u=>u.Owner==Commander&&!u.IsDead&&!u.Suspended&&IsCarrier(u)&&ProductionQueueCount(u,type)<MaxProductionQueue)
-                .MinBy(u=>ProductionQueueCount(u));
-            if(carrier==null||!QueueSidebarUnit(carrier,type))return null;
-        }
-        else
-        {
-            Structure? best=null;int fewest=int.MaxValue;
-            bool pinned=AssignedFactory.TryGetValue(type,out int id);
-            foreach(var s in _structures)
-            {
-                if(s.Owner!=Commander||s.IsUnderConstruction||s.IsDead||s.IsPacking||!ProductCatalog.CanProduce(s.Type,type))continue;
-                if(pinned&&s.Id==id){best=s;break;}
-                if(ProductionQueueCount(s,type)>=MaxProductionQueue)continue;
-                int jobs=ProductionQueueCount(s);
-                bool offline=s.FactoryHeld||s.Disconnected;
-                bool previousOffline=best!=null&&(best.FactoryHeld||best.Disconnected);
-                if(best==null||!offline&&previousOffline||offline==previousOffline&&jobs<fewest){fewest=jobs;best=s;}
-            }
-            if(best==null||!QueueSidebarUnit(best,type))return null;
-            if(pinned&&best.Id!=id)AssignedFactory.Remove(type);
-        }
-        var bill=_production[^1].Bill!;
+        var bill=OrderFromSidebar(type);
+        if(bill==null)return null;
         bill.Destination=destination;bill.Team=team;
         return bill;
     }

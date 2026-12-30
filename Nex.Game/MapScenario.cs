@@ -183,6 +183,24 @@ internal static class MapScenario
     /// <summary>该地图归属是否中立（中立建筑不参与逻辑，只作为地图景物）。</summary>
     public static bool IsNeutralOwner(string owner, Faction faction) => OwnerSide(owner, faction) < 0;
 
+#if NEX_BETA
+    // Count mapped, non-neutral placements only. Blocked terrain can still prevent placement.
+    internal static string OpeningLabel(MapFile map, Faction faction)
+    {
+        int own=0, enemy=0;
+        bool yard=false;
+        foreach (var p in map.Structures)
+        {
+            if (!TryGetBuildingType(p.Type,out var type)) continue;
+            int side=OwnerSide(p.Owner,faction);
+            if (side == Scenario.PlayerOwner) { own++; yard |= BuildingCatalog.IsConstructionYard(type); }
+            else if (side == Scenario.EnemyOwner) enemy++;
+        }
+        return own+enemy == 0 ? "双方基地车开局" :
+            $"预设 我 {own} / 敌 {enemy}  ·  {(yard ? "建造场" : "基地车")}";
+    }
+#endif
+
     public static void Build(GameWorld world, MapFile map, Faction faction, bool skirmish = false)
     {
 #if !NEX_BETA
@@ -243,7 +261,14 @@ internal static class MapScenario
         // 3. 地图没有基地 / 基地车 / 矿车的一方才补默认开局
         var center = (map.Width + map.Height - 1) / 2;
         var playerCell = FindBaseCell(world, WaypointOf(map, 0, center, center));
-        var enemyCell = FindBaseCell(world, WaypointOf(map, 1, center + 4, center + 4));
+        var enemyOrigin = WaypointOf(map, 1, center + 4, center + 4);
+#if NEX_BETA
+        // Never move scripted objects. Separate only generated fallback vehicles.
+        var enemyCell = FindBaseCell(world,enemyOrigin,
+            skirmish && !hasBase[0] && !hasBase[1] && !hasMcv[0] && !hasMcv[1] ? playerCell : null);
+#else
+        var enemyCell = FindBaseCell(world,enemyOrigin);
+#endif
 
         if (!hasBase[0] && !hasMcv[0])
             SpawnMcv(world, faction == Faction.Soviet ? "smcv" : "amcv", Scenario.PlayerOwner, playerCell);
@@ -369,7 +394,11 @@ internal static class MapScenario
 
     private static void SpawnMcv(GameWorld world, string type, int owner, (int X, int Y) cell)
     {
-        var unit = world.Spawn(type, owner, cell.X + 0.5f, cell.Y + 0.5f, 2f);
+        float offset = .5f;
+#if NEX_BETA
+        if(world.Experience.CenterMcv) offset=BaseFootprint / 2f - .5f;
+#endif
+        var unit = world.Spawn(type, owner, cell.X + offset, cell.Y + offset, 2f);
         unit.CanRetreat = false;
     }
 
@@ -399,8 +428,14 @@ internal static class MapScenario
     }
 
     /// <summary>找一块能容纳基地车的 4×4 空地；找不到时返回原点。</summary>
-    private static (int X, int Y) FindBaseCell(GameWorld world, (int X, int Y) origin)
+    private static (int X, int Y) FindBaseCell(GameWorld world, (int X, int Y) origin,
+        (int X,int Y)? other = null)
     {
+#if NEX_BETA
+        // Prefer the closest safe footprint. Keep the widest available separation on a cramped island.
+        int best=-1;
+        var fallback=origin;
+#endif
         for (var radius = 0; radius <= SearchRadius; radius++)
         {
             for (var dy = -radius; dy <= radius; dy++)
@@ -413,12 +448,30 @@ internal static class MapScenario
 
                     var x = origin.X + dx;
                     var y = origin.Y + dy;
+#if NEX_BETA
+                    if(world.Experience.CenterMcv)
+                    {
+                        if(!world.CanSettle(null,x,y,BaseFootprint,BaseFootprint)) continue;
+                        if(other is {} anchor)
+                        {
+                            int u=x-anchor.X,v=y-anchor.Y,dist=u*u+v*v;
+                            if(Math.Abs(u)<BaseFootprint && Math.Abs(v)<BaseFootprint) continue;
+                            if(dist>best) { best=dist; fallback=(x,y); }
+                            int min=world.Experience.MinStartCells;
+                            if(dist<min*min) continue;
+                        }
+                        return (x,y);
+                    }
+#endif
                     if (HasClearArea(world, x, y))
                         return (x, y);
                 }
             }
         }
 
+#if NEX_BETA
+        if(best>=0) return fallback;
+#endif
         return origin;
     }
 

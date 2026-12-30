@@ -50,6 +50,7 @@ internal partial class Editor
             MinWidth=Math.Min(Math.Min(416,width),work.Width),MinHeight=Math.Min(Math.Min(375,height),work.Height),
             FontFamily=FontFamily,FontSize=14,Content=chrome,UseLayoutRounding=true,SnapsToDevicePixels=true,ShowInTaskbar=false};
         UseStudioCaption(window);
+        EnablePointerScroll(window);
         if(IsLoaded)window.Owner=this;
         TextOptions.SetTextFormattingMode(window,TextFormattingMode.Display);
         // Leave operating system caption, snapping, resize and per-monitor DPI intact.

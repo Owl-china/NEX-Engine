@@ -103,7 +103,7 @@ public sealed partial class Ra2Game
                 if(FlightUI){ TraceSite(g,d,SiteStatus(d),d.SiteHeld?Amber:Frost); continue; }
                 float p=d.BuildProgress*100;
                 var stage=c.ConstructionStage(p);
-                TraceSite(g,d,$"{stage}   {p:0}%   {(1-d.BuildProgress)*d.BuildSeconds/_world.SpeedFactorFor(d.Owner):0.0}s",Frost);
+                TraceSite(g,d,$"{stage}   {p:0}%   {_world.WorkSecondsLeft(d)+_world.OnlineSecondsLeft(d):0.0}s",Frost);
                 continue;
             }
             if(_newlyOnline.ContainsKey(d.Id))
@@ -224,45 +224,36 @@ public sealed partial class Ra2Game
 
     private void DrawWeaponTelemetry(OpsCanvas g,Structure source)
     {
-        var tile=ScreenToTile(Input.MouseX,Input.MouseY);
+        var tile=SurfacePointAt(Input.MouseX,Input.MouseY);
         if(!_world.IsInside(tile.X,tile.Y))return;
         if(source.Type==BuildingCatalog.WeatherControl)
         {
             float radius=GameWorld.SuperWeaponRadiusFor(source.Type);
-            float w=radius*TileWidth*Zoom*.5f,h=radius*TileHeight*Zoom*.5f;
-            var p=TileToScreen(tile.X,tile.Y);
-            float x=p.X+TileWidth*Zoom*.5f,y=p.Y+TileHeight*Zoom*.5f;
+            float w=radius*TileWidth*Zoom/MathF.Sqrt(2),h=radius*TileHeight*Zoom/MathF.Sqrt(2);
+            var (x,y)=GroundPointOf(tile.X,tile.Y);
             if(DeckLayers>1)for(int i=-2;i<=2;i++)
                 g.Glow(x+w*.25f*i,y-h*.24f,w*.39f,Frost,.08f);
-            g.Ring(x,y,w*.87f,h*.87f,Frost,.56f,56,true);
             DeckLabel(g,x,y-h-9,$"风暴   {radius:0.#} 格   {WindNames[_world.WindDirection]}风   {SkyLabel(LocalWeather)}",Frost);
             return;
         }
-        if(source.Type!=BuildingCatalog.Chronosphere)return;
-        if(_world.RequiresChronoSource(source))
-        {
-            var origin=GroundPointOf(tile.X,tile.Y);
-            int cells=GameWorld.SupportCellWidth(source.Type);
-            DeckLabel(g,origin.X,origin.Y-28,_chronoOrigin==null?$"选择传送源区  {cells}×{cells} 格":"选择传送目的地",Ice);
-            return;
-        }
+        if(source.Type!=BuildingCatalog.Chronosphere || _world.RequiresChronoSource(source))return;
         _world.ChronoPreview(source,_teleportGroup);
-        int conflict=0,unknown=0;
-        var end=GroundPointOf(tile.X,tile.Y);
-        for(int i=0;i<_teleportGroup.Count;i++)
+        for(int i=0;i<_teleportGroup.Count && i<DeckRules.RoutePoints;i++)
         {
             var u=_teleportGroup[i];var q=_world.ChronoLanding(i,tile.X,tile.Y);
-            bool fog=!_world.Fog.IsVisible(q.X,q.Y);
-            bool blocked=!fog&&(!_world.IsPassable((int)q.X,(int)q.Y,u.CanCrushDecorations,u.IsHovering,u.IsNaval)
-                ||_world.HasUnitAt((int)q.X,(int)q.Y));
-            if(fog)unknown++;else if(blocked)conflict++;
-            if(i>=DeckRules.RoutePoints)continue;
+            var risk=_world.PreviewSelectedLanding(u,i,tile.X,tile.Y);
+            var color=risk switch { LandingRisk.Clear=>Online,LandingRisk.Unknown=>Amber,_=>Red };
             var a=OrderAnchor(u);var b=GroundPointOf(q.X,q.Y);
-            g.Ring(a.X,a.Y,16,9,Frost,.92f);g.Line(a.X,a.Y,b.X,b.Y,Frost,.42f);
-            g.Ring(b.X,b.Y,12,6,blocked?Red:fog?Amber:Online,1);
+            g.Ring(a.X,a.Y,16,9,color,.92f);
+            if(risk==LandingRisk.Hazard)
+            {
+                g.Line(a.X-6,a.Y-5,a.X+6,a.Y+5,Red,1,2);
+                g.Line(a.X-6,a.Y+5,a.X+6,a.Y-5,Red,1,2);
+                continue;
+            }
+            g.Line(a.X,a.Y,b.X,b.Y,color,.42f);
+            g.Ring(b.X,b.Y,12,6,color,1);
         }
-        var label=_teleportGroup.Count==0?"请先选择地面部队":$"传送 {_teleportGroup.Count}   落点受阻 {conflict}   未知 {unknown}";
-        DeckLabel(g,end.X,end.Y-52,label,conflict>0||unknown>0?Amber:Frost);
     }
 
 }

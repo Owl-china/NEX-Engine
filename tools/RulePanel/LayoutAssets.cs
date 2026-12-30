@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
 using System.Windows.Media;
 using Nex.Core;
@@ -30,11 +32,12 @@ sealed partial class StudioAssets
         // faces are needed when a section is rotated or isolated independently.
         internal readonly List<(int A,int B,int Plane)> Neighbors=[];
         internal readonly List<(Vector3 U,Vector3 V)> Planes=[];
-        internal readonly List<Face> Caps=[];
+        internal List<Face> Caps {get;private set;}=[];
         internal bool ShowCaps=>sections&&Caps.Count>0;
         void RebuildCaps()
         {
-            Caps.Clear();
+            // Existing frames can still be presenting the preceding cut.
+            Caps=[];
             foreach(var (a,b,plane) in Neighbors)
             {
                 if(Indices[a]==Indices[b])continue;
@@ -63,7 +66,6 @@ sealed partial class StudioAssets
             }
             GroupSamples();RebuildCaps();return totals;
         }
-        internal int Tint(int index,bool cuts)=>(cuts||sections)&&partColors!=null?partColors[index]:Samples[index].Color;
         internal Vector3 Low=new(float.PositiveInfinity),High=new(float.NegativeInfinity);
         internal bool Voxel=>Samples.Count>0;
         internal BitmapSource? Sprite;
@@ -84,6 +86,7 @@ sealed partial class StudioAssets
         readonly int[] pixels=new int[W*H];
         readonly float[] depths=new float[W*H];
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         void Triangle(Vector3 a,Vector3 b,Vector3 c,int color,int id,int[] hits)
         {
             var u=b-a;var v=c-a;
@@ -108,34 +111,46 @@ sealed partial class StudioAssets
         }
         internal WriteableBitmap Render(Plan plan,WriteableBitmap? target,LayoutCamera camera,bool cuts,int[] hits)
         {
-            target??=new(W,H,96,96,PixelFormats.Bgra32,null);
+            Rasterize(new(plan,cuts),camera,hits);
+            return Present(target);
+        }
+        // These buffers belong exclusively to this renderer. No DispatcherObject
+        // is read or written while the camera image and pick map are computed.
+        internal void Rasterize(Plan.Scene scene,LayoutCamera camera,int[] hits)
+        {
             Array.Clear(pixels);Array.Fill(hits,-1);
             Array.Fill(depths,float.NegativeInfinity);
             var light=Vector3.Normalize(camera.Depth*.65f-camera.Right*.4f-camera.Down*.6f+Vector3.UnitZ*.45f);
-            var deckRotation=plan.SeatOrientation;
-            DrawPart(plan,default);
-            if(plan.Aircraft!=null)
-                foreach(var seat in plan.Seats)DrawPart(plan.Aircraft,seat);
-            void DrawPart(Plan part,Vector3 translation)
+            bool cuts=scene.Cuts;
+            DrawPart(scene.Hull,default);
+            if(scene.Aircraft!=null)
+                foreach(var seat in scene.Seats)DrawPart(scene.Aircraft,seat);
+            [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+            void DrawPart(Plan.Surface part,Vector3 translation)
             {
-                int surface=part.Faces.Count,total=surface+(part.ShowCaps?part.Caps.Count:0);
+                var faces=CollectionsMarshal.AsSpan(part.Faces);
+                var caps=CollectionsMarshal.AsSpan(part.Caps);
+                var samples=CollectionsMarshal.AsSpan(part.Samples);
+                int surface=faces.Length,total=surface+caps.Length;
                 for(int k=0;k<total;k++)
                 {
-                    var face=k<surface?part.Faces[k]:part.Caps[k-surface];
-                    if(!part.FacePose(face,out var pose,out bool accent))continue;
-                    if(part!=plan)pose*=deckRotation;
+                    ref readonly var face=ref (k<surface?ref faces[k]:ref caps[k-surface]);
+                    ref readonly var sample=ref samples[face.Index];
+                    ref readonly var state=ref part.State(sample.Node,face.Index);
+                    if(!state.Visible)continue;
+                    ref readonly var pose=ref state.Pose;
                     var normal=Vector3.TransformNormal(face.Normal,pose);
                     var center=Vector3.Transform(face.Center,pose)+translation;
                     if(Vector3.Dot(normal,camera.Perspective?camera.Eye-center:camera.Depth)<=0)continue;
                     var axisU=Vector3.TransformNormal(face.U,pose);
                     var axisV=Vector3.TransformNormal(face.V,pose);
                     float lum=(cuts?.83f:.80f)+(cuts?.24f:.55f)*Math.Max(0,Vector3.Dot(light,normal));
-                    int rgb=part.Tint(face.Index,cuts);
-                    if(accent&&!part.Samples[face.Index].Team)
+                    int rgb=part.Colors==null?sample.Color:part.Colors[face.Index];
+                    if(state.Accent&&!sample.Team)
                         rgb=((rgb&0xfefefe)>>1)+0x296758;
                     int Shade(int shift)=>Math.Min(255,(int)(((rgb>>shift)&255)*lum)+5)<<shift;
                     int color=(255<<24)|Shade(16)|Shade(8)|Shade(0);
-                    int id=part==plan?part.HitNode(face.Index):-1;
+                    int id=state.Id;
                     if(camera.Perspective)
                     {
                         var a0=center-axisU-axisV;var a1=center+axisU-axisV;
@@ -169,6 +184,10 @@ sealed partial class StudioAssets
                     }
                 }
             }
+        }
+        internal WriteableBitmap Present(WriteableBitmap? target)
+        {
+            target??=new(W,H,96,96,PixelFormats.Bgra32,null);
             target.WritePixels(new System.Windows.Int32Rect(0,0,W,H),pixels,W*4,0);
             return target;
         }

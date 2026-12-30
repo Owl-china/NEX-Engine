@@ -32,6 +32,7 @@ public sealed partial class Ra2Game
         ResetAvionics();
         _views.Clear();
         _radarEvent=null;
+        ResetBattleGuidance();
         _radarHp.Clear();
         _structureHealth.Clear();
         _following=null;
@@ -42,11 +43,15 @@ public sealed partial class Ra2Game
         _route.Clear();
     }
 
+    private bool SidebarPageFocus => !_observing && !TerrainPreview && !SkillModal &&
+        Input.MouseX>=SidebarLeft && Input.MouseX<Width && Input.MouseY>=TabsY && Input.MouseY<SidebarFooterTop && MaxScroll>0;
+
     private bool PanKey(int key)
     {
         if(!Input.IsKeyDown(key))return false;
         int code=key|(Input.IsKeyDown(Key.Shift)?256:0)|(Input.IsKeyDown(Key.Control)?512:0)|(Input.IsKeyDown(Key.Alt)?1024:0);
-        if(Bindings.Resolve(code|2048)!=null || Bindings.Resolve(code)!=null)return false;
+        bool overBar=SidebarPageFocus;
+        if (Bindings.BlocksPan(code|2048,overBar) || Bindings.BlocksPan(code,overBar)) return false;
         _following=null;
         return true;
     }
@@ -62,6 +67,11 @@ public sealed partial class Ra2Game
             return;
         }
         if(SkillModal) { SkillKey(chord); return; }
+        if (id=="NexFootprint")
+        {
+            if (_weatherLab) _showInfantryFootprint=!_showInfantryFootprint;
+            return;
+        }
         if(id.StartsWith("Nex") && entry.Category=="NEX 工具")return;
         if(entry.Reserved) { Notice(entry.Name+"  ·  "+entry.Category); return; }
         if(id.StartsWith("Team",StringComparison.Ordinal)) { TeamCommand(id,entry.Number);return; }
@@ -86,8 +96,10 @@ public sealed partial class Ra2Game
             case "ToggleSell": ToggleTool(1); break;
             case "SidebarUp": case "RightSidebarUp": case "LeftSidebarUp": Scroll(-1); break;
             case "SidebarDown": case "RightSidebarDown": case "LeftSidebarDown": Scroll(1); break;
-            case "SidebarPageUp": Scroll(-SidebarCameoRows); break;
-            case "SidebarPageDown": Scroll(SidebarCameoRows); break;
+            case "SidebarPageUp": case "SidebarPageDown":
+                if (Bindings.PageKeyEnabled(chord,SidebarPageFocus))
+                    Scroll(id=="SidebarPageUp"?-SidebarCameoRows:SidebarCameoRows);
+                break;
             case "CenterView":
                 _following=null;
                 if(_world.SelectedUnits.Count>0) CenterCameraOn(_world.SelectedUnits);
@@ -99,8 +111,7 @@ public sealed partial class Ra2Game
                 else if(_world.Units.FirstOrDefault(u=>EligibleForKey(u) && u.DeployInto!=null) is {} mcv) FocusHotkey(mcv.X,mcv.Y);
                 break;
             case "CenterOnRadarEvent":
-                if(_radarEvent is {} p) FocusHotkey(p.X,p.Y);
-                else Notice("暂无雷达事件");
+                FocusRecentAttack();
                 break;
             case "Follow":
                 var subject=_world.SelectedUnits.FirstOrDefault();
@@ -154,9 +165,26 @@ public sealed partial class Ra2Game
 
     private void TeamCommand(string id,int number)
     {
-        if(id.StartsWith("TeamCreate_"))
+        if(id.StartsWith("TeamClear_",StringComparison.Ordinal))
         {
-            if(_world.SelectedUnits.All(u=>u.Owner==PlayerOwner)) _world.AssignControlGroup(number);
+            // 复用空选存队的清空路径，一并解除自动补员和排队补员的归属。
+            if (_world.SelectedUnits.Count!=0 || _world.SelectedStructure!=null)
+            {
+                Notice("先取消选择，再清除编队 "+number%10);
+                return;
+            }
+            _world.AssignControlGroup(number);
+            Notice("已清除编队 "+number%10);
+            return;
+        }
+        if(id.StartsWith("TeamCreate_",StringComparison.Ordinal))
+        {
+            if (!Bindings.CanStoreTeam(_world.SelectedUnits.Count) || !_world.SelectedUnits.All(EligibleForKey))
+            {
+                Notice("请先选择己方部队，编队 "+number%10+" 未改变");
+                return;
+            }
+            _world.AssignControlGroup(number);
             return;
         }
         var group=_world.ControlGroup(number).Where(EligibleForKey).ToList();
@@ -220,26 +248,30 @@ public sealed partial class Ra2Game
         FocusHotkey(u.X,u.Y);
         _following=u;
     }
+    private RouteIntent RouteAtPointer() => PointerRules.Route(_planning,Input.IsKeyDown(Key.Control),
+        Input.IsKeyDown(Key.Shift),Input.IsKeyDown(Key.Alt));
     private bool TryRouteClick()
     {
-        bool ctrl=Input.IsKeyDown(Key.Control),alt=Input.IsKeyDown(Key.Alt);
-        if(!_planning && !alt && !(ctrl && Input.IsKeyDown(Key.Shift)))return false;
+        var intent=RouteAtPointer();
+        if (intent==RouteIntent.None) return false;
         var units=OwnSelectedUnits();
-        var (x,y)=SurfacePointAt(Input.MouseX,Input.MouseY);
         if (units.Count == 0) return false;
-        if (!_planning && ctrl && alt)
+        if (intent==RouteIntent.Escort)
         {
-            if (PickUnitAtScreen(Input.MouseX, Input.MouseY) is {} target && target.Owner == PlayerOwner)
-                foreach (var u in units) if (u != target) _world.OrderGuard(u, target, Bindings.EscortCells);
+            var target=PickUnitAtScreen(Input.MouseX,Input.MouseY);
+            if (!PointerRules.CanEscort(units,target,PlayerOwner)) Notice("请选择能被所选部队护卫的己方单位");
+            else foreach (var u in units) _world.OrderGuard(u,target,Bindings.EscortCells);
             return true;
         }
-        if (!_world.IsInside(x,y)) return false;
-        if(_planning)
+        var (x,y)=SurfacePointAt(Input.MouseX,Input.MouseY);
+        // 无效的组合指令也要消费，避免退回 Ctrl 强攻。
+        if (!_world.IsInside(x,y)) return true;
+        if(intent==RouteIntent.Plan)
         {
             if(_route.Count<Bindings.RouteLimit)_route.Add((x,y));
             Notice("路径规划  ·  "+_route.Count+" / "+Bindings.RouteLimit);
         }
-        else if(ctrl) _world.OrderRoute(units,new[]{(x,y)},true);
+        else if(intent==RouteIntent.AttackMove) _world.OrderRoute(units,new[]{(x,y)},true);
         else _world.OrderMoveGroup(units,x,y);
         return true;
     }
@@ -294,11 +326,23 @@ public sealed partial class Ra2Game
             return;
         }
         float x=g.W/2-169,y=g.H/2-67;
+        if(_confirmLeave)
+        {
+            if(Input.PressedChord==Key.Escape || Bindings.Pressed(Input,"Options") || Input.LeftPressed&&g.Hit(x,y,338,54))
+                _confirmLeave=false;
+            else if(Input.LeftPressed&&g.Hit(x,y+68,338,54))
+            {
+                _confirmLeave=_optionsOpen=false;
+                ReturnToMenu(escapeHeld:false);
+            }
+            return;
+        }
         if(Input.PressedChord==Key.Escape || Bindings.Pressed(Input,"Options") || Input.LeftPressed&&g.Hit(x,y,338,54))
             _optionsOpen=false;
         else if(Input.LeftPressed&&g.Hit(x,y+68,338,54))_battleEditor=new KeyboardEditor(Bindings);
         else if(Input.LeftPressed&&g.Hit(x,y+136,338,54))
         {
+            if(_world.Experience.ConfirmExit) { _confirmLeave=true; return; }
             _optionsOpen=false;
             ReturnToMenu(escapeHeld:false);
         }
@@ -312,6 +356,14 @@ public sealed partial class Ra2Game
         g.Box(0,0,g.W,g.H,Night,.76f);
         g.Box(x-36,y-96,410,324,Night,.97f);
         g.Corners(x-36,y-96,410,324,Ice,16);
+        if(_confirmLeave)
+        {
+            g.Text("退出当前对局？",x+169,y-73,27,Snow,1,.5f);
+            g.Primary("取消退出",x,y,338,Ice);
+            g.Option("放弃对局并返回主菜单",x,y+68,338,54,false,Amber,18);
+            g.Text("当前进度将丢失，无法继续本局",x+169,y+158,16,Mist,1,.5f);
+            return;
+        }
         g.Text("游戏暂停",x+169,y-73,29,Snow,1,.5f);
         g.Primary("继续游戏",x,y,338,Ice);
         g.Option("自定义快捷键",x,y+68,338,54,false,Ice,18);

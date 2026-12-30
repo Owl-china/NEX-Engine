@@ -163,7 +163,7 @@ internal partial class Editor
         if(MaterialDot.Visibility!=ShowIf(pending))
         {
             MaterialDot.Visibility=ShowIf(pending);
-            UpdateStatus(invalid.Count+weatherInvalid.Count,data.Changes.Count());
+            UpdateStatus(invalid.Count+weatherInvalid.Count,editedFields.Count);
         }
         MaterialNav.ToolTip=pending?"素材操作图有未应用的编辑   Ctrl+5":"素材操作图   Ctrl+5";
         if(material==null)return;

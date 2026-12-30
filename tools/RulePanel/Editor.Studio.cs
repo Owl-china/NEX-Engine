@@ -145,7 +145,7 @@ internal partial class Editor
     }
     List<EditorEntry> ArrangeEntries(List<EditorEntry> entries,Page? p)
     {
-        groupButtons.Clear();groupFields.Clear();
+        groupFields.Clear();
         if(studioPage!=p){mergeNext=false;pinsOnly=false;folded.Clear();studioPage=p;}
         if(p!=null&&!preview)
         {

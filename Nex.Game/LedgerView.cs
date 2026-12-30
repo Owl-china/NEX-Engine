@@ -47,13 +47,13 @@ public sealed partial class Ra2Game
             BattleRules.Active?.Row("NexLedger").Has("FundsTip",true)==false) return false;
         if(DeckOn && (_deckPage==CashPage || _gridHeld))return true;
         RefreshLedgerText();
-        float s=Math.Min(Math.Clamp(SidebarScale,1f,1.5f),Math.Min((SidebarLeft-12)/372f,(Height-12)/196f));
+        float s=Math.Min(Math.Clamp(SidebarScale,1f,1.5f),Math.Min((SidebarLeft-12)/372f,(Height-12)/220f));
         if(s<=0)return false;
         var g=new OpsCanvas(Input,Width,Height,Renderer,s);
         const float w=372;
         float x=(SidebarLeft-8)/s-w,y=6/s;
         string hint=FlightUI?"单击资金查看账目":DeckOn?"双击资金查看走势":"";
-        float bottom=142+(_ledgerOther.Length>0?20:0);
+        float bottom=162+(_ledgerOther.Length>0?20:0);
         float h=bottom+(hint.Length>0?29:7);
         g.Box(x,y,w,h,Night,.97f);
         g.Box(x,y,w,33,Steel);
@@ -67,7 +67,10 @@ public sealed partial class Ra2Game
         g.Text(_ledgerBalance,x+w-14,y+74,13,Snow,1,1,w/2-17);
         g.Text(_ledgerTotals,x+14,y+98,13,Snow,max:w-28);
         g.Text(_ledgerAdjustments,x+14,y+121,13,Mist,max:w-28);
-        g.Text(_ledgerOther,x+14,y+141,13,Mist,max:w-28);
+        long due=_world.OutstandingProduction(PlayerOwner);
+        g.Text($"生产待付  ${due:N0}    预留  ${(_world.Drawer?.Orders==true?_world.ProductionReserve:0):N0}",
+            x+14,y+141,13,due>_world.Credits?Amber:Ice,max:w-28);
+        g.Text(_ledgerOther,x+14,y+161,13,Mist,max:w-28);
         g.Text(hint,x+14,y+bottom+2,12,Ice,max:w-28);
         return true;
     }

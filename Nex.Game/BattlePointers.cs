@@ -18,8 +18,21 @@ internal enum BattlePointer
     Denied=384, NoRally=431
 }
 
+internal enum RouteIntent { None, Plan, Escort, AttackMove, ForceMove }
+
 internal static class PointerRules
 {
+    internal static RouteIntent Route(bool planning,bool ctrl,bool shift,bool alt) =>
+        planning ? RouteIntent.Plan : ctrl && alt ? RouteIntent.Escort :
+        ctrl && shift ? RouteIntent.AttackMove : alt ? RouteIntent.ForceMove : RouteIntent.None;
+
+    internal static bool CanEscort(IReadOnlyList<Unit> units,Unit? target,int owner)
+    {
+        if (target==null || target.Owner!=owner || target.IsDead || target.IsLoaded) return false;
+        foreach(var u in units)
+            if (u.Owner==owner && GameWorld.CanGuard(u,target)) return true;
+        return false;
+    }
     public static int Frame(BattlePointer pointer, float seconds)
     {
         int count = pointer switch
@@ -181,7 +194,7 @@ public sealed partial class Ra2Game
 
     private BattlePointer PointerAt(int mx, int my)
     {
-        var tile = ScreenToTile(mx,my);
+        var tile = SurfacePointAt(mx,my);
         if (_superWeaponTargeting is {} source)
             return !_world.IsInside(tile.X,tile.Y) ? BattlePointer.Denied : source.Type switch
             {
@@ -194,12 +207,11 @@ public sealed partial class Ra2Game
         {
             var b = PickStructureAtScreen(mx,my);
             bool own = b != null && b.Owner == PlayerOwner;
-            if (_sellMode) return own ? BattlePointer.Sell : BattlePointer.NoSell;
+            if (_sellMode) return own && _world.CanSell(b!) ? BattlePointer.Sell : BattlePointer.NoSell;
             return own && GameWorld.CanRepairSite(b!) && (_world.IsRepairing(b!) || b!.Hp < b.MaxHp)
                 ? BattlePointer.Repair : BattlePointer.NoRepair;
         }
         if (BuildType != null) return BattlePointer.Arrow;
-        if (MirageDisguiseCursorActive()) return BattlePointer.Disguise;
         var (x,y) = SurfacePointAt(mx,my);
         bool inside = _world.IsInside(x,y);
         var actor = PickUnitAtScreen(mx,my);
@@ -209,6 +221,22 @@ public sealed partial class Ra2Game
         bool force = Input.IsKeyDown(Key.Control);
         var select = selectable ? BattlePointer.Select : BattlePointer.Arrow;
         var selected = _world.SelectedUnits;
+        if (_skillTarget==null && HasOwnSelectedUnits())
+        {
+            var intent=RouteAtPointer();
+            if (intent==RouteIntent.Escort)
+                return PointerRules.CanEscort(selected,actor,PlayerOwner) ? BattlePointer.Rally : BattlePointer.Denied;
+            if (intent==RouteIntent.ForceMove && MirageDisguiseCursorActive() &&
+                (selectable || TryPickTreeAt((int)MathF.Floor(tile.X),(int)MathF.Floor(tile.Y))))
+                return BattlePointer.Disguise;
+            if (intent!=RouteIntent.None)
+            {
+                var move=MovePointer(x,y,inside,route:true);
+                if (move==BattlePointer.NoMove) return move;
+                return intent==RouteIntent.AttackMove ? BattlePointer.Approach :
+                    intent==RouteIntent.Plan ? BattlePointer.Rally : move;
+            }
+        }
         switch (_skillTarget)
         {
             case SkillCommand.Capture when building is {IsUnderConstruction:false} && building.Owner==PlayerOwner:
@@ -278,6 +306,7 @@ public sealed partial class Ra2Game
                 if (u.IsMindController && actor != null) return BattlePointer.Mind;
                 if (!SkillCatalog.Supports(u,SkillCommand.Attack) ||
                     (actor == null && !(building!=null ? u.CanTargetStructure(building) : _world.CanTargetCell(u,x,y)))) continue;
+                if (u.RejectWeaponOrder((IDamageable?)actor ?? building,x,y)) continue;
                 float dx = (actor?.X ?? building?.CenterX ?? x)-u.X;
                 float dy = (actor?.Y ?? building?.CenterY ?? y)-u.Y;
                 float range = u.RangeAgainst((IDamageable?)actor ?? building);
@@ -299,7 +328,8 @@ public sealed partial class Ra2Game
                 }
                 if (u.IsAircraft && u.IsAirborne && ((actor != null && GameWorld.IsCarrier(actor)) ||
                     building is {Type:BuildingCatalog.Airfield, IsUnderConstruction:false})) return BattlePointer.Enter;
-                if (u.Type == ProductCatalog.HarvesterType && building is {Type:BuildingCatalog.Refinery, IsUnderConstruction:false})
+                if (u.Type == ProductCatalog.HarvesterType && building is {IsUnderConstruction:false}
+                    && BuildingCatalog.IsRefinery(building.Type))
                     return BattlePointer.Enter;
             }
             return rejected ? BattlePointer.NoEnter : select;
@@ -307,10 +337,10 @@ public sealed partial class Ra2Game
         return MovePointer(x,y,inside);
     }
 
-    private BattlePointer MovePointer(float x, float y, bool inside)
+    private BattlePointer MovePointer(float x, float y, bool inside,bool route=false)
     {
         if (!inside) return BattlePointer.NoMove;
-        bool mine = _skillTarget == null && _world.OreAt((int)x,(int)y)>0, canMove = false;
+        bool mine = !route && _skillTarget == null && _world.OreAt((int)x,(int)y)>0, canMove = false;
         foreach (var u in _world.SelectedUnits)
         {
             if (!SkillCatalog.Eligible(u,PlayerOwner)) continue;

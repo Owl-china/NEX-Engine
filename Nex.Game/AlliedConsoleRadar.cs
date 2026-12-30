@@ -160,7 +160,7 @@ public sealed partial class Ra2Game
         }
         else if(Input.MouseX<SidebarLeft&&!IsPointerOverInterface())
         {
-            var tile=_superWeaponTargeting!=null?ScreenToTile(Input.MouseX,Input.MouseY):SurfacePointAt(Input.MouseX,Input.MouseY);
+            var tile=SurfacePointAt(Input.MouseX,Input.MouseY);
             var p=ScreenRadar(tile.X,tile.Y);
             if(Inside(p,6*s))
             {
@@ -169,7 +169,7 @@ public sealed partial class Ra2Game
                 g.Line(p.X,p.Y-5*s,p.X,p.Y+5*s,color,.88f);
                 if(_superWeaponTargeting is {} sw)
                 {
-                    float radius=GameWorld.SuperWeaponRadiusFor(sw.Type);
+                    float radius=GameWorld.SupportImpactRadius(sw.Type);
                     g.Ring(p.X,p.Y,Math.Min(6,radius*_radar.ScaleX)*s,Math.Min(6,radius*_radar.ScaleY)*s,Amber,.95f);
                 }
             }

@@ -128,7 +128,7 @@
                             <ComboBox x:Name="Groups" DockPanel.Dock="Top" Height="34" Margin="5,0,7,12" AutomationProperties.Name="对象分类"/>
                             <Grid>
                                 <ListBox x:Name="Objects" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                         ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Item" VirtualizingStackPanel.VirtualizationMode="Recycling" AutomationProperties.Name="对象列表">
+                                         ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Item" VirtualizingPanel.CacheLength="0.35" VirtualizingStackPanel.VirtualizationMode="Recycling" AutomationProperties.Name="对象列表">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
                                             <DockPanel LastChildFill="True" ToolTip="{Binding Detail}">
@@ -226,7 +226,7 @@
                             </Border>
                             <Grid>
                                 <ScrollViewer x:Name="Rows" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
-                                    <StackPanel x:Name="Fields" Margin="0,0,0,8"/>
+                                    <Grid x:Name="FieldHost" Margin="0,0,0,8"/>
                                 </ScrollViewer>
                                 <StackPanel x:Name="EmptyFields" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
                                     <TextBlock x:Name="FieldHint" Foreground="{StaticResource Muted}" TextAlignment="Center" FontSize="15"/>

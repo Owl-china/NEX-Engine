@@ -138,7 +138,7 @@ internal partial class Editor
     {
         FoldGuide(false);PinGuide(false);ExplainField(f,true);
         HelpBody.Text=message;HelpBody.Foreground=ColorOf("#FFAC97");
-        HelpScroll.ScrollToTop();
+        if(HelpScroll.VerticalOffset!=0)HelpScroll.ScrollToTop();
     }
     void ExplainField(Field f,bool force=false)
     {

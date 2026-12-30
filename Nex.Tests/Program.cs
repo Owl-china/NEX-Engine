@@ -8,6 +8,22 @@ internal static class Program
     {
         var runner = new TestRunner();
 #if NEX_BETA
+        if (Array.IndexOf(args, "--player-ux") >= 0)
+        {
+            RunSuite(runner,"指挥与引导",PlayerExperienceTests.Run);
+            RunSuite(runner,"原版快捷键",HotkeyTests.Run);
+            RunSuite(runner,"战场快捷键",PlayerInputUxTests.Run);
+            RunSuite(runner,"指挥台",AlliedConsoleTests.Run);
+            RunSuite(runner,"航电",AvionicsTests.Run);
+            RunSuite(runner,"副屏",DrawerTests.Run);
+            RunSuite(runner,"战场指针",BattlePointerTests.Run);
+            RunSuite(runner,"基地车",ConstructionYardTests.Run);
+            RunSuite(runner,"施工预览",BuildPlacementTests.Run);
+            RunSuite(runner,"出售",EconomyTests.Run);
+            RunSuite(runner,"结算",SkirmishOutcomeTests.Run);
+            RunSuite(runner,"生产提示",ProductionExperienceTests.Run);
+            return runner.Report();
+        }
         if (Array.IndexOf(args, "--motion-roster") >= 0)
         {
             MotionRoster.Write();
@@ -77,6 +93,7 @@ internal static class Program
 #if NEX_BETA
         RunSuite(runner, "轨道指挥台和战役选区", CommandInterfaceTests.Run);
         RunSuite(runner, "原版快捷键与客户端改键", HotkeyTests.Run);
+        RunSuite(runner, "航电与战场输入一致性", PlayerInputUxTests.Run);
         RunSuite(runner, "盟军指挥台", AlliedConsoleTests.Run);
         RunSuite(runner, "盟军航电版", AvionicsTests.Run);
         RunSuite(runner, "盟军互动副屏", DrawerTests.Run);
@@ -189,6 +206,7 @@ internal static class Program
         RunSuite(runner, "单位活动调度与视野等价", UnitActivityTests.Run);
         RunSuite(runner, "Beta 原版单位数据、武器与自爆", OriginalUnitTests.Run);
         RunSuite(runner, "Beta 双阵营建造、经济、武器和行为", StockParityTests.Run);
+        RunSuite(runner, "指挥与开局", PlayerExperienceTests.Run);
         RunSuite(runner, "五境前哨科技等级", FrontierTechTests.Run);
         RunSuite(runner, "五境前哨开局设置", FrontierOptionsTests.Run);
         RunSuite(runner, "实验室分图设置", LabOptionsTests.Run);

@@ -16,10 +16,11 @@ internal partial class Editor
     sealed record Edit(string Title,Action Before,Action After,long Time,Field? Target=null,string From="",string To="");
     readonly List<Edit> undo=[],redo=[];
     bool mergeNext;
+    Field? dragField;
     void Push(Edit edit)
     {
         if(mergeNext&&edit.Target!=null&&undo.LastOrDefault() is {} last&&last.Target==edit.Target&&
-            edit.Title==last.Title&&last.To==edit.From&&edit.Time-last.Time<850)
+            edit.Title==last.Title&&last.To==edit.From&&(dragField==edit.Target||edit.Time-last.Time<850))
         {
             undo.RemoveAt(undo.Count-1);
             edit=edit with{Before=last.Before,From=last.From};
@@ -27,7 +28,7 @@ internal partial class Editor
         redo.Clear();
         if(edit.Target==null||edit.From!=edit.To)undo.Add(edit);
         if(undo.Count>150)undo.RemoveAt(0);
-        mergeNext=true;QueueInspector();QueueTrial();
+        mergeNext=true;QueueInspector(edit.Target);QueueTrial();
     }
     void RecordEdit(Field f,State before)
     {

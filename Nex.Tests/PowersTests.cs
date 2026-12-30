@@ -11,6 +11,7 @@ internal static partial class StockParityTests
     {
         PowerPresentationTests.World(t,rules);
         Powers(t,rules);
+        CombatFeedback(t);
         More(t,rules);
     }
     static partial void More(TestRunner t,BattleRules rules);

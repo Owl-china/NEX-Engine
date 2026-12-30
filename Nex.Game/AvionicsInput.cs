@@ -11,7 +11,7 @@ namespace Nex.App;
 
 public sealed partial class Ra2Game
 {
-    private static AvionicsRules AvRules => AvionicsRules.Active;
+    private static AvionicsRules AvRules => Bindings.Avionics(AvionicsRules.Active);
     private bool FlightUI => DeckOn && CommandSettings.Avionics && AvRules.Enabled;
     private bool DeckMotion => FlightUI ? _avMotion&&!_dxQuiet : CommandSettings.Motion;
     private float AvScale => Math.Clamp(Math.Min(Width/1600f,Height/900f),.66f,2.5f);
@@ -31,6 +31,8 @@ public sealed partial class Ra2Game
     private float _avPanX,_avPanY,_avToastAt=-20,_avRadioAt=-20;
     private string _avDraft="",_avToast="";
     private Structure? _avSale;
+    private bool _saleWasSite;
+    private int _saleValue;
     private Unit? _avFirst;
     private Unit? _avPickHost;
     private bool _avStrike;
@@ -164,16 +166,25 @@ public sealed partial class Ra2Game
     private void RequestSale(Structure s)
     {
         if(!Owned(s))return;
-        if(s.IsInvulnerable){Notice("受保护设施无法出售");return;}
+        if(!_world.CanSell(s)){Notice(s.IsInvulnerable?"受保护设施无法出售":"当前设施无法出售或撤销");return;}
         if(s.IsUnderConstruction && (!AvRules.AllowWithdraw || s.CommissionCost<0)){Notice("当前工地不可撤销");return;}
+        _saleWasSite=s.IsUnderConstruction;
+        _saleValue=_world.SellRefund(s);
         _avSale=s;_deckPage=SalePage;
         if(!AvRules.ConfirmSale) ConfirmSale();
     }
     private void ConfirmSale()
     {
-        if(_avSale is {} s && Owned(s) && !s.IsInvulnerable)
+        if(_avSale is {} s && Owned(s) && _world.CanSell(s))
         {
             bool work=s.IsUnderConstruction;
+            int value=_world.SellRefund(s);
+            if(work!=_saleWasSite||value!=_saleValue)
+            {
+                _saleWasSite=work;_saleValue=value;
+                Notice($"报价已变更为 ${value:N0}，请重新确认");
+                return;
+            }
             if(work?_world.WithdrawSite(s):_world.Sell(s))
             {
                 PlayAt("SellBuilding",s.CenterX,s.CenterY,.8f);

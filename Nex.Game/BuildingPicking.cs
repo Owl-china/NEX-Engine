@@ -59,7 +59,7 @@ public sealed partial class Ra2Game
         {
             float progress = Math.Clamp(s.BuildProgress,0f,1f);
             if (art.BuildupFrames is { Count: >0 } build)
-                return HitShpFrame(build[BuildupIndex(progress*s.BuildSeconds+s.BuildupSkipSeconds,build.Count)],x,y);
+                return HitShpFrame(build[BuildupIndex(BuildFrameTime(s,build.Count),build.Count)],x,y);
             if (y+.5f < art.CanvasHeight - ConstructionReveal(art.CanvasHeight, art.TopInset, progress)) return false;
             damage = 0;
         }

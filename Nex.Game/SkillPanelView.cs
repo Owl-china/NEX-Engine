@@ -142,7 +142,15 @@ public sealed partial class Ra2Game
             var cell=_skillCells[hover];
             string head=cell.Label, tip=cell.Button.Tip;
             if (cell.Button.Product is {} product && ProductCatalog.Get(product) is {} def)
+            {
                 head=cell.Button.Name+"   $"+_world.ProductionCostFor(PlayerOwner,def);
+                if(ShowProductionTimes&&cell.Reason==null&&s!=null)
+                {
+                    var order=_world.PreviewProduct(product,s);
+                    head+=$"  {order.Work:0.#}s · "+LineMessage(order);
+                    if(cell.Count>0)tip=CancellationHint(product,s);
+                }
+            }
             if (cell.Button.Command==Launch && _world.AllowSuperWeapons && s!=null && !s.IsSuperWeaponReady)
                 head+="   "+Math.Ceiling((1-s.SuperWeaponCharge)*GameWorld.SuperWeaponChargeSecondsFor(s.Type))+" 秒";
             if (cell.Button.Command==Deploy && unit?.IsHelicopter==true) tip="切换直升机的着陆与起飞状态";
@@ -157,7 +165,7 @@ public sealed partial class Ra2Game
             float ty=y>=66 ? y-65 : Math.Min(g.H-60,y+h+5);
             g.Box(left,ty,tw,59,Night,.98f);
             g.Box(left,ty,3,59,accent);
-            g.Text(head,left+12,ty+6,14,Snow);
+            g.Text(head,left+12,ty+6,14,Snow,max:tw-(cell.Reason==null?22:165));
             if (cell.Reason!=null) g.Text(cell.Reason,left+tw-10,ty+7,12,Amber,1,1);
             g.Text(tip,left+12,ty+30,13,Mist,max:tw-20);
         }

@@ -48,6 +48,12 @@ internal partial class Editor
         var tank=model.Index.Get("载具","MTNK")!;
         var heli=model.Index.Get("载具","SHAD")!;
         view.Objects.SelectedItem=tank;Layout();
+        var health=view.editors.Keys.First(f=>f.Key=="Strength");
+        var grip=((Grid)view.guideRows[health].Child).Children.OfType<System.Windows.Controls.Primitives.Thumb>().Single();
+        grip.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(4,4));
+        Time("数值箭头连续拖动",i=>grip.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs((i+1)*6,0)),24);
+        grip.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(144,0,true));
+        if(health.Changed)throw new InvalidOperationException("取消数值拖动未还原");
         Time("切换单位",i=>view.Objects.SelectedItem=i%2==0?heli:tank);
         Time("属性筛选",i=>view.Filter.Text=i%2==0?"转":"转弯");
         view.Filter.Text="巡航高度";Layout();

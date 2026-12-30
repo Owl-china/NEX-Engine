@@ -8,7 +8,7 @@ namespace Nex.Core;
 
 public sealed partial class GameWorld
 {
-    internal bool CanSettle(Unit mcv,int x,int y,int w,int h) =>
+    public bool CanSettle(Unit? mcv,int x,int y,int w,int h) =>
         CheckBuildSite(x,y,w,h,allowDecorations:true)==BuildSiteStatus.Ready && !HasOtherUnitInside(mcv,x,y,w,h);
 
     // Access to intelligence never grants a weapon the ability to lock a concealed target.

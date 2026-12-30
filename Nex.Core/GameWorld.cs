@@ -1789,7 +1789,8 @@ public sealed partial class GameWorld
 #if NEX_BETA
         _gapPresenceDirty = true;
 #endif
-        if (SelectedStructure == structure)
+        bool follow = SelectedStructure == structure;
+        if (follow)
             SelectedStructure = null;
 
         _repairs.Remove(structure.Id);
@@ -1804,10 +1805,16 @@ public sealed partial class GameWorld
 #endif
         var mcv = Spawn(mcvType, structure.Owner, structure.X + structure.Width / 2f - 0.5f,
             structure.Y + structure.Height / 2f - 0.5f, 0f);
+#if NEX_BETA
+        if (Experience.KeepMcvHealth) mcv.InheritStructureHealth(structure);
+        follow |= !Experience.RespectSelection;
+#else
+        follow = true;
+#endif
         OrderMove(mcv, structure.PackTargetX, structure.PackTargetY);
 
         // 只有玩家自己的建筑才接管选中：电脑打包换出来的基地车不该抢走玩家的选择
-        if (structure.Owner == Scenario.PlayerOwner)
+        if (structure.Owner == Scenario.PlayerOwner && follow)
             Select(mcv);
 
         RebuildUnitCells();
@@ -1871,6 +1878,8 @@ public sealed partial class GameWorld
         structure.SetBuildupSkipSeconds(DeployBuildupSkipSeconds);
         float duration=DeployBuildupSeconds - DeployBuildupSkipSeconds;
 #if NEX_BETA
+        if (Experience.KeepMcvHealth && BuildingCatalog.IsConstructionYard(type))
+            structure.InheritDeploymentHealth(unit.Hp/unit.MaxHp);
         float configured=ProductionClock.Read(BattleRules.For(type)?.Data[ProductionClock.DeployKey]);
         if(configured>0)duration=configured;
 #endif
@@ -1879,7 +1888,7 @@ public sealed partial class GameWorld
     }
 
     /// <summary>落点上是否站着别的单位（展开中的基地车自己除外），避免把同伴压进楼里。</summary>
-    private bool HasOtherUnitInside(Unit self, int x, int y, int width, int height)
+    private bool HasOtherUnitInside(Unit? self, int x, int y, int width, int height)
     {
         foreach (var other in _units)
         {
@@ -2070,7 +2079,12 @@ public sealed partial class GameWorld
     /// </summary>
     public void OrderAttack(IEnumerable<Unit> units, IDamageable target)
     {
-        var accepted = false;
+        _ = TryOrderAttack(units,target);
+    }
+
+    public Unit? TryOrderAttack(IEnumerable<Unit> units, IDamageable target)
+    {
+        Unit? accepted = null;
         foreach (var unit in units)
         {
 #if NEX_BETA
@@ -2086,7 +2100,7 @@ public sealed partial class GameWorld
 
             // 只打空的单位（神盾巡洋舰）不接受对地面/建筑/水面的攻击指令
 #if NEX_BETA
-            if (unit.IsLoaded || unit.IsDead) continue;
+            if (unit.IsLoaded || unit.IsDead || unit.RejectWeaponOrder(target,target.CenterX,target.CenterY)) continue;
             unit.RepairDestination=null;
             if (target is Structure building && !unit.CanTargetStructure(building)) continue;
             if (target is GroundTarget cell && !CanTargetCell(unit,cell.CenterX,cell.CenterY)) continue;
@@ -2115,7 +2129,7 @@ public sealed partial class GameWorld
                 if (!unit.CanTargetUnit(targetUnit))
                 {
                     if (targetUnit.IsSubmarine && LaunchSpawnedAircraftAt(unit, targetUnit))
-                        accepted = true;
+                        accepted ??= unit;
 
                     continue;
                 }
@@ -2125,7 +2139,7 @@ public sealed partial class GameWorld
                     continue;
             }
 
-            accepted = true;
+            accepted ??= unit;
 #if NEX_BETA
             _plans.Remove(unit);
             if (unit.BoardingTransport != null) ClearBoarding(unit);
@@ -2146,8 +2160,9 @@ public sealed partial class GameWorld
             unit.Attack(target);
         }
 
-        if (accepted)
+        if (accepted != null)
             _attackFlashes[target] = (AttackOrderFlashDuration, AttackOrderFlashDuration);
+        return accepted;
     }
 
     /// <summary>
@@ -2192,10 +2207,16 @@ public sealed partial class GameWorld
     /// </summary>
     public void OrderAttackGround(IEnumerable<Unit> units, float x, float y)
     {
+        _ = TryOrderAttackGround(units,x,y);
+    }
+
+    public Unit? TryOrderAttackGround(IEnumerable<Unit> units, float x, float y)
+    {
+        Unit? accepted = null;
         var target = new GroundTarget(x, y);
         foreach (var unit in units)
         {
-            if (!CanTargetCell(unit,x,y)) continue;
+            if (!CanTargetCell(unit,x,y) || unit.RejectWeaponOrder(null,x,y)) continue;
             if (unit.Type == ProductCatalog.HarvesterType)
             {
                 if (unit.AttackDamage <= 0) continue;
@@ -2204,7 +2225,9 @@ public sealed partial class GameWorld
             if (unit.BoardingTransport != null) ClearBoarding(unit);
             _plans.Remove(unit);
             unit.Attack(target);
+            accepted ??= unit;
         }
+        return accepted;
     }
 
     internal bool IsWaterTargetCell(float x,float y) =>
@@ -2447,7 +2470,7 @@ public sealed partial class GameWorld
 #endif
         TrySpendCredits(owner, cost);
 #if NEX_BETA
-        if (!complete && owner == Scenario.PlayerOwner && cost > 0 && Avionics != null)
+        if (!complete && cost > 0 && (Experience.SharedOnlineMs.HasValue || owner == Scenario.PlayerOwner && Avionics != null))
             structure.CommissionCost = cost;
 #endif
 
@@ -2623,14 +2646,15 @@ public sealed partial class GameWorld
         return false;
     }
 
-    /// <summary>
-    /// 某归属是否还有家底：场上还有任意一栋自己的建筑（含施工中），
-    /// 或者还剩一辆没被打掉的基地车。散兵游勇不算基地。
-    /// </summary>
+    /// <summary>存续判定与战报共用同一套建筑筛选，基地车无需先展开。</summary>
     public bool HasBase(int owner)
     {
         foreach (var structure in _structures)
-            if (!structure.IsDead && structure.Owner == owner)
+            if (!structure.IsDead && structure.Owner == owner
+#if NEX_BETA
+                && CountsAsBase(structure)
+#endif
+                )
                 return true;
 
         foreach (var unit in _units)
@@ -2651,7 +2675,12 @@ public sealed partial class GameWorld
     private SkirmishOutcome EvaluateOutcome()
     {
         if (!HasBase(Scenario.PlayerOwner))
+        {
+#if NEX_BETA
+            if (WinSimultaneousLoss && !HasBase(Scenario.EnemyOwner)) return SkirmishOutcome.Victory;
+#endif
             return SkirmishOutcome.Defeat;
+        }
 
         return HasBase(Scenario.EnemyOwner) ? SkirmishOutcome.Ongoing : SkirmishOutcome.Victory;
     }
@@ -4344,7 +4373,13 @@ public sealed partial class GameWorld
             unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, unit.PathClearance);
 
         if (cells is null)
+        {
+#if NEX_BETA
+            if (Experience.StopOnNoPath && unit.State == UnitState.Moving && unit.BoardingTransport == null)
+                unit.Stop();
+#endif
             return;
+        }
 
         // 新的移动指令：序号越大越「后到」，遇到对向交通时由后到的一方让路
         unit.SetMovePriority(++_moveOrderSequence);
@@ -4906,12 +4941,17 @@ public sealed partial class GameWorld
     /// </summary>
     public void OrderLoad(IReadOnlyList<Unit> units, Unit transport)
     {
+        _ = TryOrderLoad(units,transport);
+    }
+
+    public Unit? TryOrderLoad(IReadOnlyList<Unit> units, Unit transport)
+    {
         if (transport.IsDead || transport.IsLoaded || transport.CargoCapacity <= 0)
-            return;
+            return null;
 
         // 直升机必须落地后才能装载：悬停/降落途中不允许上机
         if (transport.IsHelicopter && (transport.IsAirborne || transport.IsLanding))
-            return;
+            return null;
 
         foreach (var unit in units)
         {
@@ -4944,6 +4984,9 @@ public sealed partial class GameWorld
             ArrangeBoarders(transport, 0);
         }
 #endif
+        foreach (var unit in units)
+            if (!unit.IsDead && unit != transport && unit.BoardingTransport == transport) return unit;
+        return null;
     }
 
     /// <summary>
@@ -6819,6 +6862,9 @@ public sealed partial class GameWorld
     {
         public IDamageable Target = null!;
         public float Remaining;
+#if NEX_BETA
+        public float ShieldRemaining;
+#endif
     }
 
     private sealed class ProductionJob
@@ -7173,11 +7219,18 @@ public sealed partial class GameWorld
                 continue;
 
             state.Remaining = MathF.Max(state.Remaining, seconds);
+#if NEX_BETA
+            if (!curtain) state.ShieldRemaining = MathF.Max(state.ShieldRemaining, seconds);
+#endif
             return;
         }
 
         SetInvulnerable(target, true);
-        _invulnerabilities.Add(new InvulnerabilityState { Target = target, Remaining = seconds });
+        _invulnerabilities.Add(new InvulnerabilityState { Target = target, Remaining = seconds
+#if NEX_BETA
+            , ShieldRemaining = curtain ? 0 : seconds
+#endif
+        });
     }
 
     /// <summary>推进无敌计时，到期后解除并清掉条目。</summary>
@@ -7187,6 +7240,9 @@ public sealed partial class GameWorld
         {
             var state = _invulnerabilities[i];
             state.Remaining -= dt;
+#if NEX_BETA
+            if (state.ShieldRemaining > 0) state.ShieldRemaining -= dt;
+#endif
             if (state.Remaining > 0f && !state.Target.IsDead)
                 continue;
 
@@ -8830,8 +8886,8 @@ public sealed partial class GameWorld
                 structure.AdvanceConstruction(dt * SpeedFactorFor(structure.Owner), structure.BuildSeconds);
 #endif
 #if NEX_BETA
-                if (structure.BuildProgress >= 1 && structure.CommissionCost >= 0 && Avionics != null)
-                    structure.CommissionLeft = Avionics.OnlineMs * .001f;
+                if (structure.BuildProgress >= 1 && structure.CommissionCost >= 0)
+                    structure.CommissionLeft = SiteOnlineSeconds;
 #endif
             }
 
@@ -9170,6 +9226,8 @@ public sealed partial class GameWorld
     {
         int cost = BuildingCatalog.Get(structure.Type).Cost;
 #if NEX_BETA
+        if (structure.IsUnderConstruction && structure.CommissionCost >= 0)
+            return Withdrawal(structure);
         var rules = BattleRules.Active;
         int refund = (int)(cost * (rules?.General.Value("RefundPercent", .5f, 0, 1) ?? .5f));
         if (rules?.Refining.LimitRefund == true)
@@ -9189,26 +9247,34 @@ public sealed partial class GameWorld
     /// <summary>表现层处理完一条拆除记录后清掉，集合不会随对局无限增长。</summary>
     public void ForgetDismantled(int structureId) => _dismantled.Remove(structureId);
 
-    /// <summary>出售建筑：返还一半造价，建筑立即拆除（复用归零销毁的统一清理路径），维修随之取消。</summary>
+    /// <summary>光标、报价确认、AI 都通过本局的实体检查，已收起、失效或受保护的目标不可出售。</summary>
+    public bool CanSell(Structure structure) =>
+        !structure.IsDead && !structure.IsInvulnerable && !structure.IsPacking
+#if NEX_BETA
+        && (!structure.IsUnderConstruction || (structure.CommissionCost >= 0 &&
+            (structure.Owner != Scenario.PlayerOwner || Avionics?.AllowWithdraw != false)))
+#endif
+        && FindStructure(structure.Id) == structure;
+
     public bool Sell(Structure structure)
     {
-        if (structure.IsDead)
-            return false;
+        if (!CanSell(structure)) return false;
+        int refund = SellRefund(structure);
+        structure.TakeDamage(structure.Hp);
+        if (!structure.IsDead) return false;
 
+        // 先移除再入账，失效目标和重入调用都不能重复退款。
         _repairs.Remove(structure.Id);
-#if NEX_BETA
-        AddCredits(structure.Owner, SellRefund(structure), LedgerEntry.Refund);
-#else
-        AddCredits(structure.Owner, SellRefund(structure));
-#endif
-
-        // 出售是有序拆除，不是战损：记下编号，表现层就不会在原地补废墟焦痕
         _dismantled.Add(structure.Id);
 #if NEX_BETA
         RemoveBomb(structure);
 #endif
-        structure.TakeDamage(structure.Hp);
         RemoveDestroyedStructures();
+#if NEX_BETA
+        AddCredits(structure.Owner, refund, LedgerEntry.Refund);
+#else
+        AddCredits(structure.Owner, refund);
+#endif
         return true;
     }
 

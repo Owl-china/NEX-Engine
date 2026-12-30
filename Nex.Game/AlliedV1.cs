@@ -280,10 +280,19 @@ public sealed partial class Ra2Game
         }
     }
 
+    // 图像、阴影和像素命中使用同一帧。基地车保留原来的跳帧和倒放。
+    private static bool ScaleBuildup(Structure s)=>!s.IsPacking&&!BuildingCatalog.IsConstructionYard(s.Type)&&
+        BattleRules.Active?.Options.Has("ScaleBuildup",true)!=false;
+
+    private static float BuildFrameTime(Structure s,int frames)=>ScaleBuildup(s)?
+        Math.Clamp(s.BuildProgress,0f,1f)*frames*BuildupFrameSeconds:
+        Math.Clamp(s.BuildProgress,0f,1f)*s.BuildSeconds+s.BuildupSkipSeconds;
+
     private static (float Time,float Duration,int Index) V1BuildPose(Structure s,V1Layout m)
     {
-        float time = Math.Clamp(s.BuildProgress,0f,1f)*s.BuildSeconds + s.BuildupSkipSeconds;
-        float duration = Math.Min(m.Count*BuildupFrameSeconds,s.BuildSeconds+s.BuildupSkipSeconds);
+        float time=BuildFrameTime(s,m.Count);
+        float duration=m.Count*BuildupFrameSeconds;
+        if(!ScaleBuildup(s))duration=Math.Min(duration,s.BuildSeconds+s.BuildupSkipSeconds);
         return (time,duration,duration<=0 ? 0 : Math.Clamp((int)(time/duration*m.Count),0,m.Count-1));
     }
 

@@ -43,12 +43,17 @@ internal sealed class MapSelectScene
         source=campaign?catalog.CampaignMaps:catalog.SkirmishMaps;
         SelectedFaction=faction;SelectedDifficulty=difficulty;
         if(campaign)orbit=new CampaignOrbit(source,ConsoleProfile.Active);
+        var seen = new Dictionary<string,int>(StringComparer.Ordinal);
         titles=new string[source.Count];codes=new string[source.Count];
         for(int i=0;i<source.Count;i++)
         {
             codes[i]=(campaign?"OP":"SK")+$"{i+1:D3}";
             titles[i]=source[i].Volcano!=null?FrontierVolcano.Name:
                 campaign&&i<Missions.Length?Missions[i]:Prefix[i%Prefix.Length]+Suffix[(i*5+i/Prefix.Length)%Suffix.Length];
+            string title=titles[i];
+            int occurrence=seen[title]=seen.GetValueOrDefault(title)+1;
+            if(occurrence>1) titles[i]+=" "+occurrence;
+            source[i].BriefingName=codes[i]+"  "+titles[i];
         }
         Refilter();
     }
@@ -144,7 +149,7 @@ internal sealed class MapSelectScene
         else {OperationsArt.Background(g,camera,clock,true);g.Shade(g.W,-g.W*.43f,1);}
         g.Box(g.W-402,94,371,g.H-186,Night,.78f);
         g.Line(g.W-402,96,g.W-402,g.H-94,Mist,.36f);
-        g.Frame(campaign?"战役行动":"直接作战",campaign?"CAMPAIGN   /   ARCHIVE":"SKIRMISH   /   1 VS 1",Accent);
+        g.Frame(campaign?"战役地图推演":"直接作战",campaign?"CAMPAIGN   /   ARCHIVE":"SKIRMISH   /   1 VS 1",Accent);
         float y=ListY(g),x=g.W-374,top=g.H/2-297;
         g.Text(campaign?"行动档案":"选择战场",55,y-140,21,Snow);
         g.Text($"{visible.Count:D3}  /  {source.Count:D3}",359,y-134,13,Mist,1,1);
@@ -168,7 +173,7 @@ internal sealed class MapSelectScene
         {
             g.Option("上一页",56,y+435,88,39,false,Accent,14);
             g.Option("下一页",272,y+435,88,39,false,Accent,14);
-            g.Text($"{index+1:D2}   /   {visible.Count:D2}",207,y+444,14,Mist,1,.5f);
+            g.Text($"第 {index+1} / {visible.Count} 张",207,y+444,14,Mist,1,.5f);
         }
         g.Option("ESC    返回",49,g.H-81,166,46,false,Accent);
         g.Text("↑ ↓   选择地图        ← →   切换阵营        TAB   难度        ENTER   部署",g.W-56,g.H-70,14,Mist,1,1);
@@ -196,7 +201,14 @@ internal sealed class MapSelectScene
                 g.Dot(416,top+599,4,Amber);g.Text("金矿",428,top+586,15,Snow);
                 g.Dot(567,top+599,4,(193,133,255));g.Text("宝石",579,top+586,15,Snow);
             }
-            else g.Text("以预设基地和实际可部署位置为准",404,top+586,14,Mist);
+            else if(map.Map.Waypoints.TryGetValue(0,out var friendly) && map.Map.Waypoints.TryGetValue(1,out var other))
+            {
+                float dx=friendly.X-other.X,dy=friendly.Y-other.Y;
+                float cells=MathF.Sqrt(dx*dx+dy*dy);
+                bool near=cells<=PlayerExperience.Active.NearStartCells;
+                g.Text($"参考间距 {cells:0.#} 格   ·   "+(near?"近距，优先防守矿区":"落点随地形调整"),404,top+586,14,near?Amber:Mist,max:w);
+            }
+            else g.Text("以预设基地和实际可部署位置为准",404,top+586,14,Mist,max:w);
             g.Text("作战编组",x,top+2,23,Snow);
             g.Text("01   /   指挥官",x,top+54,17,Accent);
             g.Text(SelectedFaction==Faction.Allied?"盟军":"苏军",x+315,top+54,17,Snow,1,1);
@@ -206,8 +218,8 @@ internal sealed class MapSelectScene
         }
         g.Text(codes[selected]+"   /   "+(orbit==null?"":orbit.Region(selected)+"   /   ")+Terrain(map),x,top+151,14,Accent);
         g.Text(titles[selected],x-2,top+175,32,Snow);
-        string start=map.Volcano!=null ? "双方各 1 辆基地车" : $"预设建筑 {map.Map.Structures.Count} 座";
-        g.Text($"{map.Width} × {map.Height}     /     {start}",x,top+231,16,Mist);
+        string start=map.Volcano!=null ? "双方各 1 辆基地车" : MapScenario.OpeningLabel(map.Map,SelectedFaction);
+        g.Text($"{map.Width} × {map.Height}   /   {start}",x,top+231,15,Mist,max:317);
         if(campaign)
         {
             g.Text(Group(map) switch
@@ -217,14 +229,14 @@ internal sealed class MapSelectScene
                 3=>"封锁城区路口，防范步兵渗透。",
                 _=>map.Theater=="LUNAR"?"控制开阔地带，集火敌方前锋。":"保持机动，绕开敌方正面火力。"
             },x,top+259,16,Snow);
-            g.Text("战役地图推演   ·   标准对战规则",x,top+285,13,Mist);
+            g.Text("战役地图推演   ·   标准遭遇战规则",x,top+285,15,Amber,max:317);
         }
         else if(map.Volcano!=null)
         {
             g.Text("争夺两翼矿区，经西峡或东门越过熔河。",x,top+260,15,Snow);
             g.Text("陆战   ·   岩浆与崖壁无法通行",x,top+285,14,Mist);
         }
-        else g.Text("遭遇战   ·   消灭敌方基地与作战力量",x,top+268,16,Snow);
+        else g.Text(GameWorld.BaseObjective,x,top+268,15,Snow,max:317);
         g.Line(x,top+311,x+317,top+311,Mist,.36f);
         g.Text("阵营   /   FACTION",x,top+335,14,Mist);
         g.Option("盟军",x,top+370,156,44,SelectedFaction==Faction.Allied,Ice);
