@@ -56,14 +56,16 @@ public sealed record BuildingDefinition(
     private readonly float legacyBuildSeconds = BuildSeconds;
     public float BuildSeconds
     {
-        get
-        {
-            if(BattleRules.Active is not {} rules)return legacyBuildSeconds;
-            if(rules.Site(Type) is not {} site)return rules.FallbackSeconds(Type,legacyBuildSeconds);
-            if(site.SecondsOverride>0)return site.SecondsOverride;
-            return rules.Timing ? rules.SiteSeconds(site) : legacyBuildSeconds;
-        }
+        get => SecondsFor();
         init => legacyBuildSeconds = value;
+    }
+    internal float SecondsFor(float power=1,int factories=1)
+    {
+        if(BattleRules.Active is not {} rules)return legacyBuildSeconds;
+        if(rules.Site(Type) is not {} site)
+            return rules.FallbackSeconds(Type,legacyCost,legacyBuildSeconds,power,factories);
+        if(rules.Timing)return rules.SiteSeconds(site,power,factories);
+        return site.SecondsOverride>0 ? site.SecondsOverride : legacyBuildSeconds;
     }
     private readonly string? legacyRequires = Requires;
     public string? Requires

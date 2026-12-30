@@ -24,6 +24,9 @@ internal sealed class CampaignTeams
     private readonly Func<Unit,string?>? country;
     private readonly Action<Unit>? withdraw;
     private readonly Func<string,string>? canonical;
+    internal Func<int,string?>? BuildingCode;
+    internal Func<Structure,string?>? OriginalBuilding;
+    internal Func<bool>? Locked;
     private readonly RuleRow options;
     private readonly HashSet<string> defined=new(Names),automatic=new(Names);
     private readonly HashSet<string> exited=new(Names),completed=new(Names),destroyed=new(Names);
@@ -37,6 +40,8 @@ internal sealed class CampaignTeams
     public bool Completed(string teamId)=>completed.Contains(teamId);
     public bool Destroyed(string teamId)=>destroyed.Contains(teamId);
     public bool Exited(string teamId)=>exited.Contains(teamId);
+    internal IEnumerable<Unit> Members(string teamId)=>active.Where(t=>Names.Equals(t.Id,teamId))
+        .SelectMany(t=>t.Members).Where(u=>!u.IsDead && !u.IsLoaded);
 
     private readonly record struct Order(string Command,int Argument);
     private sealed class Squad(string id,List<Unit> members,Order[] orders)
@@ -328,6 +333,12 @@ internal sealed class CampaignTeams
         }
         void Engage(IDamageable? target)
         {
+            if(target!=null && lead.Owner==Scenario.PlayerOwner && Locked?.Invoke()==true &&
+                scenario.GetSection(team.Id)?.ReadBool("Suicide")!=true && lead.IsMindController)
+            {
+                float reach=options.Value("ControlledGuardRadius",8,0,128);
+                if(reach>0 && Distance(target,lead.X,lead.Y)>reach*reach){team.Next();return;}
+            }
             if(target==null || world.TryOrderAttack(group,target)==null){team.Next();return;}
             team.Target=target;Wait(timeout);
         }
@@ -395,15 +406,17 @@ internal sealed class CampaignTeams
                 Engage(world.Structures.Where(b=>world.CanGarrison(lead,b)).MinBy(b=>Distance(b,lead.X,lead.Y)));return;
             case "HomeBase":case "EnemyBase":case "AttackSite":case "ApproachSite":case "FriendlySite":
                 bool friendly=op.Command is "HomeBase" or "FriendlySite";
-                string? siteType=null;
+                string? siteType=null,original=null;
                 if(op.Command is "AttackSite" or "ApproachSite" or "FriendlySite")
                 {
-                    var code=Field(scenario.GetSection("BuildingTypes"),Key(arg&65535))??
+                    var code=BuildingCode?.Invoke(arg&65535)??Field(scenario.GetSection("BuildingTypes"),Key(arg&65535))??
                         BattleRules.Active?.Row("BuildingTypes")[Key(arg&65535)];
+                    original=code;
                     if(code!=null)siteType=MapScenario.BuildingName(code);
                 }
                 var sites=world.Structures.Where(b=>!b.IsDead && b.Owner>=0 && (b.Owner==lead.Owner)==friendly);
-                var site=sites.Where(b=>Names.Equals(siteType,b.Type)).MinBy(b=>Distance(b,lead.X,lead.Y))??
+                var site=sites.Where(b=>original!=null && Names.Equals(original,OriginalBuilding?.Invoke(b)) ||
+                    Names.Equals(siteType,b.Type)).MinBy(b=>Distance(b,lead.X,lead.Y))??
                     sites.MinBy(b=>Distance(b,lead.X,lead.Y));
                 if(site==null)break;
                 if(op.Command=="AttackSite")Engage(site);

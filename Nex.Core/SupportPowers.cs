@@ -49,7 +49,8 @@ public sealed partial class GameWorld
         foreach(var s in _supportSources.Values)
         {
             if(s.IsSuperWeaponReady || !SupportPowered(s))continue;
-            float seconds=SuperWeaponChargeSecondsFor(s.Type);
+            float seconds=CampaignActive && campaignChargeTimes.TryGetValue(s,out float duration)
+                ? duration:SuperWeaponChargeSecondsFor(s.Type);
             s.AdvanceSuperWeapon(seconds<=0 ? 1 : dt/seconds);
         }
         foreach(var s in _structures)

@@ -13,10 +13,11 @@ internal sealed class ConsoleProfile
 {
     internal static readonly ConsoleProfile Active=Load();
     internal readonly float Longitude,Latitude,Drift,Drag,ZoomStep,Hover,Transfer,CloudDrift;
-    internal readonly int ReliefKey,InspectModifier;
+    internal readonly int InspectModifier;
+    internal readonly int InitialStyle;
+    internal readonly IniSection? CampaignSides;
     internal readonly float Lock,CloudOpacity;
     internal readonly IniSection? CampaignSites;
-    internal readonly bool StartInRelief;
     private static ConsoleProfile Load()
     {
         try {return new(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"rules","CommandInterface.ini")));}
@@ -29,6 +30,8 @@ internal sealed class ConsoleProfile
             float.TryParse(ini.ReadString(section,key),NumberStyles.Float,CultureInfo.InvariantCulture,out var n)
                 && float.IsFinite(n) ? Math.Clamp(n,min,max) : fallback;
         CampaignSites=ini.GetSection("CampaignSites");
+        CampaignSides=ini.GetSection("CampaignSides");
+        InitialStyle=(int)Value("CampaignLayout","Style",0,0,2);
         Lock=Value("Orbit","Lock",720,100,2400)/1000;
         CloudOpacity=Value("Orbit","CloudOpacity",87,0,100)/100;
         Longitude=Value("Orbit","Longitude",110,-180,180);
@@ -40,8 +43,6 @@ internal sealed class ConsoleProfile
         Transfer=Value("Motion","Transfer",640,180,1200)/1000;
         CloudDrift=Value("Orbit","CloudDrift",.33f,-4,4);
         InspectModifier=(int)Value("Orbit","InspectModifier",16,16,18);
-        ReliefKey=(int)Value("Motion","ReliefKey",84,8,254);
-        StartInRelief=ini.GetSection("Motion")?.ReadBool("StartInRelief")??false;
     }
 }
 
@@ -56,9 +57,9 @@ internal static class OrbitalArt
         end+(now-end)*Exp(-4*dt/seconds);
     internal static Ink Mix(Ink a,Ink b,float p)=>((byte)(a.R+(b.R-a.R)*p),(byte)(a.G+(b.G-a.G)*p),(byte)(a.B+(b.B-a.B)*p));
     internal static void Tri(OpsCanvas g,float x,float y,float u,float v,float a,float b,Ink c,float alpha=1)=>
-        g.R.FillTriangle(x*g.S,y*g.S,u*g.S,v*g.S,a*g.S,b*g.S,c.R/255f,c.G/255f,c.B/255f,alpha);
+        g.R.FillTriangle(x*g.S,y*g.S,u*g.S,v*g.S,a*g.S,b*g.S,c.R/255f,c.G/255f,c.B/255f,alpha*g.Opacity);
     internal static void Flare(OpsCanvas g,float x,float y,float w,float h,Ink c,float a)=>
-        g.R.FillGlow(x*g.S,y*g.S,w*g.S,h*g.S,c.R/255f,c.G/255f,c.B/255f,a,40);
+        g.R.FillGlow(x*g.S,y*g.S,w*g.S,h*g.S,c.R/255f,c.G/255f,c.B/255f,a*g.Opacity,40);
     internal static void Sweep(OpsCanvas g,float x,float y,float r,float angle,float length,Ink ink,float alpha,float thickness=1,float ratio=1)
     {
         int steps=Math.Max(2,(int)(length*r/6));
@@ -79,37 +80,11 @@ internal static class OrbitalArt
             g.Line(x+r*dx,y+r*dy,x+(r+len)*dx,y+(r+len)*dy,c,alpha*(i%5==0?1:.52f),i%10==0?1.5f:1);
         }
     }
-    internal static void Hex(OpsCanvas g,float x,float y,float r,Ink c,float a,bool fill=false)
+    // For pages without a shared globe, dissolve the previous view and reveal the next.
+    internal static void FadePage(OpsCanvas g,float progress,bool opening)
     {
-        float px=x+r,py=y;
-        for(int i=1;i<=6;i++)
-        {
-            float u=x+r*Cos(i*PI/3),v=y+r*Sin(i*PI/3);
-            if(fill)Tri(g,x,y,px,py,u,v,c,a);
-            else g.Line(px,py,u,v,c,a);
-            px=u;py=v;
-        }
-    }
-
-    // The same spatial field covers the source and uncovers the destination.
-    internal static void Transfer(OpsCanvas g,float progress,bool opening)
-    {
-        // On the first frame of a new page, keep the cover closed until the reveal starts.
-        if(progress<0||progress>=1||progress==0&&!opening)return;
-        const float radius=37, step=radius*1.7320508f;
-        float cx=g.W*.58f,cy=g.H*.5f,limit=Sqrt(cx*cx+cy*cy);
-        for(int i=0;i<g.W/(1.5f*radius)+1;i++)
-        for(int j=-1;j<g.H/step+1;j++)
-        {
-            float x=i*1.5f*radius,y=(j+(i%2)*.5f)*step;
-            float dx=x-cx,dy=y-cy;
-            float d=Sqrt(dx*dx+dy*dy)/limit;
-            float s=Sat((progress*1.42f-d)*2.38f);
-            float opacity=opening?1-s:s;
-            if(opacity<.003f)continue;
-            Hex(g,x,y,radius+1,Black,opacity,true);
-            if(opacity<1)Hex(g,x,y,radius-.8f,Cyan,4*s*(1-s)*.8f);
-        }
+        float shade=opening?1-Smooth(progress):Smooth(progress);
+        if(shade>.001f)g.Box(0,0,g.W,g.H,Black,shade);
     }
 }
 #endif

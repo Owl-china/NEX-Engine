@@ -24,11 +24,10 @@ public sealed class FogOfWar
     private readonly int _width;
     private readonly int _height;
 
-    /// <summary>累积状态：已探索过的格子不会再退回未探索。</summary>
-    private readonly FogState[] _states;
-
-    /// <summary>本帧的临时视野表，重算时先清空再逐格标记。</summary>
-    private readonly bool[] _visible;
+    // 每格用两位保存状态，已探索包含当前可见。另用一张临时位图投影，完成后交换。
+    private readonly ulong[] _explored;
+    private ulong[] _visible, _projected;
+    private readonly ulong _lastMask;
 #if NEX_BETA
     private GameWorld? _world;
     private int _viewer;
@@ -42,8 +41,12 @@ public sealed class FogOfWar
     {
         _width = width;
         _height = height;
-        _states = new FogState[width * height];
-        _visible = new bool[width * height];
+        int cells = checked(width * height);
+        int words = (int)((cells + 63L) / 64);
+        _lastMask = ulong.MaxValue >> (-cells & 63);
+        _explored = new ulong[words];
+        _visible = new ulong[words];
+        _projected = new ulong[words];
     }
 
     public int Width => _width;
@@ -98,23 +101,23 @@ public sealed class FogOfWar
         // 即使全图可见，仍要消费上面新建筑的一次性揭示，并刷新观察者。
         if (reveal && _allVisible) return;
         _allVisible = reveal;
+        if (reveal) FillMap(_projected);
 #endif
-        bool changed = false;
-        for (var i = 0; i < _states.Length; i++)
+        bool changed = hasSpySat && FillMap(_explored);
+        for (int i = 0; i < _visible.Length; i++)
         {
-            var old = _states[i];
-            var next = reveal || _visible[i] ? FogState.Visible
-                : old == FogState.Visible || hasSpySat ? FogState.Explored : old;
-            if (old == next) continue;
-            _states[i] = next;
+            ulong next = _projected[i];
+            if (next == _visible[i]) continue;
+            _explored[i] |= next;
             changed = true;
         }
+        (_visible, _projected) = (_projected, _visible);
         if (changed) Revision++;
     }
 
     private void ProjectUnitSight(GameWorld world, int owner)
     {
-        Array.Clear(_visible);
+        Array.Clear(_projected);
 #if NEX_BETA
         _profileSight.Clear(); // 仅在这次投影内共享。换规则、同一帧重算也必须重新取值。
 #endif
@@ -124,9 +127,7 @@ public sealed class FogOfWar
                 continue;
 
 #if NEX_BETA
-            if(unit.IsLoaded)continue;
-#endif
-#if NEX_BETA
+            if (unit.IsLoaded) continue;
             if (!_profileSight.TryGetValue(unit.ProfileType, out float radius))
                 _profileSight.Add(unit.ProfileType, radius = SightRadiusForUnit(unit.ProfileType));
             radius = world.WeatherAt(unit.X,unit.Y).UnitSight(unit.PromotedSight(radius));
@@ -148,19 +149,23 @@ public sealed class FogOfWar
         for(int yy=Math.Max(0,y-radius);yy<=Math.Min(_height-1,y+radius);yy++)
         for(int xx=Math.Max(0,x-radius);xx<=Math.Min(_width-1,x+radius);xx++)
         {
-            int i=yy*_width+xx;
-            if((xx-x)*(xx-x)+(yy-y)*(yy-y)>radius*radius || _states[i]==FogState.Visible)continue;
-            var next=explored?FogState.Explored:FogState.Unexplored;
-            if(_states[i]==next)continue;
-            _states[i]=next;
-            changed=true;
+            if ((xx - x) * (xx - x) + (yy - y) * (yy - y) > radius * radius) continue;
+            int cell = yy * _width + xx;
+            ulong mask = 1UL << (cell & 63);
+            if ((_visible[cell >> 6] & mask) != 0) continue;
+            ref ulong word = ref _explored[cell >> 6];
+            ulong next = explored ? word | mask : word & ~mask;
+            if (word == next) continue;
+            word = next;
+            changed = true;
         }
         if(changed)Revision++;
     }
     public void ForgetExploration()
     {
         _allVisible = false;
-        Array.Clear(_states);
+        Array.Clear(_explored);
+        Array.Clear(_visible);
         Revision++;
     }
 #endif
@@ -168,14 +173,23 @@ public sealed class FogOfWar
     /// <summary>把全图标成已探索（观战 / 截图调试用），仍保留敌方单位的真实视野限制。</summary>
     public void RevealAll()
     {
-        bool changed = false;
-        for (var i = 0; i < _states.Length; i++)
+        if (FillMap(_explored)) Revision++;
+    }
+
+    // 最后一个字的空位始终为零，整图公开之后再次投影不能凭空多一次修订。
+    private bool FillMap(ulong[] map)
+    {
+        int last = map.Length - 1;
+        if (last < 0) return false;
+        bool changed = map[last] != _lastMask;
+        map[last] = _lastMask;
+        for (int i = 0; i < last; i++)
         {
-            if (_states[i] != FogState.Unexplored) continue;
-            _states[i] = FogState.Explored;
+            if (map[i] == ulong.MaxValue) continue;
+            map[i] = ulong.MaxValue;
             changed = true;
         }
-        if (changed) Revision++;
+        return changed;
     }
 
     /// <summary>某一格（格坐标）的迷雾状态；越界按未探索处理。</summary>
@@ -184,16 +198,24 @@ public sealed class FogOfWar
         if (!IsInside(x, y))
             return FogState.Unexplored;
 
-        return _states[y * _width + x];
+        int cell = y * _width + x;
+        ulong mask = 1UL << (cell & 63);
+        if ((_visible[cell >> 6] & mask) != 0) return FogState.Visible;
+        return (_explored[cell >> 6] & mask) != 0 ? FogState.Explored : FogState.Unexplored;
     }
 
     /// <summary>某一格（世界浮点坐标）的迷雾状态。</summary>
     public FogState StateAt(float x, float y) => StateAt((int)MathF.Floor(x), (int)MathF.Floor(y));
 
     /// <summary>该格当前是否在视野内。</summary>
-    public bool IsVisible(int x, int y) => StateAt(x, y) == FogState.Visible;
+    public bool IsVisible(int x, int y)
+    {
+        if (!IsInside(x, y)) return false;
+        int cell = y * _width + x;
+        return (_visible[cell >> 6] & (1UL << (cell & 63))) != 0;
+    }
 
-    public bool IsVisible(float x, float y) => StateAt(x, y) == FogState.Visible;
+    public bool IsVisible(float x, float y) => IsVisible((int)MathF.Floor(x), (int)MathF.Floor(y));
 
     /// <summary>单位所在格当前是否在视野内。单位是点状站位，按脚下格判定。</summary>
     public bool IsVisible(Unit unit) =>
@@ -289,11 +311,29 @@ public sealed class FogOfWar
         {
             int half = widths[Math.Abs(y - cy)];
             int left = Math.Max(0, cx - half), right = Math.Min(_width - 1, cx + half);
-            _visible.AsSpan(y * _width + left, right - left + 1).Fill(true);
+            RevealSpan(y, left, right);
         }
         return true;
     }
 #endif
+
+    // 同一行的闭区间。先后两端要保留其他视野源写入的位。
+    private void RevealSpan(int y, int left, int right)
+    {
+        int row = y * _width;
+        int from = row + left, to = row + right;
+        int first = from >> 6, last = to >> 6;
+        ulong head = ulong.MaxValue << (from & 63);
+        ulong tail = ulong.MaxValue >> (63 - (to & 63));
+        if (first == last)
+        {
+            _projected[first] |= head & tail;
+            return;
+        }
+        _projected[first] |= head;
+        _projected[last] |= tail;
+        for (int i = first + 1; i < last; i++) _projected[i] = ulong.MaxValue;
+    }
 
     /// <summary>把以 (centerX, centerY) 为圆心、半径 radius 内的格子标进本帧视野表。</summary>
     private void RevealCircle(float centerX, float centerY, float radius)
@@ -331,7 +371,7 @@ public sealed class FogOfWar
                 right--;
             }
             if (left <= right)
-                _visible.AsSpan(y * _width + left, right - left + 1).Fill(true);
+                RevealSpan(y, left, right);
         }
     }
 

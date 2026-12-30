@@ -32,7 +32,6 @@
     <Content Include="Assets\Volcanic\*" Link="Volcanic\%(Filename)%(Extension)" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets\Interface\AlliedCommandKeys.png" LogicalName="AlliedCommandKeys.png" Condition="Exists('Assets\Interface\AlliedCommandKeys.png')" />
     <Content Include="Assets\Interface\Orbit\*" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\Interface\CommandCoast.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Wildlife\*.nxa;Assets\Wildlife\species.json" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AlliedV1\**\*.png;Assets\AlliedV1\layout.json;Assets\AlliedV1\idle.json" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <!-- Only the current ground DDS files ship. Portraits, cutouts and relief data are separate. -->

@@ -160,6 +160,15 @@ public static class WarheadRules
     /// 解析原版 Verses：既支持 1.0,0.9 这样的小数，也支持 100%,90% 的百分比写法。
     /// 缺项保持 1，多写的项忽略。
     /// </summary>
+#if NEX_BETA
+    public static WarheadRule MissionVerses(string name,string values)
+    {
+        var rule=new WarheadRule{Name=name};
+        if(Get(name) is {} original)rule.Verses=(float[])original.Verses.Clone();
+        ApplyVerses(rule,values);
+        return rule;
+    }
+#endif
     private static void ApplyVerses(WarheadRule rule, string raw)
     {
         var parts = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

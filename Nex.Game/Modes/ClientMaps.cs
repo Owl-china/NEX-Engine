@@ -21,6 +21,7 @@ public sealed partial class Ra2Game
         var scene=new MapSelectScene(catalog,mode,_menu?.SelectedFaction??_playerFaction,
             _menu?.SelectedDifficulty??_difficulty);
         if(mode==MapSelectMode.Campaign && _menu?.CampaignPoint is {} point)scene.OpenFrom(point);
+        scene.AttachMenu(_menu);
         return scene;
     }
 
@@ -102,12 +103,14 @@ public sealed partial class Ra2Game
         if(!opening)return action;
         if(ready)
         {
+            arriving?.Synchronize(menu.FlightPose);
             menu.LoadingMaps=false;
             requestedMapPage=MenuAction.None;
             return action;
         }
         if(!loaded && catalogJob==null)
         {
+            menu.CancelTransition();
             menu.Status="未找到原版游戏目录，无法读取地图";
             return MenuAction.None;
         }

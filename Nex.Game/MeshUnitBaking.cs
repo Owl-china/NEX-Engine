@@ -70,7 +70,7 @@ public sealed partial class Ra2Game
             if (shadows != null) _meshGroundShadows[enemy] = shadows;
         }
         if (profile.DetailTexture || profile.BuildingLight || profile.GroundShadow || profile.TeamMask || profile.UnlitMask)
-            WriteMeshInfo(FormattableString.Invariant($"{type} light=({shading.Sun.X:F4},{shading.Sun.Y:F4},{shading.Sun.Z:F4}) fill={shading.FillLight:F3} key={shading.KeyLight:F3} gloss={shading.Gloss:F3} detail={_voxelSprites[type][0].DisplayTexture.Width / _voxelSprites[type][0].Texture.Width}x ground={shadows?.Length ?? 0} cast=({shading.ShadowShift.X:F3},{shading.ShadowShift.Y:F3}) mask={mask.HasValue} teams={(shading.TeamRamp is null ? 1 : 2)} unlit={shading.UnlitMask && mask.HasValue}"));
+            WriteMeshInfo(FormattableString.Invariant($"{type} light=({shading.Sun.X:F4},{shading.Sun.Y:F4},{shading.Sun.Z:F4}) fill={shading.FillLight:F3} key={shading.KeyLight:F3} gloss={shading.Gloss:F3} detail={_voxelSprites[type][0].DisplayTexture.Width / _voxelSprites[type][0].Texture.Width}x samples={(profile.DetailTexture ? profile.DetailSamples : 1)} ground={shadows?.Length ?? 0} cast=({shading.ShadowShift.X:F3},{shading.ShadowShift.Y:F3}) mask={mask.HasValue} teams={(shading.TeamRamp is null ? 1 : 2)} unlit={shading.UnlitMask && mask.HasValue}"));
 #endif
         return unit;
     }

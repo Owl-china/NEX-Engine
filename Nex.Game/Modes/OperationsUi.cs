@@ -10,6 +10,7 @@ internal readonly struct OpsCanvas
     public static readonly Ink Snow=(235,244,248), Mist=(146,167,182), Amber=(255,191,101),
         Ice=(97,219,250), Red=(255,107,89), Night=(6,13,20), Steel=(21,37,49);
     public readonly float S,W,H,X,Y;
+    public float Opacity {get;init;}=1;
     public bool FineText { get; init; }
     public bool Passive { get; init; }
 #if NEX_BETA
@@ -24,20 +25,22 @@ internal readonly struct OpsCanvas
     }
     public bool Hit(float x,float y,float w,float h)=>!Passive && X>=x && X<x+w && Y>=y && Y<y+h;
     public void Box(float x,float y,float w,float h,Ink c,float a=1)
-        =>_renderer?.Fill(x*S,y*S,w*S,h*S,c.R/255f,c.G/255f,c.B/255f,a);
+        =>_renderer?.Fill(x*S,y*S,w*S,h*S,c.R/255f,c.G/255f,c.B/255f,a*Opacity);
     public void Line(float x,float y,float u,float v,Ink c,float a=1,float t=1)
-        =>_renderer?.DrawLine(x*S,y*S,u*S,v*S,Math.Max(.85f,t*S),c.R/255f,c.G/255f,c.B/255f,a);
+        =>_renderer?.DrawLine(x*S,y*S,u*S,v*S,Math.Max(.85f,t*S),c.R/255f,c.G/255f,c.B/255f,a*Opacity);
     public void Glow(float x,float y,float radius,Ink c,float a=1)
-        =>_renderer?.FillGlow(x*S,y*S,radius*S,radius*S,c.R/255f,c.G/255f,c.B/255f,a);
+        =>_renderer?.FillGlow(x*S,y*S,radius*S,radius*S,c.R/255f,c.G/255f,c.B/255f,a*Opacity);
     public void Dot(float x,float y,float radius,Ink c,float a=1)
-        =>_renderer?.AddCircle(x*S,y*S,radius*S,radius*S,c.R/255f,c.G/255f,c.B/255f,a,16);
+        =>_renderer?.AddCircle(x*S,y*S,radius*S,radius*S,c.R/255f,c.G/255f,c.B/255f,a*Opacity,16);
     public void Text(string label,float x,float y,float size,Ink c,float a=1,float anchor=0,float max=0)
     {
         if(string.IsNullOrEmpty(label))return;
+        a*=Opacity;
         float px=size*S;
 #if NEX_BETA
         if(Labels!=null){Labels.Add(label,px,FineText);return;}
 #endif
+        if(a<=.001f)return;
         if(max>0 && UiText.Measure(label,px,FineText).Width>max*S)
         {
             int lo=0,hi=label.Length;
@@ -153,10 +156,9 @@ internal readonly struct OpsCanvas
 #if NEX_BETA
 internal static class OperationsArt
 {
-    public static void Background(OpsCanvas g,ReliefCamera camera,float time,bool dim=false)
+    public static void Background(OpsCanvas g,float time,bool dim=false)
     {
-        camera.Frame(g,time);
-        OperationsTerrain.Shared.Render(g,camera,time);
+        OrbitSky.Draw(g,new(g.W*.64f,g.H*.4f),time);
         g.Box(0,0,g.W,g.H,OpsCanvas.Night,dim?.64f:.18f);
         g.Shade(0,g.W*.55f,.98f);
         for(int i=0;i<56;i++)

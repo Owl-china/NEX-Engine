@@ -186,6 +186,32 @@ internal static partial class StockParityTests
                 }
             }
         }
+        // Default purchase times are game seconds, before any factory or power modifier.
+        foreach(var side in new[]{Faction.Allied,Faction.Soviet})
+        {
+            var stock=World(side);
+            foreach(var tab in new[]{BuildTab.Structures,BuildTab.Defenses,BuildTab.Infantry,BuildTab.Vehicles})
+            foreach(var entry in BuildTabCatalog.Items(tab,side))
+            {
+                if(entry.StructureType is {} id)
+                {
+                    var b=BuildingCatalog.Get(id);
+                    var site=rules.Site(id);
+                    float expected=rules.Seconds(site?.Cost??b.Cost,site?.BuildMultiplier??1,site?.Wall??false);
+                    t.EqualFloat(expected,stock.NewSiteSeconds(b),side+" "+id+" 原版基础施工工期");
+                }
+                else if(entry.ProductType is {} type)
+                {
+                    var p=ProductCatalog.Get(type)!;
+                    var actor=stock.ProductionProfile(0,type)!;
+                    float expected=rules.Seconds(actor.Cost??p.Cost,actor.BuildTimeMultiplier);
+                    t.EqualFloat(expected,stock.ProductionSecondsFor(0,p),side+" "+type+" 原版基础生产工期");
+                    t.EqualFloat(expected,stock.PreviewProduct(type).Work,side+" "+type+" 侧栏基础工期");
+                }
+            }
+        }
+        foreach(string id in new[]{"refinery","narefn","warfactory","naweap"})
+            t.EqualFloat(82.8f,BuildingCatalog.Get(id).BuildSeconds,id+" 原版施工阶段取整");
         var economy=World();
         Put(economy,BuildingCatalog.WarFactory,3,5);
         var tank=ProductCatalog.Grizzly;

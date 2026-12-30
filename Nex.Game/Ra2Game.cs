@@ -2372,7 +2372,7 @@ public sealed partial class Ra2Game : GameHost
                 "lunar" => "月面试验场",
                 "volcanic" or "volcanicdrill" => "熔火断岸",
                 "citygallery" => "城市展区",
-                _ => _flatPerf ? "性能测试" : "战术沙盘"
+                _ => _flatPerf ? "性能测试" : "作战准备"
             });
         _briefingTitle = mapTitle;
         var loading=new MapLoading(Window,Renderer,mapTitle);
@@ -7335,7 +7335,7 @@ public sealed partial class Ra2Game : GameHost
             else if (action is MenuAction.OpenPerfTest or MenuAction.OpenFrontier or
                 MenuAction.OpenFrontierVolcano or MenuAction.OpenProvingGround)
             {
-                // 鼠标、沙盘图钉和数字键共用同一个确认入口。
+                // 实验室菜单和数字键共用同一个确认入口。
                 if (_menu.ReadyFrontier is not {} selected)
                 {
                     _menu.OpenFrontierSetup(_shotPath==null,action);
@@ -7842,8 +7842,7 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
         DrawFrameContent();
         if (_mode==GameMode.Test) DrawPowerNotice();
-        if(_mode==GameMode.Test && !_optionsOpen && _campaign!=null)
-            _campaignMedia?.Draw(new OpsCanvas(Input,Width,Height,Renderer),_campaign.Triggers,_matchOver);
+        if(_mode==GameMode.Test && !_optionsOpen && _campaign!=null)DrawCampaignHud();
         // 仅在最终 UI 上方绘制一次。暂停、结算、侧栏也走相同的指针路径。
         DrawGamePointer();
     }

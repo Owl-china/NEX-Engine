@@ -469,6 +469,7 @@ public sealed partial class Unit : IDamageable
             WakeTraffic();
             field = value;
             if (IsDead) Wake(UnitWork.Death);
+            if (HasGuardWork) Wake(UnitWork.Guard);
         }
     } = UnitState.Idle;
 #else
@@ -2160,7 +2161,19 @@ public sealed partial class Unit : IDamageable
     /// <summary>刚压到目标时调用：从头播一轮车身后仰，播完自动回正。</summary>
     public void BeginCrushImpact() => _crushImpactTimer = CrushImpactSeconds;
 
+#if NEX_BETA
+    public bool CanRetreat
+    {
+        get;
+        set
+        {
+            field = value;
+            if (value && State == UnitState.Attacking) Wake(UnitWork.Guard);
+        }
+    } = true;
+#else
     public bool CanRetreat { get; set; } = true;
+#endif
 
     /// <summary>铁幕护盾生效期间免疫一切伤害。</summary>
     public bool IsInvulnerable { get; set; }

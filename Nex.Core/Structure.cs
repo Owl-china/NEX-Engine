@@ -49,7 +49,21 @@ public sealed class Structure : IDamageable
 
     public int Height { get; }
 
-    public float MaxHp { get; }
+    public float MaxHp { get; private set; }
+#if NEX_BETA
+    internal int? MissionArmor {get;private set;}
+    private System.Collections.Generic.IReadOnlyDictionary<string,WarheadRule>? missionHeads;
+    public void ConfigureMissionSite(int strength,string? armor,
+        System.Collections.Generic.IReadOnlyDictionary<string,WarheadRule> overrides)
+    {
+        if(strength>0){Hp=MaxHp=strength;}
+        if(armor!=null && BattleRules.Active is {} rules)
+            MissionArmor=rules.Row("NexUnitArmor").Int(armor,GameWorld.ArmorFor(this),1,UnitRules.ArmorCount);
+        missionHeads=overrides;
+    }
+    internal WarheadRule MissionHead(WarheadRule fallback)=>
+        missionHeads!=null && missionHeads.TryGetValue(fallback.Name,out var rule)?rule:fallback;
+#endif
 
     public float Hp { get; private set; }
 

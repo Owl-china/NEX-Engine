@@ -72,7 +72,7 @@ internal sealed class MapLoading(GameWindow window,SpriteRenderer renderer,strin
         if(!window.PumpMessages())throw new OperationCanceledException();
         window.Clear(.025f,.055f,.08f);
         var g=new OpsCanvas(window.Input,window.Width,window.Height,renderer);
-        OperationsTerrain.Shared.DrawLoadingMap(g);
+        OrbitSky.Draw(g,new(g.W*.6f,g.H*.36f),percent*.01f);
         g.Box(0,0,g.W,g.H,Night,.35f);
         float x=MathF.Max(86,(g.W-1280)*.5f),y=g.H-154;
         float w=g.W-2*x;

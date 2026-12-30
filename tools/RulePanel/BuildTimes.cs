@@ -49,7 +49,7 @@ static class BuildTimes
             f.AutoTime=automatic;
             f.Minimum=.1;f.Maximum=ProductionClock.Maximum;f.Tunable=true;
         }
-        Func<float> Timer(string section,string code,float fallback,bool building,bool variant=false)
+        Func<float> Timer(string section,string code,float fallback,int catalogCost,bool building,bool variant=false)
         {
             var rows=origin[code].Concat(variant?local[Map("NexUnitSections",code)]:Enumerable.Empty<Field>()).Concat(local[section]).ToList();
             var price=Last(rows,"Cost");var factor=Last(rows,"BuildTimeMultiplier");var wall=Last(rows,"Wall");
@@ -57,8 +57,11 @@ static class BuildTimes
                 float multiplier=building?(float)Number(factor?.Value,1,float.MaxValue):
                     float.TryParse(factor?.Value,NumberStyles.Float,CultureInfo.InvariantCulture,out float m)&&float.IsFinite(m)&&m>0?m:1;
                 int cost=int.TryParse(price?.Value,out int n)?Math.Max(0,n):0;
-                if(variant || !On(Option("Enabled")) || !On(Option("ProductionTiming")) || !building&&cost==0)
+                bool extended=On(Option("CatalogCostTiming"),false);
+                if(!On(Option("Enabled")) || !On(Option("ProductionTiming")) ||
+                    !extended && (variant || !building && cost==0 || code.Length==0))
                     return building?fallback:fallback*multiplier;
+                if(extended && price==null)cost=catalogCost;
                 return Clock().Seconds(cost,multiplier,building&&On(wall?.Value,false));
             };
         }
@@ -69,16 +72,20 @@ static class BuildTimes
         {
             string id=item.Value,section=Map("NexUnitSections",id);
             if(products.TryGetValue(Map("NexUnitTypes",id),out var p))
-                Add(section,Timer(section,id,p.Time,false));
+                Add(section,Timer(section,id,p.Time,p.Cost,false));
         }
         foreach(var item in local["NexUnitVariants"])
-            if(products.TryGetValue(item.Key,out var p))Add(item.Key,Timer(item.Key,item.Value,p.Time,false,true));
+            if(products.TryGetValue(item.Key,out var p))Add(item.Key,Timer(item.Key,item.Value,p.Time,p.Cost,false,true));
         var ids=new Dictionary<string,string>(Store.Eq);
         foreach(var entry in origin["OriginalBuildingTypes"])ids.TryAdd(Map("NexSiteTypes",entry.Value),entry.Value);
         foreach(var site in BuildingCatalog.All)
         {
-            if(ids.TryGetValue(site.Type,out string? id))Add(id,Timer(id,id,site.BuildSeconds,true));
-            else Add(site.Type.ToUpperInvariant(),()=>site.BuildSeconds);
+            if(ids.TryGetValue(site.Type,out string? id))Add(id,Timer(id,id,site.BuildSeconds,site.Cost,true));
+            else
+            {
+                var section=site.Type.ToUpperInvariant();
+                Add(section,Timer(section,"",site.BuildSeconds,site.Cost,true));
+            }
         }
         foreach(string type in new[]{BuildingCatalog.ConstructionYard,BuildingCatalog.SovietConstructionYard})
             if(ids.TryGetValue(type,out var id))Add(id,()=>ProductionClock.DeployAnimation-ProductionClock.DeploySkip,true);

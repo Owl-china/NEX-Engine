@@ -18,7 +18,7 @@ public sealed partial class GameWorld
 
     public float NewSiteSeconds(BuildingDefinition site)
     {
-        if (BattleRules.Active is not {Timing:true} rules || rules.Site(site.Type)==null)
+        if (BattleRules.Active?.TimesBuilding(site.Type)!=true)
             return site.BuildSeconds/Math.Max(.001f,SpeedFactorFor(Commander));
         return ConstructionSecondsFor(Commander,site);
     }
@@ -129,7 +129,7 @@ public sealed partial class GameWorld
         if(ProductCatalog.Get(type) is not {} product)return new(-1,0,0,0,LineDelay.NoProducer);
         var (site,carrier,delay)=PickProducer(type,selected);
         float work=ProductionSecondsFor(Commander,product);
-        if(BattleRules.Active is not {Timing:true} || product.CarrierDeck)
+        if(NeedsPowerAdjustment(product))
             work/=Math.Max(.001f,PowerSpeedFactorFor(Commander));
         int ahead=0;
         float wait=0;

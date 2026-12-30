@@ -255,6 +255,9 @@ sealed class Store
         ["NexIntel"]="情报",["NexDefense"]="防御",["NexSupport"]="支援",["NexMotion"]="单位运动",
         ["NexDrive"]="载具动力总开关",["DriveBindings"]="水面动力绑定",
         ["CampaignMedia"]="战役媒体",["CampaignDialogue"]="战役对白",["Coordinates"]="战役地图坐标",
+        ["CampaignPlay"]="战役运行",["CampaignEffects"]="战役效果",["CampaignOpening"]="战役开局",
+        ["CampaignTeams"]="战役小队",["CampaignTeamActions"]="小队动作",["CampaignScripts"]="战役脚本",
+        ["CampaignTargetClasses"]="战役目标类别",["CampaignTriggers"]="战役触发器",["CampaignPresentation"]="战役演出",
         ["NexAbilities"]="特殊能力",["NexBuildingRepair"]="建筑维修",["BattlePointer"]="战场指令",
         ["NexDamageSmoke"]="受损烟雾",["NavalAudio"]="舰船音效",["NexClouds"]="云层",["WildlifeShadows"]="动物阴影"
     };
@@ -341,6 +344,8 @@ sealed class Store
                 "species.json"=>"生态","layout.json" or "idle.json" or "artmd.ini"=>"美术与动画",
                 "rulesmd.ini"=>"共用规则",beta=>"世界与系统",sites or units=>"基础索引",_=>"地形与火山"};
             string name=section=="GAGUN"?"机枪塔":Titles.GetValueOrDefault(section)??set.FirstOrDefault(f=>f.Key=="Name")?.Value??section;
+            if(file.Name=="CampaignPlay.ini" && section.EndsWith(".MAP.BuildingTypes",StringComparison.OrdinalIgnoreCase))
+                name="任务建筑索引 · "+section.Split('.')[0];
             if(name!=section)name+="   ·   "+section;
             if(category is "坠毁与死亡" or "地形与火山" or "美术与动画")name+="  /  "+file.Name;
             var loose=set.ToList();

@@ -23,13 +23,13 @@ public sealed partial class Unit
 public sealed partial class GameWorld
 {
     public static int ArmorFor(Structure building) =>
-        BattleRules.Active is {} rules && rules.Options.Has("BuildingArmor",true) && rules.Site(building.Type) is {} site
-            ? site.Armor : (int)Abilities.Number("BuildingArmor",7);
+        building.MissionArmor??(BattleRules.Active is {} rules && rules.Options.Has("BuildingArmor",true) && rules.Site(building.Type) is {} site
+            ? site.Armor : (int)Abilities.Number("BuildingArmor",7));
 
     internal static float ArmorModifier(IDamageable target,WarheadRule? warhead) => target switch
     {
         Unit u => u.DamageMultiplierFor(warhead),
-        Structure b => warhead?.ModifierFor(ArmorFor(b))??1,
+        Structure b => warhead==null?1:b.MissionHead(warhead).ModifierFor(ArmorFor(b)),
         _ => 1
     };
 
@@ -120,7 +120,8 @@ public sealed partial class GameWorld
             float dx=target.CenterX-source.CenterX,dy=target.CenterY-source.CenterY;
             float d=dx*dx+dy*dy;
             if(d>near || d<blind || ArmorModifier(target,head)<=0 ||
-                head!=null && head.AgainstTier(target is Unit enemy?enemy.ArmorTier:ArmorFor((Structure)target))<=rules.GuardThreshold)return;
+                head!=null && (target is Structure site?site.MissionHead(head):head)
+                    .AgainstTier(target is Unit enemy?enemy.ArmorTier:ArmorFor((Structure)target))<=rules.GuardThreshold)return;
             victim=target;
             near=d;
         }
@@ -133,7 +134,8 @@ public sealed partial class GameWorld
         }
         if(ag && victim==null && rules.Defense.Has("AttackBuildings",true))
             foreach(var b in _structures)
-                if(!b.IsDead && b.Owner!=source.Owner && !BuildingCatalog.IsWall(b.Type))Consider(b);
+                if(!b.IsDead && b.Owner!=source.Owner && (!CampaignActive || b.Owner!=NeutralOwner)
+                    && !BuildingCatalog.IsWall(b.Type))Consider(b);
         if(victim==null)return;
         source.AimX=victim.CenterX; source.AimY=victim.CenterY; source.LastAim=MatchSeconds;
         bool prism=string.Equals(site.Id,rules.General["PrismType"],StringComparison.OrdinalIgnoreCase);

@@ -243,7 +243,7 @@ internal partial class Editor:Window
         Crumb.Text=preview?"调试台   /   待输出":page==null?ModuleName(module):ModuleName(module)+"   /   "+GroupName(page.Group)+(rawView?"   /   "+page.Code:"");
         MoveOnly.Visibility=!preview && page?.Group is ("载具" or "步兵" or "海军" or "飞机" or "共用规则" or "世界与系统") && (page.Code=="NexMotion" || page.Fields.Any(f=>f.Key is "Speed" or "FlightAltitude" or "JetHeight" or "ROT"))?Visibility.Visible:Visibility.Collapsed;
         if(MoveOnly.Visibility!=Visibility.Visible)movement=false;
-        MoveOnly.Content=movement?"仅运动":"运动";MoveOnly.Foreground=movement?Blue:Ink;
+        MoveOnlyLabel.Text=movement?"仅运动":"运动";MoveOnly.Foreground=movement?Blue:Ink;
         MoveOnly.Background=movement?ThemeBrush("Selected"):Brushes.Transparent;
         UpdateMotionSummary();
         Heading.ToolTip=page?.Detail;

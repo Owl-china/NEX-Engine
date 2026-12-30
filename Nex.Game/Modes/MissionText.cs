@@ -12,28 +12,33 @@ internal sealed class MissionText
 {
     internal const int Lines=5;
     private const int Units=19*4;
-    private string[] rows=[];
+    private string[] body=[],tasks=[];
+    internal bool Objectives{get;private set;}
+    internal bool HasObjectives=>tasks.Length!=0;
+    private string[] rows=>Objectives?tasks:body;
+    internal void Read(bool objectives)
+    {
+        if(objectives&&!HasObjectives)return;
+        if(Objectives!=objectives){Objectives=objectives;Page=0;}
+    }
     private MapEntry? current;
     internal int Page {get;private set;}
     internal int Pages=>Math.Max(1,(rows.Length+Lines-1)/Lines);
     internal string Line(int i) => (uint)(Page*Lines+i)<rows.Length ? rows[Page*Lines+i] : "";
     internal void Move(int delta)=>Page=Math.Clamp(Page+delta,0,Pages-1);
-    internal void Show(MapEntry? entry)
+    internal bool Show(MapEntry? entry)
     {
-        if(current==entry)return;
-        current=entry;Page=0;
-        if(entry==null){rows=[];return;}
+        if(current==entry)return false;
+        current=entry;Page=0;Objectives=false;
+        if(entry==null){body=[];tasks=[];return true;}
         var mission=entry.Mission;
         string text=mission?.Briefing.Trim()??"";
-        if(mission is {} m)
-        {
-            string objectives=m.Objectives.Trim();
-            if(objectives.Length>0&&!text.Contains(objectives,StringComparison.Ordinal))
-                text=text.Length==0?objectives:text+"\n"+objectives;
-            if(text.Length==0)text=m.Description.Trim();
-        }
-        if(text.Length==0)text="本关使用地图推演规则。"+GameWorld.BaseObjective;
-        rows=Wrap(text).ToArray();
+        string objectives=mission?.Objectives.Trim()??"";
+        if(text.Length==0)text=mission?.Description.Trim()??"";
+        if(text.Length==0)text=objectives.Length==0?GameWorld.BaseObjective:objectives;
+        body=Wrap(text).ToArray();
+        tasks=Wrap(objectives).ToArray();
+        return true;
     }
 
     internal static List<string> Wrap(string text)

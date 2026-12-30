@@ -39,7 +39,6 @@ internal sealed class MenuLabels
     {
         if(!Finish())return;
         if(scale!=g.S){scale=g.S;step=0;}
-        OperationsTerrain.UploadIfReady();
         if(step>=3)return;
         switch(step++)
         {

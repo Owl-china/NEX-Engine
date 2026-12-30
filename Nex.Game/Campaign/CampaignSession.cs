@@ -26,6 +26,9 @@ internal sealed partial class CampaignSession
     private readonly HashSet<Unit> active=new();
     private readonly HashSet<Structure> standing=new();
     private readonly HashSet<string> existed=new(Names);
+    private readonly Dictionary<CampaignObject,string> owners=new();
+    private readonly HashSet<(string House,string Code)> justLost=new();
+    private readonly Dictionary<string,int> power=new(Names);
     private readonly List<CampaignObject> openingObjects=new();
     private readonly Dictionary<string,List<CampaignObject>> tags=new(Names);
     private readonly Dictionary<int,HashSet<string>> occupancy=new();
@@ -63,7 +66,7 @@ internal sealed partial class CampaignSession
         options=settings.GetSection("CampaignPlay");
         interval=Option("PollMilliseconds",100,10,1000)*.001f;
         var rules=mission.Edition.Rules.Value;
-        foreach(string key in new[]{"Countries","BuildingTypes","VehicleTypes","InfantryTypes","AircraftTypes"})
+        foreach(string key in new[]{"Countries","BuildingTypes","VehicleTypes","InfantryTypes","AircraftTypes","SuperWeaponTypes","Animations"})
         {
             var rows=new List<string>();
             foreach(var src in new[]{rules,data})
@@ -72,8 +75,12 @@ internal sealed partial class CampaignSession
                         if(Clean(value) is {} id)rows.Add(id);
             types[key]=rows.Distinct(Names).ToArray();
         }
-        Opening=new(world,map,data,faction,settings.GetSection("CampaignOpening"),types["Countries"]);
+        Opening=new(world,map,data,faction,settings.GetSection("CampaignOpening"),types["Countries"],rules);
         Triggers=new(data,(int)difficulty,settings.GetSection("CampaignTriggers"));
+        foreach(var t in Triggers.Items)
+            foreach(var e in t.Events)
+                if((e.Kind switch{32 or 57=>Type(e.Kind,e.Number),60 or 61=>e.Extra,_=>null}) is {} code)
+                    Opening.Referenced.Add(code);
         if(data.GetSection("CellTags") is {} attached)
         foreach(var (coord,value) in attached.Values)
         {
@@ -85,6 +92,7 @@ internal sealed partial class CampaignSession
 
     internal void CollectArt(HashSet<string> wanted)
     {
+        CollectSupplyArt(wanted);
         foreach(var actor in new[]{"Units","Infantry","Aircraft"})
             if(data.GetSection(actor) is {} row)
                 foreach(var entry in row.Values.Values)Include(entry);
@@ -109,7 +117,11 @@ internal sealed partial class CampaignSession
         teams=new CampaignTeams(world,map,data,settings,Opening.Owner,canRender,Signal,
             (unit,house,tag,code)=>{Opening.Register(unit,house,tag,code);IndexNew();},Opening.UnitType,
             u=>units.GetValueOrDefault(u)?.House,
-            u=>{if(units.TryGetValue(u,out var obj))departed.Add(obj);world.WithdrawCampaignUnit(u);},Opening.Canonical);
+            u=>{if(units.TryGetValue(u,out var obj))departed.Add(obj);world.WithdrawCampaignUnit(u);},Opening.Canonical)
+        {
+            BuildingCode=n=>Type(19,n),OriginalBuilding=s=>sites.GetValueOrDefault(s)?.Code,
+            Locked=()=>Locked
+        };
         Tick(0);
     }
     private int Option(string key,int fallback,int min,int max)=>Math.Clamp(options?.ReadInt(key,fallback)??fallback,min,max);
@@ -124,12 +136,14 @@ internal sealed partial class CampaignSession
             if(o.Unit is {} u)units[u]=o;
             if(o.Structure is {} s)sites[s]=o;
             hp[o]=Health(o);
+            if(o.IsBuilding)owners[o]=o.House;
             existed.Add(o.Code);
         }
     }
     private void Observe()
     {
         active.Clear();standing.Clear();damaged.Clear();
+        justLost.Clear();power.Clear();
         foreach(var set in tags.Values)set.Clear();
         foreach(var set in occupancy.Values)set.Clear();
         foreach(var u in world.Units)
@@ -153,6 +167,19 @@ internal sealed partial class CampaignSession
         }
         foreach(var o in Opening.Objects)
         {
+            if(o.IsBuilding)
+            {
+                if(owners.TryGetValue(o,out var previous) && !Matches(o.House,previous))
+                {
+                    justLost.Add((previous.ToUpperInvariant(),o.Code.ToUpperInvariant()));
+                    owners[o]=o.House;
+                }
+                if(Live(o) && o.Structure?.IsUnderConstruction!=true)
+                {
+                    int supply=Mission.Edition.Rules.Value.GetSection(o.Code)?.ReadInt("Power",0)??0;
+                    power[o.House]=power.GetValueOrDefault(o.House)+(data.GetSection(o.Code)?.ReadInt("Power",supply)??supply);
+                }
+            }
             if(o.Tag.Length!=0)
             {
                 if(!tags.TryGetValue(o.Tag,out var group))tags.Add(o.Tag,group=new());
@@ -182,6 +209,9 @@ internal sealed partial class CampaignSession
         teams!.Update(dt);
         if(world.MatchSeconds+0.0001f<nextPoll)return;
         nextPoll=world.MatchSeconds+interval;
+        highlights.RemoveAll(h=>h.Until<=world.MatchSeconds);
+        UpdateSupplies();
+        UpdateBasePlans();
         Observe();
         Triggers.Tick(world.MatchSeconds,Test,Apply);
         IndexNew();
@@ -276,9 +306,11 @@ internal sealed partial class CampaignSession
                 return Type(e.Kind,n) is {} made && built.Any(o=>Matches(o.Code,made)&&Matches(o.House,house));
             case 30:case 58:
                 int side=Opening.Owner(target);
-                return side>=0 && world.HasPower(side)==(e.Kind==58);
+                bool powered=options?.ReadBool("HousePower",true)==false?world.HasPower(side):power.GetValueOrDefault(target)>=0;
+                return side>=0 && powered==(e.Kind==58);
             case 32:case 57:
                 if(Type(e.Kind,n) is not {} code || house.Length==0)return false;
+                if(e.Kind==57 && justLost.Contains((house.ToUpperInvariant(),code.ToUpperInvariant())))return false;
                 bool exists=Opening.Objects.Any(o=>Live(o)&&Matches(o.House,house)&&Matches(o.Code,code));
                 return exists==(e.Kind==32);
             case 52:return owner>=0 && world.CreditsFor(owner)<n;

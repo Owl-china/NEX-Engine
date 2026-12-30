@@ -31,6 +31,30 @@ internal partial class Editor
     {
         string k=f.Key;
         if(f.Caption!="")return f.Caption;
+        if(f.Section=="NexParity"&&k=="CatalogCostTiming")return "扩展项目按目录造价计算工期";
+        if(f.File.Name=="CampaignPlay.ini")
+        {
+            if(k.StartsWith("Unit."))return "单位映射 · "+k[5..];
+            if(k.StartsWith("Site."))return "建筑映射 · "+k[5..];
+            if(k.StartsWith("Landmark."))return "地标映射 · "+k[9..];
+            if(int.TryParse(k,out _))return "编号 "+k;
+            return k switch
+            {
+                "PollMilliseconds"=>"检查间隔（毫秒）","LockLimitSeconds"=>"控制锁定上限（秒）","PauseLimitSeconds"=>"暂停上限（秒）",
+                "MapSiteRules"=>"采用地图建筑规则","SightRadius"=>"视野半径","ZoneRadius"=>"区域半径","TeleportRadius"=>"传送半径",
+                "CellDamage"=>"单格伤害","ExplosionDamage"=>"爆炸伤害","CreditsMultiplier"=>"初始资金换算倍率",
+                "MapTechLevel"=>"采用地图科技等级","ShareAllies"=>"友军共享控制","NeutralHouses"=>"中立阵营",
+                "CompactSites"=>"允许预置建筑紧凑占地","FallbackSpeed"=>"缺省速度（格/秒）","MemberLimit"=>"小队成员上限",
+                "PlacementRadius"=>"增援落点半径","StepSeconds"=>"小队更新间隔（秒）","GuardUnitSeconds"=>"警戒时间单位（秒）",
+                "GuardRadius"=>"警戒半径","TransitLimitSeconds"=>"行进时限（秒）","ArrivalRadius"=>"到达半径",
+                "AutoIntervalSeconds"=>"自动组队间隔（秒）","AutoTeamLimit"=>"自动小队上限","EmbarkAtOrigin"=>"起点装载乘员",
+                "TimeUnitSeconds"=>"计时单位（秒）","RandomDelayPercent"=>"随机延迟浮动百分比","RandomSeed"=>"随机种子",
+                "ObjectiveKey"=>"任务目标查看键","Movies"=>"播放影片","Subtitles"=>"显示字幕","MessageSeconds"=>"提示时长（秒）",
+                "CaptionSeconds"=>"字幕时长（秒）","SpeechGain"=>"对白增益","EffectGain"=>"音效增益","AmbientGain"=>"环境声增益",
+                "AmbientChannels"=>"环境声音轨数","WinVoice"=>"胜利语音","LoseVoice"=>"失败语音","Cheer"=>"欢呼声",
+                _=>Word(k)??k
+            };
+        }
         if(f.File.Name=="CampaignMedia.ini")
             return f.Section switch
             {

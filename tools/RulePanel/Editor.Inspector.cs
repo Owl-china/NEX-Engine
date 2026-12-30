@@ -276,9 +276,13 @@ internal partial class Editor
             double angle=Number(p,"Flight.HelicopterReverseAngle");
             double stop=Number(p,"Flight.HelicopterReverseBrakeSeconds",-1);
             double pause=Number(p,"Flight.HelicopterReversePauseSeconds");
-            if(stop<0 && pause==0 && !active)return;
-            if(stop<0)stop=active?Number(p,"BrakeSeconds"):0;
-            InspectorBody.Children.Add(Note($"满速掉头 ≥ {angle:0.#}°    制动 {stop:0.##} 秒    停顿 {pause:0.##} 秒",Pale));
+            if(FlightTuning.ImmediateReversal(pause))
+                InspectorBody.Children.Add(Note($"掉头 ≥ {angle:0.#}°    停顿 0 秒，跳过制动，立即飞行",Pale));
+            else
+            {
+                if(stop<0)stop=active?Number(p,"BrakeSeconds"):0;
+                InspectorBody.Children.Add(Note($"满速掉头 ≥ {angle:0.#}°    制动 {stop:G5} 秒    停顿 {pause:G5} 秒",Pale));
+            }
         }
         else if(active)
         {

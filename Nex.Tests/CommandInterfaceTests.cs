@@ -13,10 +13,15 @@ internal static class CommandInterfaceTests
 {
     internal static void Run(TestRunner t)
     {
-        var profile=new ConsoleProfile("[Orbit]\nLongitude=75\nLatitude=15\nDrift=2\n[Motion]\nHover=300\nTransfer=240\nStartInRelief=yes");
-        t.Check(profile.StartInRelief && profile.Hover==.3f,"读取菜单偏好和时序");
+        var profile=new ConsoleProfile("[Orbit]\nLongitude=75\nLatitude=15\nDrift=2\n[Motion]\nHover=300\nTransfer=240\n[CampaignLayout]\nStyle=2");
+        t.Check(profile.InitialStyle==2 && profile.Hover==.3f,"读取菜单偏好和时序");
         t.Check(new ConsoleProfile("[Orbit]\nLatitude=999\nDrift=NaN").Latitude==75,"非法参数钳制");
         t.Check(new ConsoleProfile("[Orbit]\nDrift=NaN").Drift==1.65f,"非法旋转速度回退");
+        var assignment=new ConsoleProfile("[CampaignSides]\nALL07SMD.MAP=Soviet\nSOV=Allied\nABC=Soviet");
+        t.Check(CampaignRoutes.Resolve(assignment,"ALL07SMD.MAP")==Nex.Core.Faction.Allied &&
+            CampaignRoutes.Resolve(assignment,"sov01t.map")==Nex.Core.Faction.Soviet &&
+            CampaignRoutes.Resolve(assignment,"ABC") == Nex.Core.Faction.Soviet,
+            "原版及资料片锁定所属阵营，附加关卡读配置");
         var cam=new OrbitCamera(profile);
         var no=new InputState();
         cam.Update(new OpsCanvas(no,1440,810),no,1,true,false,1,true);
@@ -27,24 +32,62 @@ internal static class CommandInterfaceTests
             var v=Vector3.TransformNormal(CommandGlobe.Geo(lon,lat),CommandGlobe.Basis(lon,lat));
             t.Check(Vector3.Distance(v,Vector3.UnitZ)<.0001f,"地面坐标与卫星视角投影一致");
         }
+        var rotating=new OrbitCamera(new ConsoleProfile("[Orbit]\nLock=800"),179,5);
+        rotating.Aim(-179,55);
+        rotating.Update(new OpsCanvas(no,1440,810),no,.4f,true,false,1,false);
+        t.Check(Math.Abs(rotating.Longitude)==180&&rotating.Latitude==30,"镜头跨日期变更线走短弧");
+        rotating.Update(new OpsCanvas(no,1440,810),no,.4f,true,false,1,false);
+        t.Check(rotating.Longitude==-179&&rotating.Latitude==55,"在配置的锁定时间到达选定战区");
         var keys=new OpsKeys();
         foreach(var (w,h) in new[]{(1440,810),(1280,1024),(1024,768),(2560,1080),(1920,1080)})
         {
             var desk=new OrbitalConsole(profile);
             var g=new OpsCanvas(no,w,h);
             var panel=new DeploymentLayout(g);
-            t.Check(panel.Directory.W<=250&&panel.Preview.H>=180,"战役目录缩窄，地形预览增高");
+            t.Check(panel.Directory.W<=252&&panel.Preview.H>=180,"战役目录缩窄，地形预览增高");
             t.Check(panel.Directory.X+panel.Directory.W<panel.View.X &&
                 panel.View.X+panel.View.W<panel.Brief.X,"两栏与球面互不遮挡");
             t.Check(panel.Radius>=300&&panel.Center.X-panel.MaxRadius>panel.View.X &&
                 panel.Center.X+panel.MaxRadius<panel.Brief.X,"战役地球占比与最大缩放边界");
             t.Check(Vector2.Distance(panel.Center,panel.Moon)>panel.MaxRadius+DeploymentLayout.MoonRadius,
                 "月面和最大缩放的地球互不重叠");
-            t.Check(panel.Filter(4).X+panel.Filter(4).W<=panel.Directory.X+panel.Directory.W &&
-                panel.Row(5).Y+panel.Row(5).H<panel.Page(true).Y,"目录筛选和末行不压翻页");
-            t.Check(panel.Narrative.Y+panel.Narrative.H<panel.Faction(0).Y &&
-                panel.Difficulty(3).X+panel.Difficulty(3).W<=panel.Deploy.X+panel.Deploy.W &&
-                panel.Deploy.Y+panel.Deploy.H<panel.Brief.Y+panel.Brief.H,"简报正文、部署选项和确认键完整");
+            var skirmish=new DeploymentLayout(g,false);
+            t.Check(skirmish.Filter(4).X+skirmish.Filter(4).W<=skirmish.Directory.X+skirmish.Directory.W &&
+                skirmish.Row(5).Y+skirmish.Row(5).H<skirmish.Page(true).Y,"直接作战保留原筛选和翻页");
+            foreach(var style in Enum.GetValues<PanelStyle>())
+            {
+                var l=new DeploymentLayout(g,true,style);
+                t.Check(l.Center==panel.Center&&l.Moon==panel.Moon&&l.Radius==panel.Radius,"换肤保持地月位置和比例");
+                t.Check((l.Narrative.Y+l.Narrative.H<l.Preview.Y||l.Preview.Y+l.Preview.H<l.Narrative.Y) &&
+                    Math.Max(l.Narrative.Y+l.Narrative.H,l.Preview.Y+l.Preview.H)<l.Archive.Y &&
+                    l.Archive.Y+l.Archive.H<l.Difficulty(0).Y && l.Archive.X+l.Archive.W<l.Client.X &&
+                    l.Client.X+l.Client.W<=l.Deploy.X+l.Deploy.W &&
+                    l.Difficulty(3).X+l.Difficulty(3).W<=l.Deploy.X+l.Deploy.W &&
+                    l.Deploy.Y+l.Deploy.H<l.Brief.Y+l.Brief.H,"地图、简报、部署互不压盖");
+                bool fit=true;
+                foreach(var (group,count) in new[]{(0,12),(1,7),(2,2)})
+                    for(int j=0;j<count;j++)
+                    {
+                        var cell=l.Slot(group,j,count);
+                        fit&=cell.X>=l.Directory.X&&cell.X+cell.W<=l.Directory.X+l.Directory.W+.01f&&
+                            cell.Y+cell.H<=l.RouteCaption.Y;
+                    }
+                t.Check(fit,"三章全部关卡布局在可点按范围");
+            }
+            var home=OrbitalConsole.HomeFrame(g);
+            var prev=home;
+            bool smooth=true;
+            for(int i=1;i<=40;i++)
+            {
+                var frame=home.Travel(panel,i/40f);
+                smooth&=frame.Earth.X>=prev.Earth.X && frame.Radius>=prev.Radius-.001f
+                    && frame.Moon.Y>=frame.LunarRadius && frame.Earth.Y+frame.Radius<g.H;
+                prev=frame;
+            }
+            t.Check(smooth&&Vector2.Distance(prev.Earth,panel.Center)<.01f&&
+                Vector2.Distance(prev.Moon,panel.Moon)<.01f&&MathF.Abs(prev.Radius-panel.Radius)<.01f,
+                "地月转场连续且末帧与战役端点相同");
+            if(w==1440&&h==810)t.Check(home.Radius>275&&home.LunarRadius>77,"首页双星占用原底栏留白");
             foreach(var box in new[]{panel.Directory,panel.View,panel.Narrative})
             {
                 var wheel=new InputState{MouseX=(int)(box.Mid*g.S),MouseY=(int)((box.Y+box.H/2)*g.S)};
@@ -64,7 +107,12 @@ internal static class CommandInterfaceTests
                 t.Check(desk.Card(g,2).Y+desk.Card(g,2).H<=g.H-95,"底部留白");
             }
         }
+        var previousKey=new InputState();
+        previousKey.OnKeyDown('T');keys.Update(previousKey);
         var main=new OrbitalConsole(profile);
+        t.Check(main.Update(new(previousKey,1440,810),previousKey,keys,.01f,true)==-1&&!main.Transferring&&!main.Expanded,
+            "旧首页切换键不再触发界面");
+        keys.Update(no);
         var tap=new InputState();
         tap.RecordButton(BattleButton.LeftDown,990,192);
         t.Equal(-1,main.Update(new(tap,1440,810),tap,keys,.01f,true),"先转场");
@@ -76,7 +124,10 @@ internal static class CommandInterfaceTests
         tap.RecordButton(BattleButton.LeftDown,380,380);
         t.Equal(-1,orbit.Update(new(tap,1440,810),tap,keys,.1f,true),"点地球启动战役转场");
         t.Check(!orbit.Expanded&&orbit.CampaignPoint!=null,"单击地球记录区域");
-        t.Equal(1,orbit.Update(new(no,1440,810),no,keys,.13f,true),"地球转场完成进入战役");
+        t.Equal(-1,orbit.Update(new(no,1440,810),no,keys,.13f,true),"移动期间不可提前切页");
+        t.Equal(1,orbit.Update(new(no,1440,810),no,keys,.12f,true),"地球转场完成进入战役");
+        t.Check(orbit.InFlight,"异步读图期间维持相机终点");
+        orbit.Reset();
         t.Equal(1,orbit.Update(new(tap,1440,810),tap,keys,.02f,false),"精简模式单击地球直接进入战役");
         t.Check(CommandGlobe.Unproject(101,0,100,0,0)==null,"球外不可选");
         foreach(var (lon,lat) in new[]{(179f,33f),(-85f,12f),(11f,-62f)})
@@ -170,6 +221,49 @@ internal static class CommandInterfaceTests
         listScroll.OnWheel(-120);
         campaign.Update(listScroll,.016f,1440,810);
         t.Check(campaign.SelectedMap!=null && campaign.SelectedMap!=initial,"左侧目录滚轮切换关卡");
+        void Click(OrbitalConsole.Cell cell)
+        {
+            var input=new InputState();
+            input.RecordButton(BattleButton.LeftDown,(int)cell.Mid,(int)(cell.Y+cell.H*.5f));
+            t.Check(campaign.Update(input,0,1440,810)==MapSelectAction.None,"切换选项不误部署");
+        }
+        if(missions.Count==40 && System.Linq.Enumerable.Any(missions,m=>m.Mission?.Scenario=="ALL07SMD.MAP"))
+        {
+            Click(screen.StyleButton(0));
+            Click(screen.Slot(1,6,7));
+            var chosen=campaign.SelectedMap;
+            t.Check(campaign.RouteSize==21&&chosen?.Mission?.Scenario=="ALL07SMD.MAP"&&
+                campaign.SelectedFaction==Nex.Core.Faction.Allied,"盟军原版和资料片共 19 关，加 2 关训练，资料片第七关为脑死");
+            var pose=campaign.Camera;
+            foreach(int i in new[]{1,2,0})
+            {
+                Click(screen.StyleButton(i));
+                t.Check((int)campaign.Style==i&&campaign.Camera==pose&&campaign.SelectedMap==chosen,
+                    "三套侧栏保持选中关卡和镜头");
+                var labels=new MenuLabels();
+                campaign.DrawDeployment(canvas with {Labels=labels,Passive=true});
+                t.Check(labels.Count>=19,"侧栏支持离屏预热");
+            }
+            Click(screen.Side(1));
+            t.Check(campaign.RouteSize==19&&campaign.SelectedFaction==Nex.Core.Faction.Soviet,"苏军可选原版和资料片共 19 关");
+            foreach(var (group,count) in new[]{(0,12),(1,7)})
+                for(int i=0;i<count;i++)
+                {
+                    Click(screen.Slot(group,i,count));
+                    t.Check(campaign.SelectedMap?.Mission?.Scenario.StartsWith("SOV",StringComparison.Ordinal)==true,
+                        "苏军路线不混入盟军关卡");
+                }
+            Click(screen.Side(0));
+            t.Check(campaign.SelectedMap==chosen,"切回盟军保留原关卡");
+            var original=new InputState();original.OnKeyDown('1');
+            campaign.Update(original,0,1440,810);
+            t.Check(campaign.SelectedMap?.Mission is {Edition.Expansion:false}&&campaign.SelectedFaction==Nex.Core.Faction.Allied,
+                "数字键 1 切换到当前阵营的原版任务");
+            var expansion=new InputState();expansion.OnKeyDown('2');
+            campaign.Update(expansion,0,1440,810);
+            t.Check(campaign.SelectedMap?.Mission is {Edition.Expansion:true}&&campaign.SelectedFaction==Nex.Core.Faction.Allied,
+                "数字键 2 切换到当前阵营的资料片任务");
+        }
         var textPane=new MissionText();
         foreach(var selected in missions)
         {

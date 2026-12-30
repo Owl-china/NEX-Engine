@@ -28,6 +28,19 @@ public sealed partial class Ra2Game
         _campaign.Present=action=>_campaignMedia?.Apply(action,_sound);
         _campaign.Center=CampaignCamera;
         _campaign.Radar=(x,y)=>RememberAttack(x+.5f,y+.5f);
+        _campaign.Sidebar=tab=>{if(Tab!=tab)SelectTab(tab);};
+        _campaign.HighlightItem=CampaignCameo;
+    }
+    private void CampaignCameo(string code,float seconds)
+    {
+        string unit=MapScenario.EngineName(code),site=MapScenario.BuildingName(code);
+        for(int t=0;t<4;t++)
+        foreach(var item in BuildTabCatalog.Items((BuildTab)t,_playerFaction))
+        {
+            if(item.StructureType!=site && item.ProductType!=unit)continue;
+            _flashUntil[t]=_elapsed+seconds;
+            return;
+        }
     }
 
     private float CampaignVolume(int id)
@@ -49,6 +62,32 @@ public sealed partial class Ra2Game
         _campaignReady=true;
         if(_campaignFocus is {} p)CampaignCamera(p.X,p.Y);
         else if(_map!=null && _map.Waypoints.TryGetValue(98,out var home))CampaignCamera(home.X,home.Y);
+    }
+    private void DrawCampaignHud()
+    {
+        if(_campaign==null || _campaignMedia==null)return;
+        var g=new OpsCanvas(Input,Width,Height,Renderer);
+        if(!_matchOver && !_campaignMedia.Blocking && (int)(_elapsed*4)%2==0)
+            _campaign.DrawHighlights((x,y)=>
+            {
+                var p=TileToScreen(x,y);
+                float sx=(p.X+TileWidth*Zoom*.5f)/g.S,sy=(p.Y-GroundLift(x,y))/g.S;
+                if(sx>22 && sy>60 && sx*g.S<SidebarLeft-24 && sy<g.H-22)
+                    g.Corners(sx-21,sy-24,42,38,OpsCanvas.Amber);
+            });
+        if(!_matchOver && !_campaignMedia.Blocking)
+            _campaign.DrawSupplies((x,y)=>
+            {
+                var p=TileToScreen(x+.5f,y+.5f);
+                float sx=(p.X+TileWidth*Zoom*.5f)/g.S;
+                float sy=(p.Y-GroundLift(x+.5f,y+.5f))/g.S;
+                if(sx<10 || sy<48 || sx*g.S>SidebarLeft-14 || sy>=g.H-15)return;
+                g.Box(sx-11,sy-9,22,18,OpsCanvas.Night,.9f);
+                g.Box(sx-9,sy-7,18,14,OpsCanvas.Amber);
+                g.Box(sx-2,sy-7,4,14,OpsCanvas.Steel);
+                g.Box(sx-9,sy-2,18,3,OpsCanvas.Steel);
+            });
+        _campaignMedia.Draw(g,_campaign.Triggers,_matchOver);
     }
     private bool UpdateCampaignMedia(float dt)
     {

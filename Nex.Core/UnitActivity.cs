@@ -8,7 +8,7 @@ internal enum UnitWork : byte
 {
     Traffic, Chase, Position, Weapons, Aircraft, StructureTarget, Eraser, Death,
     Boarding, Infantry, Deploy, Engineer, Infiltration, Demolition, MindControl,
-    Detector, Sonar, Submarine, Spawned, Ifv, Count
+    Detector, Sonar, Submarine, Spawned, Ifv, Guard, Count
 }
 
 // 每 64 个连续槽位共用一页，内联位图，无逐项分配。单位只置位，当前槽位的系统负责回收。
@@ -20,6 +20,12 @@ internal sealed class UnitActivity
     private Masks _masks;
     internal ref ulong this[UnitWork work] => ref _masks[(int)work];
     internal void Clear() => _masks = default;
+
+    internal void KeepPrefix(int count)
+    {
+        ulong keep = (1UL << count) - 1;
+        for (int i = 0; i < (int)UnitWork.Count; i++) _masks[i] &= keep;
+    }
 }
 
 public sealed partial class Unit
@@ -37,6 +43,9 @@ public sealed partial class Unit
     internal void WakeWeapons() => Wake(UnitWork.Weapons);
     internal bool HasBoardingWork => _cargo != null || Boarders != null || BoardingTransport != null ||
         BoardDelay > 0 || IsUnloading;
+    // 待机索敌和攻击中的主动撤退，沿用原来的两个决策时机。
+    internal bool HasGuardWork => State == UnitState.Idle || State == UnitState.Attacking && CanRetreat;
+
     internal bool HasErasureWork => Erases || EraseTarget != null;
 
     internal void BindActivity(UnitActivity page, int index, bool resetTraffic)
@@ -46,6 +55,7 @@ public sealed partial class Unit
         if (resetTraffic || State == UnitState.Moving || Blocker != null ||
             NeedsResume || NeedsSidestep || NeedsDetour)
             page[UnitWork.Traffic] |= _activityBit;
+        if (HasGuardWork) page[UnitWork.Guard] |= _activityBit;
         if (IsChasing) page[UnitWork.Chase] |= _activityBit;
         if (HasWeaponWork) page[UnitWork.Weapons] |= _activityBit;
         if (IsAircraft || _crashImpactPending || _crashWingTearPending != 0) page[UnitWork.Aircraft] |= _activityBit;
@@ -89,11 +99,14 @@ public sealed partial class GameWorld
 {
     private UnitActivity[] _activity = [];
 
-    private void ResetActivity()
+    private void ResetActivity(int first)
     {
         int pages = (_units.Count + 63) >> 6;
         if (_activity.Length < pages) Array.Resize(ref _activity, Math.Max(pages, _activity.Length * 2));
-        for (int i = 0; i < pages; i++)
+        int pageIndex = first >> 6;
+        // 即使之前已经收缩过，离场对象也可能向空出的尾槽发出过迟到通知。
+        if ((first & 63) != 0) _activity[pageIndex++].KeepPrefix(first & 63);
+        for (int i = pageIndex; i < pages; i++)
         {
             var page = _activity[i] ??= new UnitActivity();
             page.Clear();

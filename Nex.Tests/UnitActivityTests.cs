@@ -17,6 +17,7 @@ internal static class UnitActivityTests
         {
             BoardingAfterReplacement(t, slot);
             WakeOnDamage(t, slot);
+            GuardAfterAppend(t, slot);
         }
         AirAfterReplacement(t);
         LastBeam(t);
@@ -92,6 +93,36 @@ internal static class UnitActivityTests
         a.CanRetreat = true;
         w.Update(Step);
         t.Check(w.FallingBack(a), $"攻击中原地受击后恢复撤退资格 {slot}");
+    }
+
+    private static void GuardAfterAppend(TestRunner t, int slot)
+    {
+        var w = Prepare(slot);
+        var guard = w.Spawn("gtnk", 0, 10.5f, 12.5f, 1);
+        guard.CanRetreat = false;
+        var enemy = w.Spawn("htnk", 1, 14.5f, 12.5f, 1);
+        enemy.IsInvulnerable = true;
+        w.OrderAttack(new[] { guard }, enemy);
+        var old = w.Spawn("gtnk", 3, 67.5f, 18.5f, 1);
+        w.Update(Step);
+        w.ClearUnits(3);
+        w.Update(Step);
+        old.BoardDelay = 1;
+        old.TakeDamage(old.MaxHp * 2);
+        guard.Stop();
+        var tail = w.Spawn("gtnk", 0, 70.5f, 19.5f, 1);
+        tail.BoardDelay = 1;
+        w.Update(Step);
+        t.Check(w.Units[slot] == guard && !tail.IsDead && tail.BoardDelay == 1 - Step,
+            $"缩减后补员，迟到通知不覆盖尾槽 {slot}");
+        for (int i = 0; i < 60 && guard.Target == null; i++) w.Update(Step);
+        t.Check(guard.Target == enemy, $"停止攻击后保留槽位按原频率恢复索敌 {slot}");
+        guard.TakeDamage(guard.MaxHp * .7f);
+        w.Update(Step);
+        guard.CanRetreat = true;
+        w.Spawn("gi", 0, 74.5f, 16.5f, 1);
+        w.Update(Step);
+        t.Check(w.FallingBack(guard), $"唤醒撤退与同一步末尾追加不冲突 {slot}");
     }
 
     private static void AirAfterReplacement(TestRunner t)

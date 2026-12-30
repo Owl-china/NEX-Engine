@@ -12,13 +12,35 @@ internal sealed class OrbitalConsole
 {
     private static readonly string[] Tools=["游戏设置","快捷键","关于项目"];
     private static readonly string[] Codes=["SETTINGS","KEY BINDINGS","ABOUT NEX"];
-    private static readonly string[] Description=["选择地图，部署作战部队","单击地球进入战役","进入试验场，检验作战系统"];
+    private static readonly string[] Description=["选择地图，部署作战部队","","进入试验场，检验作战系统"];
     private readonly float[] weights=[1,0,0];
     private readonly ConsoleProfile config;
     private const int Campaign=1;
     internal CommandGlobe.SurfacePick? CampaignPoint {get;private set;}
     private readonly CommandGlobe globe=CommandGlobe.Shared;
-    private readonly (float X,float Y,float Phase)[] stars=new (float,float,float)[420];
+    private bool landed;
+    private float returning,arrivalZoom=1;
+    private float OutTime=>config.Transfer*(focus==Campaign?1:.48f);
+    internal bool InFlight=>focus==Campaign&&(travel>0 || landed || returning>0);
+    internal OrbitPose CurrentPose(float time)=>new(earth.Longitude,earth.Latitude,moon.Longitude,moon.Latitude,time);
+    internal void FlyHome(OrbitPose from)
+    {
+        Select(Campaign);
+        Reset();
+        earth.Orient(from.Lon,from.Lat);
+        moon.Orient(from.MoonLon,from.MoonLat);
+        arrivalZoom=from.Zoom;
+        returning=CommandSettings.Motion?1:0;
+    }
+    internal void CancelFlight()
+    {
+        if(InFlight)
+        {
+            returning=landed?1:Sat(travel/OutTime);
+            landed=false;travel=0;CampaignPoint=null;
+        }
+        else Reset();
+    }
     private const int Strips=16;
     private readonly float[] washVertices=new float[(Strips+1)*4];
     private readonly uint[] washColors=new uint[(Strips+1)*2];
@@ -43,7 +65,7 @@ internal sealed class OrbitalConsole
         }
         return geoText;
     }
-    internal const int Settings=3,Keyboard=4,About=5,Exit=6,Table=7,Planet=8,Moon=9;
+    internal const int Settings=3,Keyboard=4,About=5,Exit=6,Back=7,Planet=8,Moon=9;
     internal bool Expanded {get;private set;}
     internal int Selected {get;private set;}
     internal bool Transferring=>travel>0;
@@ -58,15 +80,13 @@ internal sealed class OrbitalConsole
             washFaces[j]=p;washFaces[j+1]=p+1;washFaces[j+2]=p+2;
             washFaces[j+3]=p+1;washFaces[j+4]=p+3;washFaces[j+5]=p+2;
         }
-        var random=new Random(1917);
-        for(int i=0;i<stars.Length;i++)
-            stars[i]=(random.NextSingle(),random.NextSingle(),random.NextSingle());
     }
     private static float Split(OpsCanvas g)=>Math.Max(g.W*.535f,g.W-886);
     private static float Top(OpsCanvas g)=>g.H*.5f-Math.Min(311,g.H*.356f);
     private static float Height(OpsCanvas g)=>(g.H*.5f-Top(g))*2-12;
     private static float Foot(OpsCanvas g)=>Top(g)+Height(g)+20;
-    private static float CoreY(OpsCanvas g)=>g.H*.5f-26;
+    private static float CoreY(OpsCanvas g)=>g.H*.5f+44;
+    private static float CoreX(OpsCanvas g)=>Split(g)*.465f;
     internal readonly record struct Cell(float X,float Y,float W,float H)
     {
         internal bool Hit(OpsCanvas g)=>g.Hit(X,Y,W,H);
@@ -85,16 +105,18 @@ internal sealed class OrbitalConsole
         float width=(g.W-Split(g)-55-20)/3;
         return new(Split(g)+i*(width+10),Foot(g),width,62);
     }
-    private static float SphereSize(OpsCanvas g)=>Math.Min(Split(g)*.345f,Height(g)*.407f);
-    private static Cell Switch(OpsCanvas g)=>new(49,Foot(g)+8,166,50);
+    internal static float SphereSize(OpsCanvas g)=>Min(Split(g)*.374f,(g.H-94)*.389f);
+    private static Cell ReturnButton(OpsCanvas g)=>new(49,Foot(g)+8,58,48);
     private static Cell Close(OpsCanvas g)=>new(g.W-159,27,108,51);
-    private static float MoonX(OpsCanvas g)=>Split(g)*.845f;
-    private static float MoonY(OpsCanvas g)=>CoreY(g)-SphereSize(g)*.795f;
-    private static float MoonSize(OpsCanvas g)=>SphereSize(g)*.251f;
+    private static float MoonX(OpsCanvas g)=>Split(g)-MoonSize(g)-17;
+    private static float MoonY(OpsCanvas g)=>Max(105+MoonSize(g),CoreY(g)-SphereSize(g)*.97f);
+    internal static float MoonSize(OpsCanvas g)=>Min(84,SphereSize(g)*.282f);
+    internal static OrbitFrame HomeFrame(OpsCanvas g)=>new(new(CoreX(g),CoreY(g)),SphereSize(g),
+        new(MoonX(g),MoonY(g)),MoonSize(g));
     internal int Hit(OpsCanvas g)
     {
         if(Close(g).Hit(g))return Exit;
-        if(Switch(g).Hit(g)&&(Expanded||engage<=.1f))return Table;
+        if(Expanded&&ReturnButton(g).Hit(g))return Back;
         if(Expanded||engage>.1f)return -1;
         for(int i=0;i<3;i++)
         {
@@ -103,13 +125,14 @@ internal sealed class OrbitalConsole
         }
         float mx=g.X-MoonX(g),my=g.Y-MoonY(g);
         if(mx*mx+my*my<=MoonSize(g)*MoonSize(g))return Moon;
-        float dx=g.X-Split(g)*.5f,dy=g.Y-CoreY(g);
+        float dx=g.X-CoreX(g),dy=g.Y-CoreY(g);
         float r=SphereSize(g)*earth.Zoom;
         return dx*dx+dy*dy<=r*r?Planet:-1;
     }
 
     internal void Reset()
     {
+        landed=false;returning=0;arrivalZoom=1;
         Expanded=false;travel=0;CampaignPoint=null;
         earth.Reframe(true);moon.Reframe(true);Lunar=false;engage=0;
         lastX=lastY=-1;
@@ -121,29 +144,36 @@ internal sealed class OrbitalConsole
     }
     internal int Update(OpsCanvas g,InputState input,OpsKeys keys,float dt,bool motion)
     {
+        if(returning>0)
+        {
+            returning=motion?Max(0,returning-dt/config.Transfer):0;
+            if(returning==0)arrivalZoom=1;
+            return -1;
+        }
         if(Transferring)
         {
-            if(keys[Key.Escape]){travel=0;CampaignPoint=null;return -1;}
+            if(keys[Key.Escape]){CancelFlight();return -1;}
             travel+=dt;
-            if(travel<config.Transfer*.48f)return -1;
-            travel=0;return focus;
+            if(travel<OutTime)return -1;
+            travel=0;landed=true;return focus;
         }
+        landed=false;
         CampaignPoint=null;
         int hit=Hit(g);
         bool moved=lastX>=0 && (g.X!=lastX||g.Y!=lastY);
         if(!Expanded&&engage<.01f)Lunar=false;
         bool enter=input.LeftPressed&&(hit==Moon||hit==Planet&&input.IsKeyDown(config.InspectModifier));
         if(input.LeftPressed&&hit==Planet&&!enter)
-            CampaignPoint=CommandGlobe.Unproject(g.X-Split(g)*.5f,g.Y-CoreY(g),SphereSize(g)*earth.Zoom,
+            CampaignPoint=CommandGlobe.Unproject(g.X-CoreX(g),g.Y-CoreY(g),SphereSize(g)*earth.Zoom,
                 earth.Longitude,earth.Latitude);
         if(enter)Lunar=hit==Moon;
         earth.Update(g,input,dt,motion,!Lunar&&(Expanded||hit==Planet),Expanded?2.35f:1.12f,!Lunar);
         if(Lunar)moon.Update(g,input,dt,motion,Expanded,2.35f,false);
         if(hit==Planet&&!enter)hit=Campaign;
-        if(!Expanded && !input.RightDown && (moved||input.LeftPressed) && hit is >=0 and <=Table)Select(hit);
+        if(!Expanded && !input.RightDown && (moved||input.LeftPressed) && hit is >=0 and <=Exit)Select(hit);
         lastX=g.X;lastY=g.Y;
         bool toggle=keys[Key.Escape]&&Expanded || enter ||
-            Expanded && input.LeftPressed&&hit==Table;
+            Expanded && input.LeftPressed&&hit==Back;
         if(toggle){Expanded=!Expanded;view.Reframe(false);}
         engage=motion?Approach(engage,Expanded?1:0,dt,.62f):Expanded?1:0;
         if(Expanded || toggle)
@@ -152,10 +182,11 @@ internal sealed class OrbitalConsole
             return -1;
         }
         if(keys[Key.Escape])return Exit;
-        if(keys[Key.Left]||keys[Key.Up])Select((Selected+Table)%(Table+1));
-        if(keys[Key.Right]||keys[Key.Down])Select((Selected+1)%(Table+1));
+        if(keys[Key.Left]||keys[Key.Up])Select((Selected+Exit)%(Exit+1));
+        if(keys[Key.Right]||keys[Key.Down])Select((Selected+1)%(Exit+1));
         int trigger=keys[13]?Selected:input.LeftPressed && hit>=0?hit:-1;
-        if(keys[config.ReliefKey])trigger=Table;
+        if(keys['1'])trigger=0;
+        if(keys['2'])trigger=Campaign;
         if(keys['3'])trigger=2;
         if(trigger is >=0 and <3)Select(trigger);
         focusTime+=dt;
@@ -172,8 +203,9 @@ internal sealed class OrbitalConsole
     {
         g=g with { FineText=true };
         float phase=CommandSettings.Motion?time:0;
-        float cx=Split(g)/2,cy=CoreY(g),step=Smooth(engage);
-        float mx=MoonX(g),my=MoonY(g),mr=MoonSize(g);
+        var home=HomeFrame(g);
+        float cx=home.Earth.X,cy=home.Earth.Y,step=Smooth(engage);
+        float mx=home.Moon.X,my=home.Moon.Y,mr=home.LunarRadius;
         if(Lunar)
         {
             cx-=Split(g)*step;
@@ -182,30 +214,30 @@ internal sealed class OrbitalConsole
         }
         else
         {
-            cx+=(g.W*.5f-cx)*step;cy+=26*step;
+            cx+=(g.W*.5f-cx)*step;cy+=(g.H*.5f-cy)*step;
             mx+=(g.W-mx+mr+8)*step;
         }
-        float move=Smooth(travel/(config.Transfer*.48f));
-        float radius=SphereSize(g)*earth.Zoom*(1+(Lunar?0:step*.55f)+move*.27f);
-        g.Box(0,0,g.W,g.H,Black);
-        Flare(g,cx,cy,g.W*.59f,g.H*.86f,(14,32,51),.34f);
-        Flare(g,g.W*.79f,g.H*.04f,g.W*.7f,g.H*.57f,(17,54,70),.38f);
-        foreach(var star in stars)
+        float progress=returning>0?returning:landed?1:Sat(travel/OutTime);
+        float fly=InFlight?progress:0;
+        float radius=home.Radius*earth.Zoom*(1+(Lunar?0:step*.55f));
+        if(fly>0)
         {
-            float s=star.Phase;
-            float x=(star.X+phase*.00038f*(1+s))%1*g.W;
-            float brightness=.35f+.2f*Sin(phase*.81f+s*29);
-            float size=s>.955f?1.65f:.92f;
-            g.Box(x,star.Y*g.H,size,size,Pale,brightness);
-            if(s>.977f)g.Glow(x,star.Y*g.H,5,Ice,.28f);
+            var start=new OrbitFrame(new(cx,cy),radius,new(mx,my),mr);
+            var frame=start.Travel(new DeploymentLayout(g),fly,arrivalZoom);
+            cx=frame.Earth.X;cy=frame.Earth.Y;radius=frame.Radius;
+            mx=frame.Moon.X;my=frame.Moon.Y;mr=frame.LunarRadius;
         }
+        OrbitSky.Draw(g,new(cx,cy),phase);
         if(cx+radius>0)globe.Draw(g,cx,cy,radius,earth.Longitude,earth.Latitude,phase);
+        float retreat=Smooth(fly*1.58f);
+        // Let the satellite pass in front of the receding toolbar in both directions.
+        if(fly>0 && retreat<1)Header(g with {Opacity=1-retreat,Passive=true},time);
         if(mx-mr<g.W)globe.Draw(g,mx,my,mr,moon.Longitude,moon.Latitude,phase,true);
-        if(!Expanded&&step<.01f&&Hit(g)==Moon)
-            g.Text("月球  /  单击展开",mx,my+mr+9,14,Snow,1,.5f);
+        if(retreat>=1)return;
+        if(retreat>0)g=g with {Opacity=1-retreat,Passive=true};
         if(engage<.998f)
         {
-            float shift=(g.W-Split(g)+60)*step;
+            float shift=(g.W-Split(g)+60)*step+265*retreat;
             for(int i=0;i<3;i++)
             {
                 if(i!=Campaign)
@@ -218,41 +250,27 @@ internal sealed class OrbitalConsole
                 DrawTool(g,button with {X=button.X+shift},i,Selected==Settings+i);
             }
         }
-        Header(g,time);
+        if(fly<=0)Header(g,time);
         float fy=Foot(g);
-        var tab=Switch(g);
-        var c=Selected==Table||tab.Hit(g)?Cyan:Pale;
-        g.Box(tab.X,tab.Y,tab.W,tab.H,Slate,.88f);
-        g.Corners(tab.X,tab.Y,tab.W,tab.H,c,7,.78f);
-        for(int i=0;i<3;i++)g.Line(66,fy+28+6*i,78,fy+22+6*i,c,.95f,1.7f);
-        g.Text(Expanded?"返回指挥部":"战术沙盘",87,fy+20,17,c);
-        g.Text(Expanded?"ESC":KeyBindings.Format(config.ReliefKey),203,fy+24,12,Axis,1,1);
-        var inspect=config.InspectModifier switch{17=>"Ctrl",18=>"Alt",_=>"Shift"};
-        g.Text(Expanded?"右键旋转    /    滚轮缩放":"右键旋转    /    滚轮缩放    /    "+inspect+" + 单击查看地球",
-            237,fy+22,14,Mist,max:Split(g)-250);
         if(!Expanded && engage<.08f)
         {
-            float w=weights[Campaign];
-            var tone=Mix(Pale,Amber,w);
             g.Text("02    /    CAMPAIGN",51,Top(g)+2,12,Amber);
             g.Text(titles[Campaign],50,Top(g)+24,26,Snow);
-            g.Text(Coordinates(),51,Top(g)+66,12,Mist);
-            if(!Transferring)
-            {
-                float baseline=fy-50;
-                g.Text(Description[Campaign],cx,baseline,17,tone,1,.5f);
-                float gap=94,dash=22+18*w;
-                g.Line(cx-gap-dash,baseline+13,cx-gap,baseline+13,tone,.48f+w*.4f);
-                g.Line(cx+gap,baseline+13,cx+gap+dash,baseline+13,tone,.48f+w*.4f);
-            }
         }
         if(Expanded && step>.89f)
         {
+            var back=ReturnButton(g);
+            var ink=back.Hit(g)?Cyan:Pale;
+            g.Box(back.X,back.Y,back.W,back.H,Slate,.84f);
+            g.Corners(back.X,back.Y,back.W,back.H,ink,6);
+            g.Line(back.Mid-12,back.Y+24,back.Mid+12,back.Y+24,ink,1,2);
+            g.Line(back.Mid-12,back.Y+24,back.Mid-3,back.Y+15,ink,1,2);
+            g.Line(back.Mid-12,back.Y+24,back.Mid-3,back.Y+33,ink,1,2);
             g.Text(Lunar?"月球轨道":"地球轨道",57,Top(g),26,Snow);
             g.Text(Lunar?"LUNAR   VIEW":"ORBITAL   VIEW",58,Top(g)+40,13,Cyan);
             g.Text(Coordinates(),g.W-57,fy+19,16,Cyan,1,1);
         }
-        if(Transferring)Transfer(g,travel/(config.Transfer*.48f),false);
+        if(!InFlight&&progress>0)FadePage(g,progress,false);
     }
 
     private void Header(OpsCanvas g,float time)
@@ -307,7 +325,7 @@ internal sealed class OrbitalConsole
             float shade=.024f*glow+w*(.11f*(1-f)+.05f*glow+.06f*Exp(-f*30));
             washVertices[j*4]=x*g.S;washVertices[j*4+2]=right*g.S;
             washVertices[j*4+1]=washVertices[j*4+3]=(y+h*f)*g.S;
-            washColors[j*2]=washColors[j*2+1]=rgb|((uint)(shade*255)<<24);
+            washColors[j*2]=washColors[j*2+1]=rgb|((uint)(shade*255*g.Opacity)<<24);
         }
         g.R.DrawColoredMesh(washVertices,washColors,washFaces,washFaces.Length);
         for(int i=0;i<21;i++)
@@ -316,7 +334,11 @@ internal sealed class OrbitalConsole
             float u=x+15+i*22.5f,v=y+19+(j+(i%2)*.5f)*25.98f;
             if(u+15>right||v+15>bottom)continue;
             float k=Sat(1-Abs(u-mid)/(.52f*r));
-            if((i*19+j*31)%23<6)Hex(g,u,v,14.8f,color,(.03f+.066f*w)*k);
+            if((i*19+j*31)%23<6)
+            {
+                g.Line(u-3,v,u+3,v,color,(.08f+.12f*w)*k);
+                g.Line(u,v-3,u,v+3,color,(.08f+.12f*w)*k);
+            }
             else g.Box(u,v,1.2f,1.2f,color,(.13f+.33f*w)*k);
         }
         Flare(g,mid,cy,Math.Min(138,mid-x),h*.5f,color,.06f+.175f*w);

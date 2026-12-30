@@ -160,11 +160,72 @@ internal static partial class DriveTests
             cancel.MoveTo(85,cancel.Y);cancel.Update(Tick);
             t.Check(At(cancel)!=heldAt,type+" 新的同向指令取消掉头等待");
             cancel.Stop();
-            UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds=0\nFlight.HelicopterReversePauseSeconds=0");
-            var quick=Flying(60);
-            var atStart=At(quick);
-            quick.MoveTo(10,quick.Y);quick.Update(Tick);
-            t.Check(At(quick)!=atStart && (type!="shad" || quick.X<atStart.X), type+" 零制动与零停顿立即继续飞行");
+            foreach(string brake in new[]{"-1","0","0.2","5"})
+            {
+                UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds="+brake+"\nFlight.HelicopterReversePauseSeconds=0");
+                foreach(int fps in new[]{30,60,144})
+                {
+                    float dt=1f/fps;
+                    var quick=Flying(fps);
+                    var origin=At(quick);
+                    quick.MoveTo(10,origin.Y);
+                    quick.Update(dt);
+                    float first=(origin.X-quick.X)/dt;
+                    float minimum=first;
+                    float turn=MathF.Abs(quick.BodyAngle);
+                    for(int i=1;i<fps;i++)
+                    {
+                        if(i==fps/4)quick.MoveTo(10,origin.Y);
+                        float last=quick.X;
+                        quick.Update(dt);
+                        minimum=MathF.Min(minimum,(last-quick.X)/dt);
+                    }
+                    if(fps==60 && brake=="-1")
+                        Console.WriteLine($"redirect {type} first={first:F4}, min={minimum:F4}, cruise={quick.Speed:F4}, yaw={turn:F3}");
+                    string sample=$"{type} {fps}Hz 制动 {brake} 秒、零停顿";
+                    t.Check(MathF.Abs(first-quick.Speed)<.003f && turn>0 && turn<MathF.PI,
+                        sample+" 首帧保速反向，机头逐渐转动");
+                    t.Check(minimum>=quick.Speed-.003f && MathF.Abs(quick.Y-origin.Y)<.003f,
+                        sample+" 连续改令和机头回正期间不刹停、不回摆");
+                }
+            }
+            var diagonal=Flying(60);
+            var start=At(diagonal);
+            var axis=MotionKinematics.Forward(150*MathF.PI/180,1);
+            var target=start+axis*24;
+            diagonal.MoveTo(target.X,target.Y);
+            diagonal.Update(Tick);
+            t.Check(Vector2.Distance(At(diagonal)-start,axis*diagonal.Speed*Tick)<.0001f,
+                type+" 达到触发角即沿新方向位移");
+            var near=Flying(60);
+            float end=near.X-1;
+            near.MoveTo(end,near.Y);
+            bool direct=true;
+            for(int i=0;i<180 && near.State==UnitState.Moving;i++)
+            {
+                float old=near.X;
+                near.Update(Tick);
+                direct&=near.X<old && near.X>=end-.0001f;
+            }
+            t.Check(direct && near.State==UnitState.Idle && MathF.Abs(near.X-end)<.0001f &&
+                near.DriveSpeed==0,type+" 近距掉头直接接入到点制动，不冲过目标");
+            if(type=="shad")
+            {
+                var partial=Spawn(type);
+                partial.MoveTo(85,partial.Y);
+                RunFor(partial,12);
+                float v=partial.DriveSpeed,x=partial.X;
+                partial.MoveTo(10,partial.Y);
+                partial.Update(Tick);
+                t.Check(partial.X<x && v>0 && partial.DriveSpeed>=v && partial.DriveSpeed<partial.Speed,
+                    $"爬升初段掉头保留夜鹰起步进度，速度 {v:F3} 到 {partial.DriveSpeed:F3}，位移 {partial.X-x:F4}");
+            }
+            var chase=Flying(60);
+            var enemy=new GameWorld(100,100).Spawn("gtnk",1,8,chase.Y,0);
+            chase.Attack(enemy);
+            float prior=chase.X;
+            chase.Update(Tick);
+            t.Check(chase.IsChasing && chase.X<prior,type+" 零停顿追击首帧移向身后目标");
             UnitRules.LoadFromIni(key+"Flight.HelicopterReverseBrakeSeconds=0\nFlight.HelicopterReversePauseSeconds=0.05");
             var brief=Flying(60);
             brief.MoveTo(5,brief.Y);

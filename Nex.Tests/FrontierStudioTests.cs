@@ -318,6 +318,26 @@ internal static class FrontierStudioTests
         t.Check(session.Apply(new(2,new())).Accepted && jet.TurnRadius==4.5f && !hind.HasDrive &&
             jet.LoiterSeconds==loiter && heli.State==UnitState.Moving,"清空实时覆盖恢复动力配置和等待时间，保留指令");
         heli.Stop();
+        // Change only the hold in the editor, leaving the inherited brake intact.
+        string wait=baseline.Replace("Flight.HelicopterReversePauseSeconds=0","Flight.HelicopterReversePauseSeconds=1");
+        t.Check(session.Apply(new(3,new(){{beta,wait}})).Accepted,"仅调夜鹰掉头停顿");
+        heli.SetBodyAngle(0);
+        world.OrderMove(heli,145,heli.Y);
+        for(int i=0;i<90;i++)heli.Update(dt);
+        world.OrderMove(heli,70,heli.Y);
+        for(int i=0;i<50;i++)heli.Update(dt);
+        float stopped=heli.X;
+        heli.Update(dt);
+        t.Check(heli.X==stopped && heli.DriveSpeed==0,"沿用原制动后仍在等待");
+        t.Check(session.Apply(new(4,new(){{beta,baseline}})).Accepted && heli.X==stopped,"实时将停顿调回零，保留原位");
+        world.Update(dt);
+        t.Check(heli.X<stopped && MathF.Abs(heli.DriveSpeed-heli.Speed)<.001f,"下一帧立即反向，不重新起步");
+        float west=heli.X;
+        world.OrderMoveGroup([heli],145,heli.Y);
+        world.Update(dt);
+        t.Check(heli.X>west && MathF.Abs(heli.DriveSpeed-heli.Speed)<.001f,"紧接着反向下令也直接前飞");
+        t.Check(session.Apply(new(5,new())).Accepted,"结束零停顿实时试飞");
+        heli.Stop();
     }
 
     static void TestProduction(TestRunner t,GameWorld world,FrontierStudio session,string baseline)

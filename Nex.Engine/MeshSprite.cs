@@ -58,6 +58,8 @@ public sealed class MeshModel
     /// <summary>默认 0 沿用旧顶点光照。配置开启后只在方向帧生成时采样切线法线。</summary>
     public float NormalStrength { get; init; }
     public bool DetailTexture { get; init; }
+    /// <summary>增强显示帧每轴采样数。1 复用原始缓冲，2 独立生成抗锯齿显示帧。</summary>
+    public int DetailSamples { get; init; } = 1;
     public MeshShading Shading { get; init; }
 
     public IReadOnlyList<MeshPart> Parts => _parts;
@@ -191,23 +193,22 @@ public sealed class MeshModel
         var width = Math.Max(1, (int)(MathF.Ceiling(maxX) - left) + Padding);
         var height = Math.Max(1, (int)(MathF.Ceiling(maxY) - top) + Padding);
 
-        var depth = ground ? Array.Empty<float>() : new float[width * height];
-        var pixels = new byte[width * height * 4];
-        Array.Fill(depth, float.MinValue);
-
-        foreach (var part in _parts)
-        {
-            if (include(part))
-                RasterizePart(part, cos, sin, scale, left, top, width, height, depth, pixels, ground);
-        }
-
+        var pixels = DrawParts(include, cos, sin, scale, left, top, width, height, ground);
         var frame = Downsample(width, height, pixels, left, top);
         if (preserveDetail)
         {
             // Downsample 舍弃奇数尾行、尾列的透明留边。高分辨率画布必须与原帧精确同宽高比。
             int w = frame.Width * Supersample, h = frame.Height * Supersample;
             byte[] raw = pixels;
-            if (w != width || h != height)
+            if (DetailSamples == 2)
+            {
+                // 原拾取帧、边界和挂点必须保持不变。只为显示在同一投影范围内多取样。
+                int sw = checked(w * Supersample), sh = checked(h * Supersample);
+                var filtered = DrawParts(include, cos, sin, scale * Supersample,
+                    left * Supersample, top * Supersample, sw, sh, false);
+                raw = Downsample(sw, sh, filtered, left * Supersample, top * Supersample).Pixels;
+            }
+            else if (w != width || h != height)
             {
                 raw = new byte[w*h*4];
                 for (int y=0; y<h; y++) Buffer.BlockCopy(pixels, y*width*4, raw, y*w*4, w*4);
@@ -216,6 +217,21 @@ public sealed class MeshModel
             detail = new VoxelRaster(w,h,raw,frame.AnchorX * Supersample,frame.AnchorY * Supersample);
         }
         return frame;
+    }
+
+    private byte[] DrawParts(Predicate<MeshPart> include, float cos, float sin, float scale,
+        float left, float top, int width, int height, bool ground)
+    {
+        var depth = ground ? Array.Empty<float>() : new float[checked(width * height)];
+        var pixels = new byte[checked(width * height * 4)];
+        Array.Fill(depth, float.MinValue);
+
+        foreach (var part in _parts)
+        {
+            if (include(part))
+                RasterizePart(part, cos, sin, scale, left, top, width, height, depth, pixels, ground);
+        }
+        return pixels;
     }
 
     // 线性插值取到透明边时借用相邻表面色，保持 alpha 为零，防止出现黑色轮廓。

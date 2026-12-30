@@ -73,10 +73,12 @@ internal static class MeshUnitProfileTests
     private static void CheckSurface(TestRunner t)
     {
         var profile = MeshUnitProfile.Parse(IniFile.ParseText(
-            "[Mesh]\nBuildingLight=yes\nGroundShadow=yes\nShadowLength=0.4\nDetailTexture=yes\nFillLight=0.28\nKeyLight=0.75\nGloss=0.06\nTeamMask=yes\nUnlitMask=yes"));
+            "[Mesh]\nBuildingLight=yes\nGroundShadow=yes\nShadowLength=0.4\nDetailTexture=yes\nDetailSamples=2\nFillLight=0.28\nKeyLight=0.75\nGloss=0.06\nTeamMask=yes\nUnlitMask=yes"));
+        t.Check(profile.DetailSamples == 2 && MeshUnitProfile.Legacy.DetailSamples == 1,
+            "增强采样需显式指定，旧资源保留单点显示采样");
         var lamp = new Vector3(-.6f, .25f, 1f);
         var basic = profile.Shading(lamp);
-        var invalid = MeshUnitProfile.Parse(IniFile.ParseText("[Mesh]\nFillLight=NaN\nKeyLight=3\nGloss=-1\nShadowLength=4"));
+        var invalid = MeshUnitProfile.Parse(IniFile.ParseText("[Mesh]\nFillLight=NaN\nKeyLight=3\nGloss=-1\nShadowLength=4\nDetailSamples=16"));
         t.Equal(MeshUnitProfile.Legacy,invalid,"光照参数超出范围时回退");
         t.Check(profile.DetailTexture && profile.GroundShadow && profile.BuildingLight, "细节开关与受光独立接入");
         t.Check(MeshUnitProfile.Legacy.Shading(lamp).Sun==Vector3.Zero, "旧资产未改光向");
@@ -127,6 +129,18 @@ internal static class MeshUnitProfileTests
             sameCoverage &= a/4==small.Pixels[4*(y*small.Width+x)+3];
         }
         t.Check(sameCoverage, "二倍显示图保留原始子像素覆盖");
+        var aa = new MeshModel(new[] { flat }, 1, bounds) { Shading=basic, DetailSamples=2 };
+        var logical = aa.RenderWithDetail(_=>true,.34f,36,out var filtered);
+        t.Check(logical.Pixels.SequenceEqual(original.Pixels) && EqualAlpha(logical, original),
+            "二次采样不改变原帧、拾取轮廓或锚点");
+        t.Check(big.Width==filtered.Width && big.Height==filtered.Height &&
+            big.AnchorX==filtered.AnchorX && big.AnchorY==filtered.AnchorY, "高采样显示图保持同一投影");
+        t.Check(filtered.Pixels.Where((_,i)=>i%4==3).Any(a=>a>0 && a<255) &&
+            big.Pixels.Where((_,i)=>i%4==3).All(a=>a==0 || a==255), "边缘产生亚像素覆盖");
+        t.Check(profile.Prepare(new[] {flat},1,basic).Model.DetailSamples == 2,
+            "模型沿用旁文件输入的采样数");
+        t.Check(aa.RenderFootprint(_=>true,0,36).Pixels.SequenceEqual(elevated.Pixels),
+            "增强采样不改变接地阴影");
         model.RenderWithDetail(_=>false,0,36,out var none);
         t.Check(none.Width==0,"无可见网格时不生成增强纹理");
     }

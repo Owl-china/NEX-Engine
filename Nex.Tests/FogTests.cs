@@ -19,6 +19,10 @@ internal static class FogTests
         UnderConstructionStructureDoesNotReveal(t);
         WorldUpdateRecomputesAutomatically(t);
         EdgesAndOutOfBounds(t);
+        VisibilityWords(t);
+#if NEX_BETA
+        CampaignExploration(t);
+#endif
         var world = PlayerAt(4.5f, 4.5f, out var unit);
         var fog = world.Fog;
         fog.Recompute(world, Scenario.PlayerOwner);
@@ -46,6 +50,101 @@ internal static class FogTests
         t.Check(world.GetUnit(unit.Id) is null && world.GetUnit(replacement.Id) == replacement,
             "删除单位留下编号空洞后仍可定位单位");
     }
+
+    // 用逐格闭圆作参照。每行起点随宽度移动，跨越位图字边界和末尾的空位。
+    private static void VisibilityWords(TestRunner t)
+    {
+        foreach (int width in new[] { 63, 64, 65, 127, 128, 129 })
+        {
+            const int height = 9;
+            var world = new GameWorld(width, height);
+            var fog = world.Fog;
+            var unit = world.Spawn("gi", 0, .5f, .5f, 2);
+            var expected = new FogState[width * height];
+            long revision = 0;
+
+            void Check(string action)
+            {
+                bool same = fog.Revision == revision;
+                for (int y = 0; y < height && same; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    var state = expected[y * width + x];
+                    same &= fog.StateAt(x, y) == state && fog.IsVisible(x, y) == (state == FogState.Visible)
+                        && fog.IsExplored(x, y) == (state != FogState.Unexplored);
+                }
+                t.Check(same && !fog.IsExplored(-1, 0) && !fog.IsVisible(width, height - 1),
+                    $"视野、探索记录与修订号逐格一致，宽 {width}，{action}");
+            }
+
+            void Project(int owner, bool full = false)
+            {
+                float radius = FogOfWar.SightRadiusForUnit(unit.ProfileType);
+                bool changed = false;
+                for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    float dx = x + .5f - unit.X, dy = y + .5f - unit.Y;
+                    int i = y * width + x;
+                    var state = full || unit.Owner == owner && dx * dx + dy * dy <= radius * radius
+                        ? FogState.Visible : expected[i] == FogState.Visible ? FogState.Explored : expected[i];
+                    changed |= expected[i] != state;
+                    expected[i] = state;
+                }
+                if (changed) revision++;
+                fog.Recompute(world, owner);
+                Check($"观察方 {owner}，位置 {unit.X}，全图 {full}");
+            }
+
+            Project(0);
+            unit.SetPosition(width - .5f, height - .5f);
+            Project(0);
+            unit.SetPosition(Math.Min(63.25f, width - .75f), 4.125f);
+            Project(0);
+            Project(0);
+            Project(1);
+            Project(0);
+            for (int i = 0; i < expected.Length; i++)
+                if (expected[i] == FogState.Unexplored) expected[i] = FogState.Explored;
+            revision++;
+            fog.RevealAll();
+            fog.RevealAll();
+            Check("重复全图探索");
+#if NEX_BETA
+            fog.FullVisibility = true;
+            Project(0, true);
+            Project(1, true);
+            fog.FullVisibility = false;
+            Project(0);
+            fog.ForgetExploration();
+            Array.Clear(expected);
+            revision++;
+            Check("清除探索");
+            Project(0);
+#endif
+        }
+    }
+
+#if NEX_BETA
+    private static void CampaignExploration(TestRunner t)
+    {
+        var world = new GameWorld(129, 17);
+        var fog = world.Fog;
+        world.Spawn("gi", 0, 64.5f, 8.5f, 2);
+        fog.Recompute(world, 0);
+        long before = fog.Revision;
+        for (int i = 0; i < 2; i++) fog.SetExploredArea(64, 8, 15, true);
+        t.Check(fog.IsVisible(64, 8) && fog.StateAt(49, 8) == FogState.Explored &&
+            !fog.IsExplored(49, 7) && fog.Revision == before + 1, "战役区域闭圆探索不覆盖视野或重复刷新");
+        for (int i = 0; i < 2; i++) fog.SetExploredArea(64, 8, 15, false);
+        t.Check(fog.IsVisible(64, 8) && !fog.IsExplored(49, 8) && fog.Revision == before + 2,
+            "战役隐藏区域保留当前可见格");
+        fog.SetExploredArea(128, 16, 0, true);
+        fog.Recompute(world, 1);
+        t.Check(fog.StateAt(64, 8) == FogState.Explored && fog.StateAt(128, 16) == FogState.Explored &&
+            !fog.IsExplored(127, 16) && fog.Revision == before + 4, "战役点探索覆盖右下角，换观察方后保留");
+    }
+#endif
 
     private static GameWorld NewWorld() => new(16, 16);
 

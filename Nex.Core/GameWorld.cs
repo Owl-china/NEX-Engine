@@ -372,10 +372,23 @@ public sealed partial class GameWorld
         if (_traffic.Length < _units.Count)
             Array.Resize(ref _traffic, Math.Max(_units.Count, _traffic.Length * 2));
 #if NEX_BETA
-        ResetActivity();
+        // ID 递增，删除保序，只在末尾追加。首个错位以前的状态和唤醒位都有效。
+        int first = 0, end = Math.Min(_trafficCount, _units.Count);
+        if (end != 0 && _traffic[end - 1].Id == _units[end - 1].Id)
+            first = end;
+        else
+            while (first < end)
+            {
+                int mid = first + (end - first) / 2;
+                if (_traffic[mid].Id == _units[mid].Id) first = mid + 1;
+                else end = mid;
+            }
+        ResetActivity(first);
+#else
+        const int first = 0;
 #endif
-        int old = 0;
-        for (int i = 0; i < _units.Count; i++)
+        int old = first;
+        for (int i = first; i < _units.Count; i++)
         {
             int id = _units[i].Id;
             while (old < _trafficCount && _traffic[old].Id < id) old++;
@@ -5668,7 +5681,11 @@ public sealed partial class GameWorld
     {
         const float radiusSq = 7f * 7f;
 
+#if NEX_BETA
+        foreach (var unit in ReadCandidates(UnitWork.Guard))
+#else
         foreach (var unit in _units)
+#endif
         {
             if (unit.IsDead || !unit.IsVehicle || unit.State != UnitState.Idle)
                 continue;
@@ -9627,8 +9644,23 @@ public sealed partial class GameWorld
                     _retreatTimers.Remove(id);
         }
 
+#if NEX_BETA
+        AlignUnitRows();
+        for (int i = 0; (i = NextActive(UnitWork.Guard, i, _units.Count)) < _units.Count; i++)
+#else
         foreach (var unit in _units)
+#endif
         {
+#if NEX_BETA
+            var unit = _units[i];
+            if (!unit.HasGuardWork)
+            {
+                Retire(UnitWork.Guard, i);
+                continue;
+            }
+            // 无敌方单位也无建筑时没有警戒目标。攻击中的撤退仍须立即处理。
+            if (unit.State == UnitState.Idle && !_multipleOwners && _structures.Count == 0) continue;
+#endif
             // 矿车不参战：没有武器，也不接受攻击指令，只负责采矿；
             // 工程师要留给玩家手动点建筑占领；飞机与原版一样不主动索敌，
             // 只按玩家指令行动
@@ -9656,7 +9688,7 @@ public sealed partial class GameWorld
                 continue;
 
 #if NEX_BETA
-            if(SeekAdjacentCoil(unit))continue;
+            if (_structures.Count != 0 && SeekAdjacentCoil(unit)) continue;
             if (unit.Ability is { CanAcquire: false } || !ScanDue(unit) || unit.ScanDelay > 0f || unit.IsLoaded) continue;
 #endif
             var target = FindBestTarget(unit);

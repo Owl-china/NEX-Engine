@@ -63,6 +63,8 @@ internal sealed class CampaignOpening
     private readonly GameWorld world;
     private readonly MapFile map;
     private readonly IniFile ini;
+    private readonly IniFile? editionRules;
+    private readonly Dictionary<string,WarheadRule> heads=new(StringComparer.OrdinalIgnoreCase);
     private readonly IniSection? settings;
     private readonly Faction faction;
     private readonly Dictionary<int,string> houses=new();
@@ -76,6 +78,7 @@ internal sealed class CampaignOpening
     private Func<string,bool>? renderable;
     private bool built,unitsReady;
     internal IReadOnlyList<CampaignObject> Objects=>objects;
+    internal HashSet<string> Referenced {get;}=new(StringComparer.OrdinalIgnoreCase);
     internal string PlayerHouse {get;}
     internal string Opponent {get;private set;}="";
     // Trigger operands index the merged country table, not [Houses].
@@ -99,10 +102,15 @@ internal sealed class CampaignOpening
     }
 
     internal CampaignOpening(GameWorld world,MapFile map,IniFile ini,Faction faction,IniSection? settings,
-        IReadOnlyList<string>? countries=null)
+        IReadOnlyList<string>? countries=null,IniFile? editionRules=null)
     {
         this.world=world;this.map=map;this.ini=ini;this.settings=settings;this.faction=faction;
         this.countries=countries;
+        this.editionRules=editionRules;
+        if(settings?.ReadBool("MapSiteRules",true)??true)
+            foreach(var section in ini.Sections)
+                if(Field(section,"Verses") is {} values)
+                    heads[section.Name]=WarheadRules.MissionVerses(section.Name,values);
         PlayerHouse=Field(ini.GetSection("Basic"),"Player")??"";
         if(ini.GetSection("Houses") is {} list)
             foreach(var (id,raw) in list.Values)
@@ -186,14 +194,14 @@ internal sealed class CampaignOpening
         Read("Structures",6,5,(p,tag)=>Place(p.Type,p.Owner,p.X,p.Y,tag,p.Health));
     }
 
-    internal Structure? Place(string code,string house,int x,int y,string tag="",int health=256)
+    internal Structure? Place(string code,string house,int x,int y,string tag="",int health=256,bool planned=false)
     {
         var item=new CampaignObject(this,house,code,tag,x+.5f,y+.5f){IsBuilding=true};
-        objects.Add(item);
+        if(!planned)objects.Add(item);
         if(!world.IsInside(x,y))return null;
         // Never promote scenery, unknown houses or untagged civilians to combatants.
         // A named landmark may use a passive, selectable building on its actual side.
-        string? landmark=item.Tag.Length==0 ? null : Field(settings,"Landmark."+code);
+        string? landmark=item.Tag.Length==0 && !Referenced.Contains(code) ? null : Field(settings,"Landmark."+code);
         if(item.Owner<0 && (landmark==null || !owners.ContainsKey(item.House)))return null;
         string source=landmark??Substitute("Site",code);
         string type=BattleRules.Active?.FindCode(source)?.Type??MapScenario.BuildingName(source);
@@ -206,7 +214,16 @@ internal sealed class CampaignOpening
         if(site==null && (def.Width>1 || def.Height>1) && (settings?.ReadBool("CompactSites",true)??true))
             site=world.PlaceStructure(type,item.Owner,x,y,1,1,0);
         if(site==null)return null;
+        if(settings?.ReadBool("MapSiteRules",true)??true)
+        {
+            var local=ini.GetSection(code);
+            var original=editionRules?.GetSection(code);
+            int strength=original?.ReadInt("Strength",0)??0;
+            site.ConfigureMissionSite(local?.ReadInt("Strength",strength)??strength,
+                Field(local,"Armor")??Field(original,"Armor"),heads);
+        }
         ApplyHealth(site,health);
+        if(planned)objects.Add(item);
         item.Structure=site;
         sites.Add(site,item);
         placed.Add((x,y,code.ToUpperInvariant()));

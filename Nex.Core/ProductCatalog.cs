@@ -33,15 +33,20 @@ public sealed record ProductDefinition(
     private readonly float baseSeconds = Time;
     public float Time
     {
-        get
-        {
-            var actor=OriginalUnits.Active?.FindType(UnitType);
-            if(actor is {SecondsOverride:>0})return actor.SecondsOverride;
-            return BattleRules.Active is {Timing:true} rules && actor is {Cost:>0,Variant:false}
-                ? rules.Seconds(actor.Cost.Value,actor.BuildTimeMultiplier)
-                : baseSeconds * (actor?.BuildTimeMultiplier ?? 1f);
-        }
+        get => SecondsFor(OriginalUnits.Active?.FindType(UnitType));
         init => baseSeconds = value;
+    }
+    // Use the faction profile for shared buttons (miner, engineer, dog). A paid variant
+    // can use the original clock without guessing a vanilla duration or changing its cost.
+    internal float SecondsFor(OriginalUnit? actor,float power=1,int factories=1)
+    {
+        int cost=actor?.Cost ?? fallbackCost;
+        float multiplier=actor?.BuildTimeMultiplier ?? 1f;
+        float seconds=actor?.SecondsOverride ?? 0;
+        if(BattleRules.Active is {Timing:true} rules && cost>0 &&
+            (actor is {Cost:>0,Variant:false} || rules.CatalogCostTiming))
+            return rules.Seconds(cost,multiplier,false,power,factories,seconds);
+        return seconds>0 ? seconds : baseSeconds*multiplier;
     }
     public int Cost
     {

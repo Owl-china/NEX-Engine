@@ -36,6 +36,7 @@ public sealed partial class GameWorld
 
     public int RequiredTechLevel(int owner,string type,bool building)
     {
+        if(CampaignActive && campaignLevels.TryGetValue(type,out int required))return required;
         if (BattleRules.Active is not {} rules) return 0;
         var data = building ? rules.Site(type)?.Data : rules.Actor(ProductionProfile(owner,type)?.Type);
         // 未定义和原版的 -1 均不额外设限，是否开放该项仍由原有目录和解锁流程决定。
@@ -43,8 +44,10 @@ public sealed partial class GameWorld
     }
 
     private bool ExceedsPlayerTechLevel(int owner,string type,bool building) =>
-        PlayerTechLevel > 0 && owner == Scenario.PlayerOwner &&
-        RequiredTechLevel(owner,type,building) > PlayerTechLevel;
+        owner == Scenario.PlayerOwner &&
+        (CampaignActive && campaignLevels.TryGetValue(type,out int level)
+            ? level<0 || level>(PlayerTechLevel>0 ? PlayerTechLevel:10)
+            : PlayerTechLevel>0 && RequiredTechLevel(owner,type,building)>PlayerTechLevel);
 
     public OriginalUnit? ProductionProfile(int owner,string type)
     {
@@ -141,25 +144,28 @@ public sealed partial class GameWorld
 
     private float NormalProductionSeconds(int owner,ProductDefinition product)
     {
-        if (ProductionProfile(owner,product.UnitType) is not {} actor)return product.Time;
-        if (BattleRules.Active is not {Timing:true} rules || actor is not {Cost:>0,Variant:false})
-            return actor.SecondsOverride>0 ? actor.SecondsOverride : product.Time;
-        return rules.Seconds(actor.Cost.Value,actor.BuildTimeMultiplier,false,
-            ProductionPower(owner,rules),CompletedFactories(owner,product.FactoryType),actor.SecondsOverride);
+        if (BattleRules.Active is not {Timing:true} rules)return product.Time;
+        var actor=ProductionProfile(owner,product.UnitType);
+        // Carrier orders belong to one ship. Land airfields cannot accelerate its deck.
+        int factories=product.CarrierDeck ? 1 : CompletedFactories(owner,product.FactoryType);
+        return product.SecondsFor(actor,ProductionPower(owner,rules),factories);
     }
 
     public float ConstructionSecondsFor(int owner,BuildingDefinition definition)
     {
-        if(BattleRules.Active is not {Timing:true} rules || rules.Site(definition.Type) is not {} site)
-            return definition.BuildSeconds/BuildSpeedFactor;
-        return rules.SiteSeconds(site,
-            ProductionPower(owner,rules),CompletedFactories(owner,BuildingCatalog.ConstructionYard))/BuildSpeedFactor;
+        if(BattleRules.Active is not {Timing:true} rules)return definition.BuildSeconds/BuildSpeedFactor;
+        return definition.SecondsFor(ProductionPower(owner,rules),
+            CompletedFactories(owner,BuildingCatalog.ConstructionYard))/BuildSpeedFactor;
     }
+
+    // A configured clock already accounts for low power. Apply the old rate only once.
+    private static bool NeedsPowerAdjustment(ProductDefinition product) =>
+        BattleRules.Active is not {Timing:true} rules || product.CarrierDeck && !rules.CatalogCostTiming;
 
     private float ProductionSpeed(int owner,ProductionJob job)
     {
         if (ProductCatalog.Get(job.UnitType) is not {} product)return SpeedFactorFor(owner);
-        if (BattleRules.Active is not {Timing:true} || job.CarrierUnitId>=0)
+        if (NeedsPowerAdjustment(product))
             return PowerSpeedFactorFor(owner)*job.Total/Math.Max(.001f,ProductionSecondsFor(owner,product));
         return job.Total/Math.Max(.001f,ProductionSecondsFor(owner,product));
     }
@@ -167,7 +173,7 @@ public sealed partial class GameWorld
     private float ConstructionSpeed(Structure s)
     {
         if(BuildingCatalog.IsConstructionYard(s.Type))return PowerSpeedFactorFor(s.Owner);
-        if(BattleRules.Active is not {Timing:true} rules || rules.Site(s.Type)==null)
+        if(BattleRules.Active?.TimesBuilding(s.Type)!=true)
             return BuildingCatalog.Contains(s.Type)
                 ? SpeedFactorFor(s.Owner)*s.BuildSeconds/Math.Max(.001f,BuildingCatalog.Get(s.Type).BuildSeconds)
                 : SpeedFactorFor(s.Owner);

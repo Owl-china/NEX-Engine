@@ -16,6 +16,8 @@ public sealed record MeshUnitProfile
     public float VisualScale { get; init; } = 1f;
     public float NormalStrength { get; init; }
     public bool DetailTexture { get; init; }
+    /// <summary>增强显示帧每轴采样数。1 复用原始缓冲，2 独立生成抗锯齿显示帧。</summary>
+    public int DetailSamples { get; init; } = 1;
     public bool BuildingLight { get; init; }
     public bool GroundShadow { get; init; }
     public bool TeamMask { get; init; }
@@ -52,6 +54,8 @@ public sealed record MeshUnitProfile
             VisualScale = Number("VisualScale", 1f, .25f, 4f),
             NormalStrength = Number("NormalStrength", 0f, 0f, 2f),
             DetailTexture = section.ReadBool("DetailTexture"),
+            DetailSamples = int.TryParse(section.ReadString("DetailSamples"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var samples) && samples == 2 ? 2 : 1,
             BuildingLight = section.ReadBool("BuildingLight"),
             GroundShadow = section.ReadBool("GroundShadow"),
             TeamMask = section.ReadBool("TeamMask"),
@@ -135,7 +139,11 @@ public sealed record MeshUnitProfile
 
         var legacy = new MeshModel(parts, cells, all);
         var (length, width) = legacy.FootprintCells(filter);
-        var model = new MeshModel(parts, cells * VisualScale, bounds) { NormalStrength = NormalStrength, Shading = shading, DetailTexture = DetailTexture };
+        var model = new MeshModel(parts, cells * VisualScale, bounds)
+        {
+            NormalStrength = NormalStrength, Shading = shading,
+            DetailTexture = DetailTexture, DetailSamples = DetailSamples
+        };
         Vector3? tip = MeasureTip && barrel ? FrontCap(parts, bounds, cells * VisualScale) : null;
         return new MeshUnitProjection(model, bounds, filter, turret != null, barrel, mapped,
             length, width, legacy.MaxTipCells(IsBarrel), tip);

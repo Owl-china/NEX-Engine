@@ -31,6 +31,7 @@ public sealed partial class Unit
             target is Structure && (HasC4 || Designator(target)!=null) ||
             WarheadAgainst(target) is not {} warhead)return true;
         int tier=target switch { Unit u=>u.ArmorTier,Structure b=>GameWorld.ArmorFor(b),_=>0 };
+        if(target is Structure site)warhead=site.MissionHead(warhead);
         return tier<=0 || warhead.AgainstTier(tier) >
             (retaliation?rules.ReturnFireThreshold:rules.GuardThreshold);
     }

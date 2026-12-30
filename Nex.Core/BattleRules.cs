@@ -140,6 +140,7 @@ public sealed class BattleRules
     public int RepairFrames { get; }
     public int RepairStep { get; }
     public bool Timing { get; }
+    public bool CatalogCostTiming { get; }
     public bool CheckTech { get; }
     public bool CheckLimits { get; }
     public bool WeaponDefenses { get; }
@@ -186,6 +187,7 @@ public sealed class BattleRules
         RepairStep=General.Int("RepairStep",8,1,100000);
         RepairFrames=Math.Max(1,(int)(General.Number("RepairRate",.016,0,100)*60*UnitRules.LogicFramesPerSecond));
         Timing=Options.Has("ProductionTiming",true);
+        CatalogCostTiming=Timing && Options.Has("CatalogCostTiming",false);
         CheckTech=Options.Has("Prerequisites",true);
         CheckLimits=Options.Has("BuildLimits",true);
         WeaponDefenses=Options.Has("DefenseWeapons",true);
@@ -263,7 +265,15 @@ public sealed class BattleRules
         clock.Seconds(cost,multiplier,wall,power,factories,seconds);
     internal float SiteSeconds(OriginalBuilding site,float power=1,int factories=1) =>
         Seconds(site.Cost,site.BuildMultiplier,site.Wall,power,factories,site.SecondsOverride);
-    internal float FallbackSeconds(string type,float fallback) =>
-        ProductionClock.Read(Row(type)[ProductionClock.Key]) is >0 and var value ? value : fallback;
+    internal bool TimesBuilding(string type) => Timing &&
+        (Site(type)!=null || CatalogCostTiming && BuildingCatalog.Contains(type));
+    internal float FallbackSeconds(string type,int cost,float fallback,float power,int factories)
+    {
+        var row=Row(type);
+        float value=ProductionClock.Read(row[ProductionClock.Key]);
+        if(CatalogCostTiming && cost>0)
+            return Seconds(cost,row.Value("BuildTimeMultiplier",1,.001f),row.Has("Wall"),power,factories,value);
+        return value>0 ? value : fallback;
+    }
 }
 #endif
