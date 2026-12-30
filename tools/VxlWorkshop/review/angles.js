@@ -50,11 +50,12 @@ function drawSweep(sample,lo,hi) {
   $('plotHigh').textContent=percentOf(hi)
 }
 function updateSweep(){
-  const key=app.roles.join('+'),record=sweepTables[app.unit]?.[key]
+  const profile=app.model.profile||app.unit
+  const key=app.roles.join('+'),record=sweepTables[profile]?.[key]
   const show=!!record&&app.mode===3
   $('sweep').hidden=!show
   if(!show){activeSweep=null;return}
-  const id=app.unit+'/'+key
+  const id=profile+'/'+key
   if(!sweepCache.has(id))sweepCache.set(id, [readSweep(record.master),readSweep(record.full)])
   const pair=sweepCache.get(id),current=pair[Number(app.detail)]
   if(activeSweep!==current){

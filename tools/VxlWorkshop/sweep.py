@@ -13,6 +13,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent
 # Part ordering also determines the role labels in the reviewer's exact-angle index.
 PROFILES = {
+    'raised': dict(stem='CMON',mesh='Mesh',stack=False,centre=[],parts=dict(Hull='raised')),
+    'miner': dict(stem='CMIN',mesh='Mesh',stack=False,centre=[],parts=dict(Hull='body')),
     'ifv': dict(stem='FV', mesh='Mesh', stack=False, centre=[],
                 parts=dict(Hull='body', Missile='launcher', Cannon='gun', Recovery='repair', Special='tech')),
     'grizzly': dict(stem='GTNK', mesh='V5', stack=True, centre=[4, 0, 9],
@@ -79,7 +81,7 @@ def report(build, unit):
 
 def data(build, unit):
     """Omit the panel on builds without a sweep. Reject a stale or partially updated audit."""
-    stamp = build / 'sweep.json'
+    stamp = build / receipt(unit)
     if not stamp.exists():
         return {}
     if json.loads(stamp.read_text('utf8')) != report(build, unit):
@@ -93,7 +95,15 @@ def data(build, unit):
     return result
 
 
+def receipt(unit):
+    return 'sweep_raised.json' if unit=='raised' else 'sweep.json'
+
 def angles(job, jobs):
+    measure(job,jobs)
+    if job['unit']=='miner':
+        measure(dict(job,unit='raised'),jobs)
+
+def measure(job, jobs):
     build = Path(job['build'])
     unit = job['unit']
     spec = PROFILES[unit]
@@ -124,7 +134,7 @@ def angles(job, jobs):
     record = report(build, unit)
     if before != record['sources']:
         raise ValueError('Geometry changed during the sweep. Rerun with a stable build.')
-    (build / 'sweep.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf8')
+    (build / receipt(unit)).write_text(json.dumps(record, indent=2) + '\n', encoding='utf8')
 
 
 if __name__ == '__main__':

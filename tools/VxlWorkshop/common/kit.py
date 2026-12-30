@@ -35,5 +35,9 @@ def trim_arc(name,center,axis,r1,r2,d0,d1,t0,t1,m,steps=10,b=.015):
 def torus(name,center,axis,r1,tube_radius,m,steps=40,profile=8):
     lathe(name,center,axis,[(sin(t)*tube_radius,r1+cos(t)*tube_radius) for t in np.arange(profile)*2*pi/profile],m,steps,True)
 def link(name,p1,p2,width,height,mat,b=.06,up=(0,0,1)):
-    d=unit(np.array(p2)-p1);n=unit(np.cross(d,up));up=unit(np.cross(n,d))
+    d=unit(np.array(p2)-p1)
+    if not np.any(d):raise ValueError('Link needs distinct endpoints')
+    # A vertical strut must not collapse to a line when its axis equals up.
+    if np.linalg.norm(np.cross(d,up))<1.e-7:up=np.eye(3)[np.argmin(abs(d))]
+    n=unit(np.cross(d,up));up=unit(np.cross(n,d))
     loft(name,[[np.array(p)+u*width*n/2+v*height*up/2 for u,v in [(-1,-1),(-1,1),(1,1),(1,-1)]] for p in [p1,p2]],mat,b)

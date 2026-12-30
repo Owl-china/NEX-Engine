@@ -1,6 +1,6 @@
 # VXL 离线建模
 
-[灰熊坦克 GTNK](grizzly.md)　·　[多功能步兵车 FV](ifv.md)　·　[离线车辆检视台](review.md)　·　[角度采样](../../tools/VxlWorkshop/sweep.py)
+[四章图文手册](illustrations.md)　·　[灰熊 V8](grizzly-v8.md)　·　[灰熊 V6](grizzly.md)　·　[超时空矿车](miner.md)　·　[多功能步兵车 FV](ifv.md)　·　[离线车辆检视台](review.md)　·　[角度采样](../../tools/VxlWorkshop/sweep.py)
 
 1. 先还原 VXL、HVA、色盘与姿态。区分车体、炮塔、武器、可替换模块，记录每个接口及局部轴心。
 2. 方体表达位置、尺寸、开口和色区。先判断零件是什么，再选择截面。炮管、镜筒、轮毂用圆形截面，履带按轮缘相切，装甲沿承力面折转。识别不明确的解释须单列。
@@ -13,7 +13,7 @@
 
 共用工具读取每个型号的装配规则，依次处理分件、轴心、独立 UV 区域、遮蔽烘焙、材质、交换文件和回读。同尺寸 UV 岛按几何位置处理并列项。构建目录内的 uv_layout.json 记录逐角点坐标与 UV 的对应摘要，比较相同输入的两次构建可以发现错位。只有同一套排布才可以互换贴图。灰熊最初的 V6 归档保持原样，使用归档模型时请搭配包内贴图。
 
-两个型号都可在完整构建后通过 runner.py 的 check_maps 步骤复查纹理。将示例中的 $work 换成对应构建目录，命令中的型号为 grizzly 或 ifv。输出工程的 Audit/TextureChecks.csv 列出图集、遮罩覆盖、变色范围和 UV 摘要。
+三个型号都可在完整构建后通过 runner.py 的 check_maps 步骤复查纹理。将示例中的 $work 换成对应构建目录，命令中的型号为 grizzly、ifv 或 miner。输出工程的 Audit/TextureChecks.csv 列出图集、遮罩覆盖、变色范围和 UV 摘要。
 
 ~~~powershell
 python tools/VxlWorkshop/runner.py -- $work grizzly check_maps
@@ -21,6 +21,13 @@ python tools/VxlWorkshop/runner.py -- $work grizzly check_maps
 
 ## 轮廓记录与版本对应
 
-完成几何和装配后执行 `python tools/VxlWorkshop/sweep.py "$work"`。两个型号用同一个投影器。灰熊把车体、炮塔和炮管合成整车。多功能步兵车以同一底盘逐个装上候选上装。每个分件都保留独立列。需要 Python 3.12、NumPy 和 PowerShell 7。可选 `--threads 8` 指定工作线程数。
+完成几何和装配后执行 `python tools/VxlWorkshop/sweep.py "$work"`。三个型号用同一个投影器。灰熊把车体、炮塔和炮管合成整车。多功能步兵车以同一底盘逐个装上候选上装。矿车按行驶和卸矿姿态分别记录。每个独立总成都保留对应列。需要 Python 3.12、NumPy 和 PowerShell 7。可选 `--threads 8` 指定工作线程数。
 
 工具分别在 master 与 full 中保存 CSV，再把参考几何、两层模型、采样规格与结果的校验值写入 sweep.json。变更轴心、截面、父级变换或配件归属后重新生成相关网格，再运行采样和[检视台打包](review.md)。只更新整车汇总会漏掉单个部件的变化。
+
+
+## 独立复建和分层对照
+
+完整构建可追加 `--report`，在回读后生成轮廓表和离线检视页。灰熊、矿车还会在指定图片目录的 Audit 下生成 Layers 图，依次显示原始体素、主体、含配件成品及差异。比较时先核对主体，附件优先保证接触、方向、真实尺寸和间隙。已完成构建也可分别执行 `python tools/VxlWorkshop/sweep.py $work` 和 `python tools/VxlWorkshop/runner.py -- $work miner boards`，灰熊用 grizzly 替换 miner。
+
+同一构型可在独立目录以 `--stop-after shape` 再次构建，然后执行 `python tools/VxlWorkshop/check_rebuild.py $work $second`。比较每个对象的定向三角面、原件外壳、网格清单、UV 记录与相应的装配检查。允许 Blender 改变三角面写出次序和同一面的起点。反向绕序、少件、重复面、UV 变化均须复查。交付时仍须使用当批模型生成对应的采样记录。

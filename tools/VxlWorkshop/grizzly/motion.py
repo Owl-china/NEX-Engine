@@ -17,3 +17,13 @@ print('tilt',[(k,min(a),max(a))for k,a in r.items()],flush=True)
 results['tilt']=r
 results['yaw_step']=inc
 (build/'motion.json').write_text(json.dumps(results,indent=1),'utf8')
+if tag=='geometry':
+    from config import mounted
+    if mounted:
+        if any(results[k] for k in ('hull_gun','hull_raised','hull_turret')):
+            raise ValueError('Check rear module, deck and turret clearance.')
+        for joint in ('Turret base','Cheeks','Gun cradle'):
+            if results['tilt'].get(joint+' / Tube | Trunnion')!=list(range(-4,17)):
+                raise ValueError('Trunnion contact lost at '+joint)
+        if len(results['tilt'])!=3:
+            raise ValueError('Unexpected contact between barrel and turret.')
