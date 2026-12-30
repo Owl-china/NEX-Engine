@@ -117,6 +117,7 @@ public sealed class BattleRules
     public string? Factory(string type) => factories.GetValueOrDefault(type);
     public bool ConstructionChoice { get; }
     public bool SplitBuildingLines { get; }
+    public float PlacementBuildupSeconds { get; }
     public bool StaticConstruction { get; }
     public bool ConstructionSight { get; }
     public RuleRow Options { get; }
@@ -187,6 +188,7 @@ public sealed class BattleRules
         Intel=Row("NexIntel");
         ConstructionChoice=Options.Has("ConstructionChoice");
         SplitBuildingLines=Options.Has("SplitBuildingLines",true);
+        PlacementBuildupSeconds=Options.Int("PlacementBuildupMs",1200,0,10000)*.001f;
         StaticConstruction=Options.Has("StaticConstruction");
         ConstructionSight=Intel.Has("ConstructionSight");
         SiteAccess=Economy.Has("SiteAccess",true);

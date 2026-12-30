@@ -125,6 +125,7 @@ public sealed partial class Ra2Game
             Scroll(_heldArrow);
             _nextScroll = _elapsed + .09f;
         }
+        if (_constructionChoice is {} request && !ConstructionIconVisible(request)) ChooseConstruction(0);
         int hover = HoverId();
         if (hover != _lastHover)
         {
@@ -170,6 +171,7 @@ public sealed partial class Ra2Game
     {
         if (tab==3 && Tab==3 && SplitBranches) SwitchBranch((_branch+1)%3);
         _skillTarget = null;
+        if (_constructionChoice!=null) ChooseConstruction(0);
         _tabs.Select((BuildTab)tab);
         _firstRow[Tab] = Math.Min(_firstRow[Tab], MaxScroll);
         _repairMode = _sellMode = false;
@@ -450,7 +452,8 @@ public sealed partial class Ra2Game
                 bill==null && (full || item.Cost>_world.Credits) &&
                 (BattleRules.Active?.ConstructionChoice!=true || _world.BuildingLine(PlayerOwner,Tab==1)!=null));
             dim |= slot.Locked;
-            float travel=DeckOn && i==hover && Input.LeftDown ? KeyTravel*SidebarScale : 0;
+            bool choosing=_constructionChoice?.Slot==i && !_matchOver && !CampaignInputLocked;
+            float travel=!choosing && DeckOn && i==hover && Input.LeftDown ? KeyTravel*SidebarScale : 0;
             y+=travel;
             if (slot.Weapon != null && _cameos.TryGetValue("action_" + slot.Weapon.Type, out var action))
                 Renderer.Draw(action, x, y, w, h);
@@ -460,6 +463,11 @@ public sealed partial class Ra2Game
                 DrawBuildIcon(item, local, x, y, w, h, true, true, dim, dim);
             else
                 Renderer.Draw(_alliedSocket??=ConsoleMaterial(true),x,y,w,h);
+            if (choosing && _constructionChoice is {} request)
+            {
+                DrawConstructionButtons(request,x,y,w,h);
+                continue; // No badge, rebuild link or normal press animation over these buttons.
+            }
             if (AlliedEnhanced && CommandSettings.Labels && !(DeckOn && DeckRules.OriginalLabels && _cameos.ContainsKey(item.StructureType ?? BaseAircraftArtType(unit!))) && slot.Weapon==null)
             {
                 float s=SidebarScale;
@@ -596,6 +604,8 @@ public sealed partial class Ra2Game
                 int sec = (int)Math.Ceiling((1 - weapon.SuperWeaponCharge) * GameWorld.SuperWeaponChargeSecondsFor(weapon.Type));
                 text = ability + (!_world.SupportPowered(weapon) ? "  电力不足" : weapon.IsSuperWeaponReady ? "  就绪" : $"  {sec / 60:D2}:{sec % 60:D2}");
             }
+            else if (_constructionChoice is {} request && request.Slot==_lastHover%100)
+                text=ConstructionHint(request);
             else if (ShowProductionTimes || slot.Item.StructureType!=null && SlotBill(slot)!=null)
             {
                 DrawProductionTip(item,slot.Locked);

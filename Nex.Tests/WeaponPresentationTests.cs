@@ -258,6 +258,20 @@ internal static class WeaponPresentationTests
                 t.Check(v==back && Math.Abs(p.X-v.X-200)<.01f&&Math.Abs(p.Y-v.Y-350)<.01f,
                     "炮口随镜头平移折返 "+q);
             }
+            var probe=new GameWorld(24,24).Spawn("gtnk",0,10,10,3,4000);
+            probe.ConfigureWeaponName("TestGun");
+            var testSeat=new Vector2(.16f,-.035f);
+            var testPort=new FireOffset(.75f,0,14);
+            cfg.RegisterAnchoredBarrel("gtnk",testPort,testSeat);
+            var measured=cfg.FirePort(probe,11,11,test);
+            var expectedPort=new FirePoint(probe.X,probe.Y)
+                .Extend(MathF.Tau*probe.Facing/Unit.Facings,new FireOffset(testSeat.X,testSeat.Y,0))
+                .Extend(MathF.Tau*probe.TurretFacing/Unit.TurretFacings,testPort);
+            t.EqualFloat(expectedPort.X,measured.X,"实测座圈随车身旋转并保持炮口前伸");
+            t.EqualFloat(expectedPort.Y,measured.Y,"实测座圈保留横向偏移");
+            cfg.RegisterBarrels("gtnk",testPort);
+            var replaced=cfg.FirePort(probe,11,11,test);
+            t.Check(MathF.Abs(replaced.X-measured.X)+MathF.Abs(replaced.Y-measured.Y)>.05f,"更换炮口不保留旧座圈偏移");
             CheckVolley(t,cfg);
             CheckMunitions(t,cfg,test);
             CheckSilo(t,cfg);

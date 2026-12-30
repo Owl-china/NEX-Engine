@@ -8,7 +8,7 @@ public sealed partial class MeshModel
     /// <summary>一组固定件和一组沿模型前轴后退的部件。先按方向合成，再按滑动位置索引。</summary>
     public (VoxelRaster Frame, VoxelRaster Detail)[][] RenderSlidingDirections(
         Predicate<MeshPart> fixedPart, Predicate<MeshPart> slidingPart, float cellWidth,
-        int directions, float travelPixels, int steps, int? onlyFacing = null)
+        int directions, float travelPixels, int steps, int? onlyFacing = null, int? onlyStep = null)
     {
         if (!float.IsFinite(cellWidth) || cellWidth <= 0) throw new ArgumentOutOfRangeException(nameof(cellWidth));
         if (!float.IsFinite(travelPixels) || travelPixels < 0) throw new ArgumentOutOfRangeException(nameof(travelPixels));
@@ -17,8 +17,10 @@ public sealed partial class MeshModel
         // 预览与游戏共用同一光栅化路径。单方向返回 [后坐位置][0]，角度仍按完整方向数计算。
         if (onlyFacing.HasValue && (uint)onlyFacing.Value >= (uint)count) throw new ArgumentOutOfRangeException(nameof(onlyFacing));
         int slots = onlyFacing.HasValue ? 1 : count;
-        var frames = new (VoxelRaster Frame, VoxelRaster Detail)[steps + 1][];
-        for (int p = 0; p <= steps; p++) frames[p] = new (VoxelRaster, VoxelRaster)[slots];
+        if (onlyStep.HasValue && (uint)onlyStep.Value > (uint)steps) throw new ArgumentOutOfRangeException(nameof(onlyStep));
+        // 只预览某一档时，返回 [0][方向]。保留完整行程包围盒，避免单帧重定心。
+        var frames = new (VoxelRaster Frame, VoxelRaster Detail)[onlyStep.HasValue ? 1 : steps + 1][];
+        for (int p = 0; p < frames.Length; p++) frames[p] = new (VoxelRaster, VoxelRaster)[slots];
 
         float scale = cellWidth * _targetCells / _extentXy * Supersample;
         float travel = travelPixels * Supersample / scale;
@@ -29,7 +31,7 @@ public sealed partial class MeshModel
             var (left, top, width, height) = Canvas(Included, cos, sin, scale, false, slidingPart, travel);
             if (width == 0)
             {
-                for (int p = 0; p <= steps; p++)
+                for (int p = 0; p < frames.Length; p++)
                     frames[p][i] = (new VoxelRaster(1, 1, new byte[4], 0f, 0f), default);
                 return;
             }
@@ -51,11 +53,11 @@ public sealed partial class MeshModel
                 // 每档后坐只重画滑动件。逐样本与固定件同一深度比较后才缩小，不做整张图的前后互换。
                 var scratch = new float[size];
                 var pixels = new byte[rgba.Length];
-                for (int p = 0; p <= steps; p++)
+                for (int p = 0; p < frames.Length; p++)
                 {
                     depth.CopyTo(scratch, 0);
                     rgba.CopyTo(pixels, 0);
-                    float offset = travel * p / steps;
+                    float offset = travel * (onlyStep ?? p) / steps;
                     foreach (var part in _parts)
                         if (slidingPart(part))
                             RasterizePart(part, cos, sin, k, x, y, w, h, scratch, pixels, false, offset, sunlight);

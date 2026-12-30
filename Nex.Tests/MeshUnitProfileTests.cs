@@ -38,6 +38,34 @@ internal static class MeshUnitProfileTests
         var one = preview.RenderSlidingDirections(MeshUnitProfile.IsTurret, MeshUnitProfile.IsBarrel, 36, 8, 3, 4, 5);
         t.Check(one.Length == 5 && Enumerable.Range(0, 5).All(i => one[i].Length == 1 &&
             one[i][0].Detail.Pixels.SequenceEqual(full[i][5].Detail.Pixels)), "调光预览逐像素匹配批量方向帧");
+        var centered = MeshUnitProfile.Parse(IniFile.ParseText(
+            "[Mesh]\nCenterBody=yes\nFitBody=yes\nTurretPivot=yes\nVisualScale=1.25")).Prepare(parts);
+        var placement = centered.Model.Placement;
+        t.EqualFloat(.5f * 1.25f / 6, placement.Offset.X, "车身中心与炮塔轴心独立");
+        t.EqualFloat(.2f * 1.25f / 6, placement.Offset.Y, "保留炮塔横向偏置");
+        t.Check(!legacy.CenterBody && profile.Prepare(parts).Model.Placement.Offset == Vector2.Zero,
+            "未选择车身中心的配置不更改原始模型位置");
+        bool stable = true, poseEqual = true;
+        for (int f = 0; f < 64; f++)
+        {
+            float angle = MathF.Tau * f / 64;
+            var origin = placement.Screen(angle, 36);
+            float x = (MathF.Cos(angle)*.5f-MathF.Sin(angle)*.2f)*7.5f;
+            float y = (MathF.Sin(angle)*.5f+MathF.Cos(angle)*.2f)*7.5f;
+            stable &= Vector2.Distance(origin, new Vector2(x-y,(x+y)*.5f)) < .0001f;
+            var frame = centered.Model.RenderWithDetail(centered.Body, angle, 36, out var detail);
+            var floor = centered.Model.RenderFootprint(centered.Body, angle, 36);
+            stable &= frame.AnchorX*2==detail.AnchorX && frame.AnchorY*2==detail.AnchorY
+                && MathF.Truncate(frame.AnchorX)==frame.AnchorX && MathF.Truncate(floor.AnchorY)==floor.AnchorY;
+        }
+        for (int i = 0; i < 5; i++)
+        {
+            var direct = preview.RenderSlidingDirections(MeshUnitProfile.IsTurret, MeshUnitProfile.IsBarrel, 36, 8, 3, 4, 5, i);
+            poseEqual &= direct.Length == 1 && direct[0].Length == 1 &&
+                direct[0][0].Detail.Pixels.SequenceEqual(full[i][5].Detail.Pixels);
+        }
+        t.Check(stable, "整圈共用投影网格，座圈按车体旋转");
+        t.Check(poseEqual, "按需预览的后坐位置与全量烘焙一致");
         var prior = legacy.Prepare(parts);
         var current = profile.Prepare(parts);
         t.EqualFloat(12, prior.Bounds.ExtentXy, "旧模型仍按整车定尺");

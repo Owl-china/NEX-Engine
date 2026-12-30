@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>NEX.LightStudio</AssemblyName>
+    <RootNamespace>LightStudio</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DebugType>none</DebugType>
+    <TieredCompilation>false</TieredCompilation>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(StudioQA)' == 'true'">
+    <DefineConstants>$(DefineConstants);STUDIO_QA</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StudioQA)' != 'true'">
+    <Compile Remove="Verify.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NexBin)' != ''">
+    <Reference Include="Nex.Engine"><HintPath>$(NexBin)\Nex.Engine.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="Nex.Core"><HintPath>$(NexBin)\Nex.Core.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(NexBin)' == ''">
+    <ProjectReference Include="..\..\Nex.Engine\Nex.Engine.csproj" />
+    <ProjectReference Include="..\..\Nex.Core\Nex.Core.csproj" />
+  </ItemGroup>
+</Project>

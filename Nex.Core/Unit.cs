@@ -2380,8 +2380,45 @@ public sealed partial class Unit : IDamageable
         }
     }
 
+    // 仅在提交指令时借用网格路径，单位始终持有独立副本。
+    internal readonly ref struct WaypointSource
+    {
+        private readonly IReadOnlyList<(float X, float Y)>? _points;
+        private readonly List<(int X, int Y)>? _cells;
+        private readonly float _scale;
+
+        internal WaypointSource(IReadOnlyList<(float X, float Y)> points) => _points = points;
+        internal WaypointSource(List<(int X, int Y)> cells, int resolution)
+        {
+            _cells = cells;
+            _scale = 1f / resolution;
+        }
+
+        internal int Count => _cells?.Count ?? _points!.Count;
+
+        internal void CopyTo(List<(float X, float Y)> path)
+        {
+            path.Clear();
+            if (_cells is null)
+            {
+                path.AddRange(_points!);
+                return;
+            }
+
+            path.EnsureCapacity(_cells.Count);
+            for (int i = 0; i < _cells.Count; i++)
+            {
+                var cell = _cells[i];
+                path.Add(((cell.X + .5f) * _scale, (cell.Y + .5f) * _scale));
+            }
+        }
+    }
+
     /// <summary>下达移动指令：清掉攻击目标，沿寻路结果逐格前进。</summary>
-    public void MoveAlong(IReadOnlyList<(float X, float Y)> waypoints)
+    public void MoveAlong(IReadOnlyList<(float X, float Y)> waypoints) =>
+        MoveAlong(new WaypointSource(waypoints));
+
+    internal void MoveAlong(WaypointSource waypoints)
     {
         if (IsDead || IsDeployTransactional || IsDeployed || waypoints.Count == 0)
         {
@@ -2402,11 +2439,7 @@ public sealed partial class Unit : IDamageable
         AttackAnimTime = 0f;
         ResetTrafficState();
         _holdingPosition = false;
-        _path.Clear();
-        foreach (var waypoint in waypoints)
-        {
-            _path.Add(waypoint);
-        }
+        waypoints.CopyTo(_path);
         _pathIndex = 0;
         List<(float X, float Y)> path = _path;
         GoalX = path[path.Count - 1].X;
@@ -2759,7 +2792,10 @@ public sealed partial class Unit : IDamageable
     }
 
     /// <summary>追击时只替换路径，不重置攻击目标与状态。</summary>
-    public void ChaseAlong(IReadOnlyList<(float X, float Y)> waypoints)
+    public void ChaseAlong(IReadOnlyList<(float X, float Y)> waypoints) =>
+        ChaseAlong(new WaypointSource(waypoints));
+
+    internal void ChaseAlong(WaypointSource waypoints)
     {
         if (IsDead || IsDeployed || IsDeployTransactional)
         {
@@ -2768,11 +2804,7 @@ public sealed partial class Unit : IDamageable
         // 追击路线整体替换后，基于旧路线的让路/侧移状态不再有意义
         ResetTrafficState();
         _holdingPosition = false;
-        _path.Clear();
-        foreach (var waypoint in waypoints)
-        {
-            _path.Add(waypoint);
-        }
+        waypoints.CopyTo(_path);
         _pathIndex = 0;
     }
 

@@ -14,6 +14,8 @@ public sealed partial class GameWorld
     private readonly List<RouteJob> _routes = new();
     private List<(int X, int Y)>?[] _answers = [];
     private Pathfinder?[,]? _routeWorkers;
+    // 每个工作线程独占。FindRoute 在返回前完成搜索和拉直，结果不引用豁免表。
+    private List<(int X, int Y)>?[]? _routeExempt;
     private long _routeBatch;
 
     // 两种网格都按需分配。每格六个 32 位搜索数组，并给优先队列留出空间。
@@ -57,9 +59,9 @@ public sealed partial class GameWorld
         var job = _routes[index];
         var u = job.Actor;
         // Beta 步兵的小格占用只管停靠，不参与途中避让，无需准备豁免格。
-        var exempt = job.Grid == 1 ? ExemptCells(u) : null;
+        var exempt = job.Grid == 1 ? ExemptCells(u, _routeExempt![worker] ??= new(4)) : null;
         _answers[index] = RouteFinder(worker, job.Grid).FindRoute(u, job.GoalX, job.GoalY,
-            exempt, job.Kind != RouteKind.Chase, _routeBatch, _routeRegions[job.Grid - 1]);
+            exempt, job.Kind != RouteKind.Chase, _routeBatch, _routeRegions[job.Grid - 1], _answers[index]);
     }
 
     private void FinishRoutes()
@@ -69,6 +71,7 @@ public sealed partial class GameWorld
         if (_answers.Length < count) Array.Resize(ref _answers, Math.Max(_answers.Length * 2, count));
         _routeWorkers ??= new Pathfinder?[RouteWorkers(Width, Height, Environment.ProcessorCount,
             GC.GetGCMemoryInfo().TotalAvailableMemoryBytes), 2];
+        _routeExempt ??= new List<(int X, int Y)>?[_routeWorkers.GetLength(0)];
         ++_routeBatch;
         try
         {
@@ -104,7 +107,13 @@ public sealed partial class GameWorld
         }
         finally
         {
-            Array.Clear(_answers, 0, count);
+            // 每个下标只有一个写入者。单位已复制航点，仅保留常规大小的空缓存。
+            for (int i = 0; i < count; i++)
+            {
+                var cells = _answers[i];
+                if (cells is { Capacity: > Pathfinder.RouteBufferLimit }) _answers[i] = null;
+                else cells?.Clear();
+            }
             _routes.Clear();
             foreach (var field in _routeRegions) field.Reset();
         }

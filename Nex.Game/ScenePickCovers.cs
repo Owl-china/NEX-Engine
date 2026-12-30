@@ -33,7 +33,7 @@ internal sealed partial class UnitPickFrame
 
     private readonly List<Cover> _covers = new();
     private readonly List<Cover> _nearby = new();
-    private readonly Dictionary<Unit, (int Start, int End)> _clips = new();
+    private readonly Dictionary<IDamageable, (int Start, int End)> _clips = new();
     private readonly List<Vector4> _rects = new();
     private BuildingTest? _buildingTest;
     private int _underwaterStart, _underwaterEnd;
@@ -58,12 +58,25 @@ internal sealed partial class UnitPickFrame
     }
 
     // 与渲染端共用同一批 x,y,width,height 裁切矩形，输入阶段只读快照。
-    internal void Occlude(Unit actor, ReadOnlySpan<Vector4> rectangles)
+    internal void Occlude(IDamageable actor, ReadOnlySpan<Vector4> rectangles)
     {
-        if (rectangles.IsEmpty || !Present(actor)) return;
+        // 残骸、登车中的乘员仍需裁切。是否可选由记录实体部件时的 Present 单独判断。
+        if (rectangles.IsEmpty) return;
         int first = _rects.Count;
-        foreach (var r in rectangles) _rects.Add(new(r.X, r.Y, r.X + r.Z, r.Y + r.W));
+        foreach (var r in rectangles) _rects.Add(r);
         _clips[actor] = (first, _rects.Count);
+    }
+
+    // 直接保留渲染端的矩形格式。地基、楼体和拾取共用本帧同一份屏幕范围。
+    internal ReadOnlySpan<Vector4> TerrainSpans(IDamageable actor) =>
+        _clips.TryGetValue(actor, out var range)
+            ? CollectionsMarshal.AsSpan(_rects)[range.Start..range.End] : default;
+
+    internal bool TerrainHidden(IDamageable actor, float px, float py)
+    {
+        foreach (ref readonly var r in TerrainSpans(actor))
+            if (px >= r.X && px < r.X + r.Z && py >= r.Y && py < r.Y + r.W) return true;
+        return false;
     }
 
     internal void CoverSprite(Vector4 bounds, PixelCoverage mask) =>
@@ -98,15 +111,7 @@ internal sealed partial class UnitPickFrame
         var parts = CollectionsMarshal.AsSpan(_parts);
         var actor = parts[index].Unit;
         float px = x + .5f, py = y + .5f;
-        if (_clips.TryGetValue(actor, out var range))
-        {
-            var rects = CollectionsMarshal.AsSpan(_rects);
-            for (int i = range.Start; i < range.End; ++i)
-            {
-                ref readonly var r = ref rects[i];
-                if (px >= r.X && px < r.Z && py >= r.Y && py < r.W) return true;
-            }
-        }
+        if (TerrainHidden(actor, px, py)) return true;
         var covers = CollectionsMarshal.AsSpan(nearby ? _nearby : _covers);
         for (int i = covers.Length - 1; i >= 0 && covers[i].Before > index; --i)
             if (covers[i].Blocks(px, py, _buildingTest)) return true;

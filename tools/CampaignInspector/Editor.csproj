@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Nex.NativeGround</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RestoreSources>$(MSBuildProjectDirectory)</RestoreSources>
+    <NuGetAudit>false</NuGetAudit>
+    <UseAppHost>false</UseAppHost>
+    <DebugType>none</DebugType>
+    <NexRoot Condition="'$(NexRoot)'=='' and Exists('$(MSBuildProjectDirectory)\..\..\Nex.Game\Nex.Game.csproj')">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))</NexRoot>
+    <NexRoot Condition="'$(NexRoot)'==''">$(USERPROFILE)\Desktop\NEX Engine</NexRoot>
+    <NexBin Condition="'$(NexBin)'==''">$(NexRoot)\Nex.Game\bin\TriggerBeta</NexBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="NexRoot" Value="$(NexRoot)" />
+    <AssemblyMetadata Include="NexBin" Value="$(NexBin)" />
+    <Reference Include="Nex" HintPath="$(NexBin)\Nex.dll" Private="false" />
+    <Reference Include="Nex.Core" HintPath="$(NexBin)\Nex.Core.dll" Private="false" />
+    <Reference Include="Nex.Engine" HintPath="$(NexBin)\Nex.Engine.dll" Private="false" />
+    <Reference Include="Nex.VxlGeometry" HintPath="$(NexBin)\Nex.VxlGeometry.dll" Private="false" />
+  </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Viewer.html" LogicalName="Viewer.html"/></ItemGroup>
+</Project>
+

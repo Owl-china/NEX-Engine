@@ -11,6 +11,7 @@ namespace Nex.Engine;
 public sealed record MeshUnitProfile
 {
     public bool FitBody { get; init; }
+    public bool CenterBody { get; init; }
     public bool TurretPivot { get; init; }
     public bool MeasureTip { get; init; }
     public float VisualScale { get; init; } = 1f;
@@ -71,6 +72,7 @@ public sealed record MeshUnitProfile
         return new MeshUnitProfile
         {
             FitBody = section.ReadBool("FitBody"),
+            CenterBody = section.ReadBool("CenterBody"),
             TurretPivot = section.ReadBool("TurretPivot"),
             MeasureTip = section.ReadBool("MeasureTip"),
             VisualScale = Number("VisualScale", 1f, .25f, 4f),
@@ -164,9 +166,9 @@ public sealed record MeshUnitProfile
         Predicate<MeshPart> filter = body.Count > 0 ? IsBody : static _ => true;
         var all = MeshBounds.FromParts(parts);
         var bounds = all;
+        var hull = body.Count > 0 && (FitBody || CenterBody) ? MeshBounds.FromParts(body) : all;
         if (FitBody && body.Count > 0)
         {
-            var hull = MeshBounds.FromParts(body);
             // 防止空车体或异常细小部件把炮管画布无限放大。
             if (hull.ExtentXy > .0001f && hull.ExtentXy >= all.ExtentXy / 8f)
                 bounds = bounds with { ExtentXy = hull.ExtentXy };
@@ -178,8 +180,13 @@ public sealed record MeshUnitProfile
 
         var legacy = new MeshModel(parts, cells, all);
         var (length, width) = legacy.FootprintCells(filter);
+        // 座圈保留模型坐标。部件合成后统一补偿车身中心，不能把炮塔单独搬到几何中心。
+        var delta = CenterBody && body.Count > 0
+            ? new Vector2(bounds.CenterX - hull.CenterX, bounds.CenterY - hull.CenterY)
+                * (cells * VisualScale / bounds.ExtentXy) : Vector2.Zero;
         var model = new MeshModel(parts, cells * VisualScale, bounds)
         {
+            AlignCanvas = true, Placement = new MeshPlacement(delta),
             NormalStrength = NormalStrength, Shading = shading,
             DetailTexture = DetailTexture, DetailSamples = DetailSamples, BakeWorkers = BakeWorkers
         };

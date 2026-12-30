@@ -99,12 +99,21 @@ internal static class UnitPickingTests
         frame.Sprite(soldier, opaque, 20, 20, 4, 4);
         t.Check(At(21, 21, 1) == null && At(22, 21, 1) == null && !In(soldier, 20, 20, 22, 23) &&
                 At(23, 21) == soldier && In(soldier, 20, 20, 23, 23), "悬崖裁切同步点选、容差和框选");
+        var station = new Structure(51, BuildingCatalog.PowerPlant, owner, 48, 93, 2, 2, 600);
+        var bank = new Vector4[] { new(23, 20, 2, 4), new(25, 22, 1, 2) };
+        frame.Occlude(station,bank);
+        bank[0] = default;
+        t.Check(frame.TerrainSpans(station)[0]==new Vector4(23,20,2,4) &&
+            frame.TerrainHidden(station,23.5f,21.5f) && !frame.TerrainHidden(station,25.5f,21.5f) &&
+            !frame.TerrainHidden(station,24.5f,24f) && At(23,21)==soldier,
+            "地基和楼体复用同一份裁切快照，地形遮挡不影响相邻单位");
         frame.CoverSprite(new(23, 20, 24, 24), opaque);
         t.Check(At(23, 21) == null && !In(soldier, 10, 10, 30, 30), "前景树干遮住最后可见的步兵边缘");
         frame.Sprite(plane, opaque, 20, 20, 4, 4);
         t.Check(At(23, 21) == plane, "高空单位不受之前提交的树冠影响");
         frame.Begin(world);
         frame.Sprite(soldier, opaque, 20, 20, 4, 4);
+        t.Check(frame.TerrainSpans(station).IsEmpty,"相机换帧后不沿用上帧的建筑遮挡");
         frame.CoverMapProp(new(20, 20, 24, 24), [0, 0, 0, 255, 0, 0, 0, 0], 2, 1);
         t.Check(At(20, 22) == null && At(22, 22) == soldier && !In(soldier, 20, 20, 21, 23),
             "城市建筑不透明部分挡住后排，透明窗口仍能命中，上一帧裁切已清空");

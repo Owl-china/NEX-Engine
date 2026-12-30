@@ -7,8 +7,106 @@ namespace Nex.Tests;
 
 internal static class NavigationRegressionTests
 {
+    private static void StructureCells(TestRunner t)
+    {
+        var w = new GameWorld(40, 32);
+        var factory = w.PlaceStructure(BuildingCatalog.WarFactory, Scenario.PlayerOwner, 37, 29, 3, 3, 0, false)!;
+        t.Check(w.PickStructure(37.25f, 29.5f) == factory && w.IsOccupied(37, 29) && !w.IsPassable(37, 29),
+            "施工中的厂房也有占地");
+        t.Check(w.IsOccupied(39, 31) && w.IsPassable(39, 31) && w.PickStructure(39.9f, 31.9f) == factory,
+            "地图边缘的工厂门可通行、可点选，仍然占用地基");
+        t.Check(!w.IsOccupied(-1, 29) && !w.IsOccupied(40, 30) && w.PickStructure(37, 32) == null,
+            "越界查格不命中建筑");
+        t.Check(w.PlaceStructure(BuildingCatalog.PowerPlant, Scenario.PlayerOwner, 39, 31, 1, 1, 0) == null,
+            "门口不能重叠建造");
+        factory.Capture(Scenario.EnemyOwner);
+        t.Check(w.PickStructure(38, 30) == factory && !w.IsPassable(38, 30), "易主不丢失建筑占地");
+        factory.TakeDamage(factory.MaxHp * 2);
+        t.Check(!w.IsOccupied(38, 30) && w.IsPassable(38, 30) && w.PickStructure(38, 30) == null,
+            "建筑死亡后立即放行，不必等待清理");
+        var replacement = w.PlaceStructure(BuildingCatalog.ConstructionYard, Scenario.PlayerOwner, 36, 28, 4, 4, 0)!;
+#if NEX_BETA
+        w.ClearStructures(Scenario.EnemyOwner);
+#else
+        w.Update(1f / 60);
+#endif
+        t.Check(w.PickStructure(39, 31) == replacement && !w.IsPassable(39, 31), "清理旧建筑不擦掉原地重建的基地");
+        t.Check(w.BeginPackStructure(replacement, 20.5f, 16.5f), "新基地可以打包");
+        for (int i = 0; i < 600 && w.Structures.Contains(replacement); i++) w.Update(1f / 60);
+        t.Check(!w.IsOccupied(36, 28) && w.IsPassable(39, 31) && w.PickStructure(38, 30) == null,
+            "基地收起后整个矩形重新通行");
+#if NEX_BETA
+        var old = w.PlaceStructure(BuildingCatalog.PowerPlant, Scenario.PlayerOwner, 5, 6, 2, 2, 0)!;
+        old.TakeDamage(old.MaxHp * 2);
+        var fresh = w.PlaceStructure(BuildingCatalog.ConstructionYard, Scenario.PlayerOwner, 4, 5, 4, 4, 0)!;
+        w.Update(1f / 60);
+        t.Check(!w.Structures.Contains(old) && w.PickStructure(5, 6) == fresh && !w.IsPassable(5, 6),
+            "正常战损清理不会抹掉后建地基");
+        w.ClearStructures(Scenario.PlayerOwner);
+        t.Check(!w.IsOccupied(5, 6) && w.PickStructure(7, 8) == null, "清场后不再保留建筑");
+#endif
+    }
+
+    private static void DetourBoundaries(TestRunner t)
+    {
+        var corner = new GameWorld(16, 16);
+        corner.FillTerrain(6, 6, 3, 3, TerrainType.Rock);
+        corner.FillTerrain(6, 6, 1, 1, TerrainType.Clear);
+        corner.FillTerrain(7, 7, 1, 1, TerrainType.Clear);
+        var gates = new Pathfinder(corner);
+        t.Check(gates.FindPathAroundUnits(6, 6, 7, 7) == null, "只有斜角接触的起点和终点不连通");
+        corner.FillTerrain(6, 6, 1, 1, TerrainType.Rock);
+        corner.FillTerrain(7, 6, 1, 1, TerrainType.Clear);
+        t.Check(gates.FindPathAroundUnits(6, 6, 7, 7) is { Count: 2 } exit && exit[0] == (7, 6),
+            "首条斜边不通，受阻起点仍可沿另一条正交边脱困");
+        var heights = new byte[16 * 16];
+        heights[6 * 16 + 6] = 12;
+        corner.SetTileLevels(heights);
+        t.Check(gates.FindPathAroundUnits(6, 6, 7, 7) == null, "起点豁免不允许跨越断崖");
+
+        var map = new GameWorld(320, 9);
+        map.FillTerrain(0, 0, 320, 9, TerrainType.Rock);
+        map.FillTerrain(2, 4, 316, 1, TerrainType.Clear);
+        var pf = new Pathfinder(map);
+        foreach (int size in new[] { 127, 128, 129 })
+        {
+            int wall = 317 - size;
+            map.FillTerrain(wall, 4, 1, 1, TerrainType.Rock);
+            t.Check(pf.FindPathAroundUnits(2, 4, 317, 4) == null, $"尽头封闭的 {size} 格走廊确实不可达");
+            map.FillTerrain(wall, 4, 1, 1, TerrainType.Clear);
+            var raw = pf.FindPathAroundUnits(2, 4, 317, 4)!;
+            var snapshot = raw.ToArray();
+            var smooth = pf.SmoothPath(2.5f, 4.5f, raw, true);
+            t.Check(raw.Count == 315 && raw.SequenceEqual(snapshot) && smooth[^1] == (317, 4),
+                $"重新开放 {size} 格走廊，公开平滑接口保留原路径");
+        }
+
+        map.Spawn("gtnk", Scenario.PlayerOwner, 6.5f, 4.5f, 1f);
+        map.Update(1f / 60);
+        t.Check(pf.FindPathAroundUnits(3, 4, 10, 4) == null &&
+            pf.FindPathAroundUnits(3, 4, 10, 4, [(6, 4)]) is { Count: 7 } &&
+            pf.FindPathAroundUnits(3, 4, 6, 4) is { Count: 3 } &&
+            pf.FindPathAroundUnits(3, 4, 10, 4) == null, "同一走廊的占位、豁免和目标特例逐单判定");
+#if NEX_BETA
+        var mover = map.Spawn("gtnk", Scenario.PlayerOwner, 3.5f, 4.5f, 1f);
+        map.Update(1f / 60);
+        List<(int X, int Y)>? Route(int batch) => pf.FindRoute(mover, 10, 4, [(3, 4)], false, batch);
+        var route = Route(1);
+        t.Check(route is { Count: 7 } && route.Contains((6, 4)), "车辆堵住唯一通道时，回退搜索仍可通过车辆格");
+        map.FillTerrain(8, 4, 1, 1, TerrainType.Rock);
+        t.Check(Route(2) == null, "硬避让失败后，回退搜索也不能穿岩墙");
+        map.FillTerrain(8, 4, 1, 1, TerrainType.Clear);
+        t.Check(Route(3) is { Count: 7 }, "同一终点重新开放时立即恢复通路");
+        map.Spawn("gi", Scenario.PlayerOwner, 8.25f, 4.25f, 1f);
+        map.Update(1f / 60);
+        t.Check(Route(4) == null, "回退搜索仍然避让大格中的步兵");
+#endif
+    }
+
     public static void Run(TestRunner t)
     {
+        StructureCells(t);
+        DetourBoundaries(t);
 #if NEX_BETA
         InfantryDirections(t);
         CoverageChanges(t);

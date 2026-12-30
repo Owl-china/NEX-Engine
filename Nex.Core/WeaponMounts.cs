@@ -11,6 +11,14 @@ public sealed partial class AlliedPresentation
     private string? MountField(string type,string key) => Field("WeaponPorts",type+"."+key)
         ?? Field(type,key) ?? ArtField(ArtId(type),key);
     private readonly Dictionary<string,float> pivots=new(StringComparer.OrdinalIgnoreCase);
+    // 只为注册的实测炮口附上随车身旋转的座圈偏移。替换炮口时旧映射自动失效。
+    private readonly Dictionary<string,(FireOffset[] Tips,Vector2 Pivot)> anchored=new(StringComparer.OrdinalIgnoreCase);
+    public void RegisterAnchoredBarrel(string type, FireOffset tip, Vector2 pivot)
+    {
+        var tips=new[]{tip};
+        RegisterBarrels(type,tips);
+        anchored[type]=(tips,pivot);
+    }
     public float TurretPivot(string type)
     {
         if(!WeaponEffects)return 0;
@@ -198,6 +206,15 @@ public sealed partial class AlliedPresentation
             var v=Vector3.Transform(new Vector3(local.Forward,local.Lateral,local.Height/pixels),
                 layout.WeaponFrame(new(TurretPivot(type),0,0),turret,angle-unit.BodyAngle));
             return origin.Extend(turret?unit.BodyAngle:angle,new FireOffset(v.X,v.Y,v.Z*pixels));
+        }
+        if(unit!=null && measured && anchored.TryGetValue(type,out var mount)
+            && ReferenceEquals(barrels[type],mount.Tips))
+        {
+            // 使用与烘焙方向帧相同的朝向。显式模型挂点和布局已在上方优先处理。
+            float bodyFacing=MathF.Tau*unit.Facing/Unit.Facings;
+            float headFacing=unit.HasTurret && !unit.IsAircraft
+                ? MathF.Tau*unit.TurretFacing/Unit.TurretFacings : bodyFacing;
+            return origin.Extend(bodyFacing,new FireOffset(mount.Pivot.X,mount.Pivot.Y,0)).Extend(headFacing,local);
         }
         if(unit is {HasTurret:true} && !seat)
         {

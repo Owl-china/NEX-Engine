@@ -96,6 +96,7 @@ public sealed partial class GameWorld
         var site = PlaceStructure(type,owner,x,y,d.Width,d.Height,0,complete:true);
         if (site == null) return null;
         _buildingOrders.RemoveAt(_buildingOrders.FindIndex(order => order.Bill == bill));
+        site.SidebarPlacedAt = MatchSeconds;
         OnStructureCompleted(site, announce:false);
         return site;
     }

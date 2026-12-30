@@ -70,6 +70,8 @@ public sealed class Structure : IDamageable
     /// <summary>施工进度（0~1），1 表示已完工。</summary>
     public float BuildProgress { get; private set; } = 1f;
 #if NEX_BETA
+    // 仅标记侧栏成品的实际落地时刻，渲染和拾取共用。与施工、打包和通电无关。
+    public float? SidebarPlacedAt { get; internal set; }
     internal float DeploymentIntegrity { get; private set; } = 1f;
     internal void InheritDeploymentHealth(float ratio)
     {

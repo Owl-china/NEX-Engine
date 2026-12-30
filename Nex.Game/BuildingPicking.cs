@@ -40,25 +40,27 @@ public sealed partial class Ra2Game
     // 两种素材共用同一选区。SHP 与增强版只合并实际帧，不能用所有帧的外接矩形。
     private bool HitStructureArt(BuildingArt art, int x, int y, Structure s, float mx, float my)
     {
-        if (!s.IsUnderConstruction && HitSiteMount(s, mx, my)) return true;
+        if (_unitPicks.TerrainHidden(s, mx, my)) return false;
+        bool building=ShowsBuildup(s);
+        if (!building && HitSiteMount(s, mx, my)) return true;
         int damage = DamageState(s);
         if ((uint)x < art.CanvasWidth && (uint)y < art.CanvasHeight &&
-            HitOriginalLayers(art, x, y, s, damage)) return true;
-        if (!s.IsUnderConstruction && damage != 0 && !UsesAlliedAttachment(s.Type)) return false;
+            HitOriginalLayers(art, x, y, s, damage, building)) return true;
+        if (!building && damage != 0 && !UsesAlliedAttachment(s.Type)) return false;
         if (V1Id(s.Type) is not {} id || !_v1Layout.TryGetValue(id, out var m)) return false;
         int u = x - m.Left(art), v = y - m.Top(art);
         // 允许吊臂和旋转炮管超出主体裁切框。
         if ((uint)(x + m.W) >= art.CanvasWidth + 2 * m.W ||
             (uint)(y + m.H) >= art.CanvasHeight + 2 * m.H) return false;
-        return PickArt(id, V1Climate(s.X,s.Y)).Hit(this, s, m, u, v);
+        return PickArt(id, V1Climate(s.X,s.Y)).Hit(this, s, m, u, v, building);
     }
 
-    private bool HitOriginalLayers(BuildingArt art, int x, int y, Structure s, int damage)
+    private bool HitOriginalLayers(BuildingArt art, int x, int y, Structure s, int damage, bool building)
     {
-        if (s.IsUnderConstruction)
+        if (building)
         {
-            float progress = StaticSite(s) ? 1f : Math.Clamp(s.BuildProgress,0f,1f);
-            if (art.BuildupFrames is { Count: >0 } build)
+            float progress = BuildupProgress(s);
+            if (art.BuildupFrames is { Count: >0 } build && (s.IsUnderConstruction || build.Count>1))
                 return HitShpFrame(build[BuildupIndex(BuildFrameTime(s,build.Count),build.Count)],x,y);
             if (y+.5f < art.CanvasHeight - ConstructionReveal(art.CanvasHeight, art.TopInset, progress)) return false;
             damage = 0;
@@ -67,18 +69,18 @@ public sealed partial class Ra2Game
         if (HitShpFrame(art.Frames[Math.Min(damage,art.Frames.Count-1)],x,y)) return true;
         if (art.BibFrames is { Count: >0 } bib &&
             HitShpFrame(bib[damage>=2 && bib.Count>1 ? 1 : 0],x,y)) return true;
-        if (!s.IsUnderConstruction && art.UnderDoorAnimation is { Frames.Count: >0 } under &&
+        if (!building && art.UnderDoorAnimation is { Frames.Count: >0 } under &&
             HitShpFrame(under.Frames[0],x,y)) return true;
         for (int i=0; i<art.Animations.Count; ++i)
         {
             var a = art.Animations[i];
             if (a.Frames.Count==0) continue;
-            var frame = !s.IsUnderConstruction && !a.BehindBody && i==art.DoorAnimationIndex
+            var frame = !building && !a.BehindBody && i==art.DoorAnimationIndex
                 ? a.Frames[DoorFrameIndex(s,a.Rate,a.Frames.Count)]
-                : a.Frame(s.IsUnderConstruction && StaticSite(s) ? 0 : _elapsed,damage>0,s.Id);
+                : a.Frame(building && StaticSite(s) ? 0 : _elapsed,damage>0,s.Id);
             if (HitShpFrame(frame,x,y)) return true;
         }
-        if (s.IsUnderConstruction) return false;
+        if (building) return false;
         if (art.SpecialAnimation is { Frames.Count: >0 } unload && _world.IsUnloadingAt(s) &&
             HitShpFrame(unload.Frame(_elapsed,false,s.Id),x,y)) return true;
         return _eventParts.TryGetValue(s.Type,out var parts) && SitePose(s,parts) is {} pose &&
@@ -121,11 +123,12 @@ public sealed partial class Ra2Game
             return _layers[suffix];
         }
 
-        public bool Hit(Ra2Game game, Structure s, V1Layout m, int x, int y)
+        public bool Hit(Ra2Game game, Structure s, V1Layout m, int x, int y, bool building)
         {
-            if (s.IsUnderConstruction)
+            if (building)
             {
-                var (_,duration,k) = V1BuildPose(s,m);
+                if (!UseV1Buildup(s,m)) return false;
+                var (_,duration,k) = game.V1BuildPose(s,m);
                 if (duration<=0) return false;
                 if (k != m.Count-1 && s.Type != BuildingCatalog.ConcreteWall)
                 {

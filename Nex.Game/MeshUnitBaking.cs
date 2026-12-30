@@ -56,6 +56,10 @@ public sealed partial class Ra2Game
 #endif
         BakeMeshFrames(type, unit, cellWidth, profile);
 #if NEX_BETA
+        var offset = unit.Model.Placement.Offset;
+        WriteMeshInfo(FormattableString.Invariant($"{type} centerBody={profile.CenterBody} pivotOffset=({offset.X:F6},{offset.Y:F6}) aligned=True"));
+#endif
+#if NEX_BETA
         VoxelSprite[]? shadows = null;
         if (profile.GroundShadow)
         {

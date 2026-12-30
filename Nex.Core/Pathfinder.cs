@@ -284,7 +284,8 @@ public sealed class Pathfinder
     // 仅供 GameWorld 的只读批次调用。相同网格、移动配置和时间段才共享逐格通行缓存。
     // A* 的开放表、代价、父节点及豁免格仍按请求独立处理。
     internal List<(int X, int Y)>? FindRoute(Unit unit, int goalX, int goalY,
-        IReadOnlyList<(int X, int Y)>? exempt, bool smooth, long batch, RouteRegions? regions = null)
+        IReadOnlyList<(int X, int Y)>? exempt, bool smooth, long batch, RouteRegions? regions = null,
+        List<(int X, int Y)>? buffer = null)
     {
         if (_routeBatch != batch || batch == 0 || _avoidRadiusSquared > 0 || unit.ApproachObstacle != null ||
             _access != GameWorld.AccessOf(unit) ||
@@ -298,13 +299,14 @@ public sealed class Pathfinder
 
         int x = ToGrid(unit.X), y = ToGrid(unit.Y);
         if (regions?.Matches(unit) != true) regions = null;
-        var cells = Search(x, y, goalX, goalY, false, true, exempt, regions);
+        buffer?.Clear();
+        var cells = Search(x, y, goalX, goalY, false, true, exempt, regions, buffer: buffer);
         bool avoid = cells != null;
         // Beta 二倍网格的 IsCellOccupied 恒为 false，硬、软搜索的邻居和代价相同。
         if (cells == null && _resolution == 1)
-            cells = Search(x, y, goalX, goalY, false, regions: regions);
+            cells = Search(x, y, goalX, goalY, false, regions: regions, probeSoftGoal: true, buffer: buffer);
         return smooth && cells is { Count: > 0 }
-            ? SmoothCurrent(unit.X, unit.Y, cells, avoid, exempt)
+            ? SmoothCurrent(unit.X, unit.Y, cells, avoid, exempt, inPlace: true)
             : cells;
     }
 #endif
@@ -570,9 +572,9 @@ public sealed class Pathfinder
     private List<(int X, int Y)>? Search(int startX, int startY, int goalX, int goalY, bool useHint,
         bool avoidUnits = false, IReadOnlyList<(int X, int Y)>? exempt = null
 #if NEX_BETA
-        , RouteRegions? regions = null
+        , RouteRegions? regions = null, bool probeSoftGoal = false
 #endif
-        )
+        , List<(int X, int Y)>? buffer = null)
     {
         if (!IsInsideGrid(startX, startY))
             return null;
@@ -595,7 +597,7 @@ public sealed class Pathfinder
         var goal = goalY * _width + goalX;
 
         if (start == goal)
-            return new List<(int X, int Y)>();
+            return buffer ?? new List<(int X, int Y)>();
 
 #if NEX_BETA
         int expanded = 0;
@@ -605,10 +607,9 @@ public sealed class Pathfinder
                 return null;
         }
         else if (_resolution == 1 && !_terrainOnly && Disconnected(start, goal)) return null;
-        // When ranks close around a destination the caller will fall back to
-        // soft avoidance. Reject only a provably isolated destination component.
-        // 步兵即使不要求绕路也硬避让其他小格，与下方邻居筛选条件一致。
-        if ((avoidUnits || _resolution > 1) && IsSealedGoal(start, goal, exempt))
+        // 回退时仍可能被地形或步兵围死。重新按软避让规则检查，车辆只加代价，不封路。
+        bool hard = avoidUnits || _resolution > 1;
+        if ((hard || probeSoftGoal) && IsSealedGoal(start, goal, hard, exempt))
             return null;
 #endif
         NextStamp(ref _search, _seen);
@@ -631,7 +632,7 @@ public sealed class Pathfinder
 
             _seen[current] = -_search;
             if (current == goal)
-                return BuildPath(goal, start);
+                return BuildPath(goal, start, buffer);
 #if NEX_BETA
             expanded++;
 #endif
@@ -728,12 +729,22 @@ public sealed class Pathfinder
 #endif
 
 #if NEX_BETA
+    private const int GoalProbeLimit = 128;
+
     // Traverse incoming edges using the same corner and slope rules as Search.
     // Use a dedicated stamp so none of the visited nodes close a later A* path.
     // Reaching the bound is inconclusive and leaves normal A* untouched.
-    private bool IsSealedGoal(int start, int goal, IReadOnlyList<(int X, int Y)>? exempt)
+    private bool IsSealedGoal(int start, int goal, bool hard, IReadOnlyList<(int X, int Y)>? exempt)
     {
-        Span<int> fringe = stackalloc int[128];
+        // 短路线沿格心连线从终点向外核查。通路只证明目标没有被围死，
+        // 不代替 A* 选路。碰壁、起点被占或跨度过大仍走原来的入边搜索。
+        int gx = goal % _width, gy = goal / _width;
+        int sx = start % _width, sy = start / _width;
+        if (Math.Abs(sx - gx) + Math.Abs(sy - gy) < GoalProbeLimit &&
+            LineIsClear(CellCenter(gx), CellCenter(gy), CellCenter(sx), CellCenter(sy), hard, exempt))
+            return false;
+
+        Span<int> fringe = stackalloc int[GoalProbeLimit];
         NextStamp(ref _search, _seen);
         _seen[goal] = _search;
         fringe[0] = goal;
@@ -746,11 +757,15 @@ public sealed class Pathfinder
                 int x = cx + DirX[d], y = cy + DirY[d];
                 if (!IsInsideGrid(x, y)) continue;
                 int cell = y * _width + x;
-                if (cell == start) return false;
-                if (_seen[cell] == _search || !IsWalkableAt(x, y, cell)) continue;
-                if (IsCellOccupied(x, y) && !IsExemptCell(exempt, x, y)) continue;
+                // 起点本身可以被占或落在障碍中，但离开它的边仍须通过拐角和坡度检查。
+                if (cell != start)
+                {
+                    if (_seen[cell] == _search || !IsWalkableAt(x, y, cell)) continue;
+                    if (hard && IsCellOccupied(x, y) && !IsExemptCell(exempt, x, y)) continue;
+                }
                 int reverse = d < 4 ? d ^ 1 : 11 - d;
                 if (!TryStep(x, y, reverse, out _, out _, out _)) continue;
+                if (cell == start) return false;
                 _seen[cell] = _search;
                 fringe[count++] = cell;
                 if (count == fringe.Length) return false;
@@ -761,6 +776,7 @@ public sealed class Pathfinder
 #endif
 
     /// <summary>判断一步是否可以走：在界内、可通行，斜走时两个正交格也必须能走。</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private bool TryStep(int cx, int cy, int direction, out int nx, out int ny, out int neighbour, int closed = 0)
     {
         nx = cx + DirX[direction];
@@ -771,9 +787,9 @@ public sealed class Pathfinder
         if (!IsInsideGrid(nx, ny) || (closed != 0 && _seen[neighbour] == closed) || !IsWalkableAt(nx, ny, neighbour))
             return false;
 
-        // 对角线必须在两个正交方向都能走，避免贴着建筑角穿模
+        // 起点和目标都已在界内，两格正交拐角也必然在界内。仍逐格核查地形。
         if (direction >= 4
-            && (!IsWalkable(cx + DirX[direction], cy) || !IsWalkable(cx, cy + DirY[direction])))
+            && (!IsWalkableAt(nx, cy, cy * _width + nx) || !IsWalkableAt(cx, ny, ny * _width + cx)))
         {
             return false;
         }
@@ -829,9 +845,10 @@ public sealed class Pathfinder
     }
 
     private List<(int X, int Y)> SmoothCurrent(float startX, float startY, List<(int X, int Y)> cells,
-        bool avoidUnits, IReadOnlyList<(int X, int Y)>? exempt)
+        bool avoidUnits, IReadOnlyList<(int X, int Y)>? exempt, bool inPlace = false)
     {
-        var smoothed = new List<(int X, int Y)>(cells.Count);
+        var smoothed = inPlace ? cells : new List<(int X, int Y)>(cells.Count);
+        int written = 0;
         if (cells.Count == 0)
             return smoothed;
 
@@ -859,12 +876,15 @@ public sealed class Pathfinder
                 }
             }
 
-            smoothed.Add(cells[furthest]);
+            // 批次独占的路径可原地压实，写入位置不超过当前读头。公开入口保留输入列表。
+            if (inPlace) cells[written++] = cells[furthest];
+            else smoothed.Add(cells[furthest]);
             anchorX = CellCenter(cells[furthest].X);
             anchorY = CellCenter(cells[furthest].Y);
             index = furthest + 1;
         }
 
+        if (inPlace) cells.RemoveRange(written, cells.Count - written);
         return smoothed;
     }
 
@@ -937,11 +957,14 @@ public sealed class Pathfinder
         return true;
     }
 
-    private List<(int X, int Y)> BuildPath(int goal, int start)
+    internal const int RouteBufferLimit = 256;
+
+    private List<(int X, int Y)> BuildPath(int goal, int start, List<(int X, int Y)>? buffer = null)
     {
         int steps = Math.Max(Math.Abs(goal % _width - start % _width),
             Math.Abs(goal / _width - start / _width));
-        var cells = new List<(int X, int Y)>(Math.Min(steps, 256));
+        var cells = buffer ?? new List<(int X, int Y)>();
+        cells.EnsureCapacity(Math.Min(steps, RouteBufferLimit));
         var node = goal;
         while (node != -1 && node != start)
         {

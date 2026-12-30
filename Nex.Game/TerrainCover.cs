@@ -19,6 +19,20 @@ internal static class TerrainCover
         return Max(actorDepth, cellDepth + u) - height;
     }
 
+    // One stencil range per pixel column, even where several cliffs project onto it.
+    internal static void AddLip(Span<int> tops, int left, int top, float mid, float step,
+        float originY, int depth, int height, float actorDepth)
+    {
+        int first=Math.Max(left,(int)Floor(mid-step)),end=Math.Min(left+tops.Length,(int)Ceiling(mid+step));
+        for(int px=first;px<end;px++)
+        {
+            float v=Lip((px+.5f-mid)/step,depth,height,actorDepth);
+            if (!float.IsFinite(v)) continue;
+            int y=Math.Max(top,(int)Ceiling(originY+v*step*.5f-.5f));
+            tops[px-left]=Math.Min(tops[px-left],y);
+        }
+    }
+
     // Same source grid and projection as RangeFlightTerrain. Looking from
     // the near edge to the rear records a horizon for each possible depth.
     internal sealed class Ridge
@@ -101,6 +115,7 @@ public sealed partial class Ra2Game
     private readonly Dictionary<int,List<(int Depth,int Level)>> _rockColumns = new();
     private byte[]? _indexedLevels;
     private float _terrainX,_terrainY;
+    private int[] _cliffTop = [];
 
     // Only the vertical lips are candidates. A slope's shared corners are
     // already accounted for by GroundLevel; it must never clip its occupants.
@@ -150,6 +165,9 @@ public sealed partial class Ra2Game
     {
         if (_rockColumns.Count==0 || ground>=_maxTileLevel) return;
         float z=Zoom, unit=x+y, step=30*z;
+        // 地基、阴影、履带会越过落脚中心。用可见范围下沿作粗筛，前后关系仍由脚点决定。
+        float limit=(bottom-_terrainY)/(15*z);
+        Span<int> tops=default;
         int u1=(int)Floor((left-_terrainX)/step),u2=(int)Ceiling((right-_terrainX)/step);
         for(int u=u1;u<=u2;u++)
         {
@@ -165,24 +183,26 @@ public sealed partial class Ra2Game
             for(int k=first;k<edges.Count;k++)
             {
                 var (depth,height)=edges[k];
-                if(depth>=unit-ground+_maxTileLevel)break;
-                if (height<=ground || depth-height>=unit-ground)continue;
-                int l=Math.Max(left,(int)Floor(mid-step)),r=Math.Min(right,(int)Ceiling(mid+step));
-                for(int px=l;px<r;++px)
+                if(depth>=limit+_maxTileLevel)break;
+                if (height<=ground || depth-height>=limit)continue;
+                if (tops.IsEmpty)
                 {
-                    float v=TerrainCover.Lip((px+.5f-mid)/step,depth,height,unit);
-                    if(v>=unit-ground)continue;
-                    int t=Math.Max(top,(int)Ceiling(_terrainY+v*15*z-.5f));
-                    Span(px,t,1,bottom-t);
+                    if (_cliffTop.Length < right-left) _cliffTop = new int[Width];
+                    tops=_cliffTop.AsSpan(0,right-left);
+                    tops.Fill(bottom);
                 }
+                TerrainCover.AddLip(tops,left,top,mid,step,_terrainY,depth,height,unit);
             }
         }
+        for(int i=0;i<tops.Length;i++)
+            if(tops[i]<bottom)Span(left+i,tops[i],1,bottom-tops[i]);
     }
 
-    private bool ClipTerrain(float x,float y,float radius,float above,float below, Unit? actor=null)
+    private bool ClipTerrain(float x,float y,float radius,float above,float below, IDamageable? actor=null)
     {
         if (_ridges.Count==0 && _rockColumns.Count==0) return false;
-        float z=Zoom,ground=GroundLevel(x,y);
+        float z=Zoom,ground=actor is Structure s
+            ? StructureLevel(s.X,s.Y,s.Width,s.Height) : GroundLevel(x,y);
         float cx=_terrainX+30*z*(x-y),cy=_terrainY+15*z*(x+y-ground);
         int left=Math.Max(0,(int)Floor(cx-radius*z)),right=Math.Min(Width,(int)Ceiling(cx+radius*z));
         int top=Math.Max(0,(int)Floor(cy-above*z)),bottom=Math.Min(Height,(int)Ceiling(cy+below*z));
@@ -209,6 +229,12 @@ public sealed partial class Ra2Game
         if (_terrainSpans.Count==0) return false;
         var spans=CollectionsMarshal.AsSpan(_terrainSpans);
         if(actor!=null)_unitPicks.Occlude(actor,spans);
+        return BeginTerrainClip(spans);
+    }
+
+    private bool BeginTerrainClip(ReadOnlySpan<Vector4> spans)
+    {
+        if (spans.IsEmpty) return false;
         Renderer.BeginOcclusion(spans);
         return true;
     }
@@ -218,16 +244,47 @@ public sealed partial class Ra2Game
         if (_ridges.Count==0 && _rockColumns.Count==0) return false;
         float radius = (item.W+item.H+2)*30;
         return ClipTerrain(item.X+item.W*.5f,item.Y+item.H*.5f,radius,
-            radius+120,radius);
+            radius+120,radius,item.Structure);
     }
 
-    private void DrawTerrainUnit(Unit unit,int slot,bool shadow)
+    // 统一在地面层准备裁切。主体稍后按场景顺序复用，避免重复搜索、错层或遗漏施工地基。
+    private void DrawTerrainFoundation(in SceneItem item, Structure building)
     {
+        bool clipped=ClipSceneItem(item);
+        try { DrawStructure(building, true); }
+        finally { if (clipped) Renderer.EndOcclusion(); }
+    }
+
+    // 步兵类也有大画布。按当前动作的锚点和画布扩展范围，不能把露出旧范围的图像留在岩壁上。
+    private float FootArtRadius(Unit unit)
+    {
+        const float minimum=38;
+        if (TryGetSequenceArt(InfantryVisual(unit),out var sequence))
+        {
+            var (action,frame)=SelectSequenceFrame(unit,sequence);
+            int dir=SequenceDirection(unit.Facing,sequence.Directions);
+            float x=action.AnchorX(frame,dir),y=action.AnchorY(frame,dir);
+            float extent=Max(Max(x,action.CellWidth-x),Max(y,action.CellHeight-y));
+            return Max(minimum,extent*ShadowScale+(1+Abs(ShadowOffsetX))/Zoom);
+        }
+        var art=GetArt(unit);
+        return Max(minimum,Max(art.CanvasWidth*.5f,art.CanvasHeight)+.5f/Zoom);
+    }
+
+    private bool ClipUnitShadow(Unit unit)
+    {
+        if (_ridges.Count==0 && _rockColumns.Count==0) return false;
         var (x,y)=unit.RenderPosition(_battleClock.Fraction);
-        float r=unit.IsAircraft?160:unit.IsVehicle?96:38;
+        float r=unit.IsAircraft?160:unit.IsVehicle?96:FootArtRadius(unit);
         float lift=unit.IsAircraft?AircraftHoverLift(unit)/Zoom:
             unit.HasJetpack?unit.Altitude*TileHeight:unit.RenderWindHeight(_battleClock.Fraction);
-        bool clipped=ClipTerrain(x,y,r,r+Math.Max(30,lift),r,shadow?null:unit);
+        return ClipTerrain(x,y,r,r+Math.Max(30,lift),r,unit);
+    }
+
+    // 所有单位先提交地面投影，随后按场景顺序提交本体；二者只需搜索一次崖沿。
+    private void DrawTerrainUnit(Unit unit,int slot,bool shadow)
+    {
+        bool clipped=shadow ? ClipUnitShadow(unit) : BeginTerrainClip(_unitPicks.TerrainSpans(unit));
         try
         {
             if(shadow)DrawUnitShadow(unit,slot);

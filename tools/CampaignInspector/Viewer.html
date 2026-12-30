@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NEX 地图编辑器 · 战役触发</title>
+<style>
+:root{color-scheme:dark;--bg:#10151c;--surface:#151c25;--line:#2a3543;--light:#97aabf;--ink:#e8eff6;--teal:#5de3c2;--blue:#8dbfff;--gold:#f5c77e;--sel:#183535;--mono:Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif}button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button{border:none;background:none;padding:0;text-align:left}button:hover{color:white;background:#243241}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}button:disabled{opacity:.4;cursor:default}input,select,.btn{padding:7px 10px;border:1px solid #344150;border-radius:6px;background:#101720;min-width:0}input{width:100%}input::placeholder{color:#8698ad}input:focus{border-color:var(--teal)}svg{display:block}small,.muted{font-size:12px;color:var(--light)}b{font-weight:600}h1,h2,h3,p{margin:0}h1{font-size:18px}h2{font-size:23px;line-height:1.3;overflow-wrap:anywhere}h3{font-size:15px}code,.id,.seq{font:13px var(--mono)}.id{color:var(--light)}.brand,.row,header,.tabs,.line,.bar{display:flex;align-items:center;gap:10px}.spread{justify-content:space-between}.fill{flex:1;min-width:0}.wrap{flex-wrap:wrap}header{padding:0 20px;min-height:64px;background:#141b24;border-bottom:1px solid var(--line)}.brand b{letter-spacing:2px;font-size:18px}.brand svg{color:var(--teal)}.divider{height:19px;width:1px;background:#394553;margin:0 5px}.pill{font-size:12px;border:1px solid #33404e;color:#b9c8d6;border-radius:5px;padding:2px 7px;display:inline-block;overflow-wrap:anywhere}.green{color:var(--teal)!important}.gold{color:var(--gold)!important}.blue{color:var(--blue)!important}.warn{color:#ffab9d!important}.btn{font-size:13px;text-align:center}.btn:hover{background:#243241;border-color:#52677d}main{flex:1;min-height:0;display:grid;grid-template-columns:clamp(215px,18vw,300px) clamp(295px,25vw,420px) 1fr}aside,article,section{min-width:0;min-height:0;display:flex;flex-direction:column}aside,section{border-right:1px solid var(--line)}aside{background:#11171f}section{background:var(--surface)}.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:#3a4c60 transparent;scrollbar-gutter:stable;flex:1;min-height:0}.tools{padding:16px 15px 13px;display:grid;gap:10px;border-bottom:1px solid var(--line)}.groups{padding:4px 9px 12px}.group{font-size:12px;color:var(--light);position:sticky;top:0;padding:13px 6px 6px;background:#11171f;z-index:1;font-weight:600}.maprow,.trig{display:block;width:100%}.maprow{border-radius:5px;padding:8px 7px;display:flex;gap:9px;align-items:center;font-size:13px}.maprow .seq{font-size:12px;color:#8da0b8}.maprow.active,.trig.active{background:var(--sel);color:var(--teal)}.maprow.active .seq,.maprow.active small{color:var(--teal)}.cut{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.trig{padding:13px 15px;border-bottom:1px solid #27313e;border-left:3px solid transparent}.trig.active{border-left-color:var(--teal)}.trig .brief{color:#a8b9cb;font-size:12px;margin:4px 0}.trig .row{gap:7px}.trig b{font-size:14px}.dot{flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}.mini{font-size:12px}.filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.filter select{width:100%;font-size:13px;padding:6px}.ticker{font-size:12px;display:flex;align-items:center;gap:6px;color:#b3c4d6}.ticker input{accent-color:var(--teal);width:15px;height:15px;margin:0}.link{color:var(--teal);font-size:13px;border-radius:4px}.link:hover{text-decoration:underline;background:transparent}.detailhead{padding:21px 26px 0;border-bottom:1px solid var(--line);background:#131a23}.detailhead h2{margin:9px 0 11px}.tabs{gap:24px;margin-top:13px}.tabs button{padding:10px 0;border-bottom:2px solid transparent;color:#aabbd0;font-size:14px}.tabs button.active{border-color:var(--teal);color:var(--teal)}.tabs button:hover{background:none;color:white}.panel{padding:20px 26px 34px}.box{margin:10px 0 23px;border-radius:8px;border:1px solid var(--line);background:#171f29;overflow:hidden}.line{padding:13px 14px;align-items:flex-start;gap:12px}.line+.line{border-top:1px solid var(--line)}.num{font:12px/22px var(--mono);text-align:center;color:var(--light)}.badge{font:600 12px/22px var(--mono);color:var(--blue);border-radius:4px;background:#20334a;padding:0 7px;min-width:42px;text-align:center}.act{color:var(--teal);background:#1b3837}.line .fill,.block,.jump{overflow-wrap:anywhere}.desc{color:#b3c4d6;font-size:13px;white-space:pre-line;overflow-wrap:anywhere}.quote{border-left:2px solid #4cb69e;color:#d7eeea;background:#172d30;padding:8px 11px;margin:7px 0;white-space:pre-line}.params{color:#93a7bd;font:12px/1.5 var(--mono);margin-top:6px;word-break:break-all}.block{padding:14px}.block+.block{border-top:1px solid var(--line)}.jump{color:var(--teal);display:block;width:100%;padding:6px 8px;border-radius:5px;margin-top:4px;background:#172d31}.jump span{font-size:12px;color:#99b0bf}.jump+.jump{margin-top:5px}.empty{color:var(--light);padding:25px 16px;text-align:center}summary{cursor:pointer;color:var(--blue);font-size:13px}details{margin-top:7px}details[open] summary{margin-bottom:6px}.infobox{padding:10px 13px;background:#101720;border:1px solid var(--line);border-radius:6px;font-size:13px}.infobox p{margin:4px 0}.miniGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:19px}.stat{padding:9px 12px;background:#17202b;border:1px solid var(--line);border-radius:6px;font-size:13px}pre{margin:10px 0;background:#0d1218;border:1px solid var(--line);border-radius:7px;padding:16px;font:14px/1.7 var(--mono);color:#cee1ee;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}footer{font-size:12px;border-top:1px solid var(--line);padding:5px 17px;color:#97aabf;background:#141b24}.diagram{width:100%;max-height:300px;background:#0e161e;border-radius:6px;margin:8px 0}.legend{font-size:12px;display:flex;gap:16px;flex-wrap:wrap}.legend i{margin-right:5px}dialog{background:var(--surface);color:var(--ink);border-radius:10px;border:1px solid #445769;width:min(510px,92vw);padding:23px}dialog::backdrop{background:#0009}dialog p{margin:13px 0;color:#c3d1de}#hint{display:none;position:fixed;bottom:48px;left:50%;transform:translateX(-50%);background:#d6faf1;color:#122b2a;padding:9px 17px;border-radius:6px;z-index:4}#mobile{display:none}.chev{font:20px/18px var(--mono);padding:6px 9px}.error{background:#422923;color:#ffc5a6;padding:6px 16px;max-height:13vh;overflow:auto}
+@media(max-width:1100px){.detailhead,.panel{padding-left:16px;padding-right:16px}.line{padding:12px 10px;gap:7px}.stat{padding:7px}.wide{display:none}.tools{padding:12px}.tabs{gap:17px}}
+@media(max-width:960px){aside{display:none}main{grid-template-columns:285px 1fr}#mobile{display:block;max-width:100%}header{min-height:54px;padding:0 12px}.totals{display:none}}
+@media(max-width:720px){main{display:flex;flex-direction:column}section{height:40%;min-height:156px;border-bottom:1px solid var(--line)}article{flex:1;overflow:auto;display:block}.panel{overflow:visible}.tools{gap:5px;padding:7px 12px;grid-template-columns:1fr 1fr}.tools .bar,.tools .filter{grid-column:1/-1}.tools .bar h3{font-size:13px}.tools .bar .ticker{margin-left:auto}.tools input,.tools select{font-size:12px;padding:5px}.trig{padding:7px 10px}.trig .brief{margin:1px 0}.detailhead{padding-top:12px}.detailhead h2{font-size:19px}.tabs{margin-top:4px}.tabs button{font-size:13px}.brand b,.divider,footer,.narrow{display:none}.miniGrid{gap:5px}.stat{font-size:12px}.stat small{display:block}.line .num{display:none}h1{font-size:16px}header{gap:6px}.panel{padding-top:12px}}
+</style></head>
+<body>
+<header><div class="brand"><svg width="29" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"><path d="M2 10 16 3 30 10 16 17Z M2 16l14 7 14-7M2 22l14 7 14-7"/></svg><b>NEX</b></div><span class="divider"></span><h1>地图编辑器</h1><span class="muted narrow">/　战役触发</span><span class="pill green">只读</span><span class="fill"></span><div class="totals muted" id="totals"></div><button class="btn" id="help">使用说明</button></header>
+<div id="errors" hidden class="error"></div>
+<main><aside><div class="tools"><div class="row spread"><h3>战役地图</h3><small id="mapN"></small></div><input type="search" id="mapQ" placeholder="查找关卡或文件名" aria-label="搜索地图"></div><div class="scroll groups" id="groups"></div></aside>
+<section><div class="tools"><div class="bar spread"><h3>触发列表 <small id="n"></small></h3><label class="ticker"><input type="checkbox" id="global">跨关搜索</label><button class="link" id="reset">重置</button></div>
+<select id="mobile" aria-label="切换地图"></select><input type="search" id="q" placeholder="名称、正文、编号、E13、A53…" aria-label="搜索触发">
+<div class="filter"><select id="type" aria-label="按内容筛选"><option value="">全部内容</option><option value="end">胜利与失败</option><option value="text">任务提示与字幕</option><option value="team">编队与增援</option><option value="time">时间与倒计时</option><option value="rel">触发联动</option><option value="flag">变量读写</option><option value="pos">位置与对象</option><option value="repeat">可重复</option><option value="new">新增或改写</option><option value="bad">缺失引用或标签</option></select>
+<select id="state" aria-label="按状态筛选"><option value="">所有初始状态</option><option value="2">初始启用</option><option value="1">等待启用</option><option value="0">不生效</option></select></div></div>
+<div class="scroll" id="list"></div></section>
+<article id="detail"><div class="detailhead" id="head"></div><div class="scroll panel" id="body"></div></article>
+</main>
+<footer class="row spread"><span id="stamp"></span><span>按 / 搜索　 ·　 ↑ ↓ 切换触发　 ·　 Alt + ← 返回</span></footer>
+<dialog id="guide"><div class="row spread"><h2>查看战役触发</h2><button class="btn" id="close">关闭</button></div>
+<p>选择一张地图，点选触发。绿色圆点表示关卡开始时已启用，黄色表示等待启用，灰色表示该难度或标签条件下不生效。颜色以右上角选择的难度为准。</p>
+<p>可搜任务文字、触发名称、ID、阵营、变量、单位、编队或动作编号。输入 <code>E13 A53</code> 可以找到同时包含这两项的触发。勾选「跨关搜索」可查全部战役。</p>
+<p>点击绿色关联项查看对应触发。使用浏览器后退返回上一条。位置示意按原图地格坐标绘制，显示当前记录关联的对象和航点。标签链共享绑定，链中的各条触发独立判断。</p>
+<p>本页显示生成时游戏读取到的配置。若逐关 INI 发生变化，请双击「刷新并打开地图编辑器.cmd」或工程根目录下的 run-map-editor.cmd。本工具不会修改地图或运行战役。</p><p class="muted">中文说明按当前 NEX 战役逻辑整理。原始字段可在「原始 INI」中查验。筛选「新增或改写」仅比较触发、条件和动作三行。</p></dialog><div id="hint" role="status"></div>
+<script>
+'use strict';
+const db=/*DATA*/;
+
+const $=id=>document.getElementById(id), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),low=s=>String(s??'').toLowerCase();
+const E={1:'地面单位进入',2:'绑定建筑被渗透',4:'绑定对象被发现',5:'阵营被发现',6:'绑定对象受到攻击',7:'绑定对象被摧毁',8:'无条件满足',9:'单位全部消失',10:'建筑全部消失',11:'单位与建筑全部消失',13:'启用后经过指定时间',14:'任务倒计时结束',15:'损失建筑达到数量',16:'损失单位达到数量',17:'失去全部生产设施',19:'建造指定建筑',20:'生产指定车辆',21:'训练指定步兵',22:'生产指定飞机',25:'越过水平线',26:'越过垂直线',27:'全局变量为真',28:'全局变量为假',29:'绑定对象死亡',30:'供电不足',31:'桥梁破坏判定',32:'拥有指定建筑',33:'选中绑定单位',36:'局部变量为真',37:'局部变量为假',39:'绑定对象耐久 ≤ 50%',40:'绑定对象耐久 ≤ 25%',41:'检测到受击',42:'绑定对象耐久 ≤ 50%',43:'绑定对象耐久 ≤ 25%',44:'指定阵营攻击了绑定对象',47:'本局时间达到',48:'绑定对象死亡',51:'随机延时结束',52:'可用资金不超过',55:'海军全部消失',56:'地面部队全部消失',57:'未拥有指定建筑',58:'供电充足',59:'单位进入（含空中）',60:'指定对象达到数量',61:'指定对象曾出现且已全部消失'};
+const A={0:'空动作',1:'判定胜利',2:'判定失败',3:'开始基地生产',4:'征集现有单位组队',5:'解散编队',6:'开始搜寻敌人',7:'派出增援',9:'出售全部建筑',10:'播放影片',11:'显示任务文字',12:'移除触发',14:'转交绑定对象',16:'揭开全图黑幕',17:'揭开局部黑幕',18:'揭开区域黑幕',19:'播放音效或语音',20:'切换背景音乐',21:'播放语音',22:'强制执行触发',23:'启动倒计时',24:'停止倒计时',25:'增加倒计时',26:'减少倒计时',27:'设定倒计时',28:'置位全局变量',29:'清除全局变量',32:'摧毁绑定对象',35:'设置攻击目标类别',36:'转交本方全部对象',37:'建立同盟',38:'设为敌对',40:'修改可视地图范围',41:'播放动画',42:'引发爆炸',44:'启动闪电风暴',46:'锁定玩家操作',47:'恢复玩家操作',48:'移动镜头',51:'重置已探索区域',53:'启用触发',54:'禁用触发',55:'显示雷达标记',56:'置位局部变量',57:'清除局部变量',60:'出售绑定建筑',61:'停用绑定建筑',63:'对地格造成伤害',67:'播报胜利',68:'播报失败',70:'移除标签下的触发',74:'开始自动组队',75:'停止自动组队',77:'设置飞机比例',78:'设置步兵比例',80:'在航点派出增援',81:'唤醒绑定单位',88:'启动粒子效果',89:'停止粒子效果',90:'闪电打击',98:'播放音效',99:'添加环境音',100:'播放通讯影片',101:'隐藏局部区域',102:'闪电打击',103:'设置倒计时标题',104:'闪烁标记编队',106:'设置科技等级',107:'超时空投送编队',108:'投放补给',110:'暂停模拟',111:'疏散驻军',112:'切换镜头位置',113:'播放欢呼声',114:'切换侧栏页签',115:'高亮侧栏项目',116:'移除环境音',117:'播放影片',118:'清除标记',119:'摧毁全部对象',120:'摧毁全部建筑',121:'摧毁地面部队',122:'摧毁海军',125:'放置建筑',127:'超时空画面变色',128:'传送部队',129:'调整超级武器充能',130:'恢复建筑',131:'闪烁标记建筑',132:'设置超级武器充能时间',135:'设置目标航点',136:'清除目标航点',137:'设置基地中心',139:'干扰雷达'};
+const scripts={Attack:'攻击',AttackGround:'攻击地面',Move:'移动',Guard:'警戒',Jump:'脚本跳转',Unload:'卸载乘员',Deploy:'展开',Follow:'跟随',SetGlobal:'置位全局变量',Idle:'待命',Script:'切换脚本',Team:'切换编队',Speech:'语音',Sound:'音效',Center:'镜头居中',ClearGlobal:'清除全局变量',WaitLoaded:'等待装载',TruckEmpty:'运输车空载',TruckLoaded:'运输车已装载',Scout:'侦察',Flash:'闪烁',Protect:'保护',Chrono:'超时空',Grinder:'回收厂',TankBunker:'坦克碉堡',Reactor:'反应炉',Mission:'任务指令',Load:'装载',Patrol:'巡逻',Scatter:'分散',ChangeHouse:'变更阵营',Exit:'离场',SetLocal:'置位局部变量',ClearLocal:'清除局部变量',Stop:'停止',Face:'转向',AttackSite:'攻击建筑',ApproachSite:'接近建筑',Success:'标记成功',EnemyBase:'敌方基地',HomeBase:'己方基地',FriendlySite:'友军建筑',AttackWaypoint:'攻击航点',Garrison:'驻军'};
+const acts=[12,22,53,54],teamOps=[4,5,7,80,104,107],pointOps=[17,18,41,42,44,48,55,63,80,88,89,90,99,101,102,107,108,112,116,125,128,135,137],houseOps=[1,2,3,6,9,14,36,37,38,74,75,119,120,121,122,130];
+const modes=['单次 · 任一对象','单次 · 全部对象','可重复'],statusText=['不生效','等待启用','初始启用'],colors=['muted','gold','green'],levels=['简单','普通','困难'];
+const maps=db.maps,all=[],secNames={Structures:'建筑',Units:'车辆',Infantry:'步兵',Aircraft:'飞机'},lookup=(obj,id)=>obj[low(id)],dict=obj=>Object.fromEntries(Object.entries(obj).map(([k,v])=>[low(k),v]));
+const numrows=obj=>Object.entries(obj).filter(([k])=>/^\d+$/.test(k)),xy=n=>[Number(n)%1000,Math.floor(Number(n)/1000)],coord=([x,y])=>'('+x+', '+y+')';
+const wp=(m,id)=>'航点 '+id+' '+(m.points[id]!=null?coord(xy(m.points[id])):'（未定义）');
+const group=m=>(m.ed==='YR'?'尤里的复仇':'红警 2')+' · '+({A:'盟军',S:'苏军',T:'训练'}[m.file[0]]||'战役');
+const fmtTime=v=>Number((+v*Math.min(60,Math.max(.01,Number(db.unit)||1))).toFixed(3))+' 秒';
+function variable(m,id,local){let s=local?m.vars[id]:null;return (local?'本关':'全局')+' #'+id+(s?' · '+s.slice(0,s.lastIndexOf(','))+'（初值 '+s.split(',').pop()+'）':'')}
+function eventInfo(m,t,x){
+ let [k,type,v,extra,ref]=x;
+ if([1,5,9,10,11,25,26,30,44,55,56,58,59].includes(k))return (+v===db.any&&[1,25,26,44,59].includes(k)?'任意阵营':ref||'未匹配阵营')+' · #'+v;
+ if([27,28,36,37].includes(k))return variable(m,v,k>=36);
+ if([19,20,21,22,32,57].includes(k))return (ref||'类型未解析')+' · 类型编号 '+v;
+ if([13,47,51].includes(k))return fmtTime(v)+(k===51?' · 浮动 ±'+db.jitter+'%':'');
+ if(k===60||k===61)return extra+(k===60?' × '+v:'');
+ if([15,16,52].includes(k))return t.house+' · '+v;
+ if([2,4,6,7,29,33,39,40,41,42,43,48].includes(k))return (t.mode===1?'全部':'任一')+'绑定对象 · '+(t.tag||'无标签');
+ return '';
+}
+function actionInfo(m,t,x){
+ let [k,type,v,a,b,c,d,w,point,house,caption]=x,parts=[];
+ if(acts.includes(k))return lookup(m.byId,v)?lookup(m.byId,v).name+' · '+v:'未找到目标 '+v;
+ if(k===70)return (lookup(m.tagnames,v)||'标签')+' · '+v;
+ if(teamOps.includes(k))parts.push((lookup(m.teams,v)?.name||'未找到编队')+' · '+v);
+ if(houseOps.includes(k))parts.push((house||'未匹配阵营')+' · #'+v);
+ if(pointOps.includes(k))parts.push(wp(m,k===44&&m.points[point]==null?98:point));
+ if([25,26,27].includes(k))parts.push(fmtTime(v));
+ if([28,29,56,57].includes(k))parts.push(variable(m,v,k>=56));
+ if([10,11,19,20,21,35,41,42,88,98,99,100,103,108,114,117,125].includes(k))parts.push(([10,100,117].includes(k)&&caption?caption+' · ':'')+v);
+ if(k===40)parts.push('起点 '+coord([a,b])+' · 宽 '+c+' × 高 '+d);
+ if([44,127,139].includes(k))parts.push(v+' 帧');
+ if([77,78].includes(k))parts.push(v+'%');
+ if([115,131].includes(k))parts.push(v);
+ if([104,115,131].includes(k))parts.push(w+' 帧');
+ if(k===106)parts.push(v+' · 等级 '+w);
+ if(k===110)parts.push(v+' 秒');
+ if([129,132].includes(k))parts.push('超级武器 #'+v+' · '+w+(k===129?'%':' 帧'));
+ return parts.join('　·　');
+}
+function init(m,i){
+ m.i=i;m.number=m.file.slice(3,5);m.group=group(m);m.teams=dict(m.teams);m.tags=dict(m.tags);
+ m.byId=Object.fromEntries(m.rows.map(t=>[low(t.id),t]));
+ m.tagnames=Object.fromEntries(Object.entries(m.tags).map(([k,s])=>[k,s.split(',').slice(1,-1).join(',')]));
+ const buckets=new Map(),get=k=>{if(!buckets.has(k))buckets.set(k,[]);return buckets.get(k)};
+ const varKey=(e,k,v)=>e?([27,28].includes(k)?'G'+v:[36,37].includes(k)?'L'+v:null):([28,29].includes(k)?'G'+v:[56,57].includes(k)?'L'+v:null);
+ for(const t of m.rows){
+   all.push(t);t.m=m;t.idx=all.length-1;t.in=[];t.out=[];t.neighbors=[];t.teamset=[];t.bad=!t.tag;
+   const is=tag=>t.tag&&low(t.tag)===low(tag);
+   t.cells=Object.entries(m.cells).filter(([,tag])=>is(tag)).map(([n])=>xy(n));
+   t.objects=m.objects.filter(o=>is(o.tag));t.points=new Set();
+   t.bound=Object.entries(m.teams).filter(([,z])=>is(z.tag));
+   t.conditions=t.e.map(x=>eventInfo(m,t,x));t.effects=t.a.map(x=>actionInfo(m,t,x));
+   const keys=new Set(),full=[t.id,t.name,t.house,t.tag,lookup(m.tagnames,t.tag),...t.conditions,...t.effects,...t.raw];
+   for(let x of t.e){full.push(E[x[0]]);keys.add(varKey(true,x[0],x[2]))}
+   for(let x of t.a){
+      let [k,type,v]=x;keys.add(varKey(false,k,v));full.push(A[k],x[10]);
+      if(pointOps.includes(k))t.points.add(k===44&&m.points[x[8]]==null?98:x[8]);
+      if(teamOps.includes(k)){
+       let z=lookup(m.teams,v);
+       if(z){full.push(...Object.values(z.force),z.script.Name,z.house,z.scriptId,z.forceId);if(k===7&&z.wp>=0)t.points.add(z.wp)}
+       else t.bad=true;
+      }
+      if(acts.includes(k)&&!lookup(m.byId,v))t.bad=true;
+   }
+   for(const o of t.objects)full.push(o.code,o.house,coord([o.x,o.y]));
+   for(const [id,z] of t.bound)full.push(id,z.name);
+   for(let key of keys)if(key)get(key).push(t);
+   t.search=low(full.join(' '));t.codes=new Set([...t.e.map(x=>'e'+x[0]),...t.a.map(x=>'a'+x[0])]);
+ }
+ for(let t of m.rows){
+   function link(to,label){if(to){t.out.push([to,label]);to.in.push([t,label])}}
+   if(t.next&&low(t.next)!=='<none>')link(lookup(m.byId,t.next),'标签链后继');
+   for(let [k,,v] of t.a){
+    if(acts.includes(k))link(lookup(m.byId,v),A[k]);
+    if(k===70)for(let to of m.rows)if(low(to.tag)===low(v))link(to,A[k]);
+   }
+ }
+ for(let [key,arr] of buckets)for(let t of arr)for(let u of arr)if(u!==t)t.neighbors.push([u,(key[0]==='L'?'本关变量 ':'全局变量 ')+key.slice(1)]);
+}
+maps.forEach(init);
+
+let current=maps[0],sel=null,diff=1,tab=0,results=[],limit=100;
+function matches(t){
+ let e=(...nn)=>t.e.some(x=>nn.includes(x[0])),a=(...nn)=>t.a.some(x=>nn.includes(x[0]));
+ switch($('type').value){
+ case 'end':return a(1,2);
+ case 'text':return a(11,21,103)||t.a.some(x=>x[0]===19&&x[10]);
+ case 'team':return a(...teamOps)||t.bound.length;
+ case 'time':return e(13,14,47,51)||a(23,24,25,26,27);
+ case 'rel':return t.out.length||t.in.length;
+ case 'flag':return e(27,28,36,37)||a(28,29,56,57);
+ case 'pos':return t.cells.length||t.objects.length||t.points.size;
+ case 'repeat':return t.mode===2;
+ case 'new':return t.changed;
+ case 'bad':return t.bad;
+ default:return true;
+ }
+}
+function drawMaps(){
+ const key=low($('mapQ').value.trim());let last='',out='',n=0;
+ for(let m of maps){
+  if(!low(m.group+m.title+' '+m.file+' '+m.ed+' '+m.number).includes(key))continue;
+  n++;if(m.group!==last)out+='<div class="group">'+esc(last=m.group)+'</div>';
+  out+='<button data-map="'+m.i+'" class="maprow '+(m===current?'active':'')+'" title="'+esc(m.file)+'"><span class="seq">'+m.number+'</span><span class="cut fill">'+esc(m.title)+'</span><small>'+m.rows.length+'</small></button>';
+ }
+ $('groups').innerHTML=out||'<p class="empty">没有匹配的关卡</p>';$('mapN').textContent=n+' 关';$('mobile').value=current.i;
+}
+function drawList(reset=false){
+ const view=$('list'),p=results.indexOf(sel);
+ if(reset)limit=100;
+ if(p>=limit)limit=Math.ceil((p+1)/100)*100;
+ $('n').textContent=results.length.toLocaleString();
+ view.innerHTML=results.slice(0,limit).map(t=>{
+ let s=t.state[diff],info=(E[t.e[0]?.[0]]||'无条件项')+' → '+(A[t.a[0]?.[0]]||'无动作')+(t.a.length>1?' 等 '+t.a.length+' 项':'');
+ return '<button data-t="'+t.idx+'" class="trig '+(t===sel?'active':'')+'" title="'+esc(t.name+' · '+statusText[s])+'"><div class="row"><i class="dot '+colors[s]+'"></i><b class="cut fill">'+esc(t.name||t.id)+'</b>'+(t.bad?'<span class="warn mini">待查</span>':'')+'<small>'+esc(t.house)+'</small></div><div class="brief cut">'+esc(info)+'</div><div class="row spread"><span class="id">'+esc(t.id)+'</span><small class="cut">'+esc($('global').checked?t.m.title:statusText[s]+' · '+t.e.length+' 条件 / '+t.a.length+' 动作')+'</small></div></button>'
+ }).join('')+(results.length>limit?'<button class="btn" style="width:100%" id="more">继续加载 · 还有 '+(results.length-limit)+' 条</button>':'');
+ if(!results.length)view.innerHTML='<p class="empty">没有符合条件的触发<br><button class="link" data-clear>清除筛选</button></p>';
+ if(reset)view.scrollTop=0;
+}
+function showSelection(){
+ const row=$('list').querySelector('.active');if(row)row.scrollIntoView({block:'nearest'});
+}
+function find(prefer,keep=false){
+ let terms=low($('q').value.trim()).split(/\s+/).filter(Boolean),val=$('state').value;
+ results=($('global').checked?all:current.rows).filter(t=>(val===''||t.state[diff]===+val)&&matches(t)&&terms.every(k=>/^[ae]\d+$/.test(k)?t.codes.has(k):t.search.includes(k)||low(t.m.title+' '+t.m.file+' '+t.m.group).includes(k)));
+ sel=results.includes(prefer)?prefer:results[0]||null;
+ if(sel&&$('global').checked)current=sel.m;
+ if(!keep)tab=0;
+ drawMaps();drawList(true);display();showSelection();route(true);
+}
+function clearFilters(){$('global').checked=false;$('q').value=$('type').value=$('state').value=''}
+function select(t,history=true){
+ if(!t)return;
+ if(!results.includes(t)){clearFilters();current=t.m;results=current.rows;limit=100}
+ current=t.m;sel=t;tab=0;
+ drawMaps();drawList();display();showSelection();if(history)route(false);
+ if(!$('mapQ').value)$('groups').querySelector('.active')?.scrollIntoView({block:'nearest'});
+}
+function chooseMap(i){clearFilters();$('mapQ').value='';current=maps[i];results=current.rows;limit=100;if(results.length)select(results[0]);else find(null)}
+function route(replace){
+ let hash=sel?'#'+encodeURIComponent(sel.m.file)+'/'+encodeURIComponent(sel.id):'#';
+ if(location.hash===hash)return;
+ try{history[replace?'replaceState':'pushState'](null,'',hash)}catch{}
+}
+function readRoute(){
+ let file,id;try{[file,id]=location.hash.slice(1).split('/').map(decodeURIComponent)}catch{}
+ const m=maps.find(m=>m.file===file);return m&&lookup(m.byId,id);
+}
+function jump(t,label=''){return '<button class="jump" data-jump="'+t.idx+'">'+(label?'<span>'+esc(label)+'　</span>':'')+esc(t.name)+'　<span>'+esc(t.id)+'</span> ↗</button>'}
+function teamView(m,id){
+ let z=lookup(m.teams,id);
+ if(!z)return '<p class="warn mini">编队引用未匹配，保留原参数 '+esc(id)+'</p>';
+ let members=numrows(z.force).map(([,v])=>{let [n,code]=v.split(',');return code+' × '+n}).join('，');
+ return '<details><summary>编队成员与脚本</summary><div class="infobox"><p>'+esc(z.house)+(z.wp>=0?'　'+esc(wp(m,z.wp)):'')+'</p><p class="muted">成员表 '+esc(z.forceId)+'</p><b>'+esc(members||'未定义成员')+'</b><p class="muted">脚本 '+esc(z.scriptId)+' · '+esc(z.script.Name)+'</p>'+numrows(z.script).map(([n,v])=>{
+ let [op,arg]=v.split(','),name=db.scripts[op],param=['AttackGround','Move','Patrol','AttackWaypoint'].includes(name)?wp(m,arg):'参数 '+arg;
+ return '<p><code class="blue">'+esc(n)+'　S'+esc(op)+'</code>　'+esc(scripts[name]||name||'指令')+'　<span class="muted">'+esc(param)+'</span></p>'
+ }).join('')+'</div></details>';
+}
+function header(name,info=''){return '<div class="row spread"><h3>'+esc(name)+'</h3><small>'+esc(info)+'</small></div>'}
+function renderOps(t,isEvent){
+ const m=t.m,ops=isEvent?t.e:t.a;
+ return header((isEvent?'触发条件':'执行动作')+' · '+ops.length,isEvent?(ops.length?'全部满足时触发':'不会自动触发'):'按原图顺序执行')+'<div class="box">'+(ops.map((x,i)=>{
+ let [k,typ,v]=x,info=(isEvent?t.conditions:t.effects)[i],name=(isEvent?E:A)[k]||'未知指令',body='',raw=isEvent?x.slice(0,x[3]===''?3:4):x.slice(0,8);
+ if(!isEvent&&acts.includes(k)){
+  const ref=lookup(m.byId,v);body=ref?jump(ref):'<p class="warn">'+esc(info)+'</p>';
+ }else{
+  if(!isEvent&&[11,19,21,103].includes(k)&&x[10])body+='<div class="quote">'+esc(x[10])+'</div>';
+  if(info)body+='<p class="desc">'+esc(info)+'</p>';
+ }
+ if(!isEvent&&teamOps.includes(k))body+=teamView(m,v);
+ if(!isEvent&&k===70)for(const u of m.rows)if(low(u.tag)===low(v))body+=jump(u);
+ return '<div class="line"><span class="num">'+String(i+1).padStart(2,'0')+'</span><span class="badge '+(isEvent?'':'act')+'">'+(isEvent?'E':'A')+k+'</span><div class="fill"><b>'+esc(name)+'</b>'+body+'<div class="params" title="原始字段">'+esc(raw.join(', '))+'</div></div></div>';
+ }).join('')||'<p class="empty">本条没有'+(isEvent?'条件':'动作')+'</p>')+'</div>';
+}
+function basics(t){
+ const summary='<div class="miniGrid">'+levels.map((name,i)=>'<div class="stat" '+(i===diff?'style="border-color:#54706e"':'')+'><small>'+name+'　</small><span class="'+colors[t.state[i]]+'">'+statusText[t.state[i]]+'</span></div>').join('')+'</div>';
+ let notes=[];
+ if(!t.tag)notes.push('该触发没有关联标签。');
+ if(t.in.length&&t.state[diff]===1)notes.push('在「位置与关联」中查看哪些触发可以启用或调用它。');
+ if(t.state[diff]===0&&t.tag)notes.push('当前难度未启用本条触发。');
+ if(t.cells.length||t.objects.length)notes.push('已绑定 '+t.cells.length+' 个地格、'+t.objects.length+' 个对象。');
+ return summary+(notes.length?'<p class="desc" style="margin-bottom:16px">'+esc(notes.join(' '))+' <button class="link" data-tab="1">查看关联 ↗</button></p>':'')+renderOps(t,true)+renderOps(t,false)
+}
+function bindings(t){
+ const m=t.m,points=[];
+ for(let p of t.cells)points.push([p,'#5de3c2','地格']);
+ for(let o of t.objects)points.push([[+o.x,+o.y],'#f5c77e',o.code]);
+ for(let id of t.points)if(m.points[id]!=null)points.push([xy(m.points[id]),'#8dbfff','航点 '+id]);
+ const valid=points.filter(([p])=>p.every(Number.isFinite));
+ let txt=header('位置示意','原图地格坐标 X, Y')+'<div class="box"><div class="block">';
+ if(valid.length){
+  let [,,w,h]=String(m.size).split(',').map(Number);w=w||100;h=h||100;
+  const project=([x,y])=>[x-y+h,x+y-h],ps=valid.map(([p])=>project(p)),left=Math.min(0,...ps.map(p=>p[0])),top=Math.min(0,...ps.map(p=>p[1])),right=Math.max(2*w,...ps.map(p=>p[0])),bottom=Math.max(2*h,...ps.map(p=>p[1])),r=Math.max(right-left,bottom-top)*.013;
+  txt+='<svg class="diagram" viewBox="'+[left-6,top-6,right-left+12,bottom-top+12].join(' ')+'" role="img" aria-label="关联位置分布"><defs><pattern width="10" height="10" id="grid" patternUnits="userSpaceOnUse"><path d="M0 10V0H10" stroke="#314354" stroke-width=".55" fill="none"/></pattern></defs><rect width="'+w*2+'" height="'+h*2+'" stroke="#476377" stroke-width=".7" fill="url(#grid)"/>'+valid.map(([p,c,label],i)=>{
+   let [x,y]=ps[i];return '<circle cx="'+x+'" cy="'+y+'" r="'+(c==='#5de3c2'?r*.55:r)+'" stroke="#0c161c" stroke-width=".45" fill="'+c+'"><title>'+esc(label+' '+coord(p))+'</title></circle>'
+  }).join('')+'</svg>';
+  txt+='<div class="legend"><span class="green">● 绑定地格 '+t.cells.length+'</span><span class="gold">● 预置对象 '+t.objects.length+'</span><span class="blue">● 航点 '+t.points.size+'</span></div>';
+ }else txt+='<p class="muted">本条没有可定位的地格、预置对象或航点。</p>';
+ txt+='</div>';
+ if(t.cells.length)txt+='<div class="block desc">绑定地格　'+esc(t.cells.map(coord).join('　'))+'</div>';
+ for(let o of t.objects)txt+='<div class="block"><span class="gold">'+esc(secNames[o.sec])+'　'+esc(o.code)+'</span>　'+esc(o.house)+'　'+esc(coord([o.x,o.y]))+'　<small>'+esc(o.sec+'.'+o.id)+'</small></div>';
+ if(t.points.size)txt+='<div class="block blue">'+esc([...t.points].map(id=>wp(m,id)).join('　'))+'</div>';
+ for(let [id,z] of t.bound)txt+='<div class="block">标签编队　'+esc(z.name)+'　'+esc(id)+teamView(m,id)+'</div>';
+ txt+='</div>'+header('标签绑定',t.tag||'未绑定')+'<div class="box"><div class="block">'+esc(lookup(m.tagnames,t.tag)||'无标签')+'　<span class="muted">'+esc(t.tag?modes[t.mode]:'')+'</span></div></div>';
+ function related(name,arr){
+  const uniq=[...new Map(arr.map(x=>[x[0].id+' '+x[1],x])).values()];
+  return header(name,uniq.length+' 项')+'<div class="box"><div class="block">'+(uniq.map(([u,label])=>jump(u,label)).join('')||'<span class="muted">无</span>')+'</div></div>';
+ }
+ return txt+related('哪些触发引用了它',t.in)+related('它引用的触发',t.out)+related('读写同一变量的触发',t.neighbors);
+}
+function ini(t){
+ let text=['Triggers','Events','Actions'].map((s,i)=>'['+s+']\n'+t.id+'='+t.raw[i]).join('\n\n');
+ if(t.tag)text+='\n\n[Tags]\n'+t.tag+'='+lookup(t.m.tags,t.tag);
+ if(t.cells.length)text+='\n\n[CellTags]\n'+t.cells.map(([x,y])=>(y*1000+x)+'='+t.tag).join('\n');
+ return '<div class="row spread"><h3>合并后的 INI 记录</h3><button class="btn" id="copy">复制记录</button></div><pre id="source">'+esc(text)+'</pre><p class="muted">按当前数据重排节名与键值。标签可能由多条触发共用，复制内容不包含所引用的完整编队和其他触发。</p>';
+}
+
+function display(){
+ const t=sel,p=results.indexOf(t);
+ const choose='<select id="diff" aria-label="难度">'+levels.map((v,i)=>'<option value="'+i+'" '+(diff===i?'selected':'')+'>'+v+'难度</option>').join('')+'</select>';
+ if(!t){$('head').innerHTML='<div class="row spread" style="padding-bottom:14px">'+esc(current.title)+choose+'</div>';$('body').innerHTML='<p class="empty">没有找到触发，请尝试其他关键词或筛选条件。</p>';return}
+ const m=t.m;
+ $('head').innerHTML='<div class="row spread"><div class="fill"><small>'+esc(m.group+' '+m.number)+' / </small><b>'+esc(m.title)+'</b> <span class="id wide">'+esc(m.file)+'</span></div>'+choose+'</div>'+
+ '<div class="row"><h2 class="fill">'+esc(t.name||t.id)+'</h2><button class="btn chev" aria-label="上一条" data-move="-1" '+(p<=0?'disabled':'')+'>‹</button><button class="btn chev" aria-label="下一条" data-move="1" '+(p===results.length-1?'disabled':'')+'>›</button></div>'+
+ '<div class="row wrap"><code class="blue">'+esc(t.id)+'</code><span class="pill">所属方　'+esc(t.house)+'</span><span class="pill">'+esc(t.tag?modes[t.mode]:'无标签')+'</span><span class="muted">标签 '+esc(t.tag||'—')+'</span>'+(t.changed?'<span class="gold mini">已覆盖</span>':'')+'</div>'+
+ '<div class="tabs">'+['条件与动作','位置与关联','原始 INI'].map((name,i)=>'<button data-tab="'+i+'" class="'+(i===tab?'active':'')+'">'+name+'</button>').join('')+'</div>';
+ $('body').innerHTML=[basics,bindings,ini][tab](t);$('body').scrollTop=$('detail').scrollTop=0;
+}
+function move(i){select(results[results.indexOf(sel)+i])}
+async function copy(){
+ const el=$('source');let ok=false;
+ try{await navigator.clipboard.writeText(el.textContent);ok=true}catch{
+  const r=document.createRange();r.selectNodeContents(el);let s=getSelection();s.removeAllRanges();s.addRange(r);
+  try{ok=document.execCommand('copy')}catch{}
+ }
+ $('hint').textContent=ok?'已复制本条 INI 记录':'已选中记录，请按 Ctrl + C';$('hint').style.display='block';setTimeout(()=>$('hint').style.display='none',2200);
+}
+document.addEventListener('click',ev=>{
+ const b=ev.target.closest('button');if(!b)return;
+ const d=b.dataset;
+ if(d.map!==undefined)chooseMap(+d.map);
+ else if(d.t!==undefined)select(all[+d.t]);
+ else if(d.jump!==undefined)select(all[+d.jump]);
+ else if(d.tab!==undefined){tab=+d.tab;display()}
+ else if(d.move)move(+d.move);
+ else if(b.id==='reset'||'clear' in d){$('mapQ').value='';clearFilters();find(null)}
+ else if(b.id==='more'){limit+=100;drawList()}
+ else if(b.id==='help')$('guide').showModal();
+ else if(b.id==='close')$('guide').close();
+ else if(b.id==='copy')copy();
+});
+$('mobile').innerHTML=maps.map(m=>'<option value="'+m.i+'">'+esc(m.group+' '+m.number+' '+m.title)+'</option>').join('');
+$('mobile').onchange=e=>chooseMap(+e.target.value);
+$('mapQ').oninput=drawMaps;
+$('q').oninput=()=>find(null);
+for(let id of ['type','state','global'])$(id).onchange=()=>find(sel);
+$('head').onchange=e=>{if(e.target.id==='diff'){diff=+e.target.value;find(sel,true)}};
+document.addEventListener('keydown',ev=>{
+ if($('guide').open||ev.ctrlKey||ev.altKey||ev.metaKey||['INPUT','SELECT','TEXTAREA'].includes(ev.target.tagName))return;
+ if(ev.key==='/'){ev.preventDefault();$('q').focus();$('q').select()}
+ if(['ArrowUp','ArrowDown'].includes(ev.key)){ev.preventDefault();move(ev.key==='ArrowDown'?1:-1)}
+});
+window.addEventListener('popstate',()=>{let t=readRoute();if(t)select(t,false)});
+$('totals').textContent=maps.length+' 张地图　'+all.length.toLocaleString()+' 条触发';
+$('stamp').textContent='本机战役库　·　数据生成于 '+db.created;
+const errs=[...db.warnings,...maps.filter(m=>m.errors).map(m=>m.file+' 有 '+m.errors+' 行解析失败')];
+if(errs.length){$('errors').textContent=errs.join('　');$('errors').hidden=false}
+const start=readRoute()||maps[0].rows.find(t=>t.a.some(x=>x[0]===11))||all[0];
+current=start.m;find(start);$('groups').querySelector('.active')?.scrollIntoView({block:'nearest'});
+</script></body></html>

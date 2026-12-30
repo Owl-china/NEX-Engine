@@ -84,6 +84,14 @@ internal static partial class FrontierAiTrials
             w.Structures.Count==count+1,"零余额可放已付成品，落地立即供电");
         w.Fog.Recompute(w,me);
         t.Check(probeX>=0&&w.Fog.IsVisible(probeX,probeY),"成品落地后才获得同一位置的视野");
+        float duration=BattleRules.Active!.PlacementBuildupSeconds;
+        t.Check(duration>0 && placed is {BuildProgress:1f} && placed.Hp==placed.MaxHp &&
+            placed.SidebarPlacedAt==w.MatchSeconds && Ra2Game.PlacementFraction(placed,w.MatchSeconds)==0 &&
+            w.ConstructionCount(me)==0,"落地动画首帧建筑满血可用，不占施工名额");
+        t.EqualFloat(.5f,Ra2Game.PlacementFraction(placed!,w.MatchSeconds+duration*.5f),"动画按对局时钟推进");
+        t.Check(Ra2Game.PlacementFraction(placed!,w.MatchSeconds+duration+.1f)==1 &&
+            Ra2Game.PlacementFraction(site,field.MatchSeconds)==1 && Ra2Game.PlacementFraction(occupied,w.MatchSeconds)==1,
+            "动画只播一次，预置建筑和现场施工不触发");
         t.Check(w.BuildingBill(me,type)==null&&!w.CancelBuilding(me,type)&&w.Credits==0,"消费后不能重复退款");
         t.Check(placed!=null&&w.Sell(placed)&&w.PlaceReadyBuilding(me,type,site.X,site.Y)==null,
             "原址腾空后不能重复放置同一份成品");
@@ -105,6 +113,18 @@ internal static partial class FrontierAiTrials
         t.Check(landed!=null&&w.Units.Count==units+1&&w.PlaceReadyBuilding(me,refinery,site.X,site.Y)==null,
             "精炼厂放置后只交付一辆矿车");
 
+        const string barracks=BuildingCatalog.Barracks;
+        t.Check(w.OrderBuilding(me,barracks,false),"侧栏预制兵营");
+        for(int i=0;i<1800&&w.BuildingBill(me,barracks) is {Ready:false};i++)w.Update(.1f);
+        Structure? training=null;
+        for(int x=FrontierMap.Center-9;x<=FrontierMap.Center+8&&training==null;x++)
+        for(int y=FrontierMap.Center-9;y<=FrontierMap.Center+8&&training==null;y++)
+            training=w.PlaceReadyBuilding(me,barracks,x,y);
+        t.Check(training!=null&&w.EnqueueProduction(training,ProductCatalog.GiType),"兵营落地当帧可立即下单");
+        w.Update(.1f);
+        t.Check(training!=null&&Ra2Game.PlacementFraction(training,w.MatchSeconds)<1 &&
+            w.ProductionProgress(training)>0,"搭建动画期间步兵已在生产");
+
         var red=Base(Faction.Soviet);
         const string plant=BuildingCatalog.SovietPowerPlant;
         var yard=red.Structures.First(b=>BuildingCatalog.IsConstructionYard(b.Type));
@@ -123,7 +143,9 @@ internal static partial class FrontierAiTrials
             string Read(string file)=>File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"rules",file+".beta.ini"));
             string original=Read("OriginalUnits")+"\n"+Read("OriginalBuildings");
             OriginalUnits.Compose(original,Read("rulesmd")+
-                "\n[NexParity]\nConstructionChoice=no\nStaticConstruction=no\n[NexIntel]\nConstructionSight=no\n").Install();
+                "\n[NexParity]\nConstructionChoice=no\nStaticConstruction=no\nPlacementBuildupMs=0\n[NexIntel]\nConstructionSight=no\n").Install();
+            t.Check(training!=null&&Ra2Game.PlacementFraction(training,w.MatchSeconds)==1 &&
+                !training.IsUnderConstruction,"关闭落地动画只取消画面过渡");
             field.Fog.Recompute(field,me);
             t.Check(!field.Fog.IsVisible(probeX,probeY)&&!field.OrderBuilding(me,type,false)&&
                 BattleRules.Active is {StaticConstruction:false},"关闭开关恢复完工后视野和直接选址");

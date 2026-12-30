@@ -52,3 +52,5 @@ node_modules/
 !/tools/RulePanel/Editor.xaml
 *_wpftmp.csproj
 !/tools/RulePanel/StudioTheme.xaml
+!/tools/GlbLightStudio/MainWindow.xaml
+/tools/GlbLightStudio/local/

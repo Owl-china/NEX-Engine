@@ -4208,7 +4208,11 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
             if (BattleMedia.UseBarrel(type) && unit.ProjectTip(TileWidth * VoxelScale, TileWidth * .5f) is { } tip)
             {
-                BattleMedia.RegisterBarrels(type, new FireOffset(tip.X, tip.Y, tip.Z));
+                var port = new FireOffset(tip.X, tip.Y, tip.Z);
+                if (profile.CenterBody)
+                    BattleMedia.RegisterAnchoredBarrel(type, port, unit.Model.Placement.World(TileWidth * VoxelScale, TileWidth * .5f));
+                else
+                    BattleMedia.RegisterBarrels(type, port);
                 WriteMeshInfo(FormattableString.Invariant($"{type} cap=({tip.X:F4},{tip.Y:F4},{tip.Z:F3})"));
             }
 #endif
@@ -4227,8 +4231,8 @@ public sealed partial class Ra2Game : GameHost
     private static WreckArt MeshWreck(MeshModel model, Predicate<MeshPart> include, float cellWidth, int directions)
     {
 #if NEX_BETA
-        return WreckArt.Lazy(directions, facing => VoxelSprite.FromRaster(
-            model.Render(include, MathF.PI * 2f * facing / directions, cellWidth), WreckBrightness));
+        return WreckArt.Lazy(directions, facing => model.BakeFacing(
+            include, MathF.PI * 2f * facing / directions, cellWidth, WreckBrightness));
 #else
         return WreckArt.FromArray(model.Bake(include, cellWidth, directions, WreckBrightness));
 #endif
@@ -4607,12 +4611,6 @@ public sealed partial class Ra2Game : GameHost
     private void UpdateBattleInput(float delta)
     {
 #if NEX_BETA
-        if (_constructionChoice!=null)
-        {
-            _battleHandler ??= HandleBattleButton;
-            Input.DispatchBattleButtons(_battleHandler);
-            return;
-        }
         PanBattleCamera(delta,false);
 #else
         var speed = 600f * Zoom * delta;
@@ -6298,10 +6296,12 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
         if (!BuildingPickRules.Active.FootprintFallback) return null;
         var (tileX, tileY) = SurfacePointAt(mouseX, mouseY);
+        var fallback = PickWorldStructure(tileX, tileY);
+        return fallback != null && _unitPicks.TerrainHidden(fallback, mouseX, mouseY) ? null : fallback;
 #else
         var (tileX, tileY) = ScreenToTile(mouseX, mouseY);
-#endif
         return PickWorldStructure(tileX, tileY);
+#endif
     }
 
 #if !NEX_BETA
@@ -8133,7 +8133,6 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
         DrawPerformance();
         if (_optionsOpen) DrawBattleOptions();
-        else if (_constructionChoice!=null && !_matchOver && !CampaignInputLocked) ConstructionPanel(true);
 #endif
     }
 
@@ -10629,10 +10628,13 @@ public sealed partial class Ra2Game : GameHost
     /// 建筑要抬高的屏幕像素：取占地范围内最高的那一格。
     /// 跨在斜坡或崖边上的楼以坡顶为基准，下缘才不会被埋进坡体里。
     /// </summary>
-    private float StructureLift(int originX, int originY, int width, int height)
+    private float StructureLift(int originX, int originY, int width, int height) =>
+        StructureLevel(originX,originY,width,height) * TileHeight * Zoom / 2f;
+
+    private int StructureLevel(int originX, int originY, int width, int height)
     {
         if (_tileLevel is null || _maxTileLevel <= 0)
-            return 0f;
+            return 0;
 
         var level = 0;
         for (var y = originY; y < originY + height; y++)
@@ -10645,7 +10647,7 @@ public sealed partial class Ra2Game : GameHost
             }
         }
 
-        return level * TileHeight * Zoom / 2f;
+        return level;
     }
 
 #if NEX_BETA
@@ -12630,7 +12632,12 @@ public sealed partial class Ra2Game : GameHost
 #endif
         // 地基、杂草边和投影先落到地面，不能跨到相邻建筑、车身或树冠上。
         foreach (var item in _drawOrder)
-            if (item.Structure is {} building) DrawStructure(building, true);
+            if (item.Structure is {} building)
+#if NEX_BETA
+                DrawTerrainFoundation(item, building);
+#else
+                DrawStructure(building, true);
+#endif
         foreach (var item in _drawOrder)
             if (item.Unit is {} actor)
 #if NEX_BETA
@@ -12661,7 +12668,8 @@ public sealed partial class Ra2Game : GameHost
             else if(pendingVortex)pendingVortex=_weatherOverlay.DrawVortexFoot(Renderer,item.Depth);
 #endif
 #if NEX_BETA
-            bool covered = item.Unit==null && ClipSceneItem(item);
+            bool covered = item.Structure is {} site ? BeginTerrainClip(_unitPicks.TerrainSpans(site))
+                : item.Unit==null && ClipSceneItem(item);
 #endif
             if (item.Structure is not null)
                 DrawStructure(item.Structure, false);
@@ -12932,10 +12940,13 @@ public sealed partial class Ra2Game : GameHost
         var visibleTop = top + art.TopInset * Zoom;
 
 #if NEX_BETA
-        var v1 = structure.IsUnderConstruction || DamageState(structure)==0 || UsesAlliedAttachment(structure.Type)
+        bool buildup = ShowsBuildup(structure);
+        var v1 = buildup || DamageState(structure)==0 || UsesAlliedAttachment(structure.Type)
             ? V1For(structure.Type,structure.Owner,structure.X,structure.Y) : null;
+#else
+        bool buildup = structure.IsUnderConstruction;
 #endif
-        if (structure.IsUnderConstruction)
+        if (buildup)
         {
 #if NEX_BETA
             if (v1 != null && DrawV1Construction(structure,v1,
@@ -13018,8 +13029,7 @@ public sealed partial class Ra2Game : GameHost
                 DrawSuperWeaponReadyBeacon(StructureLabelX(structure,centerX), visibleTop - 14f, br, bg, bb);
             }
 
-            if (!_observing && structure.Owner == PlayerOwner && structure == _world.SelectedStructure)
-                _buildingLabels.Add((structure,StructureLabelX(structure,centerX),visibleTop,false));
+            QueueStructureLabel(structure,StructureLabelX(structure,centerX),visibleTop);
         }
     }
 
@@ -13226,10 +13236,8 @@ public sealed partial class Ra2Game : GameHost
         MathF.Max(1f, height - topInset) * Math.Clamp(progress, .04f, 1f);
 
     /// <summary>
-    /// 在建建筑：原版 Buildup 动画（art.ini 的 Buildup，素材为 GAxxxMK）按建造进度播一遍，
-    /// 帧序列本身就是搭建过程，末帧正好是完工外形。
-    /// 原版没给 Buildup 的素材（机枪塔、围墙）退回自下而上逐层显露。
-    /// 两种画法都保留黄色占地轮廓与施工进度条。
+    /// 现场施工和已完工的侧栏成品共用原版 Buildup 帧，缺帧时自下而上逐层显露。
+    /// 只有真实工地显示黄色施工进度。
     /// </summary>
     private void DrawConstruction(Structure structure, BuildingArt art, BuildingTextures textures,
         float bottomX, float bottomY, float drawWidth, float drawHeight, float visibleTop, bool ground)
@@ -13238,7 +13246,7 @@ public sealed partial class Ra2Game : GameHost
         var top = bottomY - drawHeight;
         var progress = Math.Clamp(structure.BuildProgress, 0f, 1f);
 
-        if (textures.BuildupFrames is { Length: > 0 } buildup)
+        if (textures.BuildupFrames is { Length: > 0 } buildup && (structure.IsUnderConstruction || buildup.Length>1))
         {
 #if NEX_BETA
             var builtSeconds = BuildFrameTime(structure,buildup.Length);
@@ -13270,7 +13278,7 @@ public sealed partial class Ra2Game : GameHost
             // 等进度到 1 切回正常绘制时颜色自然恢复。
             // 打包回基地车是倒放，进度从一开始就比动画长，不能压这层暗色，
             // 否则整栋楼会先「变暗等一会儿」再开始拆
-            if (!structure.IsPacking
+            if (structure.IsUnderConstruction && !structure.IsPacking
                 && builtSeconds >= buildup.Length * BuildupFrameSeconds
                 && art.BuildupEndDark is { } stalledDark)
             {
@@ -13283,7 +13291,7 @@ public sealed partial class Ra2Game : GameHost
             var texture = textures.Frames[0];
 #if NEX_BETA
             bool still = StaticSite(structure);
-            if (still) progress=1f;
+            progress = BuildupProgress(structure);
 #else
             const bool still = false;
 #endif
@@ -13306,14 +13314,18 @@ public sealed partial class Ra2Game : GameHost
                     left, bottomY - revealed, drawWidth, revealed, 0.95f);
 
             // 施工前沿画一条亮黄线，标明当前盖到的高度
-            if (!still) Renderer.Fill(left, bottomY - revealed - 1f, drawWidth, 2f, 0.98f, 0.84f, 0.30f, 0.9f);
+            if (structure.IsUnderConstruction && !still) Renderer.Fill(left, bottomY - revealed - 1f, drawWidth, 2f, 0.98f, 0.84f, 0.30f, 0.9f);
         }
 
-        // 打包回基地车时只是倒放建造动画，不画施工进度条
-        if (structure.IsPacking)
-            return;
+        QueueStructureLabel(structure,StructureLabelX(structure,bottomX),visibleTop);
+    }
 
-        _buildingLabels.Add((structure,StructureLabelX(structure,bottomX),visibleTop,true));
+    // 进度条只属于真实工地。成品播放搭建画面时，选中仍显示实际血量。
+    private void QueueStructureLabel(Structure site,float x,float top)
+    {
+        if (site.IsPacking) return;
+        if (site.IsUnderConstruction || (!_observing && site.Owner==PlayerOwner && site==_world.SelectedStructure))
+            _buildingLabels.Add((site,x,top,site.IsUnderConstruction));
     }
 
     /// <summary>施工进度条：黄色填充，替代耐久条，完工后自动消失。</summary>
@@ -14155,8 +14167,9 @@ public sealed partial class Ra2Game : GameHost
                 ? 1f
                 : ShadowSquash;
             var shadowY = groundY;
-            var shadowLeft = MathF.Round(groundX - shadowAnchorX * shadowScale + ShadowOffsetX + shadowShiftX);
-            var shadowTop = MathF.Round(shadowY - shadowAnchorY * shadowScale * bodyShadowSquash + ShadowOffsetY + shadowShiftY);
+            var shift = sprite.MeshShift.GetValueOrDefault();
+            var shadowLeft = sprite.ProjectOrigin(groundX + (shift.X - shadowAnchorX) * shadowScale + ShadowOffsetX + shadowShiftX);
+            var shadowTop = sprite.ProjectOrigin(shadowY + (shift.Y - shadowAnchorY) * shadowScale * bodyShadowSquash + ShadowOffsetY + shadowShiftY);
             Renderer.Draw(shadowTexture, shadowLeft, shadowTop,
                 shadowTexture.Width * shadowScale, shadowTexture.Height * shadowScale * bodyShadowSquash,
                 shadowAlpha * ObjectShadowAt(groundX + shadowShiftX, groundY + shadowShiftY));
@@ -14368,9 +14381,15 @@ public sealed partial class Ra2Game : GameHost
             var bodyScale = scale * altitudeScale;
 
             // 倾斜与俯仰同样作用在高度上：锚点钉在地面，模型朝上缩短，读作车体歪向冲击方向、机头上下摆
-            topY = MathF.Round(originY - sprite.AnchorY * bodyScale * tiltScale * pitchScaleRatio);
+            // 屏幕落点只舍入一次。偏心座圈跟随车体旋转，车身、炮组和拾取共用同一个落点。
+            if (sprite.MeshShift is { } shift)
+            {
+                originX += shift.X * bodyScale;
+                originY += shift.Y * bodyScale * tiltScale * pitchScaleRatio;
+            }
+            topY = sprite.ProjectOrigin(originY - sprite.AnchorY * bodyScale * tiltScale * pitchScaleRatio);
             flashTexture = sprite.Texture;
-            flashLeft = MathF.Round(originX - sprite.AnchorX * bodyScale);
+            flashLeft = sprite.ProjectOrigin(originX - sprite.AnchorX * bodyScale);
             flashWidth = sprite.Texture.Width * bodyScale;
             flashHeight = sprite.Texture.Height * bodyScale * tiltScale * pitchScaleRatio;
 
@@ -14612,8 +14631,8 @@ public sealed partial class Ra2Game : GameHost
             return;
 
         var sprite = art.Get(facing);
-        Renderer.Draw(sprite.Texture, MathF.Round(originX - sprite.AnchorX * scale),
-            MathF.Round(originY - sprite.AnchorY * scale),
+        Renderer.Draw(sprite.Texture, sprite.ProjectOrigin(originX - sprite.AnchorX * scale),
+            sprite.ProjectOrigin(originY - sprite.AnchorY * scale),
             sprite.Texture.Width * scale, sprite.Texture.Height * scale);
     }
 
@@ -14624,8 +14643,8 @@ public sealed partial class Ra2Game : GameHost
         if (sprite is null)
             return;
 
-        var x = MathF.Round(originX - sprite.AnchorX * scale + offsetX);
-        var y = MathF.Round(originY - sprite.AnchorY * scale * scaleY + offsetY);
+        var x = sprite.ProjectOrigin(originX - sprite.AnchorX * scale + offsetX);
+        var y = sprite.ProjectOrigin(originY - sprite.AnchorY * scale * scaleY + offsetY);
         var width = sprite.Texture.Width * scale;
         var height = sprite.Texture.Height * scale * scaleY;
         Renderer.Draw(sprite.DisplayTexture, x, y, width, height, alpha);

@@ -9,7 +9,8 @@ namespace Nex.App;
 
 public sealed partial class Ra2Game
 {
-    private sealed record ConstructionRequest(string Type, bool Defense, GameWorld.Ruin? Origin);
+    private sealed record ConstructionRequest(string Type, bool Defense, GameWorld.Ruin? Origin,
+        int Slot, int FirstSlot);
     private ConstructionRequest? _constructionChoice;
     private int _constructionPress;
     private readonly Dictionary<string,GameWorld.Ruin> _buildingOrigins = new();
@@ -75,9 +76,13 @@ public sealed partial class Ra2Game
             if (_world.CanStartConstruction(PlayerOwner)) BeginSitePreview(type,origin);
             return;
         }
+        // Drawer shortcuts first select the tab and scroll to the matching blueprint.
+        int slot=Choices.FindIndex(s=>s.Weapon==null && s.Item.StructureType==type);
+        if (slot<First || slot>=First+SidebarCameoRows*2) return;
         _rightPanArmed=_rightPanDragging=false;
         _constructionPress=0;
-        _constructionChoice=new(type,Tab==(int)BuildTab.Defenses,origin);
+        _lastHover=-1;
+        _constructionChoice=new(type,Tab==(int)BuildTab.Defenses,origin,slot,First);
         _sound?.PlayUi();
     }
 
@@ -124,9 +129,16 @@ public sealed partial class Ra2Game
     private void ChooseConstruction(int option)
     {
         if (_constructionChoice is not {} request) return;
-        if (option==0) { _constructionChoice=null; return; }
-        if (ConstructionBlock(request,option==2)!=null) { _sound?.Play("EVA_CannotDeployHere",.8f); return; }
+        _constructionPress=0;
+        if (option!=0 && ConstructionBlock(request,option==2)!=null)
+        {
+            _tipAt=_elapsed;
+            _sound?.Play("EVA_CannotDeployHere",.8f);
+            return;
+        }
         _constructionChoice=null;
+        _lastHover=-1;
+        if (option==0) return;
         if (option==1) { BeginSitePreview(request.Type,request.Origin); return; }
         if (!_world.OrderBuilding(PlayerOwner,request.Type,request.Defense)) { Notice("暂时无法开始建造"); return; }
         if (request.Origin is {} old) _buildingOrigins[request.Type]=old;
@@ -134,65 +146,89 @@ public sealed partial class Ra2Game
         Notice(DeckTitle(request.Type)+" 开始建造，完成后点击图标放置");
     }
 
-    private void HandleConstructionChoice(BattleButton b)
+    private bool ConstructionIconVisible(ConstructionRequest request) =>
+        Tab==(request.Defense ? (int)BuildTab.Defenses : (int)BuildTab.Structures) &&
+        request.FirstSlot==First && request.Slot<First+SidebarCameoRows*2 &&
+        request.Slot<Choices.Count && Choices[request.Slot] is { Weapon:null, Locked:false } slot &&
+        slot.Item.StructureType==request.Type && !SkillModal && !(FlightUI && _avHidden);
+
+    // Coordinates come from the same scaled cameo as the normal sidebar. The centre rule is inert.
+    private int ConstructionOptionAt(ConstructionRequest request)
     {
-        if (b is BattleButton.Cancel or BattleButton.RightDown ||
-            b==BattleButton.Hotkey && Input.EventChord==Key.Escape) ChooseConstruction(0);
-        else if (b==BattleButton.Hotkey && Input.EventChord is '1' or '2') ChooseConstruction(Input.EventChord-'0');
-        else if (b==BattleButton.LeftDown) _constructionPress=ConstructionPanel(false);
-        else if (b==BattleButton.LeftUp)
-        {
-            int hit=ConstructionPanel(false);
-            if (hit>=0 && hit==_constructionPress) ChooseConstruction(hit);
-            _constructionPress=-1;
-        }
+        if (SlotAt()!=request.Slot) return -1;
+        var (_,y,_,h)=BuildButtonRect(request.Slot-First);
+        float dy=Input.MouseY-y-h*.5f;
+        return Math.Abs(dy)<SidebarScale ? 0 : dy<0 ? 1 : 2;
     }
 
-    // Rendering and pointer hit testing share the same scaled rectangles.
-    private int ConstructionPanel(bool draw)
+    private bool HandleConstructionChoice(ConstructionRequest request,BattleButton b)
     {
-        if (_constructionChoice is not {} request) return -1;
-        var g=new OpsCanvas(Input,Width,Height,draw?Renderer:null);
-        const float w=582,h=246,cw=266,ch=128;
-        float x=(g.W-w)*.5f,y=(g.H-h)*.5f;
-        bool close=g.Hit(x+w-91,y+h-43,78,34);
-        int hit=close ? 0 : -1;
-        if (draw)
+        if (b==BattleButton.RightDown || b==BattleButton.Hotkey && Input.EventChord==Key.Escape)
         {
-            var d=BuildingCatalog.Get(request.Type);
-            g.Box(0,0,g.W,g.H,Night,.38f);
-            g.Box(x-4,y+3,w+8,h+5,(0,0,0),.32f);
-            g.Box(x,y,w,h,Night,.99f);
-            g.Corners(x,y,w,h,Ice,15);
-            g.Text(DeckTitle(request.Type)+"  ·  选择建造方式",x+22,y+14,20,Snow,max:360);
-            g.Text($"${d.Cost:N0}    {_world.NewSiteSeconds(d):0.#} 秒",x+w-22,y+19,15,Amber,1,1);
-            g.Text("点击或按 1 / 2 选择      右键或 Esc 取消",x+22,y+h-34,13,Mist);
-            g.Box(x+w-91,y+h-43,78,34,Steel,close?1:.65f);
-            g.Text("取消",x+w-52,y+h-36,15,close?Ice:Snow,1,.5f);
+            ChooseConstruction(0);
+            return true;
         }
-        for (int option=1;option<=2;++option)
+        if (b==BattleButton.Hotkey && Input.EventChord is '1' or '2')
         {
-            bool side=option==2;
-            float l=x+18+(side?cw+14:0),t=y+60;
-            bool hover=g.Hit(l,t,cw,ch);
-            if (hover) hit=option;
-            if (!draw) continue;
-            var reason=ConstructionBlock(request,side);
-            var accent=reason!=null ? Mist : side?Ice:Amber;
-            g.Box(l,t,cw,ch,Steel);
-            if (hover && reason==null) g.Box(l,t,cw,ch,accent,.13f);
-            g.Box(l,t,cw,2,accent,hover?1:.65f);
-            g.Box(l+15,t+17,23,23,accent);
-            g.Text(option.ToString(),l+26.5f,t+17,15,Night,1,.5f);
-            g.Text(side?"先建造，后放置":"先放置，后建造",l+49,t+13,19,Snow);
-            float radius=FogOfWar.SightRadiusForStructure(request.Type);
-            string sight=radius<=0?"该设施不提供视野":BattleRules.Active?.ConstructionSight==true ?
-                $"开工即获得 {radius:0.#} 格视野":"完工后才提供视野";
-            g.Text(side?"在侧栏建造，地图上没有工地":sight,l+15,t+54,14,Snow);
-            g.Text(side?"就绪后点击图标，放置即可使用":"敌军侦察到工地就能识别并攻击",l+15,t+76,14,Snow);
-            g.Text(reason??(side?"按进度扣款":"放置时一次付清"),l+15,t+100,13,reason==null?accent:Red,max:cw-28);
+            ChooseConstruction(Input.EventChord-'0');
+            return true;
         }
-        return hit;
+        if (b==BattleButton.LeftDown)
+        {
+            _constructionPress=ConstructionOptionAt(request);
+            if (_constructionPress>=0) return true;
+            // Another icon or tab can be clicked immediately. A field click only dismisses the buttons.
+            ChooseConstruction(0);
+            return !IsPointerOverInterface() && !(FlightUI && AvPick()!=null);
+        }
+        if (b==BattleButton.LeftUp)
+        {
+            int pressed=_constructionPress;
+            _constructionPress=0;
+            if (pressed>0 && pressed==ConstructionOptionAt(request)) ChooseConstruction(pressed);
+            return true;
+        }
+        if (b is BattleButton.Cancel or BattleButton.Hotkey or BattleButton.Stop or BattleButton.MiddleDown)
+            ChooseConstruction(0);
+        return false;
+    }
+
+    private string ConstructionHint(ConstructionRequest request)
+    {
+        int option=ConstructionOptionAt(request);
+        string title=DeckTitle(request.Type);
+        if (option<=0) return title+"   上方先放置，下方先建造   右键取消";
+        if (ConstructionBlock(request,option==2) is {} reason) return title+"   "+reason;
+        var d=BuildingCatalog.Get(request.Type);
+        string cost=$"{title}   ${d.Cost:N0}  {_world.NewSiteSeconds(d):0.#} 秒   ";
+        if (option==2) return cost+"按进度扣款，放置前无工地、无视野";
+        float radius=FogOfWar.SightRadiusForStructure(request.Type);
+        string sight=radius<=0 ? "无视野" : BattleRules.Active?.ConstructionSight==true ?
+            $"开工即有 {radius:0.#} 格视野" : "完工后提供视野";
+        return cost+"放置付清，"+sight+"，敌军可侦察工地";
+    }
+
+    private void DrawConstructionButtons(ConstructionRequest request,float x,float y,float w,float h)
+    {
+        var g=new OpsCanvas(Input,Width,Height,Renderer,SidebarScale);
+        float left=x/g.S,top=y/g.S,width=w/g.S,half=h/(2*g.S);
+        int hover=ConstructionOptionAt(request);
+        g.Box(left,top,width,half*2,Night,.78f);
+        for (int option=1;option<=2;option++)
+        {
+            bool side=option==2,enabled=ConstructionBlock(request,side)==null;
+            bool hot=enabled && hover==option;
+            var accent=!enabled?Mist:side?Ice:Amber;
+            float row=top+(option-1)*half;
+            float press=hot && _constructionPress==option ? 1 : 0;
+            g.Box(left,row+1,width,half-2,hot?accent:Steel,hot?.98f:.78f);
+            g.Box(left,row+1,2,half-2,accent);
+            g.Box(left+4,row+4+press,12,half-8,hot?Night:accent,enabled?1:.4f);
+            g.Text(side?"2":"1",left+10,row+4+press,11,hot?accent:Night,1,.5f);
+            g.Text(side?"先建造":"先放置",left+width*.5f+8,row+4+press,11.5f,
+                hot?Night:enabled?Snow:Mist,1,.5f,width-17);
+        }
     }
 }
 #endif
+

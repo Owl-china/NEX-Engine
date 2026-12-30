@@ -280,18 +280,33 @@ public sealed partial class Ra2Game
         }
     }
 
-    // 图像、阴影和像素命中使用同一帧。基地车保留原来的跳帧和倒放。
-    private static bool ScaleBuildup(Structure s)=>!s.IsPacking&&!BuildingCatalog.IsConstructionYard(s.Type)&&
-        BattleRules.Active?.Options.Has("ScaleBuildup",true)!=false;
+    // 侧栏成品落地即上线。楼体、阴影和点选使用相同的对局时钟，暂停时冻结，镜头移回时不重播。
+    internal static float PlacementFraction(Structure site,float now)
+    {
+        if (site.SidebarPlacedAt is not float start || site.IsDead || site.IsUnderConstruction || site.IsPacking ||
+            BattleRules.Active is not {PlacementBuildupSeconds:>0} rules) return 1f;
+        return Math.Clamp((now-start)/rules.PlacementBuildupSeconds,0f,1f);
+    }
 
-    private static bool StaticSite(Structure s)=>!s.IsPacking&&!BuildingCatalog.IsConstructionYard(s.Type)&&
-        BattleRules.Active?.StaticConstruction==true;
+    private float PlacementProgress(Structure s)=>PlacementFraction(s,_world.MatchSeconds);
+    private bool ShowsBuildup(Structure s)=>s.IsUnderConstruction || PlacementProgress(s)<1f;
 
-    private static float BuildFrameTime(Structure s,int frames)=>StaticSite(s)?frames*BuildupFrameSeconds:ScaleBuildup(s)?
-        Math.Clamp(s.BuildProgress,0f,1f)*frames*BuildupFrameSeconds:
+    // 基地车展开和收起始终保留素材原有的跳帧和倒放。
+    private static bool ScaleBuildup(Structure s)=>!s.IsUnderConstruction ||
+        (!s.IsPacking&&!BuildingCatalog.IsConstructionYard(s.Type)&&
+         BattleRules.Active?.Options.Has("ScaleBuildup",true)!=false);
+
+    private static bool StaticSite(Structure s)=>s.IsUnderConstruction&&!s.IsPacking&&
+        !BuildingCatalog.IsConstructionYard(s.Type)&&BattleRules.Active?.StaticConstruction==true;
+
+    private float BuildupProgress(Structure s)=>!s.IsUnderConstruction ? PlacementProgress(s) :
+        StaticSite(s) ? 1f : Math.Clamp(s.BuildProgress,0f,1f);
+
+    private float BuildFrameTime(Structure s,int frames)=>
+        StaticSite(s)||ScaleBuildup(s) ? BuildupProgress(s)*frames*BuildupFrameSeconds :
         Math.Clamp(s.BuildProgress,0f,1f)*s.BuildSeconds+s.BuildupSkipSeconds;
 
-    private static (float Time,float Duration,int Index) V1BuildPose(Structure s,V1Layout m)
+    private (float Time,float Duration,int Index) V1BuildPose(Structure s,V1Layout m)
     {
         float time=BuildFrameTime(s,m.Count);
         float duration=m.Count*BuildupFrameSeconds;
@@ -299,9 +314,13 @@ public sealed partial class Ra2Game
         return (time,duration,duration<=0 ? 0 : Math.Clamp((int)(time/duration*m.Count),0,m.Count-1));
     }
 
+    private static bool UseV1Buildup(Structure s,V1Layout m)=>s.IsUnderConstruction ||
+        (s.Type!=BuildingCatalog.ConcreteWall && m.Count>1 && m.Columns>0);
+
     private bool DrawV1Construction(Structure s,V1Sprite sprite,float x,float y,float centerX,bool ground)
     {
         var m = sprite.Layout;
+        if (!UseV1Buildup(s,m)) return false;
         var (time,duration,k) = V1BuildPose(s,m);
         if (duration<=0) return false;
         // GAWALL has no original Buildup. Keep its finished sprite still during construction.
@@ -309,7 +328,7 @@ public sealed partial class Ra2Game
         {
             DrawV1(sprite,x,y,1,s.X,s.Y,ground:ground);
             if (ground) return true;
-            if (!s.IsPacking && time>=duration && sprite.Dark is {} dark)
+            if (s.IsUnderConstruction && !s.IsPacking && time>=duration && sprite.Dark is {} dark)
                 Renderer.Draw(dark,x,y,m.W*Zoom,m.H*Zoom,BuildupStalledDarkAlpha);
         }
         else
@@ -333,7 +352,7 @@ public sealed partial class Ra2Game
             int bw=m.Bw*sprite.MotionScale, bh=m.Bh*sprite.MotionScale;
             Renderer.DrawRegion(sprite.Motion!,col*bw,row*bh,bw,bh,u,v,m.Bw*Zoom,m.Bh*Zoom);
         }
-        if (!s.IsPacking) _buildingLabels.Add((s,centerX,y,true));
+        QueueStructureLabel(s,centerX,y);
         return true;
     }
 

@@ -77,6 +77,7 @@ public sealed partial class MeshModel
             for (int i = 0; i < sprites.Length; i++)
             {
                 sprites[i] = ToSprite(frames[i], brightness);
+                sprites[i].MeshShift = Placement.Screen(MathF.Tau * i / frames.Length, cellWidth);
             }
         }
         else
@@ -84,7 +85,7 @@ public sealed partial class MeshModel
             for (int i = 0; i < sprites.Length; i++)
             {
                 var angle = MathF.PI * 2f * i / sprites.Length;
-                sprites[i] = VoxelSprite.FromRaster(Render(include, angle, cellWidth), brightness);
+                sprites[i] = BakeFacing(include, angle, cellWidth, brightness);
             }
         }
         return sprites;
@@ -93,6 +94,7 @@ public sealed partial class MeshModel
     private static VoxelSprite ToSprite((VoxelRaster Frame, VoxelRaster Detail) pair, float brightness = 1f)
     {
         var sprite = VoxelSprite.FromRaster(pair.Frame, brightness);
+        sprite.MeshShift = Vector2.Zero;
         var image = pair.Detail;
         if (image.Width > 0)
             sprite.Detail = Texture.FromLinearPixels(image.Width, image.Height, image.Pixels);
@@ -278,9 +280,10 @@ public sealed partial class MeshModel
 
         var left = MathF.Floor(minX) - Padding;
         var top = MathF.Floor(minY) - Padding;
-        if (moving != null)
+        if (moving != null || AlignCanvas)
         {
-            // 同一方向的全部滑动姿态共用整像素锚点，后坐时固定件不会跳动。
+            // 基础帧的锚点是整数。先把所有层的裁图边界对齐到同一采样网格，
+            // 再降采样，避免车身和炮塔分别丢掉半像素或在相邻方向上来回跳。
             left = MathF.Floor(left / Supersample) * Supersample;
             top = MathF.Floor(top / Supersample) * Supersample;
             maxX = MathF.Ceiling(maxX / Supersample) * Supersample;

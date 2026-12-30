@@ -14,6 +14,17 @@ internal static class SceneOrderTests
         t.Equal(239.5f, TerrainCover.Lip(-.5f,243,4,242), "崖沿投影随横向位置变化");
         t.Check(float.IsPositiveInfinity(TerrainCover.Lip(1,243,4,242)), "投影列在菱形外");
         t.Check(float.IsPositiveInfinity(TerrainCover.Lip(0,243,4,245)), "已走出崖脚的单位不被回挡");
+        // TRN01T 的 2×2 电厂 (48,93) 深度 143，左边缘与六级岩地 (49,96) 相交。
+        var tops=new int[100];
+        System.Array.Fill(tops, 90);
+        TerrainCover.AddLip(tops,0,0,40,30,-138*15,145,6,143);
+        t.Check(tops[40]==15 && tops[69]==30 && tops[70]==90,
+            "电厂左侧按前景岩格轮廓裁切，菱形外的地基保留");
+        TerrainCover.AddLip(tops,0,0,60,30,-138*15,147,6,143);
+        t.Check(tops[40]==15 && tops[80]==55,
+            "多重崖沿取最上缘，中心以下的地基、阴影及车体仍需遮挡");
+        TerrainCover.AddLip(tops,0,0,90,30,-138*15,145,6,147);
+        t.Check(tops[90]==90, "崖前单位的下缘不受后方岩格影响");
         var dem = new byte[256*256*2];
         for(int i=127;i<=128;++i) dem[(130*256+i)*2+1]=32;
         var ridge = new TerrainCover.Ridge(dem);

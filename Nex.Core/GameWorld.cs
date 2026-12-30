@@ -195,6 +195,8 @@ public sealed partial class GameWorld
 
     private readonly List<Unit> _units = new();
     private readonly List<Structure> _structures = new();
+    // 建造通过检查后，每格只有一座存活建筑。空地图不分配，首次占用时才开这一行。
+    private Structure?[]?[]? _structureRows;
     private readonly Dictionary<int, int> _ore = new();
     private readonly Dictionary<int, HarvestJob> _jobs = new();
 
@@ -831,6 +833,7 @@ public sealed partial class GameWorld
             if (SelectedStructure == structure)
                 SelectedStructure = null;
 
+            UnindexStructure(structure);
             _repairs.Remove(structure.Id);
 #if NEX_BETA
             _refineries.Remove(structure.Id);
@@ -1799,6 +1802,7 @@ public sealed partial class GameWorld
         ObstacleRevision++;
 #endif
         _structures.Remove(structure);
+        UnindexStructure(structure);
 #if NEX_BETA
         _gapPresenceDirty = true;
 #endif
@@ -2055,11 +2059,7 @@ public sealed partial class GameWorld
         var cellX = (int)MathF.Floor(x);
         var cellY = (int)MathF.Floor(y);
 
-        foreach (var structure in _structures)
-            if (!structure.IsDead && structure.Contains(cellX, cellY))
-                return structure;
-
-        return null;
+        return LiveStructureAt(cellX, cellY);
     }
 
     /// <summary>返回距离指定格坐标最近的存活单位，超出半径则返回 null。</summary>
@@ -2479,6 +2479,7 @@ public sealed partial class GameWorld
         ObstacleRevision++;
 #endif
         _structures.Add(structure);
+        IndexStructure(structure);
 #if NEX_BETA
         _gapPresenceDirty = true;
 #endif
@@ -2738,27 +2739,42 @@ public sealed partial class GameWorld
 #endif
     }
 
-    public bool IsOccupied(int x, int y)
+    private void IndexStructure(Structure site)
     {
-        foreach (var structure in _structures)
-            if (!structure.IsDead && structure.Contains(x, y))
-                return true;
-
-        return false;
+        _structureRows ??= new Structure?[Height][];
+        for (int y = site.Y; y < site.Y + site.Height; y++)
+        {
+            var row = _structureRows[y] ??= new Structure?[Width];
+            Array.Fill(row, site, site.X, site.Width);
+        }
     }
+
+    private void UnindexStructure(Structure site)
+    {
+        // 残骸清理前原位置可能已经重建，旧对象不得清除新地基。
+        for (int y = site.Y; y < site.Y + site.Height; y++)
+        {
+            var row = _structureRows![y]!;
+            for (int x = site.X; x < site.X + site.Width; x++)
+                if (row[x] == site) row[x] = null;
+        }
+    }
+
+    private Structure? LiveStructureAt(int x, int y)
+    {
+        if (_structureRows is null || !IsInside(x, y)) return null;
+        var site = _structureRows[y]?[x];
+        return site is { IsDead: false } ? site : null;
+    }
+
+    public bool IsOccupied(int x, int y) => LiveStructureAt(x, y) != null;
 
     /// <summary>
     /// 寻路与站位用的建筑阻挡判定。门口格虽然属于建筑占地（不能在上面盖楼），
     /// 但对单位来说是坡道，载具与步兵可以横穿，因此不算阻挡。
     /// </summary>
-    private bool IsBlockedByStructure(int x, int y)
-    {
-        foreach (var structure in _structures)
-            if (!structure.IsDead && structure.Contains(x, y) && !structure.IsDoorCell(x, y))
-                return true;
-
-        return false;
-    }
+    private bool IsBlockedByStructure(int x, int y) =>
+        LiveStructureAt(x, y) is { } site && !site.IsDoorCell(x, y);
 
     // ---------- 地形 ----------
 
@@ -3967,7 +3983,7 @@ public sealed partial class GameWorld
         return IsPassable(x,y,unit?.CanCrushDecorations??false,unit?.IsHovering??false,unit?.IsNaval??false);
     }
 
-    private List<(int X, int Y)> ExemptCells(Unit unit)
+    private List<(int X, int Y)> ExemptCells(Unit unit, List<(int X, int Y)>? buffer = null)
     {
         // 步兵走 2×2 小格：只需豁免自己脚下那一个小格
         if (!unit.IsVehicle)
@@ -3977,11 +3993,15 @@ public sealed partial class GameWorld
             return new List<(int X, int Y)>(1) { (sx, sy) };
         }
 
-        var cells = FootprintCells(unit);
-        var exempt = new List<(int X, int Y)>(cells.Count);
+        var cells = buffer ?? new List<(int X, int Y)>(4);
+        cells.Clear();
+        FootprintCells(unit, cells);
 
-        foreach (var cell in cells)
+        // 保序压实，保留自身独占的格子。同伴共享的格子仍要挡路。
+        int keep = 0;
+        for (int i = 0; i < cells.Count; i++)
         {
+            var cell = cells[i];
             var shared = false;
             if (!IsInside(cell.X, cell.Y))
                 continue;
@@ -3996,17 +4016,18 @@ public sealed partial class GameWorld
                 }
             }
 
-            if (!shared)
-                exempt.Add(cell);
+            if (shared) continue;
+            if (keep != i) cells[keep] = cell;
+            keep++;
         }
 
-        return exempt;
+        cells.RemoveRange(keep, cells.Count - keep);
+        return cells;
     }
 
     /// <summary>单位当前占地盖到的格子：绕行时这些格是自己站着的地方，不能当障碍。</summary>
-    private static List<(int X, int Y)> FootprintCells(Unit unit)
+    private static void FootprintCells(Unit unit, List<(int X, int Y)> cells)
     {
-        var cells = new List<(int X, int Y)>(4);
         var box = FootprintBox.At(unit, unit.X, unit.Y);
         var minX = (int)MathF.Floor(unit.X - box.ExtentX);
         var maxX = (int)MathF.Floor(unit.X + box.ExtentX);
@@ -4023,8 +4044,6 @@ public sealed partial class GameWorld
         var centerY = (int)MathF.Floor(unit.Y);
         if (!cells.Contains((centerX, centerY)))
             cells.Add((centerX, centerY));
-
-        return cells;
     }
 
     /// <summary>浮点站位是否落在可通行格内（地形与建筑）。</summary>
@@ -5406,25 +5425,8 @@ public sealed partial class GameWorld
         return dx * dx + dy * dy;
     }
 
-    private static (float X, float Y)[] ToWaypoints(List<(int X, int Y)> cells)
-    {
-        var waypoints = new (float X, float Y)[cells.Count];
-        for (var i = 0; i < cells.Count; i++)
-            waypoints[i] = (cells[i].X + 0.5f, cells[i].Y + 0.5f);
-
-        return waypoints;
-    }
-
-    /// <summary>网格路点换算成单位坐标：格心 = (g + 0.5) / resolution（小格为 0.25/0.75）。</summary>
-    private static (float X, float Y)[] ToWaypoints(List<(int X, int Y)> cells, int resolution)
-    {
-        var waypoints = new (float X, float Y)[cells.Count];
-        var scale = 1f / resolution;
-        for (var i = 0; i < cells.Count; i++)
-            waypoints[i] = ((cells[i].X + 0.5f) * scale, (cells[i].Y + 0.5f) * scale);
-
-        return waypoints;
-    }
+    private static Unit.WaypointSource ToWaypoints(List<(int X, int Y)> cells, int resolution) =>
+        new(cells, resolution);
 
     /// <summary>
     /// 以点击格为圆心逐圈向外扫描，收集指定数量的互不重复、可通行的队形槽位。
@@ -6823,6 +6825,7 @@ public sealed partial class GameWorld
             ObstacleRevision++;
 #endif
             _structures.RemoveAt(i);
+            UnindexStructure(structure);
 #if NEX_BETA
             _gapPresenceDirty = true;
 #endif
@@ -10424,12 +10427,7 @@ public sealed partial class GameWorld
         if (cells is null || cells.Count == 0)
             return;
 
-        var waypoints = new (float X, float Y)[cells.Count];
-        var scale = 1f / resolution;
-        for (var i = 0; i < cells.Count; i++)
-            waypoints[i] = ((cells[i].X + 0.5f) * scale, (cells[i].Y + 0.5f) * scale);
-
-        unit.ChaseAlong(waypoints);
+        unit.ChaseAlong(ToWaypoints(cells, resolution));
     }
 
     private static (float X, float Y) RefineryLanding(Structure refinery, int slot)
