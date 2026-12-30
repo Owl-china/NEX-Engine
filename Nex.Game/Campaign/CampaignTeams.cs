@@ -27,6 +27,35 @@ internal sealed class CampaignTeams
     internal Func<int,string?>? BuildingCode;
     internal Func<Structure,string?>? OriginalBuilding;
     internal Func<bool>? Locked;
+    internal Func<string,MapWaypoint?>? BaseCenter;
+    internal Action<Unit,int>? Flash;
+    internal Action<int,int>? Center;
+    internal Action<bool,int>? Media;
+    internal Func<string,string,bool>? Civilian;
+    internal Action<Unit,string>? ChangeModel;
+    internal Func<Unit,string?>? OriginalUnit;
+    private readonly Dictionary<string,(int? Air,int? Infantry)> ratios=new(Names);
+    public void SetRatio(string house,bool aircraft,int percent)
+    {
+        int ratio=Math.Clamp(percent,0,100);
+        var old=ratios.GetValueOrDefault(house);
+        ratios[house]=aircraft?(ratio,old.Infantry):(old.Air,ratio);
+    }
+    private bool FitsRatio(string house,List<Unit> group)
+    {
+        if(!ratios.TryGetValue(house,out var ratio))return true;
+        bool air=group[0].IsAircraft,infantry=!air && !group[0].IsVehicle;
+        int? limit=air?ratio.Air:infantry?ratio.Infantry:null;
+        if(limit==null)return true;
+        int total=0,matching=0;
+        foreach(var s in active)
+        {
+            if(s.Released || s.Members.Count==0 || !Names.Equals(country?.Invoke(s.Members[0]),house))continue;
+            var u=s.Members[0];total++;
+            if(air?u.IsAircraft:!u.IsAircraft&&!u.IsVehicle)matching++;
+        }
+        return matching*100<limit.Value*(total+1);
+    }
     private readonly RuleRow options;
     private readonly HashSet<string> defined=new(Names),automatic=new(Names);
     private readonly HashSet<string> exited=new(Names),completed=new(Names),destroyed=new(Names);
@@ -35,6 +64,13 @@ internal sealed class CampaignTeams
     private readonly Dictionary<string,Order[]> programs=new(Names);
     private readonly float tick,timeout,guardRadius,arrival;
     private float elapsed,nextAuto;
+    internal readonly Dictionary<string,int> Issues=new(Names);
+    private bool Report(string kind,string id,int n=1)
+    {
+        var key=kind+":"+id;
+        Issues[key]=Issues.GetValueOrDefault(key)+n;
+        return false;
+    }
     public int SkippedMembers { get; private set; }
     public int UnhandledOrders { get; private set; }
     public bool Completed(string teamId)=>completed.Contains(teamId);
@@ -46,9 +82,9 @@ internal sealed class CampaignTeams
     private readonly record struct Order(string Command,int Argument);
     private sealed class Squad(string id,List<Unit> members,Order[] orders)
     {
-        public readonly string Id=id;
+        public string Id=id;
         public readonly List<Unit> Members=members;
-        public readonly Order[] Program=orders;
+        public Order[] Program=orders;
         public int Index;
         public float Wait;
         public bool Issued,Released;
@@ -148,18 +184,24 @@ internal sealed class CampaignTeams
         return Create(teamId,mode,waypoint);
     }
 
-    private bool Create(string id,string mode,string waypoint)
+    private bool Create(string id,string mode,string waypoint,bool auto=false)
     {
         if(!defined.Contains(id) || scenario.GetSection(id) is not {} team ||
             Field(team,"TaskForce") is not {} forceId || scenario.GetSection(forceId) is not {} force ||
-            House(team) is not {} house)return false;
+            House(team) is not {} house)return Report("Definition",id);
         int side=owner(house);
-        if(side<0)return false;
+        if(side<0 && Civilian==null)return Report("House",house);
         var origin=Point(Waypoint(mode is "AtWaypoint" or "Chrono"?waypoint:Field(team,"Waypoint")));
         bool recruit=mode=="Recruit";
-        if(!recruit && origin==null)return false;
+        if(!recruit && origin==null)return Report("Origin",id);
         string tag=Field(team,"Tag")??"";
         var members=new List<Unit>();
+        var program=Orders(Field(team,"Script"));
+        bool preloaded=program.FirstOrDefault(op=>op.Command is "Load" or "Unload").Command=="Unload";
+        bool atSea=options.Has("BoardAtSea",true) && !program.Any(o=>o.Command=="Load") &&
+            origin!=null && world.IsInside(origin.X,origin.Y) && world.TerrainAt(origin.X,origin.Y)==TerrainType.Water;
+        bool embark=!recruit && options.Has("EmbarkAtOrigin",true) && (preloaded || atSea || team.ReadBool("UseTransportOrigin"));
+        var passengers=new List<(string Code,string Type)>();
         int remaining=options.Int("MemberLimit",128,1,512);
         var occupied=new HashSet<(int,int)>();
         if(!recruit)foreach(var actor in world.Units)
@@ -171,9 +213,10 @@ internal sealed class CampaignTeams
             count=Math.Min(remaining,count);
             remaining-=count;
             string code=p[1];
+            if(side<0 && Civilian?.Invoke(house,code)!=true){Report("House",house);continue;}
             string? type=resolve!=null ? resolve(code) :
                 OriginalUnits.Active?.Excluded(code)==true ? null : MapScenario.EngineName(code);
-            if(type==null || !canRender(type)){SkippedMembers+=count;continue;}
+            if(type==null || !canRender(type)){Report("Profile",code,count);SkippedMembers+=count;continue;}
             for(int i=0;i<count;i++)
             {
                 Unit? actor;
@@ -181,28 +224,39 @@ internal sealed class CampaignTeams
                 {
                     actor=world.Units.Where(u=>u.Owner==side && !u.IsDead && !u.IsLoaded && !busy.Contains(u) &&
                         !members.Contains(u) && Names.Equals(u.ProfileType,type) &&
+                        (OriginalUnit?.Invoke(u) is not {} original || Names.Equals(original,code) || Names.Equals(original,type)) &&
                         (country?.Invoke(u) is not {} current || Names.Equals(current,house)))
                         .MinBy(u=>origin==null ? 0 : Distance(u,origin.X+.5f,origin.Y+.5f));
                     if(actor==null)break;
                 }
                 else
                 {
-                    if(Placement(type,origin!,occupied) is not {} pos){SkippedMembers++;continue;}
+                    if(Placement(type,origin!,occupied) is not {} pos)
+                    {
+                        if(embark && options.Has("BoardAtSea",true))passengers.Add((code,type));
+                        else {Report("Placement",code);SkippedMembers++;}
+                        continue;
+                    }
                     occupied.Add(pos);
                     actor=world.SpawnProfile(type,side,pos.X+.5f,pos.Y+.5f,options.Value("FallbackSpeed",1.6f,.1f,30));
                     actor.CanRetreat=false;
+                    if(options.Has("MapPassengers",true) && scenario.GetSection(code)?.ReadInt("Passengers",-1) is >=0 and int capacity)
+                        actor.ConfigureTransport(actor.IsNaval,Math.Min(capacity,512));
                 }
                 members.Add(actor);
-                if(!recruit || tag.Length>0)register?.Invoke(actor,house,tag,code);
+                if(!recruit)register?.Invoke(actor,house,tag,code);
             }
             if(remaining==0)break;
         }
-        if(members.Count==0)return false;
-        var program=Orders(Field(team,"Script"));
-        // A team may be preloaded even without a separate transport entry point.
-        // If the first cargo command is Load, its own boarding order must run instead.
-        bool preloaded=program.FirstOrDefault(op=>op.Command is "Load" or "Unload").Command=="Unload";
-        if(!recruit && options.Has("EmbarkAtOrigin",true) && (preloaded || team.ReadBool("UseTransportOrigin")))
+        if(members.Count==0)
+        {
+            foreach(var p in passengers){Report("Placement",p.Code);SkippedMembers++;}
+            return auto?false:Report(recruit?"Recruit":"Spawn",id);
+        }
+        if(auto && !FitsRatio(house,members))return false;
+        if(recruit && tag.Length>0)
+            foreach(var actor in members)register?.Invoke(actor,house,tag,actor.ProfileType);
+        if(embark)
         {
             var transportOrigin=team.ReadBool("UseTransportOrigin") ? Point(Waypoint(Field(team,"TransportWaypoint"))) : null;
             foreach(var transport in members.Where(u=>u.CargoCapacity>0))
@@ -218,6 +272,19 @@ internal sealed class CampaignTeams
                     transport.Cargo.Add(actor);actor.EnterTransport(transport);
                 }
                 transport.RefreshIfvMode();
+            }
+            foreach(var passenger in passengers)
+            {
+                var actor=world.SpawnProfile(passenger.Type,side,origin!.X+.5f,origin.Y+.5f,options.Value("FallbackSpeed",1.6f,.1f,30));
+                var transport=members.FirstOrDefault(u=>u.CargoCapacity>0 && !u.IsLoaded && u.CanCarry(actor));
+                if(transport==null)
+                {
+                    world.WithdrawCampaignUnit(actor);Report("Capacity",passenger.Code);SkippedMembers++;continue;
+                }
+                actor.CanRetreat=false;
+                transport.Cargo.Add(actor);actor.EnterTransport(transport);transport.RefreshIfvMode();
+                members.Add(actor);
+                register?.Invoke(actor,house,tag,passenger.Code);
             }
         }
         var squad=new Squad(id,members,program);
@@ -272,7 +339,7 @@ internal sealed class CampaignTeams
             {
                 if(slots<=0)break;
                 if(active.Count(t=>Names.Equals(t.Id,id)&&!t.Released)<(scenario.GetSection(id)?.ReadInt("Max",1)??1)
-                    && Create(id,"Recruit",""))slots--;
+                    && Create(id,"Recruit","",true))slots--;
             }
         }
         for(int i=active.Count-1;i>=0;i--)
@@ -316,7 +383,20 @@ internal sealed class CampaignTeams
                     Distance(u,end.X,end.Y)>arrival*arrival))return;
             }
             else if(op.Command=="Load" && team.Wait>0 && group.Any(u=>u.BoardingTransport!=null))return;
-            else if(op.Command=="Unload" && team.Wait>0 && group.Any(u=>u.IsUnloading))return;
+            else if(op.Command=="Unload")
+            {
+                if(team.Wait>0 && group.Any(u=>u.IsUnloading))return;
+                if(options.Has("SplitAfterUnload",true))
+                {
+                    for(int i=group.Count-1;i>=0;i--)
+                    {
+                        if((arg&(group[i].CargoCapacity>0?2:1))==0)continue;
+                        busy.Remove(group[i]);group.RemoveAt(i);
+                    }
+                    if(group.Count==0){team.Next(team.Program.Length);return;}
+                }
+            }
+            else if(op.Command=="WaitLoaded" && team.Wait>0 && group.Any(u=>u.CargoCapacity>u.CargoUsed))return;
             else if(op.Command=="Guard" && team.Wait>0)return;
             else if(team.Target is {IsDead:false} target && team.Wait>0 && group.Any(u=>u.Target==target))return;
             team.Next();return;
@@ -344,6 +424,56 @@ internal sealed class CampaignTeams
         }
         switch(op.Command)
         {
+            case "TruckEmpty":case "TruckLoaded":
+                if(Field(settings.GetSection("CampaignTeams"),op.Command) is {} model)
+                    foreach(var u in group)ChangeModel?.Invoke(u,model);
+                break;
+            case "Flash":foreach(var u in group)Flash?.Invoke(u,arg);break;
+            case "Center":Center?.Invoke((int)lead.X,(int)lead.Y);break;
+            case "Speech":case "Sound":Media?.Invoke(op.Command=="Speech",arg);break;
+            case "WaitLoaded":Wait(timeout);return;
+            case "SetGlobal":case "ClearGlobal":signal?.Invoke(op.Command=="SetGlobal"?28:29,arg);break;
+            case "Follow":
+                var escort=world.Units.Where(u=>u.Owner==lead.Owner && !u.IsDead && !u.IsLoaded && !group.Contains(u))
+                    .MinBy(u=>Distance(u,lead.X,lead.Y));
+                if(escort!=null)foreach(var u in group)world.OrderGuard(u,escort,guardRadius);
+                break;
+            case "Scout":
+                var scout=map.Waypoints.Values.Where(w=>world.IsInside(w.X,w.Y) && !world.Fog.IsExplored(w.X,w.Y))
+                    .MinBy(w=>Distance(lead,w.X,w.Y));
+                if(scout!=null){Move(scout.X+.5f,scout.Y+.5f,false);return;}
+                break;
+            case "Script":case "Team":
+                bool change=op.Command=="Team";
+                var next=Field(scenario.GetSection(change?"TeamTypes":"ScriptTypes"),Key(arg));
+                var program=Orders(change && next!=null?Field(scenario.GetSection(next),"Script"):next);
+                if(program.Length==0){UnhandledOrders++;break;}
+                if(change)team.Id=next!;
+                team.Program=program;team.Next(0);return;
+            case "Idle":foreach(var u in group)u.CampaignIdle(arg);break;
+            case "Protect":case "Chrono":
+                bool chrono=op.Command=="Chrono";
+                var weapon=world.Structures.FirstOrDefault(s=>s.Owner==lead.Owner && !s.IsDead && s.IsSuperWeaponReady &&
+                    world.GrantsSupport(s) && GameWorld.SupportFor(s.Type)?["Type"]==(chrono?"ChronoSphere":"IronCurtain"));
+                if(weapon==null)break;
+                if(!chrono){world.FireSuperWeapon(weapon,lead.X,lead.Y);break;}
+                var aim=BuildingCode?.Invoke(arg&65535);
+                var dest=world.Structures.Where(b=>!b.IsDead && b.Owner>=0 && b.Owner!=lead.Owner && aim!=null &&
+                    Names.Equals(aim,OriginalBuilding?.Invoke(b))).MinBy(b=>Distance(b,lead.X,lead.Y));
+                if(dest!=null)world.FireChronoFrom(weapon,lead.X,lead.Y,dest.CenterX,dest.CenterY);
+                break;
+            case "AttackWaypoint":
+                if(Point(arg) is not {} wp){UnhandledOrders++;break;}
+                var mark=world.Structures.FirstOrDefault(b=>!b.IsDead && b.Contains(wp.X,wp.Y));
+                if(mark!=null){Engage(mark);return;}
+                world.OrderAttackGround(group,wp.X+.5f,wp.Y+.5f);break;
+            case "Grinder":case "Reactor":case "TankBunker":
+                var ids=(Field(settings.GetSection("CampaignTeams"),op.Command)??"").Split(',',StringSplitOptions.TrimEntries);
+                var station=world.Structures.Where(s=>!s.IsDead && s.Owner==lead.Owner &&
+                    ids.Contains(OriginalBuilding?.Invoke(s)??"",Names)).MinBy(s=>Distance(s,lead.X,lead.Y));
+                if(station==null)break;
+                if(world.CanGarrison(lead,station)){Engage(station);return;}
+                Move(station.CenterX,station.CenterY,false);return;
             case "Move":case "Patrol":case "AttackGround":
                 if(Point(arg) is not {} p){UnhandledOrders++;break;}
                 if(op.Command=="AttackGround")world.OrderAttackGround(group,p.X+.5f,p.Y+.5f);
@@ -396,16 +526,22 @@ internal sealed class CampaignTeams
                 }
                 break;
             case "Mission":
-                if(arg==11){Engage(NearestEnemy(lead,"Any"));return;}
-                if(arg is 5 or 15)foreach(var u in group)world.OrderGuard(u,null,guardRadius);
-                else if(arg==0)foreach(var u in group)world.OrderStop(u);
-                else UnhandledOrders++;
+                switch(Code("CampaignMissions",arg))
+                {
+                    case "Attack":Engage(NearestEnemy(lead,"Any"));return;
+                    case "Guard":foreach(var u in group)world.OrderGuard(u,null,guardRadius);break;
+                    case "Stop":foreach(var u in group)world.OrderStop(u);break;
+                    case "Harvest":foreach(var u in group)world.OrderHarvest(u);break;
+                    default:UnhandledOrders++;break;
+                }
                 break;
             case "Attack":Engage(NearestEnemy(lead,Code("CampaignTargetClasses",arg)??"Any"));return;
             case "Garrison":
                 Engage(world.Structures.Where(b=>world.CanGarrison(lead,b)).MinBy(b=>Distance(b,lead.X,lead.Y)));return;
             case "HomeBase":case "EnemyBase":case "AttackSite":case "ApproachSite":case "FriendlySite":
                 bool friendly=op.Command is "HomeBase" or "FriendlySite";
+                if(op.Command=="HomeBase" && country?.Invoke(lead) is {} own && BaseCenter?.Invoke(own) is {} home)
+                {Move(home.X+.5f,home.Y+.5f,false);return;}
                 string? siteType=null,original=null;
                 if(op.Command is "AttackSite" or "ApproachSite" or "FriendlySite")
                 {
@@ -427,9 +563,8 @@ internal sealed class CampaignTeams
         team.Next();
     }
 
-    private IDamageable? NearestEnemy(Unit lead,string category)
-    {
-        bool Matches(IDamageable t)=>category switch
+    internal bool InCategory(IDamageable t,int index)=>Matches(t,Code("CampaignTargetClasses",index)??"Any");
+    private static bool Matches(IDamageable t,string category)=>category switch
         {
             "Building"=>t is Structure,
             "Vehicle"=>t is Unit {IsVehicle:true,IsAirTarget:false},
@@ -442,11 +577,13 @@ internal sealed class CampaignTeams
             "Defense"=>t is Structure && BattleRules.For(t.Type)?.Primary!=null,
             _=>true
         };
+    private IDamageable? NearestEnemy(Unit lead,string category)
+    {
         IDamageable? best=null;
         float distance=float.PositiveInfinity;
         void Visit(IDamageable target)
         {
-            if(target.IsDead||target.Owner<0||target.Owner==lead.Owner||!Matches(target))return;
+            if(target.IsDead||target.Owner<0||target.Owner==lead.Owner||!Matches(target,category))return;
             float d=Distance(target,lead.X,lead.Y);
             if(d>=distance)return;
             if(target is Unit u && (u.IsLoaded||!u.Targetable||!lead.CanTargetUnit(u)))return;

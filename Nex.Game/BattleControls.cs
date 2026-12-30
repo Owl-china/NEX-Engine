@@ -34,6 +34,7 @@ public sealed partial class Ra2Game
     private void HandleBattleButton(BattleButton button)
     {
         if (_optionsOpen || CampaignInputLocked) return;
+        if (_constructionChoice != null) { HandleConstructionChoice(button); return; }
         if (button==BattleButton.Hotkey && ChangePowerStyle(Input.EventChord)) return;
         _orders.SampleInput(Input.EventTime);
         // Invalidate velocity before any radar skin can consume the click.

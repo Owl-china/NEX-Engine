@@ -28,7 +28,10 @@ internal sealed class OrbitCamera(ConsoleProfile profile,float? initialLon=null,
         startLon=Longitude;startLat=Latitude;
         aimLon=lon;aimLat=lat;elapsed=0;focusing=true;
     }
-    internal void NudgeZoom(int direction)=>targetZoom=Math.Clamp(targetZoom+direction*profile.ZoomStep,.72f,1.12f);
+    internal static float Detail(float zoom,float limit)=>Smooth((zoom-1)/Max(.01f,limit-1));
+    private void ChangeZoom(float steps,float limit)=>
+        targetZoom=Math.Clamp(targetZoom*Pow(1+profile.ZoomStep,steps),.72f,limit);
+    internal void NudgeZoom(int direction)=>ChangeZoom(direction,profile.MaxZoom);
     internal void Reframe(bool snap=false)
     {
         dragging=false;
@@ -42,12 +45,13 @@ internal sealed class OrbitCamera(ConsoleProfile profile,float? initialLon=null,
         if(turn&&dragging)
         {
             aimLon=Longitude-(g.X-prevX)*profile.Drag/Zoom;
-            aimLat=Math.Clamp(Latitude+(g.Y-prevY)*profile.Drag/Zoom,-85,85);
+            aimLat=Math.Clamp(Latitude+(g.Y-prevY)*profile.Drag/Zoom,-90,90);
         }
-        else if(auto&&motion&&!turn)aimLon=Longitude+profile.Drift*dt;
+        // The camera looks west as the surface spins east.
+        else if(auto&&motion&&!turn)aimLon=Longitude-profile.Drift*dt;
         prevX=g.X;prevY=g.Y;dragging=turn;
         if(over&&input.WheelDelta!=0)
-            targetZoom=Math.Clamp(targetZoom+profile.ZoomStep*input.WheelDelta/120f,.72f,maxZoom);
+            ChangeZoom(input.WheelDelta/120f,maxZoom);
         Zoom=motion?Approach(Zoom,targetZoom,dt,.45f):targetZoom;
         if(focusing&&motion)
         {
@@ -84,6 +88,7 @@ internal sealed class CampaignOrbit
     private readonly Site?[] sites;
     private readonly ConsoleProfile config;
     private readonly OrbitCamera view;
+    private readonly CampaignFlights flights;
     private float moonLon,moonLat=2;
     internal void Synchronize(OrbitPose pose)
     {
@@ -98,11 +103,12 @@ internal sealed class CampaignOrbit
         if(id>=0&&sites[id]!=null)Focus(id);
         else view.Aim(config.Longitude,config.Latitude);
     }
-    private float Radius(DeploymentLayout layout)=>Min(layout.Radius*view.Zoom,layout.MaxRadius);
+    private float Radius(DeploymentLayout layout)=>layout.Radius*Min(view.Zoom,config.MaxZoom);
     internal CampaignOrbit(IReadOnlyList<MapEntry> entries,ConsoleProfile config)
     {
         this.config=config;
         view=new(config);
+        flights=new(config);
         sites=new Site?[entries.Count];
         for(int i=0;i<entries.Count;i++)
         {
@@ -130,28 +136,30 @@ internal sealed class CampaignOrbit
     {
         if(sites[i] is {} site)
         {
-            if(site.Moon)view.Aim(config.Longitude,config.Latitude);
+            if(site.Moon){view.Reframe();view.Aim(config.Longitude,config.Latitude);}
             else view.Aim(site.Longitude,site.Latitude);
         }
     }
     internal static bool Over(OpsCanvas g)=>new DeploymentLayout(g).View.Hit(g);
     internal void Update(OpsCanvas g,InputState input,float dt,bool motion,bool editing)
     {
-        view.Update(g,input,dt,motion,!editing&&Over(g),1.12f,false);
+        view.Update(g,input,dt,motion,!editing&&Over(g),config.MaxZoom,false);
     }
     internal Vector2? Marker(OpsCanvas g,int id)
     {
         if(sites[id] is not {} s)return null;
         var area=new DeploymentLayout(g);
-        if(s.Moon)return area.Moon;
+        if(s.Moon)return area.SatelliteRadius(Radius(area))>6?area.Moon:null;
         Vector3 p=Vector3.TransformNormal(CommandGlobe.Geo(s.Longitude,s.Latitude),
             CommandGlobe.Basis(view.Longitude,view.Latitude));
         if(p.Z<=.025f)return null;
-        return area.Center+new Vector2(p.X,-p.Y)*Radius(area);
+        var position=area.Center+new Vector2(p.X,-p.Y)*Radius(area);
+        return new GlobeWindow(area.View).Contains(position,13)?position:null;
     }
     internal int Pick(OpsCanvas g,IReadOnlyList<int> visible)
     {
         if(!Over(g))return -1;
+        var area=new DeploymentLayout(g);
         int nearest=-1;
         float best=float.MaxValue;
         for(int i=0;i<visible.Count;i++)
@@ -159,7 +167,7 @@ internal sealed class CampaignOrbit
             int id=visible[i];
             if(Marker(g,id) is not {} p)continue;
             float d=Vector2.Distance(p,new(g.X,g.Y));
-            if(d<best&&d<(sites[id]!.Value.Moon?DeploymentLayout.MoonRadius:23)){best=d;nearest=i;}
+            if(d<best&&d<(sites[id]!.Value.Moon?area.SatelliteRadius(Radius(area)):23)){best=d;nearest=i;}
         }
         return nearest;
     }
@@ -180,24 +188,50 @@ internal sealed class CampaignOrbit
         }
         return hit;
     }
+    private static void LensEdge(OpsCanvas g,DeploymentLayout area,float radius)
+    {
+        var b=area.View;
+        float edge=Min(b.W*.5f,b.Y+b.H-area.Center.Y);
+        float strength=Smooth((radius-edge+10)/55);
+        if(strength<=0||g.Labels!=null)return;
+        for(int i=0;i<16;i++)
+        {
+            float inset=2*i;
+            float x=b.X+inset,y=b.Y+inset,w=b.W-inset*2,h=b.H-inset*2;
+            float dim=strength*.92f*Smooth(1-i/16f);
+            g.Box(x,y,w,2,Night,dim);
+            g.Box(x,y+h-2,w,2,Night,dim);
+            g.Box(x,y+2,2,h-4,Night,dim);
+            g.Box(x+w-2,y+2,2,h-4,Night,dim);
+        }
+        g.Corners(b.X+5,b.Y+5,b.W-10,b.H-10,Pale,14,.67f*strength);
+    }
+
     internal void Draw(OpsCanvas g,float time,IReadOnlyList<int> visible,int index,string[] codes,
-        float opacity=1,int preview=-1)
+        float opacity=1,int preview=-1,IReadOnlyList<CampaignRoutes.Group>? groups=null,
+        (byte R,byte G,byte B)? routeInk=null)
     {
         var area=new DeploymentLayout(g);
         var center=area.Center;
         float x=center.X,y=center.Y,r=Radius(area);
-        const float MoonRadius=DeploymentLayout.MoonRadius;
+        float moonRadius=area.SatelliteRadius(r);
         OrbitSky.Draw(g,center,time);
         var satellite=area.Moon;
         if(g.Labels==null)
         {
-            CommandGlobe.Shared.Draw(g,x,y,r,view.Longitude,view.Latitude,time);
-            CommandGlobe.Shared.Draw(g,satellite.X,satellite.Y,MoonRadius,moonLon,moonLat,time,true);
+            CommandGlobe.Shared.Draw(g,x,y,r,view.Longitude,view.Latitude,time,false,OrbitMotion.MapLight,
+                new GlobeWindow(area.View),OrbitCamera.Detail(view.Zoom,config.MaxZoom));
+            if(moonRadius>1)CommandGlobe.Shared.Draw(g,satellite.X,satellite.Y,moonRadius,moonLon,moonLat,time,true);
         }
         g=g with {Opacity=opacity};
         int hot=preview>=0?preview:Pick(g,visible);
         int top=hot>=0?hot:index;
-        for(int j=0;j<=visible.Count&&visible.Count>0;j++)
+        if(top<0||top>=visible.Count){LensEdge(g,area,r);return;}
+        var chapter=CampaignFlights.Chapter(groups,top,visible.Count);
+        if(g.Labels==null&&config.ShowFlights)
+            flights.Draw(g,area,r,CommandGlobe.Basis(view.Longitude,view.Latitude),sites,visible,chapter,top);
+        LensEdge(g,area,r);
+        for(int j=0;j<=visible.Count;j++)
         {
             if(j==top)continue;
             int i=j==visible.Count?top:j,id=visible[i];
@@ -208,12 +242,14 @@ internal sealed class CampaignOrbit
             if(moon)
             {
                 var ink=i==top?col:Pale;
-                float baseline=p.Y+MoonRadius+8;
+                float baseline=p.Y+moonRadius+8;
                 g.Text(i==top?codes[id]+"  "+Region(id):"月球",p.X,baseline,14,ink,1,.5f,118);
                 if(i==top)g.Line(p.X-42,baseline+23,p.X+42,baseline+23,ink,1,1.5f);
                 continue;
             }
-            float size=current?10:hot==i?9:5;
+            bool local=chapter.Contains(i);
+            float size=current?10:hot==i?9:local?5:3.5f;
+            if(!current&&hot!=i&&local)col=routeInk??Ice;
             if(current || hot==i)
             {
                 float beat=CommandSettings.Motion?.5f+.5f*Sin(4*time):.5f;
@@ -221,8 +257,8 @@ internal sealed class CampaignOrbit
                 g.Ring(p.X,p.Y,14+3*beat,14+3*beat,col,.69f-.38f*beat,32);
             }
             g.Dot(p.X,p.Y,size+1,Night,.92f);
-            g.Dot(p.X,p.Y,current?4:2.6f,col);
-            g.Ring(p.X,p.Y,size,size,col,.95f,28);
+            g.Dot(p.X,p.Y,current?4:local?2.6f:1.6f,col,local?1:.66f);
+            g.Ring(p.X,p.Y,size,size,col,local?.95f:.62f,28);
             if(i!=top)continue;
             const float badge=173;
             bool toLeft=p.X+badge+36>area.Brief.X;

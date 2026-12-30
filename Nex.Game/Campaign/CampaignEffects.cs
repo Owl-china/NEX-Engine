@@ -88,6 +88,11 @@ internal sealed partial class CampaignSession
         var targets=Opening.Objects.Where(o=>o.Spawned && Live(o) && o.Owner>=0 && o.Owner!=side &&
             o.Unit is not {IsLoaded:true}).ToArray();
         objectives.TryGetValue(house,out var preferred);
+        if(quarries.TryGetValue(house,out int category) && teams!=null)
+        {
+            var subset=targets.Where(o=>teams.InCategory((IDamageable?)o.Unit??o.Structure!,category)).ToArray();
+            if(subset.Length>0)targets=subset;
+        }
         foreach(var o in Group(house))
         {
             if(o.Unit is not {IsLoaded:false} u)continue;
@@ -139,6 +144,20 @@ internal sealed partial class CampaignSession
         {
             case "Win":case "Lose":
                 if(target.Length>0 && Matches(target,Opening.PlayerHouse))world.FinishMission(op=="Win");
+                return;
+            case "View":SetView(a.P3,a.P4,a.P5,a.P6);return;
+            case "Blackout":
+                if(Matches(source,Opening.PlayerHouse))radarUntil=world.MatchSeconds+Frames(a.Number);
+                return;
+            case "Quarry":quarries[source]=a.Number;return;
+            case "AircraftRatio":case "InfantryRatio":
+                teams!.SetRatio(source,op=="AircraftRatio",a.Number);return;
+            case "ChronoTint":tintUntil=world.MatchSeconds+Frames(a.Number);return;
+            case "ClearMarks":ClearMarks?.Invoke();return;
+            case "Storm":
+                var focus=Point()??map.Waypoints.GetValueOrDefault(98);
+                if(focus!=null)world.StartCampaignStorm(focus.X,focus.Y,Frames(a.Number));
+                else unsupported.Add("A44:no waypoint");
                 return;
             case "Production":StartBasePlan(target);return;
             case "StartAuto":if(target.Length>0)teams!.StartAutomatic(target);return;
@@ -202,6 +221,13 @@ internal sealed partial class CampaignSession
         {
             switch(op)
             {
+                case "BaseCenter":bases[source]=p;return;
+                case "Particle":
+                    if(Field(settings.GetSection("CampaignParticles"),a.Number.ToString()) is {} fx)
+                        particles[(p.X,p.Y)]=(fx,world.MatchSeconds+Option("ParticleSeconds",90,1,3600),world.MatchSeconds);
+                    else unsupported.Add("Particle:"+a.Number);
+                    return;
+                case "StopParticle":particles.Remove((p.X,p.Y));return;
                 case "Anim":
                     if((uint)a.Number>=(uint)types["Animations"].Length)break;
                     world.ShowCampaignEffect(p.X,p.Y,types["Animations"][a.Number],Option("EffectMilliseconds",750,50,60000)*.001f);
@@ -214,7 +240,7 @@ internal sealed partial class CampaignSession
                 case "Camera":Center?.Invoke(p.X,p.Y);return;
                 case "Explosion":case "Damage":case "Lightning":
                     world.CampaignStrike(p.X,p.Y,op=="Lightning",op=="Lightning"?GameWorld.WeatherStormStrikeDamage:
-                        op=="Damage"?Option("CellDamage",100,0,10000):Option("ExplosionDamage",100,0,10000));
+                        op=="Damage"?Option("CellDamage",100,0,10000)*Option("CellDamageHits",5,1,10):Option("ExplosionDamage",100,0,10000));
                     return;
                 case "Build":
                     if(Opening.Place(a.Value,source,p.X,p.Y,planned:true)==null)unsupported.Add("Site:"+a.Value);

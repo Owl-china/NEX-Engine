@@ -2464,6 +2464,7 @@ public sealed partial class GameWorld
             return null;
 
 #if NEX_BETA
+        if (!complete && cost>0 && BuildingBill(owner,type)!=null) return null;
         if (cost>0 && (!MatchAllowsSite(type) || ExceedsPlayerTechLevel(owner,type,true) || SiteLimitReached(owner,type))) return null;
         if(!complete && cost>0 && BattleRules.For(type) is {} setup &&
             (!IsUnlocked(owner,type) || !WithinBase(owner,x,y,width,height,setup.Adjacent)))return null;
@@ -5948,6 +5949,9 @@ public sealed partial class GameWorld
 #if NEX_BETA
         UpdateStrikeGroups();
 #endif
+#if NEX_BETA
+        AdvanceBuildingOrders(dt);
+#endif
         UpdateConstruction(dt);
         UpdatePacking(dt);
         UpdateRepairs(dt);
@@ -6460,6 +6464,8 @@ public sealed partial class GameWorld
             var target = shell.Target;
 #if NEX_BETA
             if (!shell.DeathShot && shell.FiredWeapon=="RedEye2" && !AirborneTarget(target)) continue;
+            if(CampaignImpact!=null && shell.Damage>0 && shell.Warhead is {CellSpread:>0})
+                CampaignImpact((int)shell.TargetX,(int)shell.TargetY,shell.Damage);
             if (shell.FiredWeapon=="GrandCannonWeapon")
             {
                 if(BattleRules.Active==null)
@@ -8494,6 +8500,7 @@ public sealed partial class GameWorld
     internal void DamageUnit(IDamageable target, float amount, IDamageable? killer = null, DamageOrigin hit = default)
     {
 #if NEX_BETA
+        if(CampaignAttacked!=null && amount>0 && killer!=null)CampaignAttacked(target,killer);
         if (amount > 0 && PowerPresented != null &&
             (target is Unit {IsInvulnerable:true} victim && !victim.ForcedWindLoss(hit.Cause) ||
              target is Structure {IsInvulnerable:true}))
@@ -8919,11 +8926,11 @@ public sealed partial class GameWorld
     }
 
     /// <summary>建筑完工时的附带效果：矿场附送一辆矿车，按当前经济规则处理堵塞的出车口。</summary>
-    private void OnStructureCompleted(Structure structure)
+    private void OnStructureCompleted(Structure structure, bool announce = true)
     {
 #if NEX_BETA
         if(Drawer!=null && structure.Owner==Commander) AddCount(Built,structure.Type);
-        if (structure.Owner == Scenario.PlayerOwner) PushSound("EVA_ConstructionComplete");
+        if (announce && structure.Owner == Scenario.PlayerOwner) PushSound("EVA_ConstructionComplete");
         if (GrantFreeUnit(structure)) return;
 #endif
         if (!BuildingCatalog.IsRefinery(structure.Type))
@@ -9721,7 +9728,7 @@ public sealed partial class GameWorld
     private Unit? FindBestUnitTarget(Unit unit, bool inRangeOnly = false, HashSet<int>? skip = null)
     {
 #if NEX_BETA
-        if (!_multipleOwners) return null;
+        if (!_multipleOwners || CampaignNeutralCeaseFire && unit.Owner==NeutralOwner) return null;
 #endif
         Unit? best = null;
         var bestScore = float.MaxValue;
@@ -9746,7 +9753,8 @@ public sealed partial class GameWorld
                 if (_unitBuckets[bucket].Count == 0 || _bucketOwners[bucket] == unit.Owner) continue;
                 foreach (var other in _unitBuckets[bucket])
                 {
-                    if (other.Owner == unit.Owner || other.IsDead || other.IsLoaded)
+                    if (other.Owner == unit.Owner || other.IsDead || other.IsLoaded ||
+                        CampaignNeutralCeaseFire && other.Owner==NeutralOwner)
                         continue;
 
                     var dx = other.X - unit.X;
@@ -9875,6 +9883,9 @@ public sealed partial class GameWorld
     /// <summary>没有敌军可打时，选择半径内最近的敌方建筑（同样按残血加权）。</summary>
     private Structure? FindBestStructureTarget(Unit unit)
     {
+#if NEX_BETA
+        if(CampaignNeutralCeaseFire && unit.Owner==NeutralOwner)return null;
+#endif
         Structure? best = null;
         var bestScore = float.MaxValue;
 

@@ -13,7 +13,7 @@ namespace Nex.App;
 // A menu visit only reads the media identifiers. No simulation state is shared between visits.
 internal static class CampaignReferences
 {
-    internal static IniFile Metadata(byte[] data)
+    internal static IniFile Metadata(ReadOnlySpan<byte> data)
     {
         using var input=new StringReader(Encoding.Latin1.GetString(data));
         var fields=new StringBuilder();
@@ -49,7 +49,7 @@ internal sealed record CampaignMission(string Scenario,CampaignEdition Edition,s
         (Scenario[0] switch {'A'=>"盟军",'S'=>"苏军",_=>"训练"})+"  "+Scenario.Substring(3,2);
     internal string ShortTitle => Title.Split(['：',':'],2)[^1].Trim();
     internal ReadOnlyMemory<byte> Source {get;init;}
-    internal IniFile ReadScenario()=>IniFile.ParseText(Encoding.Latin1.GetString(Source.Span));
+    internal IniFile ReadScenario()=>CampaignBinding.Load(Scenario,Edition.Expansion,Source.Span,false);
 }
 
 internal sealed class CampaignLibrary
@@ -59,6 +59,7 @@ internal sealed class CampaignLibrary
     private readonly IniSection? config;
     private readonly string? library;
     internal readonly string Root;
+    internal string? InstalledLibrary=>library;
     internal readonly bool PlayOpening;
     internal readonly float Volume;
     internal readonly CampaignEdition Base,Expansion;
@@ -101,7 +102,7 @@ internal sealed class CampaignLibrary
         (config?.ReadBool("IncludeExternalMaps",true)??true) && library!=null ? Path.Combine(library,file) : null;
     public string? Scenario(uint id)=>names.GetValueOrDefault(id);
     public CampaignMission Describe(string name,byte[] data) =>
-        editions[name].Describe(name,CampaignReferences.Metadata(data)) with {Source=data};
+        editions[name].Describe(name,CampaignBinding.Load(name,editions[name].Expansion,data,true)) with {Source=data};
 
     // Explicit secondary button. Never launch a process on selection or on a map action.
     internal string StartInstalledClient(bool expansion)

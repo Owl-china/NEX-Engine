@@ -36,6 +36,13 @@ public sealed partial class Ra2Game
         if(item.StructureType is {} id)
         {
             float work=_world.NewSiteSeconds(BuildingCatalog.Get(id)), delay=_world.SiteOnlineSeconds;
+            if (_world.BuildingBill(PlayerOwner,id) is {} bill)
+            {
+                string stage=locked?"待恢复":bill.Ready?"待放置":bill.Held?"已暂停":bill.Waiting?"等待资金":$"剩余约 {ProductionClock(work*(1-bill.Progress))}";
+                return $"{stage}  ·  已付 ${bill.Paid:N0} / ${item.Cost:N0}";
+            }
+            if (!locked && BattleRules.Active?.ConstructionChoice==true)
+                return $"工期 {work:0.#} 秒  ·  点击选择现场施工或侧栏建造";
             string state=locked?"未解锁":!BuildPlacement.CanSelect(_world,id)?"建造中":
                 !_world.CanStartConstruction(PlayerOwner)?"同时施工已满":
                 item.Cost>_world.Credits?"待补资金":$"约 {ProductionClock(work+delay)} 可用";
@@ -94,12 +101,19 @@ public sealed partial class Ra2Game
         g.Box(x,y,width,32,Steel);
         g.Box(x,y,3,32,accent);
         g.Text(Title(item),x+13,y+5,15,Snow,max:192);
-        g.Text($"${price:N0}   "+(unit?"按进度扣款":"开工全付"),x+width-12,y+6,13,accent,1,1,170);
+        var order=item.StructureType is {} id?_world.BuildingBill(PlayerOwner,id):null;
+        string mode=unit?"按进度扣款":order!=null?"侧栏建造":BattleRules.Active?.ConstructionChoice==true?"选择方式":"开工全付";
+        g.Text($"${price:N0}   "+mode,x+width-12,y+6,13,accent,1,1,170);
         g.Text(BuildEstimate(item,locked),x+13,y+39,14,Snow,max:width-25);
         long pending=_world.OutstandingProduction(PlayerOwner);
         string detail;
         bool alert=locked;
-        if(locked)detail=Needs(item);
+        if(order!=null)
+        {
+            string right=order.Ready||order.Held||!PauseSingleProduct?$"右键撤销返还 ${order.Paid:N0}":"右键暂停";
+            detail=(locked?Needs(item):order.Ready?"左键放置":order.Held?"左键继续":"按进度扣款")+"  ·  "+right;
+        }
+        else if(locked)detail=Needs(item);
         else if(item.StructureType is {} type)
         {
             var grid=_world.PreviewGrid(BuildingCatalog.Get(type));

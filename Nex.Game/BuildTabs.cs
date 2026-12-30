@@ -13,7 +13,7 @@ public enum BuildTab
 }
 
 /// <summary>
-/// 建造面板里的一项。StructureType 非空表示点下去进入放置模式；
+/// 建造面板里的一项。StructureType 非空表示建筑，新建时选择施工方式，成品进入选址。
 /// ProductType 非空表示向 FactoryType 对应的工厂下单生产。
 /// </summary>
 public readonly record struct BuildItem(string? StructureType, string? FactoryType, string? ProductType)

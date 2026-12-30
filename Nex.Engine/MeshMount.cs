@@ -8,21 +8,24 @@ public sealed partial class MeshModel
     /// <summary>一组固定件和一组沿模型前轴后退的部件。先按方向合成，再按滑动位置索引。</summary>
     public (VoxelRaster Frame, VoxelRaster Detail)[][] RenderSlidingDirections(
         Predicate<MeshPart> fixedPart, Predicate<MeshPart> slidingPart, float cellWidth,
-        int directions, float travelPixels, int steps)
+        int directions, float travelPixels, int steps, int? onlyFacing = null)
     {
         if (!float.IsFinite(cellWidth) || cellWidth <= 0) throw new ArgumentOutOfRangeException(nameof(cellWidth));
         if (!float.IsFinite(travelPixels) || travelPixels < 0) throw new ArgumentOutOfRangeException(nameof(travelPixels));
         if (steps is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(steps));
         int count = Math.Max(1, directions);
+        // 预览与游戏共用同一光栅化路径。单方向返回 [后坐位置][0]，角度仍按完整方向数计算。
+        if (onlyFacing.HasValue && (uint)onlyFacing.Value >= (uint)count) throw new ArgumentOutOfRangeException(nameof(onlyFacing));
+        int slots = onlyFacing.HasValue ? 1 : count;
         var frames = new (VoxelRaster Frame, VoxelRaster Detail)[steps + 1][];
-        for (int p = 0; p <= steps; p++) frames[p] = new (VoxelRaster, VoxelRaster)[count];
+        for (int p = 0; p <= steps; p++) frames[p] = new (VoxelRaster, VoxelRaster)[slots];
 
         float scale = cellWidth * _targetCells / _extentXy * Supersample;
         float travel = travelPixels * Supersample / scale;
         bool Included(MeshPart part) => fixedPart(part) || slidingPart(part);
         void Draw(int i)
         {
-            float angle = MathF.Tau * i / count, cos = MathF.Cos(angle), sin = MathF.Sin(angle);
+            float angle = MathF.Tau * (onlyFacing ?? i) / count, cos = MathF.Cos(angle), sin = MathF.Sin(angle);
             var (left, top, width, height) = Canvas(Included, cos, sin, scale, false, slidingPart, travel);
             if (width == 0)
             {
@@ -31,6 +34,8 @@ public sealed partial class MeshModel
                 return;
             }
 
+            // 只让固定件投射阴影。滑动件跟着实际位置接收光照，后坐时没有留在原处的炮管影。
+            var sunlight = CastSurfaceShadow(fixedPart, cos, sin);
             // 基础帧始终使用同样的覆盖采样；高分辨率显示图与拾取图分开。
             void Pass(int factor)
             {
@@ -41,7 +46,7 @@ public sealed partial class MeshModel
                 var rgba = new byte[checked(4*size)];
                 Array.Fill(depth, float.MinValue);
                 foreach (var part in _parts)
-                    if (fixedPart(part)) RasterizePart(part, cos, sin, k, x, y, w, h, depth, rgba, false);
+                    if (fixedPart(part)) RasterizePart(part, cos, sin, k, x, y, w, h, depth, rgba, false, sunlight: sunlight);
 
                 // 每档后坐只重画滑动件。逐样本与固定件同一深度比较后才缩小，不做整张图的前后互换。
                 var scratch = new float[size];
@@ -53,7 +58,7 @@ public sealed partial class MeshModel
                     float offset = travel * p / steps;
                     foreach (var part in _parts)
                         if (slidingPart(part))
-                            RasterizePart(part, cos, sin, k, x, y, w, h, scratch, pixels, false, offset);
+                            RasterizePart(part, cos, sin, k, x, y, w, h, scratch, pixels, false, offset, sunlight);
 
                     var image = Downsample(w, h, pixels, x, y);
                     if (factor == 1)
@@ -69,7 +74,7 @@ public sealed partial class MeshModel
             Pass(1);
             if (DetailTexture && DetailSamples == 2) Pass(Supersample);
         }
-        ForDirections(count, Draw);
+        ForDirections(slots, Draw);
         return frames;
     }
 

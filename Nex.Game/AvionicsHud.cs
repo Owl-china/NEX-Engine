@@ -206,12 +206,17 @@ public sealed partial class Ra2Game
                 warning.Members.C==WeatherType.Clear?12:10,Amber,1,1,280);
     }
 
-    private string OrderStatus(ConsoleOrder j)=>_world.GetStructure(j.Building)?.Disconnected==true?"断电":_world.GetStructure(j.Building)?.FactoryHeld==true?"停线":
+    private string OrderStatus(ConsoleOrder j)=>j.ForPlacement?
+        !BuildPlacement.CanSelect(_world,j.Type)?"待恢复":j.Bill.Ready?"待放置":j.Bill.Held?"暂停":
+        j.Bill.Waiting?"等资金":$"{j.Seconds:0.0}s":
+        _world.GetStructure(j.Building)?.Disconnected==true?"断电":_world.GetStructure(j.Building)?.FactoryHeld==true?"停线":
         j.Bill.Held?"暂停":!j.AtFront?"排队":j.Bill.Waiting?"等资金":j.Bill.Ready?"等出口":$"{j.Seconds:0.0}s";
-    private string OrderSource(ConsoleOrder j)=>j.Carrier>=0?"航母甲板":_world.GetStructure(j.Building) is {} s?DeckTitle(s.Type):"生产线";
+    private string OrderSource(ConsoleOrder j)=>j.ForPlacement?"侧栏":j.Carrier>=0?"航母甲板":_world.GetStructure(j.Building) is {} s?DeckTitle(s.Type):"生产线";
     private void AvSummary(OpsCanvas g)
     {
         _avWork.Clear();
+        for(int t=0;t<2;++t)
+            if(_world.BuildingWork(PlayerOwner,t==1) is {} building)_avWork.Add((null,building));
         foreach(var s in _world.Structures)
             if(s.Owner==PlayerOwner&&s.IsUnderConstruction&&!s.IsPacking&&!s.IsDead)_avWork.Add((s,default));
         _avSites=_avWork.Count;

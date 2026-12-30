@@ -62,6 +62,7 @@
     <Content Include="..\rules\CommandInterface.ini" Link="rules\CommandInterface.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\CampaignMedia.ini" Link="rules\CampaignMedia.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\CampaignPlay.ini" Link="rules\CampaignPlay.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\CampaignMaps\**\*.ini" Link="rules\CampaignMaps\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\KeyCommands.ini" Link="rules\KeyCommands.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\Skills.ini" Link="rules\Skills.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\FlightCrash.json" Link="rules\FlightCrash.json" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />

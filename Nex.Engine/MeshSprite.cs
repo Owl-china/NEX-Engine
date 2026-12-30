@@ -208,7 +208,8 @@ public sealed partial class MeshModel
         var (left, top, width, height) = Canvas(include, cos, sin, scale, ground);
         if (width == 0) return new VoxelRaster(1, 1, new byte[4], 0f, 0f);
 
-        var pixels = DrawParts(include, cos, sin, scale, left, top, width, height, ground);
+        var sunlight = ground ? null : CastSurfaceShadow(include, cos, sin);
+        var pixels = DrawParts(include, cos, sin, scale, left, top, width, height, ground, sunlight);
         var frame = Downsample(width, height, pixels, left, top);
         if (preserveDetail)
         {
@@ -220,7 +221,7 @@ public sealed partial class MeshModel
                 // 原拾取帧、边界和挂点必须保持不变。只为显示在同一投影范围内多取样。
                 int sw = checked(w * Supersample), sh = checked(h * Supersample);
                 var filtered = DrawParts(include, cos, sin, scale * Supersample,
-                    left * Supersample, top * Supersample, sw, sh, false);
+                    left * Supersample, top * Supersample, sw, sh, false, sunlight);
                 raw = Downsample(sw, sh, filtered, left * Supersample, top * Supersample).Pixels;
             }
             else if (w != width || h != height)
@@ -292,7 +293,7 @@ public sealed partial class MeshModel
     }
 
     private byte[] DrawParts(Predicate<MeshPart> include, float cos, float sin, float scale,
-        float left, float top, int width, int height, bool ground)
+        float left, float top, int width, int height, bool ground, SurfaceDepth? sunlight)
     {
         var depth = ground ? Array.Empty<float>() : new float[checked(width * height)];
         var pixels = new byte[checked(width * height * 4)];
@@ -301,7 +302,7 @@ public sealed partial class MeshModel
         foreach (var part in _parts)
         {
             if (include(part))
-                RasterizePart(part, cos, sin, scale, left, top, width, height, depth, pixels, ground);
+                RasterizePart(part, cos, sin, scale, left, top, width, height, depth, pixels, ground, sunlight: sunlight);
         }
         return pixels;
     }
@@ -346,7 +347,8 @@ public sealed partial class MeshModel
     }
 
     private void RasterizePart(MeshPart part, float cos, float sin, float scale,
-        float left, float top, int width, int height, float[] depth, byte[] pixels, bool ground, float slide = 0f)
+        float left, float top, int width, int height, float[] depth, byte[] pixels, bool ground, float slide = 0f,
+        SurfaceDepth? sunlight = null, bool fromLight = false)
     {
         var count = part.VertexCount;
         if (count == 0 || part.Indices.Length < 3)
@@ -372,6 +374,13 @@ public sealed partial class MeshModel
             rotatedX[i] = cos * x - sin * y;
             rotatedY[i] = sin * x + cos * y;
             rotatedZ[i] = z;
+            if (fromLight)
+            {
+                screenX[i] = (rotatedX[i] + sunlight!.Slope.X * z) * scale - left;
+                screenY[i] = (rotatedY[i] + sunlight.Slope.Y * z) * scale - top;
+                depths[i] = z;
+                continue;
+            }
             Screen(rotatedX[i], rotatedY[i], z, scale, ground, out screenX[i], out screenY[i]);
             screenX[i] -= left;
             screenY[i] -= top;
@@ -451,6 +460,7 @@ public sealed partial class MeshModel
                         continue;
 
                     depth[offset] = pixelDepth;
+                    if (fromLight) continue;
 
                     var light = hasNormals
                         ? w0 * lights[i0] + w1 * lights[i1] + w2 * lights[i2]
@@ -470,7 +480,8 @@ public sealed partial class MeshModel
                             SampleTexture(map, u, v, out float mx, out float my, out float mz);
                             SampleTexture(surface, u, v, out float ao, out float roughness, out float metal);
                             light = SurfaceLight(part, i0, i1, i2, w0, w1, w2, cos, sin,
-                                new Vector3(mx, my, mz), bump, light, ao, roughness, metal);
+                                new Vector3(mx, my, mz), bump, light, ao, roughness, metal,
+                                sunlight, (left + sampleX) / scale, (top + sampleY) / scale, pixelDepth);
                         }
                         else if (bump != 0f && material.NormalTexture is { } normal)
                         {

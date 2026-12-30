@@ -284,7 +284,10 @@ public sealed partial class Ra2Game
     private static bool ScaleBuildup(Structure s)=>!s.IsPacking&&!BuildingCatalog.IsConstructionYard(s.Type)&&
         BattleRules.Active?.Options.Has("ScaleBuildup",true)!=false;
 
-    private static float BuildFrameTime(Structure s,int frames)=>ScaleBuildup(s)?
+    private static bool StaticSite(Structure s)=>!s.IsPacking&&!BuildingCatalog.IsConstructionYard(s.Type)&&
+        BattleRules.Active?.StaticConstruction==true;
+
+    private static float BuildFrameTime(Structure s,int frames)=>StaticSite(s)?frames*BuildupFrameSeconds:ScaleBuildup(s)?
         Math.Clamp(s.BuildProgress,0f,1f)*frames*BuildupFrameSeconds:
         Math.Clamp(s.BuildProgress,0f,1f)*s.BuildSeconds+s.BuildupSkipSeconds;
 

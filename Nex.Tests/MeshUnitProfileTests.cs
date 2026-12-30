@@ -13,6 +13,15 @@ internal static class MeshUnitProfileTests
     {
         CheckSurface(t);
         CheckMount(t);
+        var lamp = Vector3.UnitZ;
+        MeshUnitProfile Directed(string s) => MeshUnitProfile.Parse(IniFile.ParseText(
+            "[Mesh]\nGroundShadow=yes\nBuildingLight=yes\nLightDirection=" + s));
+        var fromRight = Directed("3, 0, 4").Shading(lamp);
+        t.EqualFloat(.6f, fromRight.Sun.X, "可选光向在地图坐标中归一化");
+        t.Check(fromRight.ShadowShift.X < 0, "投影跟随主光");
+        t.Check(new[] { "", "0,1", "0,0,0", "1,2,-1", "NaN,1,1", "1,0,.01", "1e30,0,1" }
+            .All(badDirection => Directed(badDirection).Shading(lamp).Sun == lamp), "非法光向跟随建筑");
+        t.Equal(Vector3.Zero, (Directed("3,0,4") with { BuildingLight = false }).Shading(lamp).Sun, "尊重主光总开关");
         var legacy = MeshUnitProfile.Legacy;
         var profile = MeshUnitProfile.Parse(IniFile.ParseText(
             "[Mesh]\nFitBody=yes\nTurretPivot=yes\nMeasureTip=yes\nVisualScale=1.25\nNormalStrength=0.75"));
@@ -24,6 +33,11 @@ internal static class MeshUnitProfileTests
         };
         parts[1] = new MeshPart("turret", parts[1].Positions, parts[1].Normals, parts[1].Uvs,
             parts[1].Indices, parts[1].Material) { NodeOrigin = new Vector3(.5f, .2f, 1) };
+        var preview = (profile with { DetailTexture = true, DetailSamples = 2 }).Prepare(parts).Model;
+        var full = preview.RenderSlidingDirections(MeshUnitProfile.IsTurret, MeshUnitProfile.IsBarrel, 36, 8, 3, 4);
+        var one = preview.RenderSlidingDirections(MeshUnitProfile.IsTurret, MeshUnitProfile.IsBarrel, 36, 8, 3, 4, 5);
+        t.Check(one.Length == 5 && Enumerable.Range(0, 5).All(i => one[i].Length == 1 &&
+            one[i][0].Detail.Pixels.SequenceEqual(full[i][5].Detail.Pixels)), "调光预览逐像素匹配批量方向帧");
         var prior = legacy.Prepare(parts);
         var current = profile.Prepare(parts);
         t.EqualFloat(12, prior.Bounds.ExtentXy, "旧模型仍按整车定尺");
@@ -77,7 +91,7 @@ internal static class MeshUnitProfileTests
             "[Mesh]\nDepthMount=yes\nRecoilSteps=4\nSurfaceMap=yes\nSkyContrast=0.40\nOcclusionStrength=.35\nBuildingLight=yes"));
         t.Check(settings.DepthMount && settings.RecoilSteps == 4 && settings.SurfaceMap, "共深度炮组与表面贴图单独启用");
         var bad = MeshUnitProfile.Parse(IniFile.ParseText(
-            "[Mesh]\nRecoilSteps=0\nSkyContrast=1.1\nOcclusionStrength=NaN"));
+            "[Mesh]\nRecoilSteps=0\nSelfShadow=3\nSkyContrast=1.1\nOcclusionStrength=NaN"));
         t.Equal(MeshUnitProfile.Legacy, bad, "无效采样档数和表面参数回退到旧资产配置");
 
         var turret = MeshScene.Box("turret", -.6f,-.6f,0,.6f,.6f,1.2f,new MeshMaterial(.95f,0,0));
@@ -123,6 +137,16 @@ internal static class MeshUnitProfileTests
             { Tangents = new float[]{1,0,0,1,1,0,0,1,1,0,0,1} };
         VoxelRaster Shade(DecodedImage surface) => new MeshModel(new[]{panel})
             { NormalStrength=1f, Shading=settings.Shading(lamp,surface:surface) }.Render(_=>true,0,30);
+        var blocker = MeshScene.Box("plate", -.22f,.23f,.52f,.22f,.67f,.54f,new MeshMaterial(.25f,.25f,.25f));
+        VoxelRaster Overhang(float strength) => new MeshModel(new[]{panel,blocker})
+            { NormalStrength=1f, Shading=settings.Shading(lamp,surface:bright) with { SelfShadow = strength } }
+            .Render(_=>true,0,72);
+        var cast = Overhang(.8f);
+        var clear = Overhang(0f);
+        t.Check(cast.Pixels.Where((_,i)=>i%4==3).SequenceEqual(clear.Pixels.Where((_,i)=>i%4==3)),
+            "自阴影不改变覆盖");
+        t.Check(cast.Pixels.Zip(clear.Pixels,(a,b)=>b-a).Any(d=>d>20) &&
+            cast.Pixels.Zip(clear.Pixels,(a,b)=>a-b).All(d=>d<=0),"悬空件只削弱被挡直射光");
         var open=Shade(bright);
         var shaded=Shade(dark);
         t.Check(open.Pixels.Where((_,i)=>i%4==0).Max()>shaded.Pixels.Where((_,i)=>i%4==0).Max(),

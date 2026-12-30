@@ -13,8 +13,8 @@ internal static class CommandInterfaceTests
 {
     internal static void Run(TestRunner t)
     {
-        var profile=new ConsoleProfile("[Orbit]\nLongitude=75\nLatitude=15\nDrift=2\n[Motion]\nHover=300\nTransfer=240\n[CampaignLayout]\nStyle=2");
-        t.Check(profile.InitialStyle==2 && profile.Hover==.3f,"读取菜单偏好和时序");
+        var profile=new ConsoleProfile("[Orbit]\nLongitude=75\nLatitude=15\nDrift=2\n[Motion]\nHover=300\nTransfer=240\n[Orrery]\nMoonSeconds=41");
+        t.Check(profile.MoonPeriod==41 && profile.Hover==.3f,"读取轨道周期和时序");
         t.Check(new ConsoleProfile("[Orbit]\nLatitude=999\nDrift=NaN").Latitude==75,"非法参数钳制");
         t.Check(new ConsoleProfile("[Orbit]\nDrift=NaN").Drift==1.65f,"非法旋转速度回退");
         var assignment=new ConsoleProfile("[CampaignSides]\nALL07SMD.MAP=Soviet\nSOV=Allied\nABC=Soviet");
@@ -25,7 +25,84 @@ internal static class CommandInterfaceTests
         var cam=new OrbitCamera(profile);
         var no=new InputState();
         cam.Update(new OpsCanvas(no,1440,810),no,1,true,false,1,true);
-        t.EqualFloat(77,cam.Longitude,"INI 改变实际旋转角度");
+        t.EqualFloat(73,cam.Longitude,"旋转视角向西，球面自西向东运动");
+        var landmark=Vector3.TransformNormal(CommandGlobe.Geo(75,15),CommandGlobe.Basis(cam.Longitude,cam.Latitude));
+        t.Check(landmark.X>0,"面对赤道时地标向画面右方移动");
+        t.Check(PolarMap.Weight(0)==0&&PolarMap.Weight(55)==0&&PolarMap.Weight(65)==.5f&&
+            PolarMap.Weight(75)==1&&PolarMap.Weight(-55)==0&&PolarMap.Weight(-65)==.5f&&
+            PolarMap.Weight(-75)==1,"两极在 55° 开始平滑混合，75° 起只用极冠");
+        foreach(float sign in new[]{-1f,1f})
+        {
+            bool monotone=true,roundTrip=true,continuous=true;
+            float previous=0;
+            for(int i=0;i<=400;i++)
+            {
+                float lat=50+i*.1f;
+                float mix=PolarMap.Weight(sign*lat);
+                monotone&=mix>=previous&&mix-previous<.008f;
+                previous=mix;
+                for(int j=-180;j<=180;j+=15)
+                {
+                    var dir=CommandGlobe.Geo(j,sign*lat);
+                    var uv=PolarMap.Atlas(dir);
+                    var backDir=PolarMap.FromAtlas(uv.X,uv.Y);
+                    roundTrip&=Vector3.Distance(backDir,dir)<.00001f&&uv.Y>0&&uv.Y<1&&
+                        (sign>0?uv.X>0&&uv.X<.5f:uv.X>.5f&&uv.X<1);
+                    if(i==400)continuous&=Vector2.Distance(uv,PolarMap.Atlas(sign*Vector3.UnitY))<.000001f;
+                }
+            }
+            t.Check(monotone&&roundTrip&&continuous,"极冠坐标往返、过渡连续、极点不依赖经度 "+sign);
+        }
+        var sample=new byte[8*4*4];
+        for(int j=0;j<4;j++)
+        for(int i=0;i<8;i++){int at=(j*8+i)*4;sample[at]=(byte)(j*70);sample[at+3]=255;}
+        var caps=PolarMap.Reproject(sample,8,4,5);
+        t.Check(caps[22*4]==0&&caps[27*4]==210&&caps[27*4+3]==255,"极冠图集北左南右，极点垂直方向不回卷");
+        var clip=new GlobeWindow(0,0,100,100);
+        var first=new Vector2(-100,-100);var second=new Vector2(200,200);
+        t.Check(clip.Clip(ref first,ref second)&&first==Vector2.Zero&&second==new Vector2(100),
+            "放大后航线只显示在视口内");
+        first=new(-20,30);second=new(-10,90);
+        t.Check(!clip.Clip(ref first,ref second),"完全在视口外的航段不显示");
+        var east=CommandGlobe.Geo(179,0);var west=CommandGlobe.Geo(-179,0);
+        t.Check(CampaignFlights.Arc(east,west,0,.12f)==east&&CampaignFlights.Arc(east,west,1,.12f)==west&&
+            CampaignFlights.Arc(east,west,.5f,.12f).Z<-.99f,"跨日界线航段首尾贴地，沿短弧飞行");
+        var antipode=CampaignFlights.Arc(Vector3.UnitZ,-Vector3.UnitZ,.5f,.12f);
+        t.Check(MathF.Abs(antipode.Length()-1.12f)<.0001f&&CampaignFlights.Arc(east,east,.5f,.12f)==east,
+            "对跖点和重叠坐标不会产生异常航线");
+        var arcGroup=CampaignFlights.Chapter([new(CampaignRoutes.Chapter.Base,0,12),
+            new(CampaignRoutes.Chapter.Expansion,12,7)],12,19);
+        t.Check(!arcGroup.Contains(11)&&arcGroup.Contains(18)&&!new ConsoleProfile("[FlightRoutes]\nEnabled=no").ShowFlights,
+            "章节边界不连线，航线可以单独关闭");
+        t.Check(CampaignFlights.Leg(arcGroup,12)==(12,13)&&CampaignFlights.Leg(arcGroup,17)==(17,18)&&
+            CampaignFlights.Leg(arcGroup,18)==(17,18)&&CampaignFlights.Leg(arcGroup,11)==null&&
+            CampaignFlights.Leg(new(CampaignRoutes.Chapter.Additional,20,1),20)==null,
+            "每次仅相邻一段，最后一关显示来路，单关或跨章节不连线");
+        var centerScreen=new OpsCanvas(no,1440,810);
+        var homeStart=OrbitalConsole.HomeFrame(centerScreen,0,profile);
+        var homeEnd=OrbitalConsole.HomeFrame(centerScreen,profile.MoonPeriod,profile);
+        t.Check(Vector2.Distance(homeStart.Moon,homeEnd.Moon)<.01f&&homeStart.Earth==homeEnd.Earth,
+            "月球完整绕行后回到起点，地球中心不漂移");
+        foreach(var (phase,id) in new[]{(.25f,OrbitalConsole.Moon),(.75f,OrbitalConsole.Planet)})
+        {
+            var console=new OrbitalConsole(profile);
+            float time=profile.MoonPeriod*phase;
+            var frame=OrbitalConsole.HomeFrame(centerScreen,time,profile);
+            var mouse=new InputState{MouseX=(int)frame.Moon.X,MouseY=(int)frame.Moon.Y};
+            var surface=new OpsCanvas(mouse,1440,810);
+            console.Update(surface,mouse,new OpsKeys(),.016f,true,time);
+            t.Equal(id,console.Hit(surface),"遮挡与点选共用月球深度 "+phase);
+        }
+        bool crosses=true;
+        float lastX=float.NegativeInfinity;
+        for(int i=0;i<=18;i++)
+        {
+            var sun=OrbitMotion.Sun(1440,810,homeStart.Earth,i,profile);
+            crosses&=sun.Center.X>lastX&&(i!=0||sun.Center.X<0)&&MathF.Abs(sun.EarthPosition.Length()-1)<.0001f;
+            lastX=sun.Center.X;
+        }
+        t.Check(crosses&&lastX>1440&&!OrbitMotion.Sun(1440,810,homeStart.Earth,40,profile).Visible,
+            "锁定地球时太阳从左至右穿过画面，位于观测者后方时隐藏");
         t.EqualFloat(2,OrbitCamera.Wrap(-358),"日期变更线取短弧");
         foreach(var (lon,lat) in new[]{(120f,47f),(-170f,-35f),(0f,0f)})
         {
@@ -47,28 +124,24 @@ internal static class CommandInterfaceTests
             t.Check(panel.Directory.W<=252&&panel.Preview.H>=180,"战役目录缩窄，地形预览增高");
             t.Check(panel.Directory.X+panel.Directory.W<panel.View.X &&
                 panel.View.X+panel.View.W<panel.Brief.X,"两栏与球面互不遮挡");
-            t.Check(panel.Radius>=300&&panel.Center.X-panel.MaxRadius>panel.View.X &&
-                panel.Center.X+panel.MaxRadius<panel.Brief.X,"战役地球占比与最大缩放边界");
-            t.Check(Vector2.Distance(panel.Center,panel.Moon)>panel.MaxRadius+DeploymentLayout.MoonRadius,
-                "月面和最大缩放的地球互不重叠");
+            t.Check(panel.Radius>=300&&panel.Center.X-panel.Radius>panel.View.X &&
+                panel.Center.X+panel.Radius<panel.Brief.X&&panel.MaxRadius>=panel.Radius*3,"全景适配，近景支持三倍以上放大");
+            t.Check(panel.SatelliteRadius(panel.Radius)==DeploymentLayout.MoonRadius &&
+                panel.SatelliteRadius(panel.MaxRadius)==0,"近景月球退出视口");
             var skirmish=new DeploymentLayout(g,false);
             t.Check(skirmish.Filter(4).X+skirmish.Filter(4).W<=skirmish.Directory.X+skirmish.Directory.W &&
                 skirmish.Row(5).Y+skirmish.Row(5).H<skirmish.Page(true).Y,"直接作战保留原筛选和翻页");
-            foreach(var style in Enum.GetValues<PanelStyle>())
             {
-                var l=new DeploymentLayout(g,true,style);
-                t.Check(l.Center==panel.Center&&l.Moon==panel.Moon&&l.Radius==panel.Radius,"换肤保持地月位置和比例");
-                t.Check((l.Narrative.Y+l.Narrative.H<l.Preview.Y||l.Preview.Y+l.Preview.H<l.Narrative.Y) &&
-                    Math.Max(l.Narrative.Y+l.Narrative.H,l.Preview.Y+l.Preview.H)<l.Archive.Y &&
-                    l.Archive.Y+l.Archive.H<l.Difficulty(0).Y && l.Archive.X+l.Archive.W<l.Client.X &&
-                    l.Client.X+l.Client.W<=l.Deploy.X+l.Deploy.W &&
+                var l=panel;
+                t.Check(l.Preview.Y+l.Preview.H<l.TitleY&&l.TitleY<l.Narrative.Y&&
+                    l.Narrative.Y+l.Narrative.H<l.Difficulty(0).Y&&
                     l.Difficulty(3).X+l.Difficulty(3).W<=l.Deploy.X+l.Deploy.W &&
                     l.Deploy.Y+l.Deploy.H<l.Brief.Y+l.Brief.H,"地图、简报、部署互不压盖");
                 bool fit=true;
                 foreach(var (group,count) in new[]{(0,12),(1,7),(2,2)})
                     for(int j=0;j<count;j++)
                     {
-                        var cell=l.Slot(group,j,count);
+                        var cell=l.Slot(group,j);
                         fit&=cell.X>=l.Directory.X&&cell.X+cell.W<=l.Directory.X+l.Directory.W+.01f&&
                             cell.Y+cell.H<=l.RouteCaption.Y;
                     }
@@ -169,11 +242,25 @@ internal static class CommandInterfaceTests
         var moonCanvas=new OpsCanvas(moonPointer,1440,810);
         t.Equal(1,layer.Pick(moonCanvas,[0,2]),"月球点击关联月面任务");
         t.Equal(-1,layer.Pick(moonCanvas,[0]),"筛选后隐藏的月面任务不能点选");
+        for(int i=0;i<14;i++)layer.Zoom(1);
+        layer.Update(canvas,pointer,.5f,false,false);
+        t.Check(layer.Pose(0).Zoom==catalog.MaxZoom&&layer.Marker(canvas,2)==null&&
+            layer.Marker(canvas,1) is {} anchor&&Vector2.Distance(anchor,screen.Center)<.1f,
+            "放大到配置上限，当前关卡仍居中，月球不抢点选");
+        layer.CenterOn(1);layer.Update(canvas,pointer,.2f,false,false);
+        t.Check(layer.Pose(0).Zoom==1&&layer.Marker(canvas,2)!=null,"重新居中恢复全景");
         var menu=new MainMenuScene{LoadingMaps=true};
         var cancel=new InputState();
         cancel.RecordButton(BattleButton.LeftDown,720,455);
         t.Check(menu.Update(cancel,.016f,1440,810)==MenuAction.None&&!menu.LoadingMaps,"取消地图加载不能穿透到菜单");
         var directory=Path.Combine(AppContext.BaseDirectory,"Assets","Interface","Orbit");
+        foreach(var (file,width) in new[]{("earth8k",8192),("earth-polar",4096),("moon-polar",2048),
+            ("clouds-polar",1024),("lights-polar",1024)})
+        {
+            var dds=CommandGlobe.Atlas(Path.Combine(directory,file+".png"),width);
+            if(Bc7Dds.Enabled)t.Check(dds!=null&&dds.Width==width&&dds.Height==width/2&&
+                dds.Levels==1+BitOperations.Log2((uint)width),"客户端高分辨率图集及完整 mip 链 "+file);
+        }
         foreach(string name in new[]{"earth","moon","lights","clouds"})
         {
             bool surface=name is "moon" or "earth";
@@ -229,27 +316,22 @@ internal static class CommandInterfaceTests
         }
         if(missions.Count==40 && System.Linq.Enumerable.Any(missions,m=>m.Mission?.Scenario=="ALL07SMD.MAP"))
         {
-            Click(screen.StyleButton(0));
-            Click(screen.Slot(1,6,7));
+            Click(screen.Slot(1,6));
             var chosen=campaign.SelectedMap;
             t.Check(campaign.RouteSize==21&&chosen?.Mission?.Scenario=="ALL07SMD.MAP"&&
                 campaign.SelectedFaction==Nex.Core.Faction.Allied,"盟军原版和资料片共 19 关，加 2 关训练，资料片第七关为脑死");
-            var pose=campaign.Camera;
-            foreach(int i in new[]{1,2,0})
-            {
-                Click(screen.StyleButton(i));
-                t.Check((int)campaign.Style==i&&campaign.Camera==pose&&campaign.SelectedMap==chosen,
-                    "三套侧栏保持选中关卡和镜头");
-                var labels=new MenuLabels();
-                campaign.DrawDeployment(canvas with {Labels=labels,Passive=true});
-                t.Check(labels.Count>=19,"侧栏支持离屏预热");
-            }
+            var oldBrief=new InputState();oldBrief.OnKeyDown('B');
+            t.Check(campaign.Update(oldBrief,0,1440,810)==MapSelectAction.None&&campaign.SelectedMap==chosen,
+                "移除完整简报快捷键后保持选关");
+            var labels=new MenuLabels();
+            campaign.DrawDeployment(canvas with {Labels=labels,Passive=true});
+            t.Check(labels.Count>=19,"侧栏支持离屏预热");
             Click(screen.Side(1));
             t.Check(campaign.RouteSize==19&&campaign.SelectedFaction==Nex.Core.Faction.Soviet,"苏军可选原版和资料片共 19 关");
             foreach(var (group,count) in new[]{(0,12),(1,7)})
                 for(int i=0;i<count;i++)
                 {
-                    Click(screen.Slot(group,i,count));
+                    Click(screen.Slot(group,i));
                     t.Check(campaign.SelectedMap?.Mission?.Scenario.StartsWith("SOV",StringComparison.Ordinal)==true,
                         "苏军路线不混入盟军关卡");
                 }

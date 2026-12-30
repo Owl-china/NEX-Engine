@@ -21,6 +21,7 @@ internal static class Program
             RunSuite(runner,"施工预览",BuildPlacementTests.Run);
             RunSuite(runner,"出售",EconomyTests.Run);
             RunSuite(runner,"结算",SkirmishOutcomeTests.Run);
+            RunSuite(runner,"五境前哨·建筑双模式",FrontierAiTrials.RunBuildingChoice);
             RunSuite(runner,"生产提示",ProductionExperienceTests.Run);
             return runner.Report();
         }
@@ -231,6 +232,7 @@ internal static class Program
         RunSuite(runner, "单位运动驱动和力场", MotionFieldTests.Run);
         RunSuite(runner, "五境前哨舰艇与漩涡", NavalTrials.Run);
         RunSuite(runner, "五境前哨矿业", FrontierAiTrials.RunMining);
+        RunSuite(runner, "五境前哨·建筑双模式", FrontierAiTrials.RunBuildingChoice);
         RunSuite(runner, "陆海空载具动力", DriveTests.Run);
 #endif
 

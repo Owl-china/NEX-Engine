@@ -363,6 +363,7 @@ public sealed partial class Ra2Game
 
     private void AvClick(AvHit a)
     {
+        if(a.Data is ConsoleOrder {ForPlacement:true} building){BuildingWorkClick(a.Id,building);return;}
         if(a.Id=="scope"){ScopeAction(a);return;}
         if(a.Id.StartsWith("dx",StringComparison.Ordinal)){DrawerAction(a);return;}
         int n=a.N;

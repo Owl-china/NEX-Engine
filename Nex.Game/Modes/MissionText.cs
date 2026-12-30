@@ -10,7 +10,7 @@ namespace Nex.App;
 // Count display units once per selection, not one GPU texture per candidate line every frame.
 internal sealed class MissionText
 {
-    internal const int Lines=5;
+    internal const int Lines=6;
     private const int Units=19*4;
     private string[] body=[],tasks=[];
     internal bool Objectives{get;private set;}

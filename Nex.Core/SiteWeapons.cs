@@ -128,6 +128,7 @@ public sealed partial class GameWorld
         foreach(var u in _units)
         {
             if(u.IsDead||u.Owner==source.Owner||u.IsLoaded||u.IsSubmerged||
+               CampaignNeutralCeaseFire && u.Owner==NeutralOwner||
                (AirborneTarget(u) ? !aa || gun.MaxAltitude is {} max && u.Altitude>max : !ag)||
                Concealed(u,source.Owner)||IsHiddenByGap(u))continue;
             Consider(u);

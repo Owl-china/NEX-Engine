@@ -132,7 +132,7 @@ public sealed partial class Ra2Game
             !(_overview && _earth != null) && !TerrainPreview && !_matchOver && !_optionsOpen;
         if (battle && (_crashShotDirectory != null || (FlightUI && _avHidden))) return;
 
-        var pointer = !battle || SkillModal || IsPointerOverInterface() || (_weatherLab && OverLabToggle)
+        var pointer = !battle || _constructionChoice!=null || SkillModal || IsPointerOverInterface() || (_weatherLab && OverLabToggle)
             ? BattlePointer.Arrow : PointerAt(x,y);
         if (pointer != _lastPointer)
         {

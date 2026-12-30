@@ -94,7 +94,7 @@ internal sealed partial class MapSelectScene
         if(campaign)
         {
             remembered[(int)SelectedFaction]=index;
-            if(briefing.Show(SelectedMap)){mapZoom=0;zoomTarget=0;clientStatus=null;}
+            if(briefing.Show(SelectedMap)){mapZoom=0;zoomTarget=0;}
         }
     }
     private readonly MissionText briefing=new();

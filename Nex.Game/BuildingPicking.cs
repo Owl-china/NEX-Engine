@@ -57,7 +57,7 @@ public sealed partial class Ra2Game
     {
         if (s.IsUnderConstruction)
         {
-            float progress = Math.Clamp(s.BuildProgress,0f,1f);
+            float progress = StaticSite(s) ? 1f : Math.Clamp(s.BuildProgress,0f,1f);
             if (art.BuildupFrames is { Count: >0 } build)
                 return HitShpFrame(build[BuildupIndex(BuildFrameTime(s,build.Count),build.Count)],x,y);
             if (y+.5f < art.CanvasHeight - ConstructionReveal(art.CanvasHeight, art.TopInset, progress)) return false;
@@ -75,7 +75,7 @@ public sealed partial class Ra2Game
             if (a.Frames.Count==0) continue;
             var frame = !s.IsUnderConstruction && !a.BehindBody && i==art.DoorAnimationIndex
                 ? a.Frames[DoorFrameIndex(s,a.Rate,a.Frames.Count)]
-                : a.Frame(_elapsed,damage>0,s.Id);
+                : a.Frame(s.IsUnderConstruction && StaticSite(s) ? 0 : _elapsed,damage>0,s.Id);
             if (HitShpFrame(frame,x,y)) return true;
         }
         if (s.IsUnderConstruction) return false;

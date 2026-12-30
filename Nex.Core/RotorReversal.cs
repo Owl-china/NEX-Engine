@@ -18,8 +18,10 @@ public sealed partial class Unit
 
     private void SampleRotorTravel(Vector3 from, float dt)
     {
+        // A tactical route dispatches the next leg at the start of the next
+        // tick. Keep its incoming direction across that waypoint handoff.
         if (IsLanding || IsDead || !IsAirborne ||
-            !(State == UnitState.Moving || IsChasing))
+            !(State == UnitState.Moving || IsChasing || State == UnitState.Idle && _drive is { Speed: > 0 }))
         {
             _reversal = null;
             return;
@@ -58,7 +60,7 @@ public sealed partial class Unit
             if (Vector2.Dot(r.Exit, axis) > 0 && dot < 0) return false;
             r.Exit = default;
         }
-        if (dot > MathF.Cos(_flight.ReverseAngle * (MathF.PI / 180)) + 1e-6f)
+        if (!_flight.IsReversal(dot))
         {
             r.Busy = false;
             return false;

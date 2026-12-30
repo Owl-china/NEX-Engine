@@ -115,6 +115,10 @@ public sealed class BattleRules
     public RuleRow Row(string? name) => name==null ? Empty : rows.GetValueOrDefault(name)??Empty;
     public RuleRow Actor(string? type) => type==null ? Empty : actors.GetValueOrDefault(type)??Empty;
     public string? Factory(string type) => factories.GetValueOrDefault(type);
+    public bool ConstructionChoice { get; }
+    public bool SplitBuildingLines { get; }
+    public bool StaticConstruction { get; }
+    public bool ConstructionSight { get; }
     public RuleRow Options { get; }
     public RuleRow General { get; }
     public RuleRow Combat { get; }
@@ -181,6 +185,10 @@ public sealed class BattleRules
         GuardThreshold=Field.Value("GuardMinimumRatio",.02f,0,100);
         ReturnFireThreshold=Field.Value("RetaliateMinimumRatio",.01f,0,100);
         Intel=Row("NexIntel");
+        ConstructionChoice=Options.Has("ConstructionChoice");
+        SplitBuildingLines=Options.Has("SplitBuildingLines",true);
+        StaticConstruction=Options.Has("StaticConstruction");
+        ConstructionSight=Intel.Has("ConstructionSight");
         SiteAccess=Economy.Has("SiteAccess",true);
         Minerals=Economy.Has("Minerals",true);
         Repairs=Economy.Has("Repair",true);

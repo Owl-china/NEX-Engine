@@ -45,6 +45,7 @@ internal sealed class FlightTuning
     ];
     internal static readonly FlightTuning Default = new(null);
     readonly float[] values=new float[Settings.Length];
+    readonly float reverseCosine;
     internal readonly bool ExplicitTurn;
     internal FlightTuning(Dictionary<string,string>? section, FlightTuning? defaults = null)
     {
@@ -61,6 +62,9 @@ internal sealed class FlightTuning
             }
             else values[i] = defaults?.values[i] ?? s.Default;
         }
+        // Compare both the timed reversal and the velocity steering against
+        // the same threshold. A live rules edit builds a fresh tuning object.
+        reverseCosine = MathF.Cos(ReverseAngle * (MathF.PI / 180)) + 1e-6f;
         // A per-unit editor override selects the regular turn controls as a pair.
         ExplicitTurn = hasRate || hasRadius;
         if (defaults != null && ExplicitTurn)
@@ -102,6 +106,7 @@ internal sealed class FlightTuning
     internal float ReverseBrake => values[30];
     internal float ReversePause => values[31];
     internal bool TuneReversal => ReversePause > 0 || ReverseBrake >= 0;
+    internal bool IsReversal(float cosine) => cosine <= reverseCosine;
     internal float Value(Setting setting) => values[Array.IndexOf(Settings,setting)];
     internal float BankLimit => BankDegrees * (MathF.PI/180f);
     internal float PitchLimit => PitchDegrees * (MathF.PI/180f);

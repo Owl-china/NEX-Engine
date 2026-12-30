@@ -4607,6 +4607,12 @@ public sealed partial class Ra2Game : GameHost
     private void UpdateBattleInput(float delta)
     {
 #if NEX_BETA
+        if (_constructionChoice!=null)
+        {
+            _battleHandler ??= HandleBattleButton;
+            Input.DispatchBattleButtons(_battleHandler);
+            return;
+        }
         PanBattleCamera(delta,false);
 #else
         var speed = 600f * Zoom * delta;
@@ -4815,6 +4821,7 @@ public sealed partial class Ra2Game : GameHost
         {
             _matchOver = true;
 #if NEX_BETA
+            ResetBuildingChoice();
             _victoryClock=_elapsed;
             _displayCredits=_world.Credits;
             _creditRoll=_world.Credits;
@@ -4902,8 +4909,8 @@ public sealed partial class Ra2Game : GameHost
         TrackDestroyedStructures();
 
 #if NEX_BETA
-        _radarPower.Update(delta, _world.HasRadar(PlayerOwner) ||
-            (_weatherLab || _revealMap) && _world.HasPower(PlayerOwner));
+        _radarPower.Update(delta, _campaign?.RadarBlocked!=true && (_world.HasRadar(PlayerOwner) ||
+            (_weatherLab || _revealMap) && _world.HasPower(PlayerOwner)));
         if(FlightUI)UpdateAvPower(delta);
         if(UseAlliedSignal)SampleAlliedSignal(delta);
 #else
@@ -5445,17 +5452,26 @@ public sealed partial class Ra2Game : GameHost
                 return;
             }
 
+#if NEX_BETA
+            bool prepaid=_world.BuildingBill(PlayerOwner,definition.Type) is { Ready:true };
+            var placed = prepaid
+                ? _world.PlaceReadyBuilding(PlayerOwner,definition.Type,result.OriginX,result.OriginY,BuildPlacement.Radius)
+                : _world.PlaceStructure(definition.Type,PlayerOwner,result.OriginX,result.OriginY,
+                    definition.Width,definition.Height,definition.Cost,complete:false);
+#else
             var placed = _world.PlaceStructure(
                 definition.Type, PlayerOwner, result.OriginX, result.OriginY,
                 definition.Width, definition.Height, definition.Cost, complete: false);
+#endif
 
             if (placed is not null)
             {
                 _placementDeniedLeft = 0f;
 #if NEX_BETA
-                bool repeat=DeckOn && DeckRules.ShiftBuild && _shiftAtPress && BuildPlacement.CanSelect(_world,definition.Type);
+                bool repeat=!prepaid && DeckOn && DeckRules.ShiftBuild && _shiftAtPress && BuildPlacement.CanSelect(_world,definition.Type);
+                if (prepaid) _buildingOrigins.Remove(definition.Type);
                 if (!repeat) BuildType=null;
-                if (DeckOn) DeckReport(Title(new(definition.Type,null,null))+" · 已开工",placed.CenterX,placed.CenterY);
+                if (DeckOn) DeckReport(Title(new(definition.Type,null,null))+(prepaid?" · 已部署":" · 已开工"),placed.CenterX,placed.CenterY);
                 if(_dxSite is {} previous){_world.Ruins.Remove(previous);_dxSite=null;}
                 if (FlightUI && !repeat) _world.SelectStructure(placed);
 #else
@@ -5465,7 +5481,7 @@ public sealed partial class Ra2Game : GameHost
                 _world.SelectStructure(placed);
 #else
                 _refreshAt = 0;
-                _sound?.Play("EVA_Building", .8f);
+                if (!prepaid) _sound?.Play("EVA_Building", .8f);
                 PlayAt("PlaceBuilding", placed.CenterX, placed.CenterY, 0.9f);
 #endif
             }
@@ -8117,6 +8133,7 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
         DrawPerformance();
         if (_optionsOpen) DrawBattleOptions();
+        else if (_constructionChoice!=null && !_matchOver && !CampaignInputLocked) ConstructionPanel(true);
 #endif
     }
 
@@ -9419,6 +9436,14 @@ public sealed partial class Ra2Game : GameHost
             float w = (_map.Width - 1) * tileWidth;
             float h = (_map.Height - 1 - _maxTileLevel * .5f) * tileHeight;
             float top = _viewOriginY + (_map.Width + 2) * tileHeight * .5f;
+            if(_campaign?.View is {} area)
+            {
+                var left=_viewOriginX-w/2+area.X*tileWidth;
+                top+=area.Y*tileHeight;
+                _cameraX=CameraLimits.ClampAxis(_cameraX,left,(area.Width-1)*tileWidth,SidebarLeft);
+                _cameraY=CameraLimits.ClampAxis(_cameraY,top,(area.Height-1)*tileHeight,Height);
+                return;
+            }
             float margin = Math.Max(2f, 2f * Zoom);
             if (w > margin * 2 && h > margin * 2)
             {
@@ -13256,6 +13281,12 @@ public sealed partial class Ra2Game : GameHost
         {
             // 只按建筑本体的可见高度计算，避免把画布顶部的透明留白也算进施工进度
             var texture = textures.Frames[0];
+#if NEX_BETA
+            bool still = StaticSite(structure);
+            if (still) progress=1f;
+#else
+            const bool still = false;
+#endif
             var revealed = ConstructionReveal(drawHeight, art.TopInset * Zoom, progress);
 
             // 基座（原版只有精炼厂、战车工厂有）跟着本体一起从地面升起来，
@@ -13268,15 +13299,14 @@ public sealed partial class Ra2Game : GameHost
             Renderer.DrawRegion(texture, 0f, texture.Height - revealed / Zoom, texture.Width, revealed / Zoom,
                 left, bottomY - revealed, drawWidth, revealed, 0.95f);
 
-            // 会动的部件（钻机、涡轮、吊臂）和本体走同一个揭示高度：施工中也在转，
-            // 完工时不会突然从楼里冒出一整组动画部件
+            // 静态工地冻结附属部件，其他模式沿用逐层显露。
             foreach (var animation in textures.Animations)
-                Renderer.DrawRegion(animation.Frame(_elapsed, false, structure.Id),
+                Renderer.DrawRegion(animation.Frame(still ? 0 : _elapsed, false, structure.Id),
                     0f, texture.Height - revealed / Zoom, texture.Width, revealed / Zoom,
                     left, bottomY - revealed, drawWidth, revealed, 0.95f);
 
             // 施工前沿画一条亮黄线，标明当前盖到的高度
-            Renderer.Fill(left, bottomY - revealed - 1f, drawWidth, 2f, 0.98f, 0.84f, 0.30f, 0.9f);
+            if (!still) Renderer.Fill(left, bottomY - revealed - 1f, drawWidth, 2f, 0.98f, 0.84f, 0.30f, 0.9f);
         }
 
         // 打包回基地车时只是倒放建造动画，不画施工进度条

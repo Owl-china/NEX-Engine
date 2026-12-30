@@ -61,6 +61,7 @@ public sealed partial class Ra2Game
 
     private string ModelTypeOf(Unit unit)
     {
+        if(_campaign?.Model(unit) is {} model && _unitArts.ContainsKey(model))return model;
         if(unit.Type!="harv" || unit.ProfileType==unit.Type || !_unitArts.ContainsKey(unit.ProfileType))
             return unit.Type;
         if(!unit.IsDead && _unloadModels.TryGetValue(unit.ProfileType,out var empty) &&

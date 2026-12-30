@@ -23,8 +23,9 @@ public sealed partial class Ra2Game
         if(settings.GetSection("CampaignEffects")==null)
             throw new InvalidDataException("未找到战役执行配置 rules/CampaignPlay.ini。");
         _campaign=new CampaignSession(_world,_map,mission,settings,_playerFaction,_difficulty);
+        _campaign.ClearMarks=()=>{_mapStamps.Clear();_decals.Clear();_craterCells.Clear();};
         _campaign.Opening.Build();
-        _campaignMedia=new CampaignPresentation(mission,library,settings){GainAt=CampaignVolume};
+        _campaignMedia=new CampaignPresentation(_campaign.Mission,library,settings){GainAt=CampaignVolume};
         _campaign.Present=action=>_campaignMedia?.Apply(action,_sound);
         _campaign.Center=CampaignCamera;
         _campaign.Radar=(x,y)=>RememberAttack(x+.5f,y+.5f);
@@ -67,6 +68,7 @@ public sealed partial class Ra2Game
     {
         if(_campaign==null || _campaignMedia==null)return;
         var g=new OpsCanvas(Input,Width,Height,Renderer);
+        if(_campaign.Tint>0)g.Box(0,0,SidebarLeft/g.S,Height/g.S,(95,187,255),_campaign.Tint);
         if(!_matchOver && !_campaignMedia.Blocking && (int)(_elapsed*4)%2==0)
             _campaign.DrawHighlights((x,y)=>
             {

@@ -19,6 +19,7 @@ internal sealed class CampaignObject
     private bool removed;
     internal Unit? Unit {get;set;}
     internal Structure? Structure {get;set;}
+    internal Structure? Scenery {get;set;}
     internal bool IsBuilding {get;init;}
     internal string OriginalHouse {get;}
     internal string Code {get;}
@@ -26,7 +27,7 @@ internal sealed class CampaignObject
     internal string House => Owner==side ? house : Owner==Scenario.PlayerOwner ? opening.PlayerHouse : opening.Opponent;
     internal int Owner=>Unit?.Owner??Structure?.Owner??side;
     internal bool Spawned=>Unit!=null || Structure!=null;
-    internal bool Dead=>removed || Unit?.IsDead==true || Structure?.IsDead==true;
+    internal bool Dead=>removed || Unit?.IsDead==true || Structure?.IsDead==true || Scenery?.IsDead==true;
     internal float X=>Unit?.X??Structure?.CenterX??x;
     internal float Y=>Unit?.Y??Structure?.CenterY??y;
     internal CampaignObject(CampaignOpening opening,string house,string code,string tag,float x,float y)
@@ -76,9 +77,15 @@ internal sealed class CampaignOpening
     private readonly HashSet<(int,int,string)> placed=new();
     private readonly List<CampaignObject> objects=new();
     private Func<string,bool>? renderable;
+    private readonly Dictionary<CampaignObject,MapPlacement> waiting=new();
+    internal HashSet<string> Interactive {get;}=new(StringComparer.OrdinalIgnoreCase);
     private bool built,unitsReady;
     internal IReadOnlyList<CampaignObject> Objects=>objects;
+    internal readonly List<Structure> Scenery=new();
     internal HashSet<string> Referenced {get;}=new(StringComparer.OrdinalIgnoreCase);
+    internal HashSet<string> CivilianProfiles {get;}=new(StringComparer.OrdinalIgnoreCase);
+    internal bool Civilian(string house,string code)=>owners.TryGetValue(Canonical(house),out int side) &&
+        side==GameWorld.NeutralOwner && CivilianProfiles.Contains(code);
     internal string PlayerHouse {get;}
     internal string Opponent {get;private set;}="";
     // Trigger operands index the merged country table, not [Houses].
@@ -199,16 +206,39 @@ internal sealed class CampaignOpening
         var item=new CampaignObject(this,house,code,tag,x+.5f,y+.5f){IsBuilding=true};
         if(!planned)objects.Add(item);
         if(!world.IsInside(x,y))return null;
+        // Damageable scenery retains its map footprint without claiming land or production slots.
+        if(!planned && ini.ReadString("Scenery",code)?.Split(',') is [var sx,var sy] &&
+            int.TryParse(sx,out var w) && int.TryParse(sy,out var h) && w is >0 and <=64 && h is >0 and <=64)
+        {
+            int original=editionRules?.GetSection(code)?.ReadInt("Strength",0)??0;
+            int strength=ini.GetSection(code)?.ReadInt("Strength",original)??original;
+            if(strength>0)
+            {
+                var shape=new Structure(-1-Scenery.Count,code,item.Owner,x,y,w,h,strength);
+                if(health==0)shape.TakeDamage(shape.MaxHp);else ApplyHealth(shape,health);
+                Scenery.Add(shape);item.Scenery=shape;
+                return null;
+            }
+        }
         // Never promote scenery, unknown houses or untagged civilians to combatants.
         // A named landmark may use a passive, selectable building on its actual side.
         string? landmark=item.Tag.Length==0 && !Referenced.Contains(code) ? null : Field(settings,"Landmark."+code);
+        if(landmark==null && Interactive.Contains(item.Tag) && item.Owner<0)
+            landmark=Field(settings,"InteractiveSite");
         if(item.Owner<0 && (landmark==null || !owners.ContainsKey(item.House)))return null;
         string source=landmark??Substitute("Site",code);
         string type=BattleRules.Active?.FindCode(source)?.Type??MapScenario.BuildingName(source);
+        if(!BuildingCatalog.Contains(type) && Interactive.Contains(item.Tag) &&
+           Field(settings,"InteractiveSite") is {} fallback)
+        {
+            landmark=fallback;
+            type=BattleRules.Active?.FindCode(fallback)?.Type??MapScenario.BuildingName(fallback);
+        }
         if(!BuildingCatalog.Contains(type))return null;
         if(item.Owner<0 && BattleRules.For(type)?.Primary!=null)return null;
         var def=BuildingCatalog.Get(type);
-        var site=world.PlaceStructure(type,item.Owner,x,y,def.Width,def.Height,0);
+        bool compact=landmark!=null && settings?.ReadBool("CompactLandmarks",true)==true;
+        var site=world.PlaceStructure(type,item.Owner,x,y,compact?1:def.Width,compact?1:def.Height,0);
         // Some authored footprints are narrower than the compatible actor.
         // Never relocate a tagged site or overwrite occupied terrain.
         if(site==null && (def.Width>1 || def.Height>1) && (settings?.ReadBool("CompactSites",true)??true))
@@ -230,24 +260,29 @@ internal sealed class CampaignOpening
         return site;
     }
 
+    private void Materialize(CampaignObject item,MapPlacement p,string type)
+    {
+        float speed=float.TryParse(Field(settings,"FallbackSpeed"),NumberStyles.Float,CultureInfo.InvariantCulture,
+            out float s) && float.IsFinite(s) ? Math.Clamp(s,.1f,100f) : 1.6f;
+        var unit=world.SpawnProfile(type,item.Owner,item.X,item.Y,speed);
+        item.Unit=unit;
+        troops.Add(unit,item);
+        unit.CanRetreat=false;
+        unit.SetBodyAngle(-MathF.PI/2-(p.Facing&255)*MathF.Tau/256);
+        ApplyHealth(unit,p.Health);
+    }
     internal void SpawnUnits(Func<string,bool> canRender)
     {
         if(unitsReady)return;
         unitsReady=true;
         renderable=canRender;
-        float speed=float.TryParse(Field(settings,"FallbackSpeed"),NumberStyles.Float,CultureInfo.InvariantCulture,
-            out float s) && float.IsFinite(s) ? Math.Clamp(s,.1f,100f) : 1.6f;
         void Spawn(MapPlacement p,string tag)
         {
             var item=new CampaignObject(this,p.Owner,p.Type,tag,p.X+.5f,p.Y+.5f);
             objects.Add(item);
-            if(item.Owner<0 || !world.IsInside(p.X,p.Y) || UnitType(p.Type) is not {} type)return;
-            var unit=world.SpawnProfile(type,item.Owner,item.X,item.Y,speed);
-            item.Unit=unit;
-            troops.Add(unit,item);
-            unit.CanRetreat=false;
-            unit.SetBodyAngle(-MathF.PI/2-(p.Facing&255)*MathF.Tau/256);
-            ApplyHealth(unit,p.Health);
+            if(!world.IsInside(p.X,p.Y))return;
+            if(item.Owner<0 && !Civilian(item.House,p.Type)){waiting[item]=p;return;}
+            if(UnitType(p.Type) is {} type)Materialize(item,p,type);
         }
         Read("Units",7,5,Spawn);
         Read("Infantry",8,7,Spawn);
@@ -260,12 +295,14 @@ internal sealed class CampaignOpening
     private void Read(string section,int tagIndex,int facingIndex,Action<MapPlacement,string> apply)
     {
         if(ini.GetSection(section) is not {} row)return;
-        foreach(string raw in row.Values.Values)
+        foreach(var (id,raw) in row.Values)
         {
             var f=raw.Split(',',StringSplitOptions.TrimEntries);
             if(f.Length<5 || !int.TryParse(f[3],out int x) || !int.TryParse(f[4],out int y) ||
                 f[0].Length==0 || f[1].Length==0)continue;
-            string tag=tagIndex<f.Length ? Clean(f[tagIndex])??"" : "";
+            string tag=ini.ReadString("ObjectTags",section+"."+id) ??
+                (tagIndex<f.Length ? Clean(f[tagIndex])??"" : "");
+            if(tag=="-")tag="";
             apply(new MapPlacement{Owner=f[0],Type=f[1],X=x,Y=y,
                 Facing=facingIndex<f.Length && int.TryParse(f[facingIndex],out int angle)?angle:0,
                 Health=int.TryParse(f[2],out int hp)?hp:256},tag);
@@ -340,6 +377,12 @@ internal sealed class CampaignOpening
             }
         }
         obj.ChangeHouse(house);
+        if(owner>=0 && !obj.Spawned && waiting.TryGetValue(obj,out var p) &&
+           settings?.ReadBool("SpawnOnTransfer",true)!=false && UnitType(p.Type) is {} type)
+        {
+            Materialize(obj,p,type);
+            waiting.Remove(obj);
+        }
     }
 }
 #endif

@@ -34,6 +34,8 @@ internal sealed class CampaignTriggers
     private readonly HashSet<CampaignTrigger> pending=new();
     private readonly Random random;
     private readonly float unit,jitter;
+    private readonly Dictionary<(bool Global,int Index),List<CampaignTrigger>> linked=new();
+    private readonly bool resetLinked;
     private int tick;
     private float now;
     private bool expired,started;
@@ -51,6 +53,7 @@ internal sealed class CampaignTriggers
             ? Math.Clamp(scale,.01f,60f):1;
         jitter=Math.Clamp(settings?.ReadInt("RandomDelayPercent",50)??50,0,100)*.01f;
         random=new Random(settings?.ReadInt("RandomSeed",0)??0);
+        resetLinked=settings?.ReadBool("ResetLinkedTimers",true)??true;
         if(map.GetSection("VariableNames") is {} vars)
             foreach(var (key,line) in vars.Values)
                 if(int.TryParse(key,out int index) && Fields(line) is [.., "1"])locals.Add(index);
@@ -100,6 +103,14 @@ internal sealed class CampaignTriggers
             if(tags!=null && trigger.Tag.Length==0)trigger.Allowed=false;
             trigger.Enabled &= trigger.Allowed;
             if(trigger.Enabled)Arm(trigger);
+            if(!resetLinked || !trigger.Allowed || !Array.Exists(trigger.Events,e=>e.Kind is 13 or 51))continue;
+            foreach(var e in trigger.Events)
+            {
+                if(e.Kind is not (27 or 28 or 36 or 37))continue;
+                var key=(e.Kind is 27 or 28,e.Number);
+                if(!linked.TryGetValue(key,out var list))linked[key]=list=new();
+                if(!list.Contains(trigger))list.Add(trigger);
+            }
         }
     }
 
@@ -156,8 +167,16 @@ internal sealed class CampaignTriggers
 
     internal bool Local(int index)=>locals.Contains(index);
     internal bool Global(int index)=>globals.Contains(index);
-    internal void SetLocal(int index,bool value){if(value)locals.Add(index);else locals.Remove(index);}
-    internal void SetGlobal(int index,bool value){if(value)globals.Add(index);else globals.Remove(index);}
+    internal void SetLocal(int index,bool value)=>SetFlag(false,index,value);
+    internal void SetGlobal(int index,bool value)=>SetFlag(true,index,value);
+    private void SetFlag(bool global,int index,bool value)
+    {
+        var flags=global?globals:locals;
+        if(!(value?flags.Add(index):flags.Remove(index)))return;
+        if(linked.TryGetValue((global,index),out var affected))
+            foreach(var trigger in affected)
+                if(trigger.Enabled && trigger.LastTick!=tick)Arm(trigger);
+    }
     internal void Enable(string id,bool enabled=true)
     {
         if(!byId.TryGetValue(id,out var t) || t.Removed || !t.Allowed || t.Enabled==enabled)return;

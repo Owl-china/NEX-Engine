@@ -214,8 +214,10 @@ public sealed partial class GameWorld
         spy.Stop();
     }
 
+    public Action<Structure>? CampaignInfiltrated {get;set;}
     private void Infiltrate(Unit spy,Structure target)
     {
+        if(CampaignActive)CampaignInfiltrated?.Invoke(target);
         var a=Abilities;
         int owner=spy.Owner, victim=target.Owner;
         string type=target.Type;

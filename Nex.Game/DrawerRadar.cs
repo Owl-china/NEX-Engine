@@ -155,7 +155,7 @@ public sealed partial class Ra2Game
         if(_dxStars.Contains(id))g.Box(x+2,y+1,12,2,AvBlue);
         if(_dxReady.Contains(id)||_dxAlerts.Contains(id))g.Dot(x+w-5,y+h-6,3,_dxReady.Contains(id)?Online:Amber);
         if(_world.Loops.Contains(id))g.Text("∞",x+22,y+1,14,Online);
-        if(slot.Item.ProductType!=null&&_world.ActiveBill(PlayerOwner,id) is {} bill)
+        if(SlotBill(slot) is {} bill)
             g.Box(x+1,y+h-2,(w-2)*bill.Progress,2,bill.Held?Mist:bill.Waiting?Amber:bill.Ready?Online:AvBlue);
         if(slot.Item.StructureType!=null&&Dx.Rebuild)
         {

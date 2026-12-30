@@ -11,7 +11,6 @@ internal sealed class MainMenuScene
     private enum Page { Home, Labs, Preferences, About, Exit, Keys }
     private readonly OrbitalConsole orbit=new(ConsoleProfile.Active);
     internal bool LoadingMaps {get;set;}
-    internal PanelStyle Style {get;set;}=(PanelStyle)ConsoleProfile.Active.InitialStyle;
     internal MenuAction Preparing=>orbit.Transferring && orbit.Selected is 0 or 1
         ? Home[orbit.Selected].Action : MenuAction.None;
     internal CommandGlobe.SurfacePick? CampaignPoint=>orbit.CampaignPoint;
@@ -142,7 +141,7 @@ internal sealed class MainMenuScene
         }
         if(Orbital)
         {
-            int target=orbit.Update(g,input,keys,delta,CommandSettings.Motion);
+            int target=orbit.Update(g,input,keys,delta,CommandSettings.Motion,clock);
             if(target<0)return MenuAction.None;
             if(target<Home.Length)
             {

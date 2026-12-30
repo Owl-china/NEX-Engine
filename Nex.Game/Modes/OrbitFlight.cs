@@ -9,16 +9,17 @@ namespace Nex.App;
 // Camera values shared at the scene boundary. Logical screen positions are
 // recalculated on each frame, so a resize mid-travel never leaves a stale endpoint.
 internal readonly record struct OrbitPose(float Lon,float Lat,float MoonLon,float MoonLat,float Time,float Zoom=1);
-internal readonly record struct OrbitFrame(Vector2 Earth,float Radius,Vector2 Moon,float LunarRadius)
+internal readonly record struct OrbitFrame(Vector2 Earth,float Radius,Vector2 Moon,float LunarRadius,float Depth=1)
 {
     internal OrbitFrame Travel(DeploymentLayout area,float progress,float destinationZoom=1)
     {
         float t=Smooth(progress);
         float target=Math.Min(area.MaxRadius,area.Radius*destinationZoom);
         var satellite=Vector2.Lerp(Moon,area.Moon,t);
-        satellite.Y-=Math.Min(Moon.Y,area.Moon.Y)*2.65f*t*(1-t);
+        float moonSize=LunarRadius+(area.SatelliteRadius(target)-LunarRadius)*t;
+        satellite.Y=Math.Max(moonSize+6,satellite.Y-Math.Min(Moon.Y,area.Moon.Y)*2.2f*t*(1-t));
         return new(Vector2.Lerp(Earth,area.Center,t),Radius+(target-Radius)*t,
-            satellite,LunarRadius+(DeploymentLayout.MoonRadius-LunarRadius)*t);
+            satellite,moonSize,Depth);
     }
 }
 

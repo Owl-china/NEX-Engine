@@ -5,7 +5,10 @@ using System.Collections.Generic;
 namespace Nex.Core;
 
 public readonly record struct ConsoleOrder(ProductionBill Bill,string Type,int Building,int Carrier,
-    float Seconds,bool AtFront);
+    float Seconds,bool AtFront)
+{
+    public bool ForPlacement { get; init; }
+}
 
 public sealed partial class GameWorld
 {

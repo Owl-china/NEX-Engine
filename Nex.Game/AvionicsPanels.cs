@@ -70,7 +70,7 @@ public sealed partial class Ra2Game
             for(int i=0;i<count;i++)
             {
                 if(log&&_avFilter!=0&&Topic(_deckLog[i].Label)!=_avFilter)continue;
-                if(!log&&!radio&&_avTaskFilter!=0&&(_avWork[i].Site!=null?1:2)!=_avTaskFilter)continue;
+                if(!log&&!radio&&_avTaskFilter!=0&&(_avWork[i].Site!=null||_avWork[i].Order.ForPlacement?1:2)!=_avTaskFilter)continue;
                 _avView.Add(i);
             }
             _avMax=Math.Max(0,_avView.Count-rows);_avScroll=Math.Clamp(_avScroll,0,_avMax);
@@ -110,6 +110,13 @@ public sealed partial class Ra2Game
                             AvButton(g,x+313,v+5,66,32,s.SiteHeld?"继续":"暂停","siteHold",data:s,lit:s.SiteHeld);
                             if(AvRules.AllowWithdraw)AvButton(g,x+382,v+5,66,32,"撤销","sale",data:s);
                         }
+                    }
+                    else if(j.ForPlacement)
+                    {
+                        Area(g,x+10,v,300,43,"locate",data:j);
+                        AvButton(g,x+313,v+5,66,32,j.Bill.Ready?"放置":j.Bill.Held?"继续":"暂停",
+                            j.Bill.Ready?"locate":"buildingHold",data:j,lit:j.Bill.Ready||j.Bill.Held);
+                        if(AvRules.AllowWithdraw)AvButton(g,x+382,v+5,66,32,"撤单","remove",data:j);
                     }
                     else
                     {

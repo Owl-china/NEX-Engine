@@ -22,9 +22,12 @@ public sealed record MeshUnitProfile
     public bool DepthMount { get; init; }
     public int RecoilSteps { get; init; } = 6;
     public bool SurfaceMap { get; init; }
+    public float SelfShadow { get; init; }
     public float SkyContrast { get; init; } = .25f;
     public float OcclusionStrength { get; init; } = .25f;
     public bool BuildingLight { get; init; }
+    /// <summary>单位独立光向。留空时跟随建筑，使用地图坐标。</summary>
+    public Vector3? LightDirection { get; init; }
     public bool GroundShadow { get; init; }
     public bool TeamMask { get; init; }
     public bool UnlitMask { get; init; }
@@ -52,6 +55,19 @@ public sealed record MeshUnitProfile
         float Number(string name, float fallback, float min, float max)
             => float.TryParse(section.ReadString(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var f)
                 && float.IsFinite(f) && f >= min && f <= max ? f : fallback;
+        Vector3? ReadDirection()
+        {
+            var values = section.ReadString("LightDirection")?.Split(',');
+            if (values?.Length != 3) return null;
+            static bool Value(string value, out float f)
+                => float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out f) && float.IsFinite(f);
+            if (!Value(values[0], out var x) || !Value(values[1], out var y) || !Value(values[2], out var z))
+                return null;
+            var v = new Vector3(x, y, z);
+            if (!(z > 0f) || !float.IsFinite(v.LengthSquared()) || v.LengthSquared() < 1e-10f) return null;
+            // 限制贴地光，避免接触阴影与光源深度图投射到过远位置。
+            return Vector3.Normalize(v).Z >= .32f ? v : null;
+        }
         return new MeshUnitProfile
         {
             FitBody = section.ReadBool("FitBody"),
@@ -68,9 +84,11 @@ public sealed record MeshUnitProfile
             RecoilSteps = int.TryParse(section.ReadString("RecoilSteps"), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out var steps) && steps is >= 1 and <= 8 ? steps : 6,
             SurfaceMap = section.ReadBool("SurfaceMap"),
+            SelfShadow = Number("SelfShadow", 0, 0, 1),
             SkyContrast = Number("SkyContrast", .25f, 0f, 1f),
             OcclusionStrength = Number("OcclusionStrength", .25f, 0f, 1f),
             BuildingLight = section.ReadBool("BuildingLight"),
+            LightDirection = ReadDirection(),
             GroundShadow = section.ReadBool("GroundShadow"),
             TeamMask = section.ReadBool("TeamMask"),
             UnlitMask = section.ReadBool("UnlitMask"),
@@ -85,6 +103,7 @@ public sealed record MeshUnitProfile
     public MeshShading Shading(Vector3 sun, DecodedImage? mask = null, Palette? palette = null,
         int start = 0, int count = 0, DecodedImage? surface = null)
     {
+        sun = LightDirection ?? sun;
         Vector3 direction = default, half = default;
         Vector2 cast = default;
         if (BuildingLight && sun.Z > 0 && float.IsFinite(sun.LengthSquared()) && sun.LengthSquared() > 1e-10f)
@@ -112,7 +131,7 @@ public sealed record MeshUnitProfile
             (ramp != null || UnlitMask) ? mask : null, ramp, UnlitMask)
         {
             Surface = SurfaceMap && direction.Z > 0f ? surface : null,
-            SkyContrast = SkyContrast,
+            SelfShadow = SelfShadow, SkyContrast = SkyContrast,
             OcclusionStrength = OcclusionStrength
         };
     }
@@ -214,6 +233,7 @@ public readonly record struct MeshShading(Vector3 Sun, Vector3 Half, float FillL
     float Gloss, Vector2 ShadowShift, DecodedImage? Mask, Vector3[]? TeamRamp, bool UnlitMask)
 {
     public DecodedImage? Surface { get; init; }
+    public float SelfShadow { get; init; }
     public float SkyContrast { get; init; }
     public float OcclusionStrength { get; init; }
 }

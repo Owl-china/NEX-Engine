@@ -16,11 +16,13 @@ public sealed partial class GameWorld
     public float OnlineSecondsLeft(Structure site) => site.BuildProgress>=1 ? site.CommissionLeft :
         site.CommissionCost>=0 ? SiteOnlineSeconds : 0f;
 
-    public float NewSiteSeconds(BuildingDefinition site)
+    public float NewSiteSeconds(BuildingDefinition site) => NewSiteSeconds(Commander,site);
+
+    private float NewSiteSeconds(int owner, BuildingDefinition site)
     {
         if (BattleRules.Active?.TimesBuilding(site.Type)!=true)
-            return site.BuildSeconds/Math.Max(.001f,SpeedFactorFor(Commander));
-        return ConstructionSecondsFor(Commander,site);
+            return site.BuildSeconds/Math.Max(.001f,SpeedFactorFor(owner));
+        return ConstructionSecondsFor(owner,site);
     }
 
     // Forecast at current speed. Aggregate simultaneous connections before testing the balance.
@@ -50,6 +52,8 @@ public sealed partial class GameWorld
     public long OutstandingProduction(int owner)
     {
         long total=0;
+        foreach(var order in _buildingOrders)
+            if(order.Owner==owner)total+=order.Bill.Outstanding;
         foreach(var job in _production)
             if(job.Bill is {} bill && JobOwner(job)==owner)total+=bill.Outstanding;
         return total;

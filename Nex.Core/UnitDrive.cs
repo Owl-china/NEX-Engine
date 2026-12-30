@@ -33,10 +33,14 @@ public sealed partial class Unit
         internal bool KeepSpeed;
         internal float LastTravelHeading;
         internal float Before;
+        internal float RouteAhead;
+
+        internal float Horizon(float cap, float dt) =>
+            cap * (.5f * (Profile.Braking + Profile.Acceleration) + dt);
 
         internal void Reset()
         {
-            Speed = Before = Yaw = LastStep = Pitch = PitchRate = Compression = TurnLoad = 0;
+            Speed = Before = Yaw = LastStep = Pitch = PitchRate = Compression = TurnLoad = RouteAhead = 0;
             Extending = Sliding = Propelled = Steered = KeepSpeed = false;
             LastTravelHeading = 0;
             Velocity = Remainder = default;
@@ -60,6 +64,7 @@ public sealed partial class Unit
 
         internal void End(float rated, float dt)
         {
+            RouteAhead = 0;
             if (!Steered) Yaw = 0;
             if (TurnLoad > 0 || Compression > 0)
             {
@@ -129,7 +134,7 @@ public sealed partial class Unit
         var d = _drive!;
         if (RequiresPivot) d.LastTravelHeading = _bodyAngle;
         float run = distance;
-        float horizon = cap * (.5f * (d.Profile.Braking + d.Profile.Acceleration) + dt);
+        float horizon = d.Horizon(cap, dt);
         if (run <= horizon && _pathIndex < _path.Count)
         {
             var point = _path[_pathIndex];

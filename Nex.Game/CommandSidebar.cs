@@ -26,6 +26,7 @@ public sealed partial class Ra2Game
     private void ResetSidebar()
     {
         _initialized = _repairMode = _sellMode = false;
+        ResetBuildingChoice();
         ResetFlightDeck();
         _superWeaponTargeting = null;
         _heldArrow = 0;
@@ -64,7 +65,7 @@ public sealed partial class Ra2Game
                     if(!special && GameWorld.SupportFor(type)!=null && WeaponFor(type) is {} attached && _world.GrantsSupport(attached))
                         _choices[1].Add(new(item,attached));
                     bool locked=!yard || !_world.IsUnlocked(PlayerOwner,type);
-                    if (!locked || DeckOn && DeckRules.LockedChoices)
+                    if (!locked || DeckOn && DeckRules.LockedChoices || _world.BuildingBill(PlayerOwner,type)!=null)
                         _choices[group].Add(new(item,null,locked));
                 }
                 else if (item.ProductType is { } unit)
@@ -115,6 +116,7 @@ public sealed partial class Ra2Game
     {
         if (!_initialized || _elapsed >= _refreshAt) RefreshChoices();
         _firstRow[Tab] = Math.Min(_firstRow[Tab], MaxScroll);
+        UpdateBuildingAlerts();
         if (BuildType is { } pending && !BuildPlacement.CanSelect(_world, pending)) BuildType = null;
         SidebarWheel();
         if (!Input.LeftDown || ArrowAt() != _heldArrow) _heldArrow = 0;
@@ -132,9 +134,9 @@ public sealed partial class Ra2Game
         if (_elapsed >= _fundsAlert && _world.Credits < 10)
         {
             bool waiting = false;
-            for (int i = 2; i < 4 && !waiting; i++)
+            for (int i = 0; i < 4 && !waiting; i++)
                 foreach (var slot in _choices[i])
-                    if (_world.ActiveBill(PlayerOwner, slot.Item.ProductType!)?.Waiting == true) { waiting = true; break; }
+                    if (SlotBill(slot) is { Waiting:true, Held:false }) { waiting = true; break; }
             if (waiting)
             {
                 _sound?.Play("EVA_InsufficientFunds", .8f);
@@ -230,12 +232,7 @@ public sealed partial class Ra2Game
         }
         else if (slot.Item.StructureType is { } type)
         {
-            // 图标只选择蓝图，成功放置后才扣费、开工。
-            if (previous != type && _world.CanStartConstruction(PlayerOwner) && BuildPlacement.CanSelect(_world, type))
-            {
-                BuildType = type;
-                _sound?.PlayUi();
-            }
+            if (previous != type) RequestConstruction(type);
         }
         else
         {
@@ -267,6 +264,7 @@ public sealed partial class Ra2Game
         int index = SlotAt();
         if (index < 0) return false;
         var slot = Choices[index];
+        if (slot.Weapon==null && slot.Item.StructureType is {} type) return CancelBuildingGesture(type);
         if (slot.Item.ProductType is not { } unit) return false;
         return CancelProductGesture(unit);
     }
@@ -430,6 +428,10 @@ public sealed partial class Ra2Game
             Renderer.Draw(_clockMasks[frame + 1], x, y, w, h, (opacity - current) / (1 - current));
     }
 
+    private ProductionBill? SlotBill(Slot slot) => slot.Weapon!=null ? null :
+        slot.Item.ProductType is {} unit ? _world.ActiveBill(PlayerOwner,unit) :
+        _world.BuildingBill(PlayerOwner,slot.Item.StructureType!);
+
     private void DrawBuildPanel()
     {
         bool full = Tab < 2 && !_world.CanStartConstruction(PlayerOwner);
@@ -443,10 +445,10 @@ public sealed partial class Ra2Game
             var (x, y, w, h) = BuildButtonRect(local);
             string? unit = item.ProductType;
             int count = unit == null ? 0 : _world.QueuedCountFor(PlayerOwner, unit);
-            var bill = unit != null ? _world.ActiveBill(PlayerOwner, unit) : null;
+            var bill = SlotBill(slot);
             bool dim = slot.Weapon == null && (unit != null ? count == 0 && NoBerth(unit) :
-                full || item.Cost > _world.Credits || (GameWorld.IsSuperWeaponStructure(item.StructureType!)
-                    && !BuildPlacement.CanSelect(_world, item.StructureType!)));
+                bill==null && (full || item.Cost>_world.Credits) &&
+                (BattleRules.Active?.ConstructionChoice!=true || _world.BuildingLine(PlayerOwner,Tab==1)!=null));
             dim |= slot.Locked;
             float travel=DeckOn && i==hover && Input.LeftDown ? KeyTravel*SidebarScale : 0;
             y+=travel;
@@ -471,7 +473,11 @@ public sealed partial class Ra2Game
             float progress = slot.Weapon?.SuperWeaponCharge ?? bill?.Progress ?? -1;
             if (progress >= 0 && progress < 1)
                 DrawProgressClock(x, y, w, h, progress);
-            if (slot.Weapon?.IsSuperWeaponReady == true || bill?.Ready == true)
+            if (slot.Weapon==null && unit==null && bill!=null && slot.Locked)
+                Caption("待恢复", x, y + 12*SidebarScale, 13);
+            else if (unit==null && bill?.Ready==true)
+                Caption("待放置", x, y + 12*SidebarScale, 13);
+            else if (slot.Weapon?.IsSuperWeaponReady == true || bill?.Ready == true)
                 Caption("就绪", x, y + 11*SidebarScale, 15);
             else if (bill?.Held == true) Caption("暂停", x, y + 11*SidebarScale, 15);
             else if (bill?.Waiting == true) Caption("资金不足", x, y + 12*SidebarScale, 12);
@@ -590,7 +596,7 @@ public sealed partial class Ra2Game
                 int sec = (int)Math.Ceiling((1 - weapon.SuperWeaponCharge) * GameWorld.SuperWeaponChargeSecondsFor(weapon.Type));
                 text = ability + (!_world.SupportPowered(weapon) ? "  电力不足" : weapon.IsSuperWeaponReady ? "  就绪" : $"  {sec / 60:D2}:{sec % 60:D2}");
             }
-            else if (ShowProductionTimes)
+            else if (ShowProductionTimes || slot.Item.StructureType!=null && SlotBill(slot)!=null)
             {
                 DrawProductionTip(item,slot.Locked);
                 return;
@@ -613,6 +619,7 @@ public sealed partial class Ra2Game
                         if(delta!=0)text+=$"   上线后余电 {reserve:+0;-0;0} MW";
                     }
                     if (!BuildPlacement.CanSelect(_world, type)) text += "  建造中";
+                    else if (BattleRules.Active?.ConstructionChoice==true) text+="  点击选择建造方式";
                     else if (!_world.CanStartConstruction(PlayerOwner)) text += "  已达同时施工上限";
                     else if (price > _world.Credits) text += "  资金不足";
                 }

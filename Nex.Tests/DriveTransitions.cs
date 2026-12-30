@@ -113,9 +113,76 @@ internal static partial class DriveTests
         Ra2Game.LoadRules(null);
     }
 
+    private static void RotorCorners(TestRunner t)
+    {
+        static Unit Cruise(int fps)
+        {
+            var u=Spawn("shad");
+            u.MoveTo(85,u.Y);
+            for(int i=0;i<fps*3;i++)u.Update(1f/fps);
+            return u;
+        }
+        // A tiny sideways drift is still a visible stall. Measure both actual
+        // ground speed and progress along the new order, not just (!= origin).
+        foreach(int fps in new[]{30,60,144})
+        {
+            float dt=1f/fps;
+            foreach(int angle in new[]{-90,89,90,91,135,149})
+            {
+                var u=Cruise(fps);
+                var start=At(u);
+                var axis=MotionKinematics.Forward(angle*MathF.PI/180,1);
+                var goal=start+axis*15;
+                u.MoveTo(goal.X,goal.Y);
+                float min=u.Speed,peak=0,progress=0;
+                for(int i=0;i<fps*4 && u.State==UnitState.Moving;i++)
+                {
+                    if(angle==91 && i%5==0)u.MoveTo(goal.X,goal.Y);
+                    var before=At(u);
+                    u.Update(dt);
+                    float speed=Vector2.Distance(At(u),before)/dt;
+                    if(i<fps/2)min=MathF.Min(min,speed);
+                    if(i+1==(int)MathF.Round(.3f*fps))progress=Vector2.Dot(At(u)-start,axis);
+                    peak=MathF.Max(peak,speed);
+                }
+                if(angle==90)Console.WriteLine($"rotor corner {fps}Hz min={min:F3} progress@0.3s={progress:F3}");
+                t.Check(min>u.Speed*.98f && peak<=u.Speed+.003f && progress>(angle>91 ? .4f : 1f)
+                    && At(u)==goal && u.State==UnitState.Idle && u.DriveSpeed==0,
+                    $"夜鹰 {fps}Hz {angle}° 转向保持速度、沿新航向推进并停准");
+            }
+            foreach(int distance in new[]{1,2,4})
+            {
+                var u=Cruise(fps);
+                var goal=At(u)+new Vector2(0,distance);
+                u.MoveTo(goal.X,goal.Y);
+                for(int i=0;i<fps*1.4f;i++)u.Update(dt);
+                t.Check(At(u)==goal && u.State==UnitState.Idle && u.DriveSpeed==0,
+                    $"夜鹰 {fps}Hz 直角改飞 {distance} 格不反复制动");
+            }
+        }
+        var chase=Cruise(60);
+        var from=At(chase);
+        chase.Attack(new GameWorld(100,100).Spawn("gtnk",1,from.X,from.Y+20,0));
+        RunFor(chase,18);
+        t.Check(chase.IsChasing && chase.Y-from.Y>1 && chase.DriveSpeed>chase.Speed*.98f,
+            "夜鹰转向追击也能保持速度");
+
+        var trial=UnitRules.ParseSections(MotionTests.ReadBetaRules()!);
+        trial["Drive.shad"]["DriftSeconds"]="0";
+        UnitRules.LoadFromSections(trial);
+        var instant=Cruise(60);
+        var at=At(instant);
+        instant.MoveTo(at.X,at.Y+15);
+        instant.Update(Tick);
+        t.Check(instant.X==at.X && MathF.Abs(instant.Y-at.Y-instant.Speed*Tick)<.0001f,
+            "横向余速时间为零时首步沿新方向全速平移");
+        Ra2Game.LoadRules(null);
+    }
+
     private static void Reversals(TestRunner t)
     {
         Ra2Game.LoadRules(null);
+        RotorCorners(t);
         foreach(string type in new[]{"shad","schp","schd","hind"})
         {
             string key="["+type.ToUpperInvariant()+"]\nFlight.HelicopterReverseAngle=150\n";

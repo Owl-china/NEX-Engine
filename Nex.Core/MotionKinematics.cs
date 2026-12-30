@@ -53,6 +53,22 @@ internal static class MotionKinematics
     internal static float Response(float elapsed, float seconds) => seconds > 0 ? DecayBlend(elapsed / seconds) : 1;
     internal static float DecayBlend(float elapsedRates) => 1 - MathF.Exp(-elapsedRates);
 
+    // Rotate a velocity toward a unit direction without scaling its length.
+    // Close to a waypoint, turn at least fast enough to fit a half-turn in
+    // the remaining path. The speed and arrival budget are handled by Travel.
+    internal static Vector2 TurnCourse(Vector2 velocity, Vector2 axis, float along,
+        float step, float distance, float dt, float response)
+    {
+        if (response <= 0 || step >= distance) return axis;
+        float lateral = Vector2.Dot(velocity, Tangent(axis));
+        if (lateral == 0) return axis;
+        float angle = MathF.Atan2(lateral, along);
+        float turn = MathF.Max(MathF.Abs(angle) * Response(dt, response), MathF.PI * step / distance);
+        if (turn >= MathF.Abs(angle)) return axis;
+        var (sin, cos) = MathF.SinCos(Approach(angle, 0, turn));
+        return Polar(axis, cos, sin);
+    }
+
     // Integrate one accelerate / cruise / brake interval. The end speed and the
     // distance are separate: the last step can land exactly at zero speed.
     internal static float Travel(ref float speed, float ceiling, float remaining,

@@ -83,6 +83,9 @@ internal sealed class CampaignVoices
         TextOnly = silent;
     }
 
+    internal string? Indexed(bool speech,int index)=>
+        Field((speech?eva:sound).GetSection(speech?"DialogList":"SoundList"),index.ToString());
+
     private static string Sample(string name)
     {
         var file = name.TrimStart('$').Trim();

@@ -65,16 +65,8 @@ public static class BuildPlacement
 
 #if NEX_BETA
     /// <summary>选址期间科技条件可能变化。已放置的超级武器不允许重复建造。</summary>
-    public static bool CanSelect(GameWorld world, string type)
-    {
-        const int owner = Scenario.PlayerOwner;
-        if (!world.HasCompletedStructure(owner, BuildingCatalog.ConstructionYard)
-            || !world.IsUnlocked(owner, type)) return false;
-        if (BattleRules.For(type)==null && GameWorld.IsSuperWeaponStructure(type))
-            foreach (var building in world.Structures)
-                if (building.Owner == owner && !building.IsDead && building.Type == type) return false;
-        return true;
-    }
+    public static bool CanSelect(GameWorld world, string type) =>
+        world.CanBuildStructure(Scenario.PlayerOwner, type);
 #endif
 
 #if NEX_BETA
@@ -145,6 +137,11 @@ public static class BuildPlacement
                 if (world.HasUnitAt(tx, ty))
                     return PlacementStatus.Blocked;
 
+#if NEX_BETA
+        // 成品已经付清，只跳过资金和工地数量。地形、占地、单位和基地距离仍按上面逐项检查。
+        if (world.BuildingBill(Scenario.PlayerOwner,definition.Type) is { Ready:true })
+            return CanSelect(world,definition.Type) ? PlacementStatus.Ready : PlacementStatus.OutOfRange;
+#endif
         // 同时施工的建筑有上限：已经排满时先落红，等前面某座完工再放
         if (!world.CanStartConstruction(Scenario.PlayerOwner))
             return PlacementStatus.ConstructionLimit;

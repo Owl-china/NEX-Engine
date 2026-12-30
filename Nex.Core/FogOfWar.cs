@@ -79,10 +79,16 @@ public sealed class FogOfWar
 
         if (!reveal) ProjectUnitSight(world, owner);
 
-        // 施工中的建筑还不算基地的一部分，等完工后再提供视野
+        // 工地可以提供本方普通视野。展开、打包以及敌方全局揭示仍须等到完工。
         foreach (var structure in world.Structures)
         {
-            if (structure.IsDead || structure.IsUnderConstruction)continue;
+            if (structure.IsDead) continue;
+#if NEX_BETA
+            if (structure.IsUnderConstruction && (structure.Owner != owner || structure.IsPacking ||
+                BuildingCatalog.IsConstructionYard(structure.Type) || BattleRules.Active?.ConstructionSight != true)) continue;
+#else
+            if (structure.IsUnderConstruction) continue;
+#endif
             if (structure.Owner != owner)
             {
 #if NEX_BETA

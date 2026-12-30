@@ -73,6 +73,8 @@ public sealed partial class GameWorld
             {
                 if(!p.Resume && ++p.Index>=p.Nodes.Length){_plans.Remove(u);continue;}
                 p.Resume=false;
+                if(u.IsHelicopter && u.HasDrive)
+                    while(p.Index+1<p.Nodes.Length && p.Nodes[p.Index]==(u.X,u.Y))p.Index++;
                 var node=p.Nodes[p.Index];
                 OrderMove(u,node.X,node.Y);
             }

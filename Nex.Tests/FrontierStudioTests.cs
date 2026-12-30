@@ -332,6 +332,48 @@ internal static class FrontierStudioTests
         }
         t.Check(hold==18 && heli.X<east,"五境前哨还原正式参数后，整队反向停顿 18 个 60 Hz 步长");
         heli.Stop();
+        RotorRoute(t,world,heli,dt);
+    }
+
+    static void RotorRoute(TestRunner t,GameWorld world,Unit heli,float dt)
+    {
+        var bend=(X:heli.X+10,Y:heli.Y);
+        var goal=(X:bend.X,Y:bend.Y+12);
+        world.OrderRoute([heli],[bend,bend,goal],false);
+        for(int i=0;i<240 && heli.TargetY==bend.Y;i++)world.Update(dt);
+        float entry=heli.DriveSpeed;
+        bool active=world.HasTacticalOrder(heli);
+        for(int i=0;i<18;i++)world.Update(dt);
+        t.Check(active && entry>heli.Speed*.98f && heli.Y-bend.Y>1 && heli.State==UnitState.Moving,
+            "五境前哨夜鹰通过重复的直角航点时保留速度并立即改飞");
+        for(int i=0;i<240 && world.HasTacticalOrder(heli);i++)world.Update(dt);
+        t.Check((heli.X,heli.Y)==goal && heli.State==UnitState.Idle && heli.DriveSpeed==0 && !world.HasTacticalOrder(heli),
+            "五境前哨夜鹰只在最终航点停稳并清除计划");
+        world.OrderRoute([heli],[bend,(bend.X-10,bend.Y)],false);
+        world.OrderMoveGroup([heli],bend.X-10,bend.Y);
+        t.Check(!world.HasTacticalOrder(heli) && heli.TargetX==bend.X-10 && heli.Waypoints.Count==1,
+            "直接点击原终点时跳过中途航点");
+        world.OrderRoute([heli],[bend,goal],false);
+        world.Update(dt);
+        // Stop cancels the remaining tactical route. Aircraft finish the
+        // current leg, unlike ground units that stop in place.
+        world.OrderPlayerStop(heli);
+        for(int i=0;i<240;i++)world.Update(dt);
+        t.Check(bend==(heli.X,heli.Y) && heli.State==UnitState.Idle && !world.HasTacticalOrder(heli),
+            "取消飞行计划后只飞完当前一段");
+        world.OrderRoute([heli],[goal,bend],false);
+        for(int i=0;i<240 && heli.TargetY==goal.Y;i++)world.Update(dt);
+        int held=0;
+        for(int i=0;i<120;i++)
+        {
+            var at=(heli.X,heli.Y);
+            world.Update(dt);
+            if((heli.X,heli.Y)==at)held++;
+        }
+        Console.WriteLine($"Frontier rotor route reverse hold={held*dt:F3}s return={goal.Y-heli.Y:F3}");
+        t.Check(held==18 && heli.Y<goal.Y,"规划航线原路折返仍只停顿 0.3 秒");
+        for(int i=0;i<240 && world.HasTacticalOrder(heli);i++)world.Update(dt);
+        t.Check((heli.X,heli.Y)==bend && !world.HasTacticalOrder(heli),"折返路线准点收尾");
     }
 
     static void TestProduction(TestRunner t,GameWorld world,FrontierStudio session,string baseline)

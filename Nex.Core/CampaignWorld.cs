@@ -12,6 +12,12 @@ public sealed partial class Unit
         _rankDamageBonus*=firepower;
         ApplyWeaponForStance();
     }
+    public void CampaignIdle(int sequence)
+    {
+        if(IsDead || IsLoaded || State!=UnitState.Idle)return;
+        IdleVariant=sequence>0?2:1;
+        IdleAnimTime=0;
+    }
     public void CampaignVeteran()
     {
         if(Rank==0){GrantVeterancy();return;}
@@ -25,6 +31,7 @@ public sealed partial class Unit
 public sealed partial class GameWorld
 {
     public bool CampaignActive { get;set; }
+    public bool CampaignNeutralCeaseFire {get;set;}
     public void CampaignShield(Unit u,float seconds)=>ApplyInvulnerability(u,seconds,false);
     private readonly Dictionary<string,int> campaignLevels=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Structure,float> campaignChargeTimes=new();
@@ -40,6 +47,17 @@ public sealed partial class GameWorld
         _effects.Add(new Effect(EffectKind.Impact,x+.5f,y+.5f,1,seconds,id){VisualOnly=true});
     }
 
+    public void StartCampaignStorm(int x,int y,float seconds)
+    {
+        if(!CampaignActive || _weatherStorms.Count!=0 || !IsInside(x,y) || seconds<=0)return;
+        _weatherStorms.Add(new WeatherStormState
+        {
+            Owner=NeutralOwner,X=x+.5f,Y=y+.5f,Duration=Math.Min(seconds+StormWarning,StormLength),
+            NextStrike=StormWarning,ScatterAt=StormWarning,
+            Scatter=new Random(unchecked(x*Width+y))
+        });
+    }
+
     public void TransferCampaignUnit(Unit unit,int owner)
     {
         if(unit.Owner==owner)return;
@@ -49,9 +67,12 @@ public sealed partial class GameWorld
         foreach(var group in _controlGroups.Values)group.Remove(unit);
     }
 
+    public Action<int,int,float>? CampaignImpact {get;set;}
+    public Action<IDamageable,IDamageable>? CampaignAttacked {get;set;}
     public void CampaignStrike(int x,int y,bool lightning,float damage)
     {
         if(!IsInside(x,y))return;
+        if(damage>0)CampaignImpact?.Invoke(x,y,damage);
         float tx=x+.5f,ty=y+.5f;
         _effects.Add(new Effect(lightning?EffectKind.Lightning:EffectKind.Explosion,tx,ty,1f,.4f));
         if(lightning)

@@ -55,7 +55,12 @@ public sealed partial class Unit
                 break;
             case MovementDriver.Helicopter:
 #if NEX_BETA
+                // A repeated waypoint must not consume the incoming velocity.
+                while (_drive != null && _pathIndex + 1 < _path.Count && TargetX == X && TargetY == Y)
+                    AdvanceWaypoint();
                 if (ReverseRotor(TargetX, TargetY, ref dt)) break;
+                if (_drive != null && _pathIndex + 1 < _path.Count)
+                    PreviewRotorRoute(_path, _pathIndex, dt);
 #endif
                 UpdateHoverFlight(dt);
                 break;
@@ -148,6 +153,9 @@ public sealed partial class GameWorld
                     mixedWind ? WindStrengthAt(unit.X, unit.Y) : windStrength));
 
             bool wasDeployed = unit.IsDeployed, wasIdle = unit.State == UnitState.Idle;
+            if (_plans.Count != 0 && unit.IsHelicopter && unit.HasDrive && unit.State == UnitState.Moving &&
+                _plans.TryGetValue(unit, out var plan) && plan.Index + 1 < plan.Nodes.Length)
+                unit.PreviewRotorRoute(plan.Nodes, plan.Index, dt);
             unit.Update(dt);
             if (unit.Ship.Class != ShipClass.None)
             {

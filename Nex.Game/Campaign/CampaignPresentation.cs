@@ -15,6 +15,7 @@ internal sealed class CampaignPresentation : IDisposable
     private readonly record struct Cue(string? Speech,CampaignFilm? Film);
     private readonly CampaignMission mission;
     private readonly CampaignPlayer player;
+    private readonly CampaignTheme theme;
     private readonly Queue<Cue> radio=new();
     private readonly Queue<CampaignFilm> movies=new();
     private readonly HashSet<string> presented=new(StringComparer.OrdinalIgnoreCase);
@@ -65,6 +66,7 @@ internal sealed class CampaignPresentation : IDisposable
         speechGain=Number("SpeechGain",1);
         effectGain=Number("EffectGain",.75f);
         ambientGain=Number("AmbientGain",.22f);
+        theme=new(library,mission.Edition.Expansion,Number("ThemeGain",.35f));
         ambientChannels=Math.Clamp(config?.ReadInt("AmbientChannels",4)??4,1,8);
         soundRules=new(()=>IniFile.Parse(MediaCatalog.Open(library.Root).Read(
             mission.Edition.Expansion?"soundmd.ini":"sound.ini")??[]));
@@ -104,6 +106,7 @@ internal sealed class CampaignPresentation : IDisposable
                 if(lines.ContainsKey(id))radio.Enqueue(new(id,null));
                 else sound?.Play(id,player.Volume*effectGain);
                 break;
+            case 20:theme.Play(id);break;
             case 21:radio.Enqueue(new(id,null));break;
             case 67:case 68:Announce(action.Kind==67);break;
             case 99:
@@ -206,6 +209,7 @@ internal sealed class CampaignPresentation : IDisposable
     {
         if(finished)return;
         finished=true;
+        theme.Dispose();
         held=false;
         notices.Clear();
         RemoveSounds();
@@ -245,6 +249,7 @@ internal sealed class CampaignPresentation : IDisposable
     internal void Update(float dt,InputState input,SoundBank? sound)
     {
         if(sound!=null)mixer=sound;
+        if(!finished)theme.Update(cinema || mixer?.IsAudible!=true?0:player.Volume);
         bool pressed=input.IsKeyDown(Key.Space) || input.IsKeyDown(13);
         bool skip=pressed && !skipDown;
         skipDown=pressed;
@@ -339,6 +344,7 @@ internal sealed class CampaignPresentation : IDisposable
         StopVoice();
         RemoveSounds();
         movies.Clear();radio.Clear();
+        theme.Dispose();
         player.Dispose();
         mixer=null;
     }

@@ -22,7 +22,12 @@ internal sealed partial class CampaignSession
     private readonly Dictionary<Unit,CampaignObject> units=new();
     private readonly Dictionary<Structure,CampaignObject> sites=new();
     private readonly Dictionary<CampaignObject,float> hp=new();
-    private readonly HashSet<CampaignObject> departed=new(),built=new(),damaged=new();
+    private readonly HashSet<CampaignObject> departed=new(),built=new(),damaged=new(),spied=new();
+    private readonly Dictionary<CampaignObject,(int X,int Y)> lastCells=new();
+    private readonly HashSet<Structure> pendingInfiltration=new();
+    private readonly Dictionary<string,HashSet<int>> crossed=new(Names);
+    private readonly HashSet<CampaignObject> captured=new();
+    private bool IsAny(int index)=>index==(settings.GetSection("CampaignTriggers")?.ReadInt("AnyHouse",-1)??-1);
     private readonly HashSet<Unit> active=new();
     private readonly HashSet<Structure> standing=new();
     private readonly HashSet<string> existed=new(Names);
@@ -39,12 +44,15 @@ internal sealed partial class CampaignSession
     private int registered;
     private bool started;
     private CampaignTeams? teams;
+    private readonly Dictionary<Unit,string> models=new();
+    internal string? Model(Unit actor)=>models.GetValueOrDefault(actor);
     internal readonly CampaignMission Mission;
     internal readonly CampaignOpening Opening;
     internal readonly CampaignTriggers Triggers;
     internal Action<CampaignAction>? Present;
     internal Action<int,int>? Center;
     internal int FailedTeams {get;private set;}
+    internal IReadOnlyDictionary<string,int>? TeamIssues=>teams?.Issues;
     internal int SkippedMembers=>teams?.SkippedMembers??0;
     internal int UnhandledOrders=>teams?.UnhandledOrders??0;
     internal IReadOnlyCollection<string> Unsupported=>unsupported;
@@ -60,11 +68,16 @@ internal sealed partial class CampaignSession
     internal CampaignSession(GameWorld world,MapFile map,CampaignMission mission,IniFile settings,
         Faction faction,AiDifficulty difficulty)
     {
-        this.world=world;this.map=map;Mission=mission;this.settings=settings;
+        this.world=world;this.map=map;this.settings=settings;
         world.CampaignActive=true;
         data=mission.ReadScenario();
+        Mission=mission with {Voices=mission.Edition.Voices.ForMap(data,mission.Scenario)};
         options=settings.GetSection("CampaignPlay");
         interval=Option("PollMilliseconds",100,10,1000)*.001f;
+        if(options?.ReadBool("UseLocalSize",true)==true &&
+            data.ReadString("Map","LocalSize")?.Split(',') is [var x0,var y0,var width,var height] &&
+            int.TryParse(x0,out int left) && int.TryParse(y0,out int top) &&
+            int.TryParse(width,out int w) && int.TryParse(height,out int h))SetView(left,top,w,h);
         var rules=mission.Edition.Rules.Value;
         foreach(string key in new[]{"Countries","BuildingTypes","VehicleTypes","InfantryTypes","AircraftTypes","SuperWeaponTypes","Animations"})
         {
@@ -76,7 +89,20 @@ internal sealed partial class CampaignSession
             types[key]=rows.Distinct(Names).ToArray();
         }
         Opening=new(world,map,data,faction,settings.GetSection("CampaignOpening"),types["Countries"],rules);
+        var teamRules=settings.GetSection("CampaignTeams");
+        if(teamRules?.ReadBool("CivilianTeams")==true && Field(teamRules,"CivilianProfiles") is {} allowed)
+            Opening.CivilianProfiles.UnionWith(allowed.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries));
+        world.CampaignNeutralCeaseFire=teamRules?.ReadBool("NeutralCeaseFire",true)??true;
+        if(world.CampaignNeutralCeaseFire && teamRules?.ReadBool("CivilianTeams")==true &&
+            Field(teamRules,"NeutralEscorts") is {} escorts)
+            Opening.CivilianProfiles.UnionWith(escorts.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries));
+        world.CampaignInfiltrated=site=>pendingInfiltration.Add(site);
         Triggers=new(data,(int)difficulty,settings.GetSection("CampaignTriggers"));
+        foreach(var t in Triggers.Items)
+        {
+            if(t.Allowed && t.Tag.Length>0 && Array.Exists(t.Events,e=>e.Kind is 1 or 2 or 6 or 7 or 29 or 39 or 40 or 41 or 42 or 43 or 44 or 48))
+                Opening.Interactive.Add(t.Tag);
+        }
         foreach(var t in Triggers.Items)
             foreach(var e in t.Events)
                 if((e.Kind switch{32 or 57=>Type(e.Kind,e.Number),60 or 61=>e.Extra,_=>null}) is {} code)
@@ -88,11 +114,17 @@ internal sealed partial class CampaignSession
             if(!cells.TryGetValue(tag,out var list))cells[tag]=list=new();
             list.Add((pos%1000,pos/1000));
         }
+        foreach(var t in Triggers.Items)
+            if(t.Allowed && Array.Exists(t.Events,e=>e.Kind==31) && cells.ContainsKey(t.Tag))bridges[t.Tag]=0;
+        if(bridges.Count>0 || data.GetSection("Scenery")!=null)world.CampaignImpact=Impact;
+        world.CampaignAttacked=Attacked;
     }
 
     internal void CollectArt(HashSet<string> wanted)
     {
         CollectSupplyArt(wanted);
+        foreach(var key in new[]{"TruckEmpty","TruckLoaded"})
+            if(Field(settings.GetSection("CampaignTeams"),key) is {} code && Opening.UnitType(code) is {} model)wanted.Add(model);
         foreach(var actor in new[]{"Units","Infantry","Aircraft"})
             if(data.GetSection(actor) is {} row)
                 foreach(var entry in row.Values.Values)Include(entry);
@@ -120,12 +152,23 @@ internal sealed partial class CampaignSession
             u=>{if(units.TryGetValue(u,out var obj))departed.Add(obj);world.WithdrawCampaignUnit(u);},Opening.Canonical)
         {
             BuildingCode=n=>Type(19,n),OriginalBuilding=s=>sites.GetValueOrDefault(s)?.Code,
-            Locked=()=>Locked
+            Locked=()=>Locked,BaseCenter=house=>bases.GetValueOrDefault(house),
+            OriginalUnit=u=>units.GetValueOrDefault(u)?.Code,
+            Civilian=Opening.Civilian,
+            ChangeModel=(u,model)=>{if(Opening.UnitType(model) is {} type)models[u]=type;},
+            Flash=(unit,frames)=>highlights.Add((unit,world.MatchSeconds+Frames(frames))),
+            Center=(x,y)=>Center?.Invoke(x,y),
+            Media=(speech,index)=>
+            {
+                if(Mission.Edition.Voices.Indexed(speech,index) is {} id)
+                    Present?.Invoke(new(speech?21:19,speech?7:6,id,0,0,0,0,0,"A"));
+                else unsupported.Add((speech?"Speech:":"Sound:")+index);
+            }
         };
         Tick(0);
     }
     private int Option(string key,int fallback,int min,int max)=>Math.Clamp(options?.ReadInt(key,fallback)??fallback,min,max);
-    private static float Health(CampaignObject obj)=>obj.Unit?.Hp??obj.Structure?.Hp??0;
+    private static float Health(CampaignObject obj)=>obj.Unit?.Hp??obj.Structure?.Hp??obj.Scenery?.Hp??0;
     private static bool Matches(string a,string b)=>Names.Equals(a,b);
     private bool Live(CampaignObject o)=>!o.Dead&&!departed.Contains(o);
     private void IndexNew()
@@ -143,7 +186,8 @@ internal sealed partial class CampaignSession
     private void Observe()
     {
         active.Clear();standing.Clear();damaged.Clear();
-        justLost.Clear();power.Clear();
+        justLost.Clear();power.Clear();built.Clear();captured.Clear();
+        foreach(var set in crossed.Values)set.Clear();
         foreach(var set in tags.Values)set.Clear();
         foreach(var set in occupancy.Values)set.Clear();
         foreach(var u in world.Units)
@@ -173,6 +217,7 @@ internal sealed partial class CampaignSession
                 {
                     justLost.Add((previous.ToUpperInvariant(),o.Code.ToUpperInvariant()));
                     owners[o]=o.House;
+                    captured.Add(o);
                 }
                 if(Live(o) && o.Structure?.IsUnderConstruction!=true)
                 {
@@ -185,13 +230,21 @@ internal sealed partial class CampaignSession
                 if(!tags.TryGetValue(o.Tag,out var group))tags.Add(o.Tag,group=new());
                 group.Add(o);
             }
-            if(!o.Spawned)continue;
+            if(!o.Spawned && o.Scenery==null)continue;
+            if(o.Unit is {} spawned && units.TryAdd(spawned,o))hp[o]=Health(o);
             if(o.Unit is {} unit && !active.Contains(unit) && !unit.IsLoaded ||
                 o.Structure is {} site && !standing.Contains(site))departed.Add(o);
-            if(hp.TryGetValue(o,out float last) && Health(o)<last)damaged.Add(o);
+            if(hp.TryGetValue(o,out float previousHp) && Health(o)<previousHp)damaged.Add(o);
             hp[o]=Health(o);
             if(!Live(o) || o.Unit is not {IsLoaded:false} actor)continue;
-            int pos=(int)o.Y*1000+(int)o.X;
+            int x=(int)o.X,y=(int)o.Y,pos=y*1000+x;
+            if(lastCells.TryGetValue(o,out var last) && (last.X!=x || last.Y!=y))
+            {
+                if(!crossed.TryGetValue(o.House,out var axes))crossed[o.House]=axes=new();
+                for(int i=Math.Min(x,last.X)+1;i<=Math.Max(x,last.X);i++)axes.Add(x>last.X?i:i-1);
+                for(int i=Math.Min(y,last.Y)+1;i<=Math.Max(y,last.Y);i++)axes.Add(~(y>last.Y?i:i-1));
+            }
+            lastCells[o]=(x,y);
             if(!occupancy.TryGetValue(pos,out var houses))occupancy[pos]=houses=new(Names);
             houses.Add(o.House);
             if(!actor.IsAirborne)houses.Add("ground:"+o.House);
@@ -211,9 +264,16 @@ internal sealed partial class CampaignSession
         nextPoll=world.MatchSeconds+interval;
         highlights.RemoveAll(h=>h.Until<=world.MatchSeconds);
         UpdateSupplies();
+        UpdateMapEffects();
         UpdateBasePlans();
         Observe();
+        foreach(var site in pendingInfiltration)
+            if(sites.TryGetValue(site,out var obj))spied.Add(obj);
+        pendingInfiltration.Clear();
         Triggers.Tick(world.MatchSeconds,Test,Apply);
+        spied.Clear();
+        attackers.Clear();
+        brokenNow.Clear();
         IndexNew();
     }
 
@@ -223,25 +283,26 @@ internal sealed partial class CampaignSession
         if(Field(settings.GetSection(Mission.Scenario+"."+table),index.ToString()) is {} alias)return alias;
         return (uint)index<(uint)types[table].Length?types[table][index]:null;
     }
-    private bool Entered(CampaignTrigger t,string house,int kind)
+    private bool Entered(CampaignTrigger t,string house,int kind,bool any)
     {
-        if(house.Length==0)return false;
+        if(!any && house.Length==0)return false;
         if(cells.TryGetValue(t.Tag,out var refs))
         foreach(var (x,y) in refs)
         {
             if(kind is 25 or 26)
             {
-                foreach(var o in Opening.Objects)
-                    if(Live(o) && o.Unit is {IsLoaded:false} && Matches(o.House,house) &&
-                        (kind==25?(int)o.Y==y:(int)o.X==x))return true;
+                int axis=kind==25?~y:x;
+                if(any?crossed.Values.Any(v=>v.Contains(axis)):
+                    crossed.TryGetValue(house,out var axes) && axes.Contains(axis))return true;
             }
             else if(occupancy.TryGetValue(y*1000+x,out var found) &&
-                found.Contains(kind==59?house:"ground:"+house))return true;
+                (any?(kind==59 || found.Any(s=>s.StartsWith("ground:",StringComparison.Ordinal))):
+                found.Contains(kind==59?house:"ground:"+house)))return true;
         }
         if(tags.TryGetValue(t.Tag,out var group))
             foreach(var obj in group)
-                if(obj.Structure!=null && Live(obj) && Matches(obj.House,house) &&
-                    !Matches(obj.OriginalHouse,house))return true;
+                if(obj.Structure is {} site && Live(obj) && (any || Matches(obj.House,house)) &&
+                    (captured.Contains(obj) || world.GarrisonSize(site)>0))return true;
         return false;
     }
     private bool Attached(CampaignTrigger t,int kind,int number)
@@ -250,20 +311,18 @@ internal sealed partial class CampaignSession
         bool every=t.Mode==1;
         foreach(var o in list)
         {
-            float max=o.Unit?.MaxHp??o.Structure?.MaxHp??0;
+            float max=o.Unit?.MaxHp??o.Structure?.MaxHp??o.Scenery?.MaxHp??0;
             bool ok=kind switch
             {
-                2=>o.Structure!=null && world.Units.Any(u=>u.IsInfiltrator && u.Target==o.Structure &&
-                    Math.Abs(u.X-o.X)<=o.Structure.Width && Math.Abs(u.Y-o.Y)<=o.Structure.Height),
+                2=>spied.Contains(o),
                 4=>Live(o)&&world.Fog.IsVisible(o.X,o.Y),
                 6 or 41=>damaged.Contains(o),
-                7 or 29 or 31 or 48=>o.Dead,
+                7 or 29 or 48=>o.Dead,
                 33=>o.Unit is {} u && world.SelectedUnits.Contains(u),
                 39 or 42=>max>0 && Health(o)<=max*.5f,
                 40 or 43=>max>0 && Health(o)<=max*.25f,
-                44=>damaged.Contains(o) && world.Units.Any(u=>u.Target!=null &&
-                    (u.Target==o.Structure || u.Target==o.Unit) &&
-                    units.TryGetValue(u,out var source) && Matches(source.House,Opening.House(number))),
+                44=>damaged.Contains(o) && attackers.TryGetValue(o,out var sources) &&
+                    (IsAny(number) || sources.Contains(Opening.House(number))),
                 _=>false
             };
             if(ok!=every)return ok;
@@ -277,8 +336,9 @@ internal sealed partial class CampaignSession
         int owner=Opening.Owner(house);
         switch(e.Kind)
         {
-            case 1:case 25:case 26:case 59:return Entered(t,target,e.Kind);
-            case 2:case 4:case 6:case 7:case 29:case 31:case 33:case 39:case 40:case 41:case 43:case 44:case 48:
+            case 1:case 25:case 26:case 59:return Entered(t,target,e.Kind,IsAny(n));
+            case 31:return brokenNow.Contains(t.Tag);
+            case 2:case 4:case 6:case 7:case 29:case 33:case 39:case 40:case 41:case 42:case 43:case 44:case 48:
                 return Attached(t,e.Kind,n);
             case 5:return Opening.Objects.Any(o=>Matches(o.House,target)&&Live(o)&&world.Fog.IsVisible(o.X,o.Y));
             case 9:case 10:case 11:case 55:case 56:
@@ -313,7 +373,7 @@ internal sealed partial class CampaignSession
                 if(e.Kind==57 && justLost.Contains((house.ToUpperInvariant(),code.ToUpperInvariant())))return false;
                 bool exists=Opening.Objects.Any(o=>Live(o)&&Matches(o.House,house)&&Matches(o.Code,code));
                 return exists==(e.Kind==32);
-            case 52:return owner>=0 && world.CreditsFor(owner)<n;
+            case 52:return owner>=0 && world.CreditsFor(owner)<=n;
             case 60:return Opening.Objects.Count(o=>Live(o)&&Matches(o.Code,e.Extra))>=n;
             case 61:return existed.Contains(e.Extra) && !Opening.Objects.Any(o=>Live(o)&&Matches(o.Code,e.Extra));
             default:unsupported.Add("E"+e.Kind);return false;

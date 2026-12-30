@@ -77,7 +77,7 @@ public sealed partial class Ra2Game
         if (profile.DepthMount || profile.SurfaceMap)
         {
             var poses = _meshMountPoses.GetValueOrDefault(type);
-            WriteMeshInfo(FormattableString.Invariant($"{type} depthMount={poses != null} phases={poses?.Length ?? 0} facings={poses?[0].Length ?? 0} orm={shading.Surface.HasValue} ao={profile.OcclusionStrength:F3} sky={profile.SkyContrast:F3}"));
+            WriteMeshInfo(FormattableString.Invariant($"{type} depthMount={poses != null} phases={poses?.Length ?? 0} facings={poses?[0].Length ?? 0} orm={shading.Surface.HasValue} ao={profile.OcclusionStrength:F3} sky={profile.SkyContrast:F3} self={profile.SelfShadow:F3}"));
         }
         if (profile.DetailTexture || profile.BuildingLight || profile.GroundShadow || profile.TeamMask || profile.UnlitMask)
             WriteMeshInfo(FormattableString.Invariant($"{type} light=({shading.Sun.X:F4},{shading.Sun.Y:F4},{shading.Sun.Z:F4}) fill={shading.FillLight:F3} key={shading.KeyLight:F3} gloss={shading.Gloss:F3} detail={_voxelSprites[type][0].DisplayTexture.Width / _voxelSprites[type][0].Texture.Width}x samples={(profile.DetailTexture ? profile.DetailSamples : 1)} workers={(profile.DetailTexture ? unit.Model.DirectionWorkers : 1)} ground={shadows?.Length ?? 0} cast=({shading.ShadowShift.X:F3},{shading.ShadowShift.Y:F3}) mask={mask.HasValue} teams={(shading.TeamRamp is null ? 1 : 2)} unlit={shading.UnlitMask && mask.HasValue}"));

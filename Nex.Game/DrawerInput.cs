@@ -54,7 +54,7 @@ public sealed partial class Ra2Game
     private int DxCost(BuildItem item)=>item.ProductType is {} type&&ProductCatalog.Get(type) is {} product
         ?_world.ProductionCostFor(PlayerOwner,product):item.Cost;
     private bool DxAvailable(BuildItem item)=>item.StructureType is {} id?
-        _world.CanStartConstruction(PlayerOwner)&&BuildPlacement.CanSelect(_world,id):
+        (BattleRules.Active?.ConstructionChoice==true||_world.CanStartConstruction(PlayerOwner))&&BuildPlacement.CanSelect(_world,id):
         HasFactoryFor(item.ProductType!)&&_world.IsProductUnlocked(PlayerOwner,item.ProductType!)&&!NoBerth(item.ProductType!);
     private void DrawerOpen(int page,string? id=null)
     {
@@ -63,7 +63,7 @@ public sealed partial class Ra2Game
         _dxPlantOffset=0;_dxPage=page;_dxOffset=_dxMax=0;
     }
 
-    private void DrawerJump(string id,bool order=false)
+    private void DrawerJump(string id,bool order=false,GameWorld.Ruin? origin=null)
     {
         if(!_dxCatalog.TryGetValue(id,out var info))
         {
@@ -82,7 +82,7 @@ public sealed partial class Ra2Game
         DrawerPulse(id);
         if(!order)return;
         if(i<0||Choices[i].Locked||!DxAvailable(info.Item)){DrawerOpen(0,id);Notice(Needs(info.Item));return;}
-        if(info.Item.StructureType!=null)BuildType=id;
+        if(info.Item.StructureType!=null)RequestConstruction(id,origin);
         else if(OrderUnit(id))RefreshConsoleOrders();
         else Notice("生产线暂不可用");
     }
@@ -99,11 +99,7 @@ public sealed partial class Ra2Game
     private void DrawerRebuild(GameWorld.Ruin r)
     {
         if(!_world.Ruins.Contains(r))return;
-        DrawerJump(r.Type,true);
-        if(BuildType!=r.Type)return;
-        _dxSite=r;var d=BuildingCatalog.Get(r.Type);
-        FocusHotkey(r.X+d.Width*.5f,r.Y+d.Height*.5f);
-        Notice("原址预览   左键确认开工   右键取消");
+        DrawerJump(r.Type,true,r);
     }
 
     private void UpdateDrawer()
@@ -203,7 +199,14 @@ public sealed partial class Ra2Game
             {
                 if(moved||!MiniRadarLayersVisible||!DrawerFactoryAt(x,y))FocusHotkey(x,y);
             }
-            if(kind!=PressKind.Product)return kind!=PressKind.Blueprint;
+            if(kind==PressKind.Blueprint)
+            {
+                int target=SlotAt();
+                if(!moved && target>=0 && Choices[target].Weapon==null && Choices[target].Item.StructureType==_dxPressed)
+                    TryClickBuildPanel();
+                return true;
+            }
+            if(kind!=PressKind.Product)return true;
             if(SlotAt() is int slot && slot>=0&&Choices[slot].Item.ProductType==_dxPressed)
             {
                 bool resuming=_world.ActiveBill(PlayerOwner,_dxPressed)?.Held==true;
@@ -243,7 +246,7 @@ public sealed partial class Ra2Game
         }
         if(choice.Locked||Input.IsKeyDown(Key.Alt)){BuildType=null;DrawerOpen(0,id);return true;}
         if(_deckPage==DrawerPage)AvOpen(0);
-        if(item.StructureType!=null){if(Dx.Archive)DxPress(PressKind.Blueprint,id);return false;}
+        if(item.StructureType!=null){DxPress(PressKind.Blueprint,id);return true;}
         DxPress(PressKind.Product,id);return true;
     }
 
