@@ -18,7 +18,6 @@ public sealed partial class Ra2Game
     private bool _optionsOpen,_planning;
     private KeyboardEditor? _battleEditor;
     private Unit? _following;
-    private (float X,float Y)? _radarEvent;
     private float _cheerAt=-1,_selectAt=-1;
     private string _selectKind="";
     private readonly List<(float X,float Y)> _route=new();
@@ -31,7 +30,6 @@ public sealed partial class Ra2Game
         _keyWorld=_world;
         ResetAvionics();
         _views.Clear();
-        _radarEvent=null;
         ResetBattleGuidance();
         _radarHp.Clear();
         _structureHealth.Clear();

@@ -57,6 +57,7 @@ public sealed partial class Unit
 
     private void BeginDrive()
     {
+        if (_drive != null) _drive.Extending = _drive.Sliding = false;
         _pivoting = false;
         ColumnSpeed = float.PositiveInfinity;
         ScanDelay = 0f;
@@ -114,6 +115,8 @@ public sealed partial class Unit
     // 大角度命令在车头对齐前保持原地。小角度使用车头方向，路口前提前转向。
     private float DriveHeading(float bearing, float distance, float dt)
     {
+        if (RequiresPivot)
+            return StopAndFace(bearing, dt) ? bearing : float.NaN;
         if (_rollingAngle <= 0f || _sidestepping || TurnsWhileMoving)
         {
             _bodyAngle = RotateTowards(_bodyAngle, bearing, _bodyStepRate * dt);

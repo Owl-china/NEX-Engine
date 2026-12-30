@@ -666,7 +666,11 @@ public sealed partial class Unit : IDamageable
     /// 一边转弯一边前进（悬浮机器人）：关闭时车体必须转到朝向才开始挪动，
     /// 打开后转向和移动同时进行，走起来是弧线而不是原地转身再直走。
     /// </summary>
+#if NEX_BETA
+    public bool TurnsWhileMoving { get => field && !RequiresPivot; private set; }
+#else
     public bool TurnsWhileMoving { get; private set; }
+#endif
 
     public void ConfigureTurnWhileMoving(bool turnWhileMoving) => TurnsWhileMoving = turnWhileMoving;
 
@@ -2224,6 +2228,9 @@ public sealed partial class Unit : IDamageable
         // 长宽默认按车体七成碰撞，步兵固定半格。
         var rule = UnitRules.Get(type);
         _flight = rule?.Flight ?? FlightTuning.Default;
+#if NEX_BETA
+        if (IsVehicle && rule?.Drive is {} profile) _drive = new DriveState(profile);
+#endif
         ConfigureDamageSmoke(rule?.DamageSmokeTime ?? _smokeRules.DurationSeconds);
         _usesMotionRules = IsVehicle ? rule?.MotionHz > 0f : InfantryRules.Get(type)?.MotionHz > 0f;
         var scale = rule?.CollisionScale ?? 0.7f;
@@ -2437,6 +2444,11 @@ public sealed partial class Unit : IDamageable
             _pathIndex = 0;
             Target = target;
 #if NEX_BETA
+            if (_drive != null)
+            {
+                _drive.Extending = _drive.Sliding = false;
+                _drive.LastAim = null;
+            }
             _firePoseAge=float.PositiveInfinity;
             _outsideRange=0;
 #endif
@@ -2529,6 +2541,7 @@ public sealed partial class Unit : IDamageable
     private void ResetTrafficState()
     {
 #if NEX_BETA
+        if (_drive != null) _bombRunRemaining = 0;
         // 新命令接管车辆，旧的临时让路任务不能再把它调回原地。
         Yielding = null;
         PlayerStopped = false;
@@ -2629,6 +2642,7 @@ public sealed partial class Unit : IDamageable
     private void ClearOrders()
     {
 #if NEX_BETA
+        ReleaseDrive();
         RepairDestination=null;
         _movingTarget = null;
         _pivoting = false;
@@ -2963,6 +2977,7 @@ public sealed partial class Unit : IDamageable
         if(!IsVehicle)_firePoseAge+=dt;
         float altitudeBefore = Altitude;
         var flightBefore = SampleLivePose();
+        _drive?.Begin();
 #endif
 #if NEX_BETA
         if (IsSubmarine && !IsDead && !IsLoaded)
@@ -3073,6 +3088,7 @@ public sealed partial class Unit : IDamageable
         // 旋翼转速跟着降落/起飞流程走，落地后还要保持慢速再慢慢停转
         UpdateRotor(dt);
 #if NEX_BETA
+        _drive?.End(_baseSpeed, dt);
         float fieldAltitude = ActiveMotion is { FlightWorld: {} world } field ? world.StepFlightField(field, dt) : 0;
         float terrainPitch = IsAircraft && FlightTerrain != null ? FollowTerrain(altitudeBefore, dt) : 0;
         if (fieldAltitude > 0 && fieldAltitude > Altitude) Altitude = fieldAltitude;
@@ -3094,6 +3110,8 @@ public sealed partial class Unit : IDamageable
                 var hoverPitch = _hoverTranslating ? -_flight.PitchLimit * HelicopterMovePitchFactor : 0f;
 
 #if NEX_BETA
+                if (_drive != null && _hoverTranslating)
+                    ApplyHoverAttitude(_drive, dt, ref hoverPitch, ref hoverBank);
                 hoverPitch = Math.Clamp(hoverPitch + terrainPitch * .6f, -_flight.PitchLimit, _flight.PitchLimit);
 #endif
                 BankAngle += (hoverBank - BankAngle) * MathF.Min(1f, BankResponse * dt);
@@ -3613,7 +3631,17 @@ public sealed partial class Unit : IDamageable
 
                 // 换上的武器打不了当前目标就结束这次攻击（例如炸弹投完转成对空）
                 if (SelectedAmmo > 0 && !CanEngage(WeaponKind, target))
+                {
+                    // Empty ground stores change the target mode, not the remaining
+                    // escape leg. A fresh order or landing still takes priority.
+#if NEX_BETA
+                    float escape = _bombRunRemaining;
+#endif
                     CancelAttack();
+#if NEX_BETA
+                    if (_drive != null) _bombRunRemaining = escape;
+#endif
+                }
             }
         }
     }

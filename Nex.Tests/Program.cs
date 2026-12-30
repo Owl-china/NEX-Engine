@@ -29,6 +29,15 @@ internal static class Program
             MotionRoster.Write();
             return 0;
         }
+        if (Array.IndexOf(args, "--drive") >= 0)
+        {
+            RunSuite(runner, "Beta 移动、转向与攻击改令", MotionTests.Run);
+            RunSuite(runner, "Beta 实战参数下的寻路", NavigationRegressionTests.Run);
+            RunSuite(runner, "Beta 实战参数下的飞行与返航", AircraftTests.Run);
+            RunSuite(runner, "Beta 输入、操控与编队", ControlTests.Run);
+            RunSuite(runner, "陆海空载具动力", DriveTests.Run);
+            return runner.Report();
+        }
         if (Array.IndexOf(args, "--mining") >= 0)
         {
             RunSuite(runner, "地图矿层与丰度", MineralMapTests.Run);
@@ -86,6 +95,7 @@ internal static class Program
             RunSuite(runner,"Beta 移动、转向与攻击改令",MotionTests.Run);
             RunSuite(runner,"运动效果集成", MotionIntegrationTests.Run);
             RunSuite(runner,"单位运动驱动和力场", MotionFieldTests.Run);
+            RunSuite(runner,"陆海空载具动力", DriveTests.Run);
             return runner.Report();
         }
 #endif
@@ -221,6 +231,7 @@ internal static class Program
         RunSuite(runner, "单位运动驱动和力场", MotionFieldTests.Run);
         RunSuite(runner, "五境前哨舰艇与漩涡", NavalTrials.Run);
         RunSuite(runner, "五境前哨矿业", FrontierAiTrials.RunMining);
+        RunSuite(runner, "陆海空载具动力", DriveTests.Run);
 #endif
 
         return runner.Report();

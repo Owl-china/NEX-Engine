@@ -4156,8 +4156,8 @@ public sealed partial class Ra2Game : GameHost
     /// 只处理 mesh-units.txt 清单里列出的单位类型：清单为空时一份模型都不会加载，
     /// 原有 VXL 与 SHP 的单位保持原样，三种素材格式并列共存。
     /// 节点名里带 turret 的拆成炮塔、带 barrel/gun 的拆成炮管，其余当车体，
-    /// 三块共用同一个模型变换，所以炮塔转动时不会和车体错位。
-    /// 车体与残骸都是加载时烘焙好的 32 向精灵，绘制路径和 VXL 完全一样。
+    /// 三块共用同一投影。Beta 可通过同名 .mesh.ini 选择车身尺寸、炮塔轴心和法线贴图。
+    /// 方向数跟随 Unit，Beta 残骸按需烘焙。
     /// </summary>
     private bool TryLoadMeshUnit(string type)
     {
@@ -4169,9 +4169,14 @@ public sealed partial class Ra2Game : GameHost
             return false;
 
         MeshScene scene;
+#if NEX_BETA
+        var profile = MeshUnitProfile.Load(path, WriteMeshInfo);
+#else
+        var profile = MeshUnitProfile.Legacy;
+#endif
         try
         {
-            scene = MeshScene.Load(path);
+            scene = MeshScene.Load(path, profile.NormalStrength > 0f);
         }
         catch (Exception exception)
         {
@@ -4188,43 +4193,36 @@ public sealed partial class Ra2Game : GameHost
         if (LoadMeshSidecarTexture(type, path) is { } sidecarTexture)
             scene = ApplyTexture(scene, sidecarTexture);
 
-        var model = new MeshModel(scene.Parts, MeshTargetCells);
+        var unit = profile.Prepare(scene.Parts, MeshTargetCells);
+        var model = unit.Model;
         var cellWidth = TileWidth * Zoom * VoxelScale;
-
-        var hasBody = false;
-        var hasTurret = false;
-        var hasBarrel = false;
-        foreach (var part in scene.Parts)
-        {
-            if (IsTurretPart(part))
-                hasTurret = true;
-            else if (IsBarrelPart(part))
-                hasBarrel = true;
-            else
-                hasBody = true;
-        }
-
-        // 名字全被判成炮塔/炮管时整份当车体，至少能画出来
-        var bodyFilter = hasBody ? (Predicate<MeshPart>)IsBodyPart : _ => true;
-
+        var bodyFilter = unit.Body;
         _voxelSprites[type] = model.Bake(bodyFilter, cellWidth, Unit.Facings);
         _wreckSprites[type] = MeshWreck(model, bodyFilter, cellWidth, Unit.Facings);
 
-        if (hasTurret)
+        if (unit.HasTurret)
         {
-            _turretSprites[type] = model.Bake(IsTurretPart, cellWidth, Unit.TurretFacings);
-            _wreckTurrets[type] = MeshWreck(model, IsTurretPart, cellWidth, Unit.TurretFacings);
+            _turretSprites[type] = model.Bake(MeshUnitProfile.IsTurret, cellWidth, Unit.TurretFacings);
+            _wreckTurrets[type] = MeshWreck(model, MeshUnitProfile.IsTurret, cellWidth, Unit.TurretFacings);
         }
 
-        if (hasBarrel)
+        if (unit.HasBarrel)
         {
-            _barrelSprites[type] = model.Bake(IsBarrelPart, cellWidth, Unit.TurretFacings);
-            _wreckBarrels[type] = MeshWreck(model, IsBarrelPart, cellWidth, Unit.TurretFacings);
-            UnitCatalog.RegisterMuzzleLength(type, model.MaxTipCells(IsBarrelPart));
+            _barrelSprites[type] = model.Bake(MeshUnitProfile.IsBarrel, cellWidth, Unit.TurretFacings);
+            _wreckBarrels[type] = MeshWreck(model, MeshUnitProfile.IsBarrel, cellWidth, Unit.TurretFacings);
+            UnitCatalog.RegisterMuzzleLength(type, unit.LegacyMuzzleLength);
+#if NEX_BETA
+            if (BattleMedia.UseBarrel(type) && unit.ProjectTip(TileWidth * VoxelScale, TileWidth * .5f) is { } tip)
+            {
+                BattleMedia.RegisterBarrels(type, new FireOffset(tip.X, tip.Y, tip.Z));
+                WriteMeshInfo(FormattableString.Invariant($"{type} cap=({tip.X:F4},{tip.Y:F4},{tip.Z:F3})"));
+            }
+#endif
         }
 
-        var (length, width) = model.FootprintCells(bodyFilter);
-        UnitCatalog.RegisterFootprint(type, width, length);
+        UnitCatalog.RegisterFootprint(type, unit.Width, unit.Length);
+        if (profile != MeshUnitProfile.Legacy)
+            WriteMeshInfo(FormattableString.Invariant($"{type} mesh center=({unit.Bounds.CenterX:F3},{unit.Bounds.CenterY:F3}) span={unit.Bounds.ExtentXy:F3} scale={profile.VisualScale:F3} normals={unit.NormalParts}/{scene.Parts.Count} strength={profile.NormalStrength:F3} footprint={unit.Length:F4}x{unit.Width:F4}"));
 
         _meshTypes.Add(type);
         WriteMeshInfo($"{type} <- {path}（{scene.Parts.Count} 块网格）");
@@ -4307,16 +4305,6 @@ public sealed partial class Ra2Game : GameHost
 
         return null;
     }
-
-    private static bool IsTurretPart(MeshPart part)
-        => part.Name.Contains("turret", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsBarrelPart(MeshPart part)
-        => part.Name.Contains("barrel", StringComparison.OrdinalIgnoreCase)
-            || part.Name.Contains("gun", StringComparison.OrdinalIgnoreCase)
-            || part.Name.Contains("muzzle", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsBodyPart(MeshPart part) => !IsTurretPart(part) && !IsBarrelPart(part);
 
     /// <summary>
     /// mesh 资产目录：环境变量 NEX_ASSETS 优先，其次可执行文件旁、
@@ -4434,9 +4422,9 @@ public sealed partial class Ra2Game : GameHost
         foreach (var part in scene.Parts)
         {
             var material = part.Material.Texture is null
-                ? new MeshMaterial(part.Material.R, part.Material.G, part.Material.B, texture)
+                ? part.Material.WithBaseTexture(texture)
                 : part.Material;
-            textured.Add(new MeshPart(part.Name, part.Positions, part.Normals, part.Uvs, part.Indices, material));
+            textured.Add(part.WithMaterial(material));
         }
 
         return textured;
@@ -6528,6 +6516,9 @@ public sealed partial class Ra2Game : GameHost
             return 0f;
 
         var lift = FlightHeight(unit) * TileHeight * Zoom;
+#if NEX_BETA
+        lift += unit.DriveBob(_elapsed) * TileHeight * Zoom;
+#endif
 
         // 直升机悬停时轻微上下浮动：本体与影子分开，看起来是停在空中而不是钉在半空
         if (unit.IsHelicopter && unit.IsAirborne && !unit.IsLanding)
@@ -7330,7 +7321,11 @@ public sealed partial class Ra2Game : GameHost
         if (_mode == GameMode.MainMenu)
         {
             _menu ??= new MainMenuScene();
+#if NEX_BETA
+            var action = UpdateClientMenu(delta);
+#else
             var action = _menu.Update(Input, delta, Width, Height);
+#endif
 
             if (action == MenuAction.OpenSkirmish)
                 EnterMapSelect(MapSelectMode.Skirmish);
@@ -7463,6 +7458,8 @@ public sealed partial class Ra2Game : GameHost
         };
 #if NEX_BETA
         _mapSelect.OnOpen(Input);
+        if(mode==MapSelectMode.Campaign && _menu?.CampaignPoint is {} point)
+            _mapSelect.OpenFrom(point);
 #endif
         _mode = mode == MapSelectMode.Skirmish ? GameMode.SkirmishLobby : GameMode.CampaignSelect;
     }

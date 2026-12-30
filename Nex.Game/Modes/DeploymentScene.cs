@@ -58,6 +58,10 @@ internal sealed class MapSelectScene
         Refilter();
     }
     public void OnOpen(InputState input)=>keys.Update(input);
+    internal void OpenFrom(CommandGlobe.SurfacePick point)
+    {
+        if(orbit?.Nearest(point,visible) is int next && next>=0)Select(next);
+    }
     private void Refilter()
     {
         first=index=0;visible.Clear();
@@ -184,7 +188,6 @@ internal sealed class MapSelectScene
             return;
         }
         int selected=visible[index];
-        if(map!=survey){bounds=MapCatalog.Bounds.From(map.Map);survey=map;}
         if(campaign)
         {
             Preview(g,map,x,top,317,135,false);
@@ -194,13 +197,14 @@ internal sealed class MapSelectScene
             float w=g.W-849;
             g.Text("战场侦察    /    TERRAIN SURVEY",404,top+5,15,Accent);
             Preview(g,map,404,top+52,w,475,true);
-            g.Dot(416,top+565,4,Accent);g.Text(map.Map.Waypoints.ContainsKey(0)?"我方参考点":"我方自动选址",428,top+552,16,Snow);
-            g.Dot(567,top+565,4,Accent==Red?Ice:Red);g.Text(map.Map.Waypoints.ContainsKey(1)?"敌方参考点":"敌方自动选址",579,top+552,16,Snow);
+            g.Dot(416,top+565,4,Accent);g.Text(!map.Parsed?"读取我方位置":map.Map.Waypoints.ContainsKey(0)?"我方参考点":"我方自动选址",428,top+552,16,Snow);
+            g.Dot(567,top+565,4,Accent==Red?Ice:Red);g.Text(!map.Parsed?"读取敌方位置":map.Map.Waypoints.ContainsKey(1)?"敌方参考点":"敌方自动选址",579,top+552,16,Snow);
             if(map.Volcano!=null)
             {
                 g.Dot(416,top+599,4,Amber);g.Text("金矿",428,top+586,15,Snow);
                 g.Dot(567,top+599,4,(193,133,255));g.Text("宝石",579,top+586,15,Snow);
             }
+            else if(!map.Parsed)g.Text("正在读取部署信息",404,top+586,14,Mist);
             else if(map.Map.Waypoints.TryGetValue(0,out var friendly) && map.Map.Waypoints.TryGetValue(1,out var other))
             {
                 float dx=friendly.X-other.X,dy=friendly.Y-other.Y;
@@ -218,7 +222,7 @@ internal sealed class MapSelectScene
         }
         g.Text(codes[selected]+"   /   "+(orbit==null?"":orbit.Region(selected)+"   /   ")+Terrain(map),x,top+151,14,Accent);
         g.Text(titles[selected],x-2,top+175,32,Snow);
-        string start=map.Volcano!=null ? "双方各 1 辆基地车" : MapScenario.OpeningLabel(map.Map,SelectedFaction);
+        string start=map.Volcano!=null ? "双方各 1 辆基地车" : !map.Parsed?"读取部署信息":MapScenario.OpeningLabel(map.Map,SelectedFaction);
         g.Text($"{map.Width} × {map.Height}   /   {start}",x,top+231,15,Mist,max:317);
         if(campaign)
         {
@@ -265,6 +269,7 @@ internal sealed class MapSelectScene
                 g.Line(x,v,x+w,v,Accent,.44f);
                 for(int j=1;j<=15&&v-j>y;j++)g.Box(x,v-j,w,1,Accent,(16-j)*.006f);
             }
+            if(pins&&survey!=map){bounds=MapCatalog.Bounds.From(map.Map);survey=map;}
             if(pins)for(int i=0;i<2;i++)
             {
                 if(!map.Map.Waypoints.TryGetValue(i,out var pt))continue;
@@ -275,7 +280,7 @@ internal sealed class MapSelectScene
                 g.Dot(u,v,12,Night);g.Text((i+1).ToString(),u,v-10,14,c,1,.5f);
             }
         }
-        else g.Text("无可用地形影像",x+w*.5f,y+h*.5f,15,Mist,1,.5f);
+        else g.Text(Catalog?.Pending(map)==true?"正在生成地形预览":"无可用地形影像",x+w*.5f,y+h*.5f,15,Mist,1,.5f);
         g.Corners(x,y,w,h,Accent);
     }
 }

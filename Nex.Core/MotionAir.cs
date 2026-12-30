@@ -7,15 +7,31 @@ public sealed partial class Unit
 {
     // Cruise and attack runs use the same yaw budget. Final hover correction and
     // vertical descent intentionally do not consume another forward step.
-    private void FlyTowards(float bearing, float dt)
+    private void FlyTowards(float bearing, float dt, float range = float.PositiveInfinity)
     {
+#if NEX_BETA
+        if (_drive is {} drive)
+        {
+            // A point inside the turn circle cannot be intercepted by tightening
+            // the same turn. Extend the run until an approach is possible.
+            if (float.IsFinite(range) && !IsHelicopter)
+                bearing = InterceptHeading(bearing, range);
+            SteerFlight(bearing, dt);
+            FlyForward(drive.Step(Speed, float.PositiveInfinity, dt), dt);
+            return;
+        }
+#endif
         _bodyAngle = RotateTowards(_bodyAngle, bearing, BodyStepRate * dt);
         FlyForward(Speed * dt, dt);
     }
 
     private void FlyForward(float distance, float dt)
     {
-        Translate(MotionKinematics.Forward(_bodyAngle, distance));
+        var delta = MotionKinematics.Forward(_bodyAngle, distance);
+#if NEX_BETA
+        if (_drive != null && dt > 0) _drive.Velocity = delta / dt;
+#endif
+        Translate(delta);
         AnimTime += dt;
     }
 
@@ -27,6 +43,10 @@ public sealed partial class Unit
         }
         else if (IsAirborne)
         {
+#if NEX_BETA
+            if (_drive != null && UpdateBombRunEscape(dt)) return;
+            if (HoldsAltitude) return;
+#endif
             // 直升机悬停：停在原地等指令；固定翼飞机才绕目标盘旋
             if (!IsHelicopter)
                 UpdateOrbit(dt);
@@ -75,8 +95,21 @@ public sealed partial class Unit
         // 径向修正：离圆越远修正越强，贴上圆后归零
         var radialError = (radius - distance) / radius;
         var radialGain = Math.Clamp(radialError * _flight.OrbitCorrection, -1.5f, 1.5f);
+#if NEX_BETA
+        // Inside the ring, the existing turn already carries a fast jet outward.
+        // Do not roll away from the center before reversing back into the turn.
+        if (_drive != null && radialGain > 0) radialGain = 0;
+#endif
 
         var desired = MotionKinematics.Polar(normal, radialGain, _orbitDirection);
+#if NEX_BETA
+        if (_drive != null)
+        {
+            FlyTowards(MathF.Atan2(desired.Y, desired.X), dt);
+            LoiterTime += dt;
+            return;
+        }
+#endif
         if (MathF.Abs(desired.X) + MathF.Abs(desired.Y) > 0.0001f)
             _bodyAngle = RotateTowards(_bodyAngle, MathF.Atan2(desired.Y, desired.X), BodyStepRate * dt);
         FlyForward(Speed * dt, dt);
@@ -183,7 +216,8 @@ public sealed partial class Unit
         if (UpdateBombRunEscape(dt))
             return false;
 
-        FlyTowards(targetBearing, dt);
+        FlyTowards(targetBearing, dt, Target == null ? float.PositiveInfinity :
+            new Vector2(Target.CenterX - X, Target.CenterY - Y).Length());
 
         // 只有目标落在机头前方的锥角里才投弹：读作「掠过目标上方投弹」，
         // 而不是原地停住、机头随便一歪就把炸弹扔下去
@@ -202,7 +236,12 @@ public sealed partial class Unit
         if (_bombRunRemaining <= 0f)
             return false;
 
-        var step = _usesMotionRules ? MathF.Min(Speed * dt, _bombRunRemaining) : Speed * dt;
+#if NEX_BETA
+        var travel = _drive?.Step(Speed, float.PositiveInfinity, dt) ?? Speed * dt;
+#else
+        var travel = Speed * dt;
+#endif
+        var step = _usesMotionRules ? MathF.Min(travel, _bombRunRemaining) : travel;
         FlyForward(step, dt);
         _bombRunRemaining -= step;
         return true;
@@ -225,6 +264,25 @@ public sealed partial class Unit
         // 到达判定要明显大于最小转弯半径：飞机提前开始拐弯切入盘旋，
         // 否则目标点太近时只能在最后一刻急转，会向外甩出很大一圈
         var arriveRadius = MathF.Max(_aircraftArriveRadius, TurnRadius * _flight.ArrivalFactor);
+#if NEX_BETA
+        if (_drive != null)
+        {
+            // A wider turn is not permission to skip an order. Consume close
+            // intermediate waypoints without losing a full tick of flight.
+            arriveRadius = _aircraftArriveRadius;
+            while (distance <= arriveRadius && _pathIndex + 1 < _path.Count)
+            {
+                AdvanceWaypoint();
+                dx = TargetX - X;
+                dy = TargetY - Y;
+                distance = MathF.Sqrt(dx * dx + dy * dy);
+            }
+            // Only the final loiter order can be captured from its ring. Enter
+            // it at most one turn radius early, never at the old 1.8x lookahead.
+            if (_pathIndex + 1 >= _path.Count)
+                arriveRadius = MathF.Max(arriveRadius, TurnRadius);
+        }
+#endif
 
         // 到达目标格附近就转入盘旋；同一帧直接接着盘旋，避免停顿一帧
         if (distance <= arriveRadius)
@@ -236,7 +294,18 @@ public sealed partial class Unit
         }
 
         var desired = MathF.Atan2(dy, dx);
-        FlyTowards(desired, dt);
+#if NEX_BETA
+        if (_drive != null && _pathIndex + 1 >= _path.Count && TurnRadius > 0)
+        {
+            // Join the final orbit on a tangent. Aim slightly inside the ring to
+            // leave space to roll in. Intermediate points remain exact fly-bys.
+            float inset = MathF.Max(0, TurnRadius - Speed * _drive.Profile.RollIn * .5f);
+            int direction = _orbitDirection == 0 ? 1 : _orbitDirection;
+            if (distance <= TurnRadius * (1 + _flight.ArrivalFactor))
+                desired -= direction * MathF.Asin(MathF.Min(1, inset / distance));
+        }
+#endif
+        FlyTowards(desired, dt, _pathIndex + 1 < _path.Count ? distance : float.PositiveInfinity);
     }
 
     /// <summary>
@@ -245,6 +314,13 @@ public sealed partial class Unit
     /// </summary>
     private void UpdateHoverFlight(float dt)
     {
+#if NEX_BETA
+        if (_drive != null)
+        {
+            MoveToHover(TargetX, TargetY, dt, false);
+            return;
+        }
+#endif
         var dx = TargetX - X;
         var dy = TargetY - Y;
         var distance = MathF.Sqrt(dx * dx + dy * dy);

@@ -201,7 +201,7 @@ public sealed partial class Ra2Game
             if(kind==PressKind.Peek&&_deckPage==RadarPage)AvOpen(0);
             if(kind==PressKind.Radar&&_scopeReady&&!_avJammed&&DeckRadarWorld(out var x,out var y))
             {
-                if(moved||!DrawerFactoryAt(x,y))FocusHotkey(x,y);
+                if(moved||!MiniRadarLayersVisible||!DrawerFactoryAt(x,y))FocusHotkey(x,y);
             }
             if(kind!=PressKind.Product)return kind!=PressKind.Blueprint;
             if(SlotAt() is int slot && slot>=0&&Choices[slot].Item.ProductType==_dxPressed)

@@ -751,6 +751,16 @@ internal static class AircraftTests
             world.Update(0.05f);
 
         t.Check(orca.IsOrbiting, "目标落在转弯圆内时直接转入盘旋，不会一直绕圈");
+#if NEX_BETA
+        // Keep the two-second entry deadline. At the wider cruise radius two
+        // seconds is less than half an orbit. Check settling after one circuit.
+        if (orca.HasDrive)
+        {
+            int period = (int)MathF.Ceiling(MathF.Tau * orca.OrbitRadius / orca.Speed / .05f);
+            for (int i = 40; i < period; i++) world.Update(.05f);
+            t.Check(orca.IsOrbiting, "首圈后仍围绕原目标盘旋");
+        }
+#endif
         var dx = orca.X - 10.5f;
         var dy = orca.Y - 12.5f;
         t.Check(MathF.Sqrt(dx * dx + dy * dy) < 6f, "盘旋逐圈收敛到目标格附近");

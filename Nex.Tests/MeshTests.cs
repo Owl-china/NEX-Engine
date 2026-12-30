@@ -18,6 +18,7 @@ internal static class MeshTests
         RoundTripsGlb(runner);
         BakesDemoTank(runner);
         ScalesDemoTank(runner);
+        MeshUnitProfileTests.Run(runner);
     }
 
     /// <summary>手工拼一个最小 GLB：一个三角形、无索引、无材质。</summary>

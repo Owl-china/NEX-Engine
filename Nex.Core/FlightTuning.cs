@@ -42,14 +42,28 @@ internal sealed class FlightTuning
     ];
     internal static readonly FlightTuning Default = new(null);
     readonly float[] values=new float[Settings.Length];
-    internal FlightTuning(Dictionary<string,string>? section)
+    internal readonly bool ExplicitTurn;
+    internal FlightTuning(Dictionary<string,string>? section, FlightTuning? defaults = null)
     {
+        bool hasRate = false, hasRadius = false;
         for(int i=0;i<Settings.Length;i++)
         {
             var s=Settings[i];
-            values[i]=section!=null && section.TryGetValue(s.Key,out string? raw) &&
-                float.TryParse(raw,NumberStyles.Float,CultureInfo.InvariantCulture,out float v) && v>=s.Min && v<=s.Max
-                ? v:s.Default;
+            if (section!=null && section.TryGetValue(s.Key,out string? raw) &&
+                float.TryParse(raw,NumberStyles.Float,CultureInfo.InvariantCulture,out float v) && v>=s.Min && v<=s.Max)
+            {
+                values[i]=v;
+                if (i == 0) hasRate = true;
+                if (i == 1) hasRadius = true;
+            }
+            else values[i] = defaults?.values[i] ?? s.Default;
+        }
+        // A per-unit editor override selects the regular turn controls as a pair.
+        ExplicitTurn = hasRate || hasRadius;
+        if (defaults != null && ExplicitTurn)
+        {
+            if (!hasRate) values[0] = 0;
+            if (!hasRadius) values[1] = 0;
         }
     }
     internal float TurnRate => values[0];

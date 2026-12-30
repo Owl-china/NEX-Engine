@@ -153,8 +153,7 @@ public sealed partial class Ra2Game
         if(_peekKey!=0&&!_previewing&&_elapsed-_peekAt>=c.HoldMs*.001f)
         {
             _previewing=true;
-            if(_keyAction=="CenterOnRadarEvent"&&_radarEvent is {} p)
-            { SaveCamera();FocusHotkey(p.X,p.Y); }
+            if(_keyAction=="CenterOnRadarEvent") FocusRecentAttack(preview:true);
             if(_peekCommand>0)
             {
                 var list=_world.ControlGroup(_peekCommand).Where(EligibleForKey).ToList();

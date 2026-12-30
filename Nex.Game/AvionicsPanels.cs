@@ -50,7 +50,7 @@ public sealed partial class Ra2Game
         string title=_deckPage switch
         {
             LogPage=>"战场事件中心",OrderPage=>"生产调度   /   "+_avWork.Count,SkyPage=>"气象观测",RadarPage=>"战术雷达",
-            RadioPage=>"战场通讯   /   本地",MarkPage=>"战术标记",WeaponPage=>"超级武器",MenuPage=>"指挥台设置",_=>"确认回收"
+            RadioPage=>"战场通讯   /   本地",MarkPage=>"战术标记",WeaponPage=>"超级武器",MenuPage=>_avPaused?"指挥台设置   ·   已暂停":"指挥台设置   ·   战斗继续",_=>"确认回收"
         };
         g.Text(title,x+15,y+11,16,Snow);
         AvButton(g,x+w-65,y+6,55,31,"关闭","close",flat:true);
@@ -192,7 +192,8 @@ public sealed partial class Ra2Game
             if(AvRules.AllowDrill)AvButton(g,x+14,y+182,182,36,_world.BlackoutDrill?"恢复电网":"停电演练","drill",lit:_world.BlackoutDrill);
             if(AvRules.AllowJam)AvButton(g,x+203,y+182,182,36,(_avJammed?"雷达校准    ":"干扰演练    ")+AvKeyName(AvRules.KeyJam),"radar",lit:_avJammed);
             g.Text(AvRules.TacticalKeys?$"按住 {AvKeyName(AvRules.KeyHold)} 查看态势    {AvKeyName(AvRules.KeyOverlay)} 常显    中键拖动平移":"中键拖动平移",x+16,y+238,13,AvPale);
-            g.Text("本局设置    主菜单可切换界面版本",x+16,y+267,12,Mist);
+            g.Text(_avPaused?"当前对局已暂停，关闭面板后仍需继续对局。":"打开此页不会暂停。进入键位与退出时暂停。",
+                x+16,y+267,12,_avPaused?Mist:Amber,max:w-32);
         }
         if(_deckPage==RadarPage)
         {

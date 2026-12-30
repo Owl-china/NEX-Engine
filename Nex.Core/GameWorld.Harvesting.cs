@@ -131,6 +131,19 @@ public sealed partial class GameWorld
     public bool MiningPaused(Unit truck) =>
         _jobs.TryGetValue(truck.Id,out var job) && job.Dispatch.Paused;
 
+    private bool MinerReadyToResume(Unit truck) =>
+        truck.State == UnitState.Idle && truck.BoardingTransport == null && !_plans.ContainsKey(truck);
+
+    // Report the live simulation timer only when it is the last remaining blocker.
+    public float? MiningResumeSeconds(Unit truck)
+    {
+        if (!_jobs.TryGetValue(truck.Id,out var job) || !job.Interrupted || job.Dispatch.Paused ||
+            truck.IsDead || truck.IsLoaded || truck.Suspended || truck.InMotion ||
+            !MinerReadyToResume(truck))
+            return null;
+        return Math.Max(0,job.ResumeTimer);
+    }
+
     private static void ClearBoarding(Unit truck)
     {
         truck.BoardingTransport?.ForgetBoarder(truck);
@@ -182,8 +195,7 @@ public sealed partial class GameWorld
         {
             if (d.Paused) return;
             job.ResumeTimer -= dt;
-            if (job.ResumeTimer > 0 || truck.State != UnitState.Idle ||
-                truck.BoardingTransport != null || _plans.ContainsKey(truck)) return;
+            if (job.ResumeTimer > 0 || !MinerReadyToResume(truck)) return;
             job.Interrupted = false;
             job.Timer = 0;
             job.Phase = job.Phase is HarvestPhase.Unloading or HarvestPhase.Hauling

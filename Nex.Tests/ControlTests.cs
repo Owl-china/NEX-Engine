@@ -110,7 +110,10 @@ internal static class ControlTests
         var u = w.Spawn("gtnk",0,5.5f,5.5f,0);
         u.MoveTo(15.5f,8.5f);
         u.Update(BattleClock.Step);
-        t.Check(u.X > 5.5f && u.Y > 5.5f && u.BodyAngle < 0.28f, "小角度改令边转边走");
+        if (u.HasDrive)
+            t.Check(u.X == 5.5f && u.Y == 5.5f && u.BodyAngle > 0, "试验车辆小角度改令也要先停车转头");
+        else
+            t.Check(u.X > 5.5f && u.Y > 5.5f && u.BodyAngle < 0.28f, "小角度改令边转边走");
         for (var i=0; i<300; i++) u.Update(BattleClock.Step);
         t.Check(u.State == UnitState.Idle && u.X == 15.5f && u.Y == 8.5f, "最后一步精确停车");
         u.MoveTo(2.5f,8.5f);
@@ -133,7 +136,11 @@ internal static class ControlTests
             w.Update(BattleClock.Step);
             if (w.Shells.Any(s=>s.Shooter == u && s.Target == v)) fired = true;
         }
-        t.Check(u.FireOnMove && fired && u.MovingTarget == v && u.X > 7.5f && u.State == UnitState.Moving,
+        float elapsed = 26 * BattleClock.Step;
+        float ramp = u.HasDrive ? MathF.Min(.55f, elapsed) : 0;
+        float run = ramp > 0 ? ramp * ramp / (2 * .55f) + elapsed - ramp : elapsed;
+        t.Check(u.FireOnMove && fired && u.MovingTarget == v &&
+            MathF.Abs(u.X - (6.5f + 2.98828125f * run)) < .001f && u.State == UnitState.Moving,
             "坦克行进间独立瞄准并发射炮弹");
         v.SetPosition(32,32);
         w.Update(BattleClock.Step);

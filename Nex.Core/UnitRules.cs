@@ -167,6 +167,10 @@ public sealed class UnitRule
     /// <summary>巡航高度（格）：只影响绘制与是否腾出地面格子，逻辑位置仍钉在地格上。</summary>
     public float FlightAltitude = 3f;
     internal FlightTuning Flight = FlightTuning.Default;
+#if NEX_BETA
+    internal DriveProfile? Drive;
+    internal Dictionary<string,string>? FlightSection;
+#endif
 
     /// <summary>携带的对地弹药数（对应原版 Ammo=）：每投一枚扣一点。</summary>
     public int Ammo = 1;
@@ -815,10 +819,25 @@ public static class UnitRules
 #endif
 
         DamageSmoke = DamageSmoke.Apply(sections);
+#if NEX_BETA
+        bool loadDrives = sections.ContainsKey("NexDrive") || sections.ContainsKey("NexUnitTypes");
+#endif
         foreach (var pair in SectionNames)
         {
             if (sections.TryGetValue(pair.Value, out var section))
                 Apply(sections, section, pair.Key, Rules[pair.Key]);
+#if NEX_BETA
+            if (!loadDrives && section == null) continue;
+            var rule = Rules[pair.Key];
+            if (loadDrives) rule.Drive = DriveProfile.Read(sections, pair.Key, rule.Aircraft);
+            if (rule.Aircraft)
+            {
+                // A drive-only toggle must not erase editor settings on aircraft
+                // whose own section wasn't part of the incremental update.
+                if (section != null) rule.FlightSection = section;
+                rule.Flight = new FlightTuning(rule.FlightSection, rule.Drive?.Flight);
+            }
+#endif
         }
     }
 
@@ -1004,9 +1023,6 @@ public static class UnitRules
             rule.AirAmmo = Math.Max(0, airAmmoValue);
         if (section.TryGetValue("CanPromote", out var canPromote))
             rule.CanPromote = !canPromote.Trim().Equals("no", StringComparison.OrdinalIgnoreCase);
-#if NEX_BETA
-        if (rule.Aircraft) rule.Flight = new FlightTuning(section);
-#endif
         if (TryFloat(section, "FlightAltitude", out var flightAltitude) && float.IsFinite(flightAltitude))
             rule.FlightAltitude = Math.Max(0.5f, flightAltitude);
 

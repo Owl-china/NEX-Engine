@@ -1,6 +1,7 @@
 #if NEX_BETA
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Nex.Engine;
 using Nex.Engine.Formats;
 
@@ -25,7 +26,7 @@ internal sealed partial class MapCatalog
     }
     // Same cell coordinates as the game radar and the lobby beacons.
     // Rasterise the tactical survey once, without loading a theater for synthetic tile IDs.
-    private static Texture VolcanoSurvey(MapFile map,Bounds bounds,int seed)
+    private static DecodedImage VolcanoSurvey(MapFile map,Bounds bounds,int seed)
     {
         const int sx=4,sy=2;
         int w=bounds.Span*sx,h=bounds.Rows*sy;
@@ -70,10 +71,55 @@ internal sealed partial class MapCatalog
                 }
             }
         }
-        return Texture.FromPixels(w,h,rgba);
+        return new DecodedImage(w,h,rgba);
     }
 
-    private Texture? Survey(MapEntry entry)
+    // The theater's archive streams and palette cache stay on a single serial worker.
+    // Only the calling render thread may upload, cache or dispose a texture.
+    private Task<DecodedImage?>? surveyJob;
+    private MapEntry? surveying;
+    internal bool Pending(MapEntry entry)=>!_thumbnails.ContainsKey(entry);
+
+    internal bool TryPixels(MapEntry entry,out DecodedImage? pixels)
+    {
+        pixels=null;
+        if(surveyJob is { IsCompleted:false })return false;
+        if(surveyJob!=null)
+        {
+            bool matches=surveying==entry;
+            var result=FinishSurvey();
+            if(matches){pixels=result;return true;}
+        }
+        // No FIFO of obsolete requests. A fast scroll starts at most one job plus the latest choice.
+        surveying=entry;
+        surveyJob=Task.Run(()=>Survey(entry));
+        return false;
+    }
+
+    private DecodedImage? FinishSurvey()
+    {
+        var job=surveyJob;
+        surveyJob=null;
+        surveying=null;
+        if(job==null)return null;
+        try {return job.GetAwaiter().GetResult();}
+        catch(Exception error)
+        {
+            Console.Error.WriteLine("地图预览不可用，"+error.Message);
+            return null;
+        }
+    }
+
+    private bool TrySurvey(MapEntry entry,out Texture? texture)
+    {
+        texture=null;
+        if(!TryPixels(entry,out var pixels))return false;
+        if(pixels is {} picture)
+            texture=Texture.FromPixels(picture.Width,picture.Height,picture.Rgba);
+        return true;
+    }
+
+    private DecodedImage? Survey(MapEntry entry)
     {
         var map=entry.Map;
         var bounds=Bounds.From(map);
@@ -138,7 +184,7 @@ internal sealed partial class MapCatalog
                 pixels[p]=v;pixels[p+1]=(byte)(v+8);pixels[p+2]=(byte)(v+12);pixels[p+3]=255;
             }
         }
-        return Texture.FromPixels(w,h,pixels);
+        return new DecodedImage(w,h,pixels);
     }
 }
 #endif

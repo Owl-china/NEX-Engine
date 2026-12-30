@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using Nex.Engine.Formats;
 
 namespace Nex.Engine;
@@ -47,44 +48,15 @@ public sealed class MeshModel
         _parts = parts;
         _targetCells = MathF.Max(0.05f, targetCells);
 
-        if (bounds is { } fixedBounds)
-        {
-            _centerX = fixedBounds.CenterX;
-            _centerY = fixedBounds.CenterY;
-            _groundZ = fixedBounds.GroundZ;
-            _extentXy = MathF.Max(0.0001f, fixedBounds.ExtentXy);
-            return;
-        }
-
-        var minX = float.MaxValue;
-        var minY = float.MaxValue;
-        var minZ = float.MaxValue;
-        var maxX = float.MinValue;
-        var maxY = float.MinValue;
-
-        foreach (var part in parts)
-        {
-            var positions = part.Positions;
-            for (var i = 0; i + 2 < positions.Length; i += 3)
-            {
-                minX = MathF.Min(minX, positions[i]);
-                maxX = MathF.Max(maxX, positions[i]);
-                minY = MathF.Min(minY, positions[i + 1]);
-                maxY = MathF.Max(maxY, positions[i + 1]);
-                minZ = MathF.Min(minZ, positions[i + 2]);
-            }
-        }
-
-        if (minX == float.MaxValue)
-        {
-            minX = maxX = minY = maxY = minZ = 0f;
-        }
-
-        _centerX = (minX + maxX) * 0.5f;
-        _centerY = (minY + maxY) * 0.5f;
-        _groundZ = minZ;
-        _extentXy = MathF.Max(0.0001f, MathF.Max(maxX - minX, maxY - minY));
+        var fixedBounds = bounds ?? MeshBounds.FromParts(parts);
+        _centerX = fixedBounds.CenterX;
+        _centerY = fixedBounds.CenterY;
+        _groundZ = fixedBounds.GroundZ;
+        _extentXy = MathF.Max(.0001f, fixedBounds.ExtentXy);
     }
+
+    /// <summary>默认 0 沿用旧顶点光照。配置开启后只在方向帧生成时采样切线法线。</summary>
+    public float NormalStrength { get; init; }
 
     public IReadOnlyList<MeshPart> Parts => _parts;
 
@@ -263,6 +235,8 @@ public sealed class MeshModel
 
         var hasUv = part.Uvs.Length >= count * 2;
         var indices = part.Indices;
+        float bump = NormalStrength > 0f && part.CanSampleNormal
+            ? NormalStrength * part.Material.NormalScale : 0f;
 
         for (var t = 0; t + 2 < indices.Length; t += 3)
         {
@@ -327,11 +301,18 @@ public sealed class MeshModel
                     var red = material.R;
                     var green = material.G;
                     var blue = material.B;
-                    if (material.Texture is { } texture && hasUv)
+                    if (hasUv && (material.Texture.HasValue || bump != 0f))
                     {
                         var u = w0 * part.Uvs[i0 * 2] + w1 * part.Uvs[i1 * 2] + w2 * part.Uvs[i2 * 2];
                         var v = w0 * part.Uvs[i0 * 2 + 1] + w1 * part.Uvs[i1 * 2 + 1] + w2 * part.Uvs[i2 * 2 + 1];
-                        SampleTexture(texture, u, v, out red, out green, out blue);
+                        if (material.Texture is { } texture)
+                            SampleTexture(texture, u, v, out red, out green, out blue);
+                        if (bump != 0f && material.NormalTexture is { } normal)
+                        {
+                            SampleTexture(normal, u, v, out var nx, out var ny, out var nz);
+                            light = MappedLight(part, i0, i1, i2, w0, w1, w2, cos, sin,
+                                new Vector3(nx, ny, nz), bump, light);
+                        }
                     }
 
                     var colorOffset = offset * 4;
@@ -405,7 +386,42 @@ public sealed class MeshModel
         return Math.Clamp(0.32f + 0.78f * (diffuse + specular), 0.28f, 1.18f);
     }
 
-    /// <summary>基础色贴图采样（双线性 + 平铺），UV 越界按 REPEAT 处理，符合 glTF 默认值。</summary>
+    private static Vector3 Interpolate(float[] a, int stride, int i0, int i1, int i2, float w0, float w1, float w2)
+    {
+        int a0 = i0 * stride, a1 = i1 * stride, a2 = i2 * stride;
+        return new Vector3(a[a0], a[a0+1], a[a0+2]) * w0
+            + new Vector3(a[a1], a[a1+1], a[a1+2]) * w1
+            + new Vector3(a[a2], a[a2+1], a[a2+2]) * w2;
+    }
+
+    // 在未旋转的地图坐标中构造正交切线基，再与模型一同转向并复用场景光照。
+    // 只叠加凹凸引起的明暗差，平坦法线严格保留原来的顶点插值和轮廓。
+    private static float MappedLight(MeshPart part, int i0, int i1, int i2, float w0, float w1, float w2,
+        float cos, float sin, Vector3 rgb, float strength, float baseline)
+    {
+        var local = rgb * 2f - Vector3.One;
+        const float neutral = 1.001f / 255f;
+        if (MathF.Abs(local.X) <= neutral) local.X = 0f;
+        if (MathF.Abs(local.Y) <= neutral) local.Y = 0f;
+        if (local.Z <= 0f || (local.X == 0f && local.Y == 0f)) return baseline;
+
+        var n = Interpolate(part.Normals, 3, i0, i1, i2, w0, w1, w2);
+        var t = Interpolate(part.Tangents, 4, i0, i1, i2, w0, w1, w2);
+        if (n.LengthSquared() < 1e-10f) return baseline;
+        n = Vector3.Normalize(n);
+        t -= n * Vector3.Dot(n, t);
+        if (t.LengthSquared() < 1e-10f) return baseline;
+        t = Vector3.Normalize(t);
+        var b = Vector3.Cross(n, t) * part.Tangents[i0 * 4 + 3];
+        var perturbed = n * local.Z + (t * local.X + b * local.Y) * strength;
+        var length = perturbed.LengthSquared();
+        if (!float.IsFinite(length) || length < 1e-10f) return baseline;
+        float Lit(Vector3 v) => LightFactor(cos * v.X - sin * v.Y, sin * v.X + cos * v.Y, v.Z);
+        float change = Lit(perturbed / MathF.Sqrt(length)) - Lit(n);
+        return Math.Clamp(baseline + change, .28f, 1.18f);
+    }
+
+    /// <summary>材质贴图采样（双线性 + 平铺），UV 越界按 REPEAT 处理。</summary>
     private static void SampleTexture(DecodedImage texture, float u, float v,
         out float red, out float green, out float blue)
     {

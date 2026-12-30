@@ -1382,7 +1382,7 @@ public sealed partial class GameWorld
         // 悬浮单位（机器人坦克 / 火箭飞行兵）：绘制时抬离地面，并允许越过水面
         unit.ConfigureHover(vehicleRule?.Hover ?? infantryRule?.Hover ?? false);
 
-        // 边转弯边移动：只有配了 TurnWhileMoving 的载具（机器人坦克）才不先转身
+        // 原有的行进转向开关。载具启用 StopToTurn 时优先执行停车转向。
         unit.ConfigureTurnWhileMoving(vehicleRule?.TurnWhileMoving ?? false);
 
         // 抛壳：Casing=yes 用程序化弹壳，写了美术名则交给渲染层找素材
@@ -3697,7 +3697,11 @@ public sealed partial class GameWorld
         {
             var tracker = state.Tracker;
             var traveled = MathF.Abs(unit.X - tracker.X) + MathF.Abs(unit.Y - tracker.Y);
-            if (traveled < StallMoveEpsilon && tracker.Angle == unit.BodyAngle)
+            float threshold = StallMoveEpsilon;
+#if NEX_BETA
+            if (unit.HasDrive) threshold = unit.ProgressThreshold(threshold);
+#endif
+            if (traveled < threshold && tracker.Angle == unit.BodyAngle)
                 time = tracker.Time + dt;
         }
 

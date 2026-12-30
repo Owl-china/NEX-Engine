@@ -45,7 +45,8 @@ internal static class MotionFieldTests
             float x = 3.5f + loaded.Count % 14 * 12, y = 3.5f + loaded.Count / 14 * 12;
             var u = w.Spawn(type, 0, x, y, 0);
             loaded[type] = u;
-            t.Check(u.Driver == (u.IsAircraft ? u.IsHelicopter ? MovementDriver.Helicopter : MovementDriver.FixedWing :
+            t.Check(u.Driver == (u.IsAircraft ? u.IsHelicopter ? MovementDriver.Helicopter :
+                type == "zep" && u.HasDrive ? MovementDriver.Airship : MovementDriver.FixedWing :
                 u.IsVehicle ? MovementDriver.Surface : MovementDriver.Infantry) &&
                 float.IsFinite(u.Speed) && u.Speed >= 0 && MotionBindings.WeightFor(u) > 0,
                 "单位驱动和重量 " + type);

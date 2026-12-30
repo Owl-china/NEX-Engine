@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 
@@ -27,6 +28,13 @@ public sealed class MeshMaterial
     public float B { get; }
 
     public DecodedImage? Texture { get; }
+
+    /// <summary>glTF 切线空间法线。RGB 是线性方向数据，不能按底色做伽马转换。</summary>
+    public DecodedImage? NormalTexture { get; init; }
+    public float NormalScale { get; init; } = 1f;
+
+    public MeshMaterial WithBaseTexture(DecodedImage texture)
+        => new(R, G, B, texture) { NormalTexture = NormalTexture, NormalScale = NormalScale };
 
     /// <summary>没有材质的图元按中性灰处理，和游戏里载具的整体明度接近。</summary>
     public static MeshMaterial Default { get; } = new(0.78f, 0.78f, 0.78f);
@@ -66,12 +74,22 @@ public sealed class MeshPart
 
     public MeshMaterial Material { get; }
 
+    /// <summary>节点世界原点已转为地图坐标，静态网格展开层级后仍可找回旋转轴。</summary>
+    public Vector3? NodeOrigin { get; init; }
+    public float[] Tangents { get; init; } = Array.Empty<float>();
+    public bool CanSampleNormal => Material.NormalTexture.HasValue && Material.NormalScale != 0f
+        && Normals.Length == Positions.Length && Tangents.Length == VertexCount * 4
+        && Uvs.Length == VertexCount * 2 && VertexCount > 0;
+
+    public MeshPart WithMaterial(MeshMaterial material)
+        => new(Name, Positions, Normals, Uvs, Indices, material) { Tangents = Tangents, NodeOrigin = NodeOrigin };
+
     public int VertexCount => Positions.Length / 3;
 }
 
 /// <summary>
 /// 一个 glTF 2.0 / GLB 场景：若干块网格 + 材质。
-/// 只解析静态几何：节点层级、TRS 变换、基础色与基础色贴图（PNG）。
+/// 只解析静态几何：节点层级、TRS 变换、基础色以及可选的切线和法线贴图（PNG）。
 /// 动画、骨骼、蒙皮都不支持——本引擎把模型烘焙成等距精灵，本来也不需要逐帧蒙皮。
 /// </summary>
 public sealed class MeshScene
@@ -81,18 +99,16 @@ public sealed class MeshScene
     public IReadOnlyList<MeshPart> Parts => _parts;
 
     /// <summary>读取 .glb 或 .gltf；外部 .bin 与图片按 glTF 所在目录解析。</summary>
-    public static MeshScene Load(string path)
-    {
-        var reader = new GltfReader(Path.GetDirectoryName(path) ?? string.Empty);
-        return reader.Read(File.ReadAllBytes(path));
-    }
+    public static MeshScene Load(string path) => Load(path, false);
+
+    public static MeshScene Load(string path, bool readNormalMaps)
+        => Parse(File.ReadAllBytes(path), Path.GetDirectoryName(path) ?? string.Empty, readNormalMaps);
 
     /// <summary>从内存解析（GLB 二进制或 .gltf 文本），便于单测与打包进内存的资源。</summary>
-    public static MeshScene Parse(byte[] data, string baseDirectory)
-    {
-        var reader = new GltfReader(baseDirectory);
-        return reader.Read(data);
-    }
+    public static MeshScene Parse(byte[] data, string baseDirectory) => Parse(data, baseDirectory, false);
+
+    public static MeshScene Parse(byte[] data, string baseDirectory, bool readNormalMaps)
+        => new GltfReader(baseDirectory, readNormalMaps).Read(data);
 
     /// <summary>追加一块网格。OBJ 转换器也用它逐块拼场景。</summary>
     public void Add(MeshPart part) => _parts.Add(part);
@@ -380,7 +396,9 @@ public sealed class MeshScene
         private byte[]? _glbBinary;
         private MeshScene _scene = null!;
 
-        public GltfReader(string directory) => _directory = directory;
+        private readonly bool _readNormalMaps;
+        public GltfReader(string directory, bool readNormalMaps)
+            => (_directory, _readNormalMaps) = (directory, readNormalMaps);
 
         public MeshScene Read(byte[] data)
         {
@@ -538,7 +556,14 @@ public sealed class MeshScene
                     ? Material(materialElement.GetInt32())
                     : MeshMaterial.Default;
 
-                _scene.Add(new MeshPart(name, mapPositions, mapNormals, uvs, indices, material));
+                var tangents = Array.Empty<float>();
+                if (material.NormalTexture.HasValue && mapNormals.Length == positions.Length && uvs.Length == vertexCount * 2)
+                    tangents = ReadTangents(attributes, world, normals, mapNormals);
+                _scene.Add(new MeshPart(name, mapPositions, mapNormals, uvs, indices, material)
+                {
+                    NodeOrigin = new Vector3(world[14], world[12], world[13]),
+                    Tangents = tangents
+                });
                 primitiveIndex++;
             }
         }
@@ -591,6 +616,67 @@ public sealed class MeshScene
             }
         }
 
+        // 可选表面数据缺失或损坏时保留几何和基础色，仍用原有顶点光照。
+        private static bool OptionalDataError(Exception e) => e is InvalidDataException or IOException
+            or NotSupportedException or JsonException or FormatException or ArgumentException
+            or InvalidOperationException or IndexOutOfRangeException or KeyNotFoundException or OverflowException;
+
+        private float[] ReadTangents(JsonElement attributes, float[] m, float[] normals, float[] mapNormals)
+        {
+            if (!attributes.TryGetProperty("TANGENT", out var id)) return Array.Empty<float>();
+            float[] result;
+            try
+            {
+                var accessor = Accessor(id.GetInt32());
+                if (accessor.GetProperty("type").GetString() != "VEC4"
+                    || GetInt32(accessor, "count") != normals.Length / 3) return Array.Empty<float>();
+                result = ReadFloats(accessor, 4);
+            }
+            catch (Exception ex) when (OptionalDataError(ex)) { return Array.Empty<float>(); }
+
+            // glTF 列主序转为 System.Numerics 的行向量约定。非均匀缩放用逆转置，
+            // 镜像节点反转副切线符号。地图坐标的 z,x,y 循环置换保持手性。
+            var transform = new Matrix4x4(m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7],
+                m[8],m[9],m[10],m[11], m[12],m[13],m[14],m[15]);
+            if (!Matrix4x4.Invert(transform, out var inverse)) return Array.Empty<float>();
+            var normalMatrix = Matrix4x4.Transpose(inverse);
+            float sign = transform.GetDeterminant() < 0f ? -1f : 1f;
+            // Validate the complete buffer before replacing any of the legacy normals.
+            var corrected = new float[normals.Length];
+            for (int i = 0, j = 0; i < normals.Length; i += 3, j += 4)
+            {
+                var n = Vector3.TransformNormal(new Vector3(normals[i], normals[i+1], normals[i+2]), normalMatrix);
+                var t = Vector3.TransformNormal(new Vector3(result[j], result[j+1], result[j+2]), transform);
+                if (!(n.LengthSquared() > 1e-14f) || !float.IsFinite(n.LengthSquared())) return Array.Empty<float>();
+                n = Vector3.Normalize(n);
+                t -= n * Vector3.Dot(n, t);
+                if (!(t.LengthSquared() > 1e-14f) || !float.IsFinite(t.LengthSquared())
+                    || MathF.Abs(result[j + 3]) != 1f) return Array.Empty<float>();
+                t = Vector3.Normalize(t);
+                corrected[i] = n.Z; corrected[i+1] = n.X; corrected[i+2] = n.Y;
+                result[j] = t.Z; result[j+1] = t.X; result[j+2] = t.Y;
+                result[j+3] *= sign;
+            }
+            corrected.CopyTo(mapNormals, 0);
+            return result;
+        }
+
+        private (DecodedImage? Image, float Scale) NormalMap(JsonElement material)
+        {
+            if (!_readNormalMaps || !material.TryGetProperty("normalTexture", out var info))
+                return (null, 0f);
+            try
+            {
+                // Only UV0 is present on MeshPart. Do not sample a second or transformed UV set as UV0.
+                if (GetInt32(info, "texCoord") != 0 || info.TryGetProperty("extensions", out var ext)
+                    && ext.TryGetProperty("KHR_texture_transform", out _)) return (null, 0f);
+                float scale = info.TryGetProperty("scale", out var s) ? s.GetSingle() : 1f;
+                if (!float.IsFinite(scale) || scale == 0f) return (null, 0f);
+                return (LoadTexture(info.GetProperty("index").GetInt32()), scale);
+            }
+            catch (Exception ex) when (OptionalDataError(ex)) { return (null, 0f); }
+        }
+
         private MeshMaterial Material(int index)
         {
             while (_materials.Count <= index)
@@ -626,14 +712,15 @@ public sealed class MeshScene
                     }
                 }
 
-                result = new MeshMaterial(r, g, b, texture);
+                var normal = NormalMap(material);
+                result = new MeshMaterial(r, g, b, texture) { NormalTexture = normal.Image, NormalScale = normal.Scale };
             }
 
             _materials[index] = result;
             return result;
         }
 
-        /// <summary>基础色贴图：只支持 PNG（嵌入 bufferView 或 data URI / 相对路径都行）。</summary>
+        /// <summary>材质贴图：只支持 PNG（嵌入 bufferView 或 data URI / 相对路径都行）。</summary>
         private DecodedImage? LoadTexture(int index)
         {
             try

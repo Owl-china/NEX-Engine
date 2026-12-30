@@ -17,6 +17,10 @@ internal sealed class OrbitCamera(ConsoleProfile profile,float? initialLon=null,
     internal float Longitude{get;private set;}=initialLon??profile.Longitude;
     internal float Latitude{get;private set;}=initialLat??profile.Latitude;
     internal float Zoom{get;private set;}=1;
+    internal void Orient(float lon,float lat)
+    {
+        Longitude=aimLon=lon;Latitude=aimLat=lat;
+    }
     internal void Aim(float lon,float lat){aimLon=lon;aimLat=lat;}
     internal void Reframe(bool snap=false)
     {
@@ -81,6 +85,20 @@ internal sealed class CampaignOrbit
         for(int i=0;i<stars.Length;i++)stars[i]=(random.NextSingle(),random.NextSingle(),random.NextSingle());
     }
     internal string Region(int i)=>sites[i]?.Region??"未标注区域";
+    internal int Nearest(CommandGlobe.SurfacePick point,IReadOnlyList<int> visible)
+    {
+        // Dot product orders the geodesic distances, even across the date line.
+        int nearest=-1;
+        float best=float.NegativeInfinity;
+        for(int i=0;i<visible.Count;i++)
+        {
+            if(sites[visible[i]] is not {Moon:false} s)continue;
+            float score=Vector3.Dot(point.Position,CommandGlobe.Geo(s.Longitude,s.Latitude));
+            if(score>best){best=score;nearest=i;}
+        }
+        if(nearest>=0)view.Orient(point.Longitude,point.Latitude);
+        return nearest;
+    }
     internal void Focus(int i)
     {
         if(sites[i] is {} site)

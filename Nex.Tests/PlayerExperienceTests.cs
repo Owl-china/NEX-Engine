@@ -1,5 +1,6 @@
 #if NEX_BETA
 using System;
+using System.IO;
 using System.Linq;
 using Nex.Core;
 using Nex.App;
@@ -40,6 +41,61 @@ internal static class PlayerExperienceTests
                 t.Check(!site.IsUnderConstruction,"上线后立即可用");
             }
         }
+        var radar=new DrawerRules();
+        t.Check(radar.ShowMiniRadarLayers(true,false,false) && !radar.ShowMiniRadarLayers(true,false,true) &&
+            !radar.ShowMiniRadarLayers(false,false,false) && !radar.ShowMiniRadarLayers(true,true,false),
+            "小雷达离线、低电或受扰时不显示图层、不响应工厂点击");
+        t.Check(!radar.CanPickRadarFactory(true,true) && !radar.CanPickRadarFactory(false,false) &&
+            radar.CanPickRadarFactory(true,false),"雷达保护部队选择，隐藏生产图层时不拾取工厂");
+        var compat=radar.Apply(UnitRules.ParseSections("[AlliedDrawer]\nRadarKeepUnits=no\nRadarFactoryLayerOnly=no"));
+        t.Check(compat.CanPickRadarFactory(false,true) && !(compat with {RadarLayers=false}).CanPickRadarFactory(true,false),
+            "雷达兼容开关可分层覆盖，禁用图层时不拾取");
+        var alarms=new RecentAttacks();
+        t.Check(alarms.Record(10,10,1,config)&&!alarms.Record(11,10,2,config)&&alarms.Record(60,60,3,config),
+            "近距离连续受击仅更新同一位置");
+        var peek=alarms.Next(4,config,false);
+        t.Check(peek is {X:60,Count:2} && alarms.Next(4,config,true)==peek && alarms.Next(4,config,true) is {X:11},
+            "预览不消费警报，短按从预览位置轮巡");
+        t.Check(alarms.Next(23,config,false) is {X:60,Count:1} && alarms.Next(24,config,false)==null &&
+            alarms.Next(24,config,true)==null,"过期位置无法预览或跳转");
+        alarms.Record(1,1,25,config);
+        alarms.Record(30,30,26,config);
+        alarms.Record(60,60,27,config);
+        alarms.Next(28,config,true);
+        alarms.Next(28,config,true);
+        alarms.Record(1,1,42,config);
+        alarms.Record(30,30,43,config);
+        t.Check(alarms.Next(48,config,true) is {X:1,Number:2,Count:2},"前项过期后仍定位到轮巡中的下一处");
+        alarms.Clear();
+        t.Check(alarms.Next(0,config,false)==null,"新对局不沿用上一局位置");
+        var mine=Fixture(config);
+        mine.AddOreField(72,72,2,80);
+        var truck=mine.Spawn("harv",0,65.5f,69.5f,2f);
+        mine.OrderHarvest(truck,72,72);
+        mine.CancelHarvest(truck);
+        var keyPath=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
+        try
+        {
+            var keys=KeyBindings.Load(keyPath);
+            t.Check(mine.MiningResumeSeconds(truck)>0 && Ra2Game.MinerHelp(mine,truck,keys)?.Contains("自动复工")==true,
+                "普通中断读取真实复工计时");
+            mine.OrderPlayerStop(truck);
+            t.Check(mine.MiningPaused(truck) && mine.MiningResumeSeconds(truck)==null &&
+                Ra2Game.MinerHelp(mine,truck,keys)?.Contains("Alt+H")==true,"明确停采只提示恢复键，不显示倒计时");
+            var draft=keys.Copy();
+            (draft["NexHarvest"],draft["StopObject"])=(draft["StopObject"],draft["NexHarvest"]);
+            t.Check(keys.Save(draft,keyPath) && Ra2Game.MinerHelp(mine,truck,keys)?.Contains("S 自动采矿")==true,
+                "复工提示同步玩家实际改键");
+            draft["NexHarvest"]=0;
+            t.Check(keys.Save(draft,keyPath) && Ra2Game.MinerHelp(mine,truck,keys)?.Contains("未绑定")==true,
+                "取消绑定不显示旧按键");
+        }
+        finally { File.Delete(keyPath); }
+        mine.OrderHarvest(truck);
+        t.Check(!mine.MiningPaused(truck) && mine.AssignedMineOf(truck)==null && mine.MiningResumeSeconds(truck)==null,
+            "采矿指令恢复自动派矿并清空停采提示");
+        t.Check(!new UnitDetailStyle().Apply(UnitRules.ParseSections("[UnitDetails]\nShowMinerHelp=no")).ShowMinerHelp,
+            "矿车操作提示可独立关闭");
         var field=Fixture(config);
         var yard=field.PlaceStructure(BuildingCatalog.ConstructionYard,0,76,78,4,4,0)!;
         yard.TakeDamage(yard.MaxHp*.4f);

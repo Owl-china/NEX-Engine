@@ -91,7 +91,7 @@ public sealed partial class Ra2Game
         RadarFeed.Blackout=>"供电中断",
         RadarFeed.Destroyed=>"雷达站损毁",
         RadarFeed.Standby=>"雷达待机",
-        RadarFeed.Boot=>BootFraction switch {<.22f=>"电源检测",<.44f=>"天线同步",<.66f=>"载入地形",_=>"恢复目标"},
+        RadarFeed.Boot=>"雷达自检  "+(int)(BootFraction*100)+"%",
         RadarFeed.Storm=>"雷暴干扰",
         RadarFeed.Jammed=>"频段受扰",
         _=>"雷达离线"
@@ -145,7 +145,7 @@ public sealed partial class Ra2Game
                     g.Box(x,y+h-cover,w,cover,Night);
                     g.Line(x,y+h-cover,x+w,y+h-cover,Online,.97f,1.4f);
                 }
-                SignalCard(g,cx,cy,Online,"BIT   /   "+(int)(progress*100)+" %");
+                SignalCard(g,cx,cy,Online,progress switch {<.22f=>"电源检测",<.44f=>"天线同步",<.66f=>"同步地图",_=>"恢复目标"});
                 g.Box(cx-38,cy+18,76,2,Steel);
                 g.Box(cx-38,cy+18,76*progress,2,Online);
             }

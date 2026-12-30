@@ -1,6 +1,8 @@
 #if NEX_BETA
 using System;
 using System.Numerics;
+using System.IO;
+using System.Threading;
 using Nex.App;
 using Nex.Engine;
 using Nex.Engine.Formats;
@@ -30,7 +32,8 @@ internal static class CommandInterfaceTests
         {
             var desk=new OrbitalConsole(profile);
             var g=new OpsCanvas(no,w,h);
-            for(int i=0;i<3;i++)
+            t.Check(desk.Card(g,1).H==0,"右栏不再保留战役卡片");
+            foreach(int i in new[]{0,2})
             {
                 var box=desk.Card(g,i);
                 var input=new InputState();
@@ -38,8 +41,7 @@ internal static class CommandInterfaceTests
                 var click=new OpsCanvas(input,w,h);
                 t.Equal(i,desk.Hit(click),"不同宽高比的指令命中 "+i);
                 t.Equal(i,desk.Update(click,input,keys,.01f,false),"精简动效即时响应 "+i);
-                t.Check(desk.Card(g,0).Y+desk.Card(g,0).H<desk.Card(g,1).Y &&
-                    desk.Card(g,1).Y+desk.Card(g,1).H<desk.Card(g,2).Y,"展开时不重叠");
+                t.Check(desk.Card(g,0).Y+desk.Card(g,0).H<desk.Card(g,2).Y,"展开时不重叠");
                 t.Check(desk.Card(g,2).Y+desk.Card(g,2).H<=g.H-95,"底部留白");
             }
         }
@@ -53,8 +55,18 @@ internal static class CommandInterfaceTests
         var orbit=new OrbitalConsole(profile);
         tap=new InputState();
         tap.RecordButton(BattleButton.LeftDown,380,380);
-        orbit.Update(new(tap,1440,810),tap,keys,.1f,true);
-        t.Check(orbit.Expanded,"点地球展开");
+        t.Equal(-1,orbit.Update(new(tap,1440,810),tap,keys,.1f,true),"点地球启动战役转场");
+        t.Check(!orbit.Expanded&&orbit.CampaignPoint!=null,"单击地球记录区域");
+        t.Equal(1,orbit.Update(new(no,1440,810),no,keys,.13f,true),"地球转场完成进入战役");
+        t.Equal(1,orbit.Update(new(tap,1440,810),tap,keys,.02f,false),"精简模式单击地球直接进入战役");
+        t.Check(CommandGlobe.Unproject(101,0,100,0,0)==null,"球外不可选");
+        foreach(var (lon,lat) in new[]{(179f,33f),(-85f,12f),(11f,-62f)})
+        {
+            var expected=CommandGlobe.Geo(lon+18,lat+4);
+            var p=Vector3.TransformNormal(expected,CommandGlobe.Basis(lon,lat));
+            var point=CommandGlobe.Unproject(200*p.X,-200*p.Y,200,lon,lat);
+            t.Check(point is {} actual&&Vector3.Distance(actual.Position,expected)<.0001f,"鼠标反算球面经纬度");
+        }
         orbit.Reset();
         t.Check(!orbit.Expanded,"返回还原");
         var lunarClick=new InputState();
@@ -86,8 +98,48 @@ internal static class CommandInterfaceTests
         var moonCanvas=new OpsCanvas(moonPointer,1440,810);
         t.Equal(1,layer.Pick(moonCanvas,[0,2]),"月球点击关联月面任务");
         t.Equal(-1,layer.Pick(moonCanvas,[0]),"筛选后隐藏的月面任务不能点选");
+        var menu=new MainMenuScene{LoadingMaps=true};
+        var cancel=new InputState();
+        cancel.RecordButton(BattleButton.LeftDown,720,455);
+        t.Check(menu.Update(cancel,.016f,1440,810)==MenuAction.None&&!menu.LoadingMaps,"取消地图加载不能穿透到菜单");
+        var directory=Path.Combine(AppContext.BaseDirectory,"Assets","Interface","Orbit");
+        foreach(string name in new[]{"earth","moon","lights","clouds"})
+        {
+            bool surface=name is "moon" or "earth";
+            string png=Path.Combine(directory,name+".png");
+            t.Check(File.Exists(png),"轨道贴图保留兼容回退 "+name);
+            var data=new Bc7Dds(File.ReadAllBytes(Path.ChangeExtension(png,".dds")));
+            int width=surface?4096:2048;
+            t.Check(data.Width==width&&data.Height==width/2&&data.Levels==(surface?13:12),
+                "轨道材质分辨率和完整 mip 链 "+name);
+            if(Bc7Dds.Enabled)
+            {
+                t.Check(CommandGlobe.Material(png,surface)!=null,"默认选择预处理材质 "+name);
+                t.Check(CommandGlobe.Material(png,!surface)==null,"分辨率不匹配回退 "+name);
+            }
+        }
+        t.Check(CommandGlobe.Material(Path.Combine(directory,"missing.png"),true)==null,"缺图走基础贴图");
+        t.Equal(2,layer.Nearest(new CommandGlobe.SurfacePick(CommandGlobe.Geo(-179,3),170,6),[0,2,1]),
+            "按球面距离预选日期变更线附近战区");
+        t.Equal(-1,layer.Nearest(new CommandGlobe.SurfacePick(CommandGlobe.Geo(0,0),0,0),[2]),
+            "地表点击不误选月面任务");
         var available=ConsoleProfile.Active.CampaignSites;
         for(int i=1;i<=14;i++)t.Check(CampaignOrbit.Site.Read(available?.ReadString("mapsmd03.mix."+i))!=null,"战区编号 "+i);
+        if(Ra2AssetLibrary.FindGameDirectory() is not {} path)return;
+        using var maps=MapCatalog.Load(path);
+        t.Check(!maps.CampaignScanned,"遭遇战不提前读取战役包");
+        var missions=maps.CampaignMaps;
+        t.Check(maps.CampaignScanned,"读取战役目录后复用");
+        if(missions.Count<2)return;
+        var last=missions[1];
+        t.Check(!maps.TryPixels(missions[0],out _),"第一次生成预览立即返回");
+        DecodedImage? survey=null;
+        bool ready=SpinWait.SpinUntil(()=>maps.TryPixels(last,out survey),TimeSpan.FromSeconds(20));
+        var extent=MapCatalog.Bounds.From(last.Map);
+        int scale=Math.Clamp(740/Math.Max(extent.Span,extent.Rows),1,6);
+        t.Check(ready&&survey is {} picture&&picture.Width==extent.Span*scale&&picture.Height==extent.Rows*scale,
+            "快速换图只交付最后选中的预览");
+        t.Check(!maps.TryPixels(missions[0],out _),"退出时容许预览仍在处理");
     }
 }
 #endif

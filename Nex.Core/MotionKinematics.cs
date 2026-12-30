@@ -53,6 +53,68 @@ internal static class MotionKinematics
     internal static float Response(float elapsed, float seconds) => seconds > 0 ? DecayBlend(elapsed / seconds) : 1;
     internal static float DecayBlend(float elapsedRates) => 1 - MathF.Exp(-elapsedRates);
 
+    // Integrate one accelerate / cruise / brake interval. The end speed and the
+    // distance are separate: the last step can land exactly at zero speed.
+    internal static float Travel(ref float speed, float ceiling, float remaining,
+        float accelerate, float brake, float dt)
+    {
+        if (ceiling <= 0 || remaining <= 0) { speed = 0; return 0; }
+        if (dt <= 0) return 0;
+        if (accelerate > 0) speed = MathF.Min(speed, ceiling);
+        else speed = brake > 0 ? MathF.Min(ceiling, MathF.Sqrt(2 * remaining * ceiling / brake)) : ceiling;
+        float peak = ceiling, cruise = remaining - ceiling * brake * .5f;
+        float ramp = accelerate * (ceiling - speed) / ceiling;
+        cruise -= (speed + ceiling) * .5f * ramp;
+        if (cruise < 0)
+        {
+            // No room for full speed. Solve for the triangular speed profile.
+            peak = MathF.Sqrt((2 * remaining * ceiling + accelerate * speed * speed) / (accelerate + brake));
+            ramp = MathF.Max(0, accelerate * (peak - speed) / ceiling);
+            cruise = 0;
+        }
+
+        float rising = MathF.Min(dt, ramp);
+        float next = ramp > 0 ? float.Lerp(speed, peak, rising / ramp) : speed;
+        float distance = (speed + next) * .5f * rising;
+        speed = next;
+        dt -= rising;
+        if (dt > 0 && speed > 0)
+        {
+            float run = MathF.Min(dt, cruise / speed);
+            distance += speed * run;
+            dt -= run;
+            if (dt > 0 && brake > 0)
+            {
+                float stop = speed * brake / ceiling;
+                if (dt >= stop) { speed = 0; return remaining; }
+                next = Approach(speed, 0, ceiling * dt / brake);
+                distance += (speed + next) * .5f * dt;
+                speed = next;
+            }
+        }
+        if (distance >= remaining) { speed = 0; return remaining; }
+        return distance;
+    }
+
+    // Slew rate is signed. A reversal first removes the previous turn, then builds
+    // the opposite one. Begin rolling out while there is still room to level off.
+    internal static float Slew(float heading, float goal, float rate, float ramp, float dt, ref float yaw)
+    {
+        if (ramp <= 0 || rate <= 0 || dt <= 0) return Turn(heading, goal, rate * dt);
+        float error = Wrap(goal - heading);
+        float accel = rate / ramp;
+        float target = MathF.CopySign(MathF.Min(rate, MathF.Sqrt(2 * accel * MathF.Abs(error))), error);
+        float next = Approach(yaw, target, accel * dt);
+        float turn = (yaw + next) * .5f * dt;
+        yaw = next;
+        if (turn * error >= 0 && MathF.Abs(turn) >= MathF.Abs(error) && MathF.Abs(next) <= accel * dt * 2)
+        {
+            yaw = 0;
+            return Wrap(goal);
+        }
+        return Wrap(heading + turn);
+    }
+
     internal static float Inertia(float mass, float bias) => MathF.Sqrt((MathF.Max(0, mass) + bias) / (1 + bias));
     internal static float Mobility(float reference, float mass, float power) => MathF.Pow(reference / mass, power);
 

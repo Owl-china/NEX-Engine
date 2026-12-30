@@ -4,7 +4,7 @@
 
 ## 先确定谁在移动
 
-- `Unit.Driver` 决定普通航点和追击如何推进。`Infantry`、`Surface`、`FixedWing`、`Helicopter` 是四种驱动。单位配置、驾驶方式、通行类别和受力重量是不同维度。
+- `Unit.Driver` 决定普通航点和追击如何推进。可用驱动包括 `Infantry`、`Surface`、`FixedWing`、`Helicopter` 和 `Airship`。单位配置、驾驶方式、通行类别和受力重量是不同维度。
 - `Unit.PositionOwner` 表示当前平移控制权。`Unit` 自行移动，`Path` 执行独占位移，`Wind` 被风柱携带，`Deck` 随甲板，`Cargo` 装载或寄生，`Missile` 跟随弹体，`Wildlife` 由生态逻辑更新，`Death` 执行死亡流程，`Suspended` 包括瘫痪、被缠住、被抹除和相位延迟。此属性不会替代死亡动画、机位同步和装卸更新。
 - `InFlightField` 表示飞行中叠加气流，飞机继续执行自己的航点。水面海流与未卷起时的风力滑移也有独立状态。`InMotion` 只表示独占路径。`ExternallyLifted` 表示地面单位被路径或风柱抬起。
 - `IsAirTarget` 决定空中目标分类，`IsAirborne` 还要求高度超过 0.5 格。甲板停靠要求已绑定母舰与机位、不在进近，且高度至多 0.01 格。飞行死亡分支的高度阈值为 0.05 格。地面占格和挤压分别读 `FreeOfGroundCells` 与 `FreeOfGroundPush`。
@@ -21,12 +21,36 @@
 | 悬浮车 `robo`、`dron`，气垫艇 `lcrf`，两栖艇 `sapc` | 共用 Surface。前几类走 Hover 通行，`sapc` 有独立的 Amphibious 深度限制。悬浮显示高度 0.3 格，仍占地面格。 | `Hover`、`Naval`、`AccessOf`、`SurfaceSpeed` |
 | 水面舰艇 `hyd`、`dest`、`carrier` 等 | Surface 推进后接受海流。通行类别决定水深与岸线限制，排水量影响受流和沉没。甲板随母舰移动。 | `[ShipWeights]`、`[SeaGyre]`、[SeaGyre](../Nex.Core/SeaGyre.cs)、`UpdateAircraft` |
 | 潜艇 `sub`、海豚 `dlph`、巨型乌贼 `sqd` | 下潜、上浮、隐蔽与推进分开。潜航状态不接收独占位移。两种生物没有船体排水量级别。 | `ToggleDive`、`DiveProgress`、`AffectSubmerged`、`Ship.Class` |
-| 固定翼 `orca`、`beag`、舰载机与飞艇 `zep` | 沿机头前进，抵达盘旋，投弹后直飞脱离。进近按剩余距离下降。飞艇当前使用固定翼驱动。 | `Aircraft`、`AirportBound`、`FlightAltitude`、`Flight.TurnRadius`、[MotionAir](../Nex.Core/MotionAir.cs) |
+| 固定翼 `orca`、`beag` 与舰载机 | 沿机头前进，抵达盘旋，投弹后直飞脱离。进近按剩余距离下降。 | `Aircraft`、`AirportBound`、`FlightAltitude`、`Flight.TurnRadius`、[MotionAir](../Nex.Core/MotionAir.cs) |
+| 飞艇 `zep` | 到点制动浮空，机头与速度分开收敛。攻击沿用前飞、投弹和脱离，坠毁沿用固定翼取样。关闭试验后恢复固定翼驱动。 | `[Drive.zep]`、`HoldPosition`、[DriveAir](../Nex.Core/DriveAir.cs) |
 | 旋翼机 `shad`、`hind`、`schp`、`schd` | 远处转向前飞，近处减速平移，到点悬停。降落时先对准再垂降，起飞预转和停桨独立。 | `Helicopter`、`JumpJet`、`Flight.CaptureFactor`、`Flight.ApproachFactor`、[FlightTuning](../Nex.Core/FlightTuning.cs) |
 | 进近、停机、失控坠毁 | 进近时撤销外加气流。甲板停机不独占地面格。死亡使用最后完整的运动与角速度样本。 | `BeginLanding`、`UpdateAircraft`、[CrashMotion](../Nex.Core/FlightCrash/CrashMotion.cs) |
 | 装载、寄生、导弹代理、中立动物 | `EnterCargo` 暂停自主移动，寄生体跟随宿主。`dmisl`、`v3rocket` 发射时随弹体。中立动物的实际行走和游动由生态逻辑驱动。 | [Parasites](../Nex.Core/Parasites.cs)、[MissileTracking](../Nex.Core/MissileTracking.cs)、[Wildlife](../Nex.Game/Wildlife.cs) |
 
 `[NexMotion] FramesPerSecond` 保留现有速度与转速换算。航路、拥堵、舰船吃水、机位、部署、受伤与死亡依然由各自模块负责。新增单位时先选现有驱动并填上述配置。分类表可从实际加载的规则重新生成，无需另建单位白名单。
+
+### 首批动力试验
+
+在 [rulesmd.beta.ini](../rules/rulesmd.beta.ini) 的 `[NexDrive]` 和 `[Drive.运行时类型]` 中分别设置 `Enabled=yes`。两者缺省均为 `no`。只对载具生效，派生类型需要单独开启。总开关改为 `no` 后重启 Beta 即可比较原版。载具在生成时读取参数，已有实例保持原配置。单位段的有效 `Flight.TurnRate` 或 `Flight.TurnRadius` 优先使用调试台转向规则。
+
+| 样本 | 起步 / 制动秒数 | 五境前哨验证方式 |
+|---|---|---|
+| 灰熊 gtnk | 0.55 / 0.30 | 直行中改点侧前方。车身先停转，炮塔仍能独立跟踪。起步抬头，停车点头。 |
+| 机器人坦克 robo | 0.38 / 0.42 | 接通电厂和机器人控制中心，跨滩头往返，前倾巡航，停车后回平。 |
+| 驱逐舰 dest | 1.80 / 1.40 | 深水驶入浅海再反向，核对岸前停车、原有转舵、舰艏瞄准、海流和浮冰禁入。没有舰船回转半径参数。 |
+| 入侵者 orca | 保持巡航速度 | 途经点后掉头，持续沿机头前进。稳态半径 4.5 格，角速度建立时间 0.25 秒，最终待命点可从盘旋圈切入。舰载型独立。 |
+| 夜鹰 shad | 0.75 / 0.65 | 悬停时点侧后方两格内，保留机头朝向侧移或倒飞，再试垂降和预转。 |
+| 基洛夫 zep | 3.00 / 2.50 | 满速掉头，先保留旧方向余速。最大偏航每秒 35 度，定点浮动仅用于显示。 |
+
+起步和制动时间按能够预判的平直路段测量。短程按剩余距离提前制动。同向路径和重寻路继承速度。明确停止、碰撞和外部接管优先，避免滑过终点。
+
+`[NexDrive] GroundKeepSpeedDegrees=30` 控制停车转向的地面载具。左右各 30° 以内含边界，转头期间不平移、不增加车速，转正后从原速继续。超过上限则停车后从零起步。角度以最近一次行驶方向为准，连续航点按相邻路段分别判断。终点制动、地形和编队限速仍生效。允许 0 到 180 度，0 或缺省关闭保速。步兵、舰船和飞机不读取此项作为转向条件。
+
+直追运动目标时，`TrackTolerance` 以内沿车头直行，超出后原地纠偏。它决定何时转头，保速上限决定转头后是否需要重新起步。射程判断仍由武器逻辑负责。
+
+各键的单位、范围、默认值见规则段注释。加载入口在 [DriveProfile](../Nex.Core/DriveProfile.cs)，距离积分与角速度在 [MotionKinematics](../Nex.Core/MotionKinematics.cs)，制动和姿态在 [UnitDrive](../Nex.Core/UnitDrive.cs)。`Speed` 仍表示当前速度上限。姿态沿用五档画质共用的体素变换，未增加资源或改变碰撞、地形高度和目标分类。
+
+运行 `dotnet run --project Nex.Tests -c Beta -- --drive` 可复测首批运动。安装原版数据后可在日志中看到 `Frontier drive` 和实际海岸测试坐标。没有原版数据时会明确提示跳过海岸场景。
 
 ### 一步如何推进
 

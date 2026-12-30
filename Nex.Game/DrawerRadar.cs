@@ -30,8 +30,12 @@ public sealed partial class Ra2Game
         }
         if(_dxHistory.Count>Dx.TraceLimit)_dxHistory.RemoveRange(0,_dxHistory.Count-Dx.TraceLimit);
     }
+    private bool MiniRadarLayersVisible=>Dx.ShowMiniRadarLayers(_scopeReady,_avJammed,ReserveRadar);
+    private const int ProductionOverlay=1<<3;
     private bool DrawerFactoryAt(float x,float y,float zoom=1)
     {
+        if(!HasDrawer || !Dx.CanPickRadarFactory((_dxLayer&ProductionOverlay)!=0,_world.SelectedUnits.Count!=0))
+            return false;
         var p=_radar.Point(x,y);
         Structure? nearest=null;float radius=Dx.RadarPickPx*Dx.RadarPickPx/(zoom*zoom);
         foreach(var s in _world.Structures)
@@ -56,7 +60,12 @@ public sealed partial class Ra2Game
         string[] names={"矿区","己方","防区","生产","敌踪"};
         for(int i=0;i<names.Length;i++)
             AvButton(g,x+i*79,y+36,76,32,names[i],"dxLayer",1<<i,lit:(_dxLayer&(1<<i))!=0);
-        g.Text("敌踪仅保留雷达可见期间的历史位置",x,y+80,12,Mist);
+        string help=Dx.RadarKeepUnits && _world.SelectedUnits.Count!=0
+            ? "已选部队，点击雷达只移动镜头。取消选择后可点生产图标。"
+            : Dx.RadarFactoryLayerOnly && (_dxLayer&ProductionOverlay)==0
+            ? "开启生产图层后，可点雷达上的己方工厂切换生产分类。"
+            : "点击己方工厂切换生产分类。敌踪只显示曾经可见的位置。";
+        g.Text(help,x,y+80,12,Mist,max:392);
         DxSection(g,x,y+110,"基地坐标","保存当前视口中心");
         for(int i=1;i<=Dx.BookmarkSlots;i++)
         {
@@ -108,7 +117,7 @@ public sealed partial class Ra2Game
                     if(Inside(p,radius))g.Ring(p.X,p.Y,radius,radius,AvBlue,.76f,28);
                     g.Dot(p.X,p.Y,2,b.Disconnected?Mist:AvBlue);
                 }
-                if((_dxLayer&8)!=0&&_dxCatalog.Values.Any(i=>i.Item.FactoryType==b.Type))
+                if((_dxLayer&ProductionOverlay)!=0&&_dxCatalog.Values.Any(i=>i.Item.FactoryType==b.Type))
                     g.Corners(p.X-4,p.Y-4,8,8,b.Disconnected?Red:_world.ProductionQueueCount(b)>0?Online:Snow,3);
             }
         if((_dxLayer&16)!=0)
@@ -171,7 +180,7 @@ public sealed partial class Ra2Game
     private void DrawDrawerRail(OpsCanvas g)
     {
         float left=SidebarLeft/g.S,top=SidebarCameoTop/g.S,end=SidebarFooterTop/g.S;
-        if(Dx.RadarLayers&&_scopeReady&&!_avJammed&&!ReserveRadar)
+        if(MiniRadarLayersVisible)
             DrawDrawerMap(g,RadarX/g.S,RadarY/g.S,_radar.Width,_radar.Height,true);
         if(_world.Credits<_dxWarning)
         {

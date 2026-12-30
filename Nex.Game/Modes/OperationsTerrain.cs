@@ -18,11 +18,28 @@ internal sealed class OperationsTerrain
     private readonly float[] shore=new float[Count], uv=new float[2*Count], xyz=new float[3*Count];
     private readonly uint[] tint=new uint[Count], illumination=new uint[Count];
     private readonly int[] indices=new int[Columns*Rows*6];
-    private readonly Texture? surface;
+    private Texture? surface;
+    private DecodedImage? pending;
     private readonly Vector3[] road=new Vector3[9];
     private readonly float[] waveX=new float[Stride],waveY=new float[Rows+1];
     private static readonly Lazy<OperationsTerrain> Instance=new(()=>new OperationsTerrain());
-    public static OperationsTerrain Shared=>Instance.Value;
+    internal static void Prepare()
+    {
+        if(!Instance.IsValueCreated)System.Threading.Tasks.Task.Run(()=>Instance.Value);
+    }
+    public static OperationsTerrain Shared
+    {
+        get
+        {
+            var terrain=Instance.Value;
+            if(terrain.pending is {} img)
+            {
+                terrain.surface=Texture.FromTiledPixels(img.Width,img.Height,img.Rgba);
+                terrain.pending=null;
+            }
+            return terrain;
+        }
+    }
 
     private static float Bell(float d)=>Exp(-d*d);
     private static float Fade(float t)
@@ -89,8 +106,9 @@ internal sealed class OperationsTerrain
         string path=Path.Combine(AppContext.BaseDirectory,"Assets","Interface","CommandCoast.png");
         if(File.Exists(path))
         {
-            var img=PngDecoder.Decode(path);
-            surface=Texture.FromTiledPixels(img.Width,img.Height,img.Rgba);
+            try {pending=PngDecoder.Decode(path);}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException)
+            { Console.Error.WriteLine(e.Message); }
         }
         // Surveyed road centreline. Lights follow the existing deck texture
         // instead of drawing a second bridge on top of the original.

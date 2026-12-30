@@ -13,8 +13,7 @@ public sealed partial class Ra2Game
     private float _hiddenSince;
     private bool _confirmLeave, _baseHint, _guardHint;
     private readonly HashSet<int> _warnedSites=new();
-    private readonly List<(float X,float Y,float At)> _attackAreas=new();
-    private int _nextAttack;
+    private readonly RecentAttacks _attackAreas=new();
     private bool ReviewingResult => _world.Experience.ReviewKey is >0 and var key && Input.IsKeyDown(key);
 
     private void ResetBattleGuidance()
@@ -22,7 +21,6 @@ public sealed partial class Ra2Game
         _baseHint=_guardHint=_confirmLeave=_wasHidden=false;
         _warnedSites.Clear();
         _attackAreas.Clear();
-        _nextAttack=0;
     }
 
     private void PanBattleCamera(float delta,bool review)
@@ -35,8 +33,11 @@ public sealed partial class Ra2Game
         if(Down(Key.Down)) _cameraY+=speed;
     }
 
-    private static string CommandHint(string id,string action) =>
-        Bindings[id]==0 ? action+"（未绑定）" : Bindings.Label(id)+" "+action;
+    private static string CommandHint(string id,string action,KeyBindings? keys=null)
+    {
+        keys??=Bindings;
+        return keys[id]==0 ? action+"（未绑定）" : keys.Label(id)+" "+action;
+    }
 
     private void UpdateOpeningHints()
     {
@@ -73,48 +74,67 @@ public sealed partial class Ra2Game
         }
     }
 
-    // Merge consecutive hits in the same area without treating each projectile as a new location.
-    private bool RememberAttack(float x,float y)
+    private bool RememberAttack(float x,float y) =>
+        _attackAreas.Record(x,y,_world.MatchSeconds,_world.Experience);
+
+    private void FocusRecentAttack(bool preview=false)
     {
-        _radarEvent=(x,y);
-        var cfg=_world.Experience;
-        float now=_world.MatchSeconds;
-        for(int i=_attackAreas.Count-1;i>=0;i--)
-            if(now-_attackAreas[i].At>cfg.AlertSeconds) _attackAreas.RemoveAt(i);
-        for(int i=0;i<_attackAreas.Count;i++)
+        var target=_attackAreas.Next(_world.MatchSeconds,_world.Experience,advance:!preview);
+        if(target is not {} p) { Notice("暂无近期遇袭位置"); return; }
+        if(preview) SaveCamera();
+        FocusHotkey(p.X,p.Y);
+        if(!preview && p.Count>1) Notice($"遇袭位置 {p.Number} / {p.Count}   ·   再按切换");
+    }
+}
+
+// Preview and jump share one cursor. Keep its target stable when earlier entries expire.
+internal sealed class RecentAttacks
+{
+    private readonly List<(float X,float Y,float At)> areas=new();
+    private int next;
+    internal void Clear() { areas.Clear(); next=0; }
+
+    private void Expire(float now,PlayerExperience cfg)
+    {
+        for(int i=areas.Count-1;i>=0;i--)
         {
-            var p=_attackAreas[i];
+            if(now-areas[i].At<=cfg.AlertSeconds) continue;
+            areas.RemoveAt(i);
+            if(i<next) next--;
+        }
+        if(next>=areas.Count) next=0;
+    }
+
+    internal bool Record(float x,float y,float now,PlayerExperience cfg)
+    {
+        Expire(now,cfg);
+        for(int i=0;i<areas.Count;i++)
+        {
+            var p=areas[i];
             float dx=x-p.X,dy=y-p.Y;
             if(dx*dx+dy*dy>cfg.AlertRadius*cfg.AlertRadius) continue;
-            _attackAreas[i]=(x,y,now);
+            areas[i]=(x,y,now);
             return false;
         }
-        if(_attackAreas.Count>=cfg.AlertCount)
+        if(areas.Count>=cfg.AlertCount)
         {
             int oldest=0;
-            for(int i=1;i<_attackAreas.Count;i++) if(_attackAreas[i].At<_attackAreas[oldest].At) oldest=i;
-            _attackAreas.RemoveAt(oldest);
+            for(int i=1;i<areas.Count;i++) if(areas[i].At<areas[oldest].At) oldest=i;
+            areas.RemoveAt(oldest);
         }
-        _attackAreas.Insert(0,(x,y,now));
-        _nextAttack=0;
+        areas.Insert(0,(x,y,now));
+        next=0;
         return true;
     }
 
-    private void FocusRecentAttack()
+    internal (float X,float Y,int Number,int Count)? Next(float now,PlayerExperience cfg,bool advance)
     {
-        for(int i=_attackAreas.Count-1;i>=0;i--)
-            if(_world.MatchSeconds-_attackAreas[i].At>_world.Experience.AlertSeconds) _attackAreas.RemoveAt(i);
-        if(_attackAreas.Count==0)
-        {
-            if(_radarEvent is {} last) FocusHotkey(last.X,last.Y);
-            else Notice("暂无雷达事件");
-            return;
-        }
-        int index=_nextAttack%_attackAreas.Count;
-        var p=_attackAreas[index];
-        FocusHotkey(p.X,p.Y);
-        _nextAttack=(index+1)%_attackAreas.Count;
-        if(_attackAreas.Count>1) Notice($"遇袭位置 {index+1} / {_attackAreas.Count}   ·   再按切换");
+        Expire(now,cfg);
+        if(areas.Count==0)return null;
+        var p=areas[next];
+        var result=(p.X,p.Y,next+1,areas.Count);
+        if(advance) next=(next+1)%areas.Count;
+        return result;
     }
 }
 #endif

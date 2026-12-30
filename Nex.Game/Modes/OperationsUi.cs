@@ -12,6 +12,9 @@ internal readonly struct OpsCanvas
     public readonly float S,W,H,X,Y;
     public bool FineText { get; init; }
     public bool Passive { get; init; }
+#if NEX_BETA
+    internal MenuLabels? Labels {get;init;}
+#endif
     private readonly SpriteRenderer? _renderer;
     public SpriteRenderer R => _renderer!;
     public OpsCanvas(InputState input,int width,int height,SpriteRenderer? renderer=null,float scale=0)
@@ -21,17 +24,20 @@ internal readonly struct OpsCanvas
     }
     public bool Hit(float x,float y,float w,float h)=>!Passive && X>=x && X<x+w && Y>=y && Y<y+h;
     public void Box(float x,float y,float w,float h,Ink c,float a=1)
-        =>R.Fill(x*S,y*S,w*S,h*S,c.R/255f,c.G/255f,c.B/255f,a);
+        =>_renderer?.Fill(x*S,y*S,w*S,h*S,c.R/255f,c.G/255f,c.B/255f,a);
     public void Line(float x,float y,float u,float v,Ink c,float a=1,float t=1)
-        =>R.DrawLine(x*S,y*S,u*S,v*S,Math.Max(.85f,t*S),c.R/255f,c.G/255f,c.B/255f,a);
+        =>_renderer?.DrawLine(x*S,y*S,u*S,v*S,Math.Max(.85f,t*S),c.R/255f,c.G/255f,c.B/255f,a);
     public void Glow(float x,float y,float radius,Ink c,float a=1)
-        =>R.FillGlow(x*S,y*S,radius*S,radius*S,c.R/255f,c.G/255f,c.B/255f,a);
+        =>_renderer?.FillGlow(x*S,y*S,radius*S,radius*S,c.R/255f,c.G/255f,c.B/255f,a);
     public void Dot(float x,float y,float radius,Ink c,float a=1)
-        =>R.AddCircle(x*S,y*S,radius*S,radius*S,c.R/255f,c.G/255f,c.B/255f,a,16);
+        =>_renderer?.AddCircle(x*S,y*S,radius*S,radius*S,c.R/255f,c.G/255f,c.B/255f,a,16);
     public void Text(string label,float x,float y,float size,Ink c,float a=1,float anchor=0,float max=0)
     {
         if(string.IsNullOrEmpty(label))return;
         float px=size*S;
+#if NEX_BETA
+        if(Labels!=null){Labels.Add(label,px,FineText);return;}
+#endif
         if(max>0 && UiText.Measure(label,px,FineText).Width>max*S)
         {
             int lo=0,hi=label.Length;
@@ -42,7 +48,12 @@ internal readonly struct OpsCanvas
             }
             label=label[..lo]+"…";
         }
-        UiText.Draw(R,label,x*S-(anchor==0?0:UiText.Measure(label,px,FineText).Width*anchor),y*S,px,c,a,FineText);
+        float left=x*S-(anchor==0?0:UiText.Measure(label,px,FineText).Width*anchor);
+#if NEX_BETA
+        UiText.DrawMenu(R,label,left,y*S,px,c,a,FineText);
+#else
+        UiText.Draw(R,label,left,y*S,px,c,a,FineText);
+#endif
     }
     public void Corners(float x,float y,float w,float h,Ink c,float len=12,float a=.75f)
     {

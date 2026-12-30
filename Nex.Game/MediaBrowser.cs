@@ -17,6 +17,8 @@ public sealed partial class Ra2Game
     protected override void OnGameExit()
     {
         _menu?.ReleaseFrontierSetup();
+        ReleaseClientMaps();
+        UiText.ReleaseFonts();
         ReleasePowers();
         CommandSettings.CloseAudio();
         StopRecording();

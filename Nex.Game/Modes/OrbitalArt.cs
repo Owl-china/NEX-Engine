@@ -13,7 +13,7 @@ internal sealed class ConsoleProfile
 {
     internal static readonly ConsoleProfile Active=Load();
     internal readonly float Longitude,Latitude,Drift,Drag,ZoomStep,Hover,Transfer,CloudDrift;
-    internal readonly int ReliefKey;
+    internal readonly int ReliefKey,InspectModifier;
     internal readonly float Lock,CloudOpacity;
     internal readonly IniSection? CampaignSites;
     internal readonly bool StartInRelief;
@@ -39,6 +39,7 @@ internal sealed class ConsoleProfile
         Hover=Value("Motion","Hover",255,50,900)/1000;
         Transfer=Value("Motion","Transfer",640,180,1200)/1000;
         CloudDrift=Value("Orbit","CloudDrift",.33f,-4,4);
+        InspectModifier=(int)Value("Orbit","InspectModifier",16,16,18);
         ReliefKey=(int)Value("Motion","ReliefKey",84,8,254);
         StartInRelief=ini.GetSection("Motion")?.ReadBool("StartInRelief")??false;
     }

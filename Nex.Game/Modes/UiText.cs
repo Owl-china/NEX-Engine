@@ -6,7 +6,7 @@ using Nex.Engine;
 namespace Nex.App;
 
 /// <summary>
-/// 运行时文字渲染：用 GDI 把字符串画进 32 位 DIB，再转成 OpenGL 纹理缓存起来。
+/// 运行时文字渲染：用 GDI 把字符串画进 32 位 DIB，再转成纹理缓存起来。
 /// 引擎本身没有字体系统，主菜单与征服模式的界面文字靠这里生成，
 /// 这样不必为每个汉字手绘 16×16 点阵，也能显示任意中文。
 /// </summary>
@@ -16,6 +16,137 @@ internal static class UiText
 
     private static readonly Dictionary<TextKey, Texture> Cache = new();
     private static Texture? _fallback;
+#if NEX_BETA
+    // Menu labels use one coverage mask for measuring and for all highlight colors.
+    // Like the sprite batch, this cache is confined to the render thread.
+    private static readonly Queue<TextKey> order=new();
+    private static readonly Dictionary<(int Height,bool Fine),Face> fonts=new();
+    private static readonly float[] labelXY=new float[8],labelUv=[0,0,1,0,1,1,0,1];
+    private static readonly int[] labelTriangles=[0,1,2,0,2,3];
+    private static readonly uint[] labelColors=new uint[4];
+    internal static void DrawMenu(SpriteRenderer renderer,string text,float x,float y,float height,
+        (byte R,byte G,byte B) color,float alpha,bool fine)
+    {
+        if(alpha<=0||string.IsNullOrEmpty(text))return;
+        var mask=Get(text,height,(255,255,255),fine);
+        x=MathF.Round(x);y=MathF.Round(y);
+        labelXY[0]=labelXY[6]=x;labelXY[1]=labelXY[3]=y;
+        labelXY[2]=labelXY[4]=x+mask.Width;labelXY[5]=labelXY[7]=y+mask.Height;
+        uint rgba=(uint)(color.R|color.G<<8|color.B<<16)|((uint)Math.Clamp(alpha*255+.5f,0,255)<<24);
+        Array.Fill(labelColors,rgba);
+        renderer.DrawColoredMesh(labelXY,labelColors,labelTriangles,6,mask,labelUv);
+    }
+    private static Face GetFace(int pixelHeight,bool fine)
+    {
+        if(fonts.TryGetValue((pixelHeight,fine),out var face))return face;
+        if(fonts.Count>=48)
+        {
+            using var it=fonts.GetEnumerator();
+            if(it.MoveNext()){it.Current.Value.Dispose();fonts.Remove(it.Current.Key);}
+        }
+        fonts.Add((pixelHeight,fine),face=new Face(pixelHeight,fine));
+        return face;
+    }
+    internal static void Prime(float size,bool fine)
+    {
+        int height=Math.Clamp((int)MathF.Round(size),8,160);
+        GetFace(fine?2*height:height,fine).Prime();
+    }
+    internal static void ReleaseFonts()
+    {
+        foreach(var font in fonts.Values)font.Dispose();
+        fonts.Clear();
+    }
+
+    // Keep the font selected between calls. Re-selecting a CJK font into a fresh DC for
+    // every label repeatedly resolves the same physical font and character repertoire.
+    private sealed class Face : IDisposable
+    {
+        private readonly IntPtr dc,font,oldFont;
+        private IntPtr bitmap,original,bits;
+        private int stride,lines;
+        private byte[] clear=[],scratch=[];
+        internal Face(int px,bool fine)
+        {
+            dc=Gdi.CreateCompatibleDC(IntPtr.Zero);
+            if(dc==IntPtr.Zero)return;
+            font=Gdi.CreateFontW(-px,0,0,0,fine?500:600,0,0,0,1,0,0,4,0,"Microsoft YaHei");
+            if(font==IntPtr.Zero)return;
+            oldFont=Gdi.SelectObject(dc,font);
+            Gdi.SetBkMode(dc,1);
+            Gdi.SetTextColor(dc,0x00ffffff);
+        }
+        internal void Prime()
+        {
+            if(oldFont!=IntPtr.Zero)Gdi.GetTextExtentPoint32W(dc,"作战 0123",7,out _);
+        }
+        private bool EnsureSize(int w,int h)
+        {
+            if(stride>=w*4&&lines>=h&&bitmap!=IntPtr.Zero)return true;
+            int width=Math.Max(stride/4,Math.Max(512,(w+255)&~255));
+            int height=Math.Max(lines,(h+15)&~15);
+            var info=new Gdi.BitmapInfo
+            {
+                Header=new Gdi.BitmapInfoHeader
+                {
+                    Size=(uint)Marshal.SizeOf<Gdi.BitmapInfoHeader>(),Width=width,Height=-height,
+                    Planes=1,BitCount=32
+                }
+            };
+            var next=Gdi.CreateDIBSection(dc,ref info,0,out var ptr,IntPtr.Zero,0);
+            if(next==IntPtr.Zero)return false;
+            var prior=Gdi.SelectObject(dc,next);
+            if(prior==IntPtr.Zero){Gdi.DeleteObject(next);return false;}
+            if(bitmap==IntPtr.Zero)original=prior;
+            else Gdi.DeleteObject(bitmap);
+            bitmap=next;bits=ptr;stride=width*4;lines=height;
+            clear=new byte[checked(stride*height)];scratch=new byte[clear.Length];
+            return true;
+        }
+        internal Texture Draw(string text,int px,bool fine,(byte R,byte G,byte B) color)
+        {
+            if(oldFont==IntPtr.Zero||!Gdi.GetTextExtentPoint32W(dc,text,text.Length,out var size))return Fallback;
+            int padding=Math.Max(fine?4:2,px/10);
+            int w=Math.Max(1,size.Width+padding*2),h=Math.Max(1,size.Height+padding);
+            if(!EnsureSize(w,h))return Fallback;
+            int bytes=checked(stride*h);
+            Marshal.Copy(clear,0,bits,bytes);
+            if(!Gdi.TextOutW(dc,padding,fine?2:1,text,text.Length)||!Gdi.GdiFlush())return Fallback;
+            Marshal.Copy(bits,scratch,0,bytes);
+            int width=fine?(w+1)/2:w,height=fine?(h+1)/2:h;
+            byte[] rgba=new byte[checked(width*height*4)];
+            int Coverage(int p)=>Math.Max(scratch[p+2],Math.Max(scratch[p+1],scratch[p]));
+            int scale=fine?2:1;
+            for(int y=0,k=0;y<height;y++)
+            for(int x=0;x<width;x++,k+=4)
+            {
+                int p=(y*stride+x*4)*scale;
+                int a=Coverage(p);
+                if(fine)
+                {
+                    if(x*2+1<w)a+=Coverage(p+4);
+                    if(y*2+1<h)
+                    {
+                        a+=Coverage(p+stride);
+                        if(x*2+1<w)a+=Coverage(p+stride+4);
+                    }
+                    a=(a+2)>>2;
+                }
+                rgba[k]=color.R;rgba[k+1]=color.G;rgba[k+2]=color.B;rgba[k+3]=(byte)a;
+            }
+            return Texture.FromPixels(width,height,rgba);
+        }
+        public void Dispose()
+        {
+            if(dc==IntPtr.Zero)return;
+            if(original!=IntPtr.Zero)Gdi.SelectObject(dc,original);
+            if(oldFont!=IntPtr.Zero)Gdi.SelectObject(dc,oldFont);
+            if(bitmap!=IntPtr.Zero)Gdi.DeleteObject(bitmap);
+            if(font!=IntPtr.Zero)Gdi.DeleteObject(font);
+            Gdi.DeleteDC(dc);
+        }
+    }
+#endif
 
     /// <summary>在指定位置画一行文字，左上角对齐；pixelHeight 是字符高度（像素）。</summary>
     public static void Draw(SpriteRenderer renderer, string text, float left, float top,
@@ -49,16 +180,9 @@ internal static class UiText
         var texture = Render(text, fine ? 2*height : height, color, fine);
 #if NEX_BETA
         // 滚动浏览上万条素材时限制 GDI 字符串纹理占用。
-        if (Cache.Count>=1024)
-        {
-            using var keys=Cache.GetEnumerator();
-            if(keys.MoveNext())
-            {
-                var oldest=keys.Current;
-                Cache.Remove(oldest.Key);
-                if (!ReferenceEquals(oldest.Value,_fallback)) oldest.Value.Dispose();
-            }
-        }
+        if(Cache.Count>=1024&&Cache.Remove(order.Dequeue(),out var old)&&!ReferenceEquals(old,_fallback))
+            old.Dispose();
+        order.Enqueue(key);
 #endif
         Cache[key] = texture;
         return texture;
@@ -70,6 +194,9 @@ internal static class UiText
     /// </summary>
     private static Texture Render(string text, int pixelHeight, (byte R, byte G, byte B) color, bool fine)
     {
+#if NEX_BETA
+        return GetFace(pixelHeight,fine).Draw(text,pixelHeight,fine,color);
+#else
         var hdc = IntPtr.Zero;
         var font = IntPtr.Zero;
         var bitmap = IntPtr.Zero;
@@ -173,6 +300,7 @@ internal static class UiText
                 Gdi.DeleteDC(hdc);
             }
         }
+#endif
     }
 
     private static Texture Fallback
@@ -222,6 +350,10 @@ internal static class UiText
 
         [DllImport("gdi32.dll")]
         public static extern bool DeleteDC(IntPtr hdc);
+#if NEX_BETA
+        [DllImport("gdi32.dll")]
+        public static extern bool GdiFlush();
+#endif
 
         [DllImport("gdi32.dll")]
         public static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);

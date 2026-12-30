@@ -25,6 +25,7 @@ internal static class MotionRoster
         if (MissileProfile(u)) return "导弹代理";
         if (u.HasJetpack) return "喷气步兵";
         if (u.IsTeleporter) return "超时空";
+        if (u.Driver == MovementDriver.Airship) return "飞艇";
         if (u.IsAircraft) return u.IsHelicopter ? "旋翼悬停" : "固定翼";
         if (u.IsNaval && u.Ship.Class == ShipClass.None) return u.IsSubmarine ? "潜水生物" : "水生单位";
         if (u.IsSubmarine) return "潜航";

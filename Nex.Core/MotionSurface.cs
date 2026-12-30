@@ -13,7 +13,11 @@ public sealed partial class Unit
         _progressX = X;
         _progressY = Y;
         // 高刷新率下单帧位移可能小于 0.02 格，按预期步长缩小阈值。
-        if (progressed < (_usesMotionRules ? MathF.Min(0.02f, Speed * dt * 0.5f) : 0.02f))
+        float threshold = _usesMotionRules ? MathF.Min(0.02f, Speed * dt * 0.5f) : 0.02f;
+#if NEX_BETA
+        if (_drive != null) threshold = ProgressThreshold(threshold);
+#endif
+        if (progressed < threshold)
         {
             _noProgressTime += dt;
             if (_noProgressTime >= NoProgressDetourDelay)
@@ -98,11 +102,47 @@ public sealed partial class Unit
             bearing = MathF.Atan2(dy, dx);
         }
 
-        _bodyAngle = RotateTowards(_bodyAngle, bearing, BodyStepRate * dt);
-        if (!TurnsWhileMoving && !IsAligned(bearing)) return;
+#if NEX_BETA
+        bool holdHeading = false;
+        if (_drive != null)
+        {
+            if (routed && distance == 0) { _pathIndex++; return; }
+            if (RequiresPivot)
+            {
+                // A target moving across the line of sight changes its bearing on
+                // every tick. Hold a straight leg, then stop to correct the aim.
+                holdHeading = !routed && !IsAligned(bearing) &&
+                    MathF.Abs(NormalizeAngle(bearing - _bodyAngle)) <= _drive.Profile.TrackTolerance;
+                if (!holdHeading && !StopAndFace(bearing, dt)) return;
+            }
+            else
+            {
+                _bodyAngle = RotateTowards(_bodyAngle, bearing, BodyStepRate * dt);
+                if (!TurnsWhileMoving && !IsAligned(bearing)) return;
+            }
+            budget = SurfaceRun(distance, bearing, MathF.Min(Speed, ColumnSpeed), dt, true);
+        }
+        else
+#endif
+        {
+            _bodyAngle = RotateTowards(_bodyAngle, bearing, BodyStepRate * dt);
+            if (!TurnsWhileMoving && !IsAligned(bearing)) return;
+        }
         var step = MathF.Min(budget, distance);
         if (!(step > 0)) return;
         var delta = MotionKinematics.Along(dx, dy, distance, step);
+#if NEX_BETA
+        if (holdHeading)
+        {
+            delta = MotionKinematics.Forward(_bodyAngle, step);
+            if (TerrainProbe != null && !TerrainProbe.ClearFrom(this, X, Y, X + delta.X, Y + delta.Y))
+            {
+                StopAndFace(bearing, dt);
+                _drive!.Speed = 0;
+                return;
+            }
+        }
+#endif
         if (ProbeBlocked(delta.X, delta.Y, out var blocker))
         {
             RecordBlocked(blocker, dt);
@@ -125,7 +165,21 @@ public sealed partial class Unit
         float dx = TargetX - X;
         float dy = TargetY - Y;
         float distance = MathF.Sqrt(dx * dx + dy * dy);
+#if NEX_BETA
+        if (_drive != null && _pathIndex < _path.Count)
+        {
+            while (distance == 0 && _pathIndex + 1 < _path.Count)
+            {
+                AdvanceWaypoint();
+                dx = TargetX - X;
+                dy = TargetY - Y;
+                distance = MathF.Sqrt(dx * dx + dy * dy);
+            }
+        }
+        if (distance <= (_drive == null ? .01f : 0))
+#else
         if (distance <= 0.01f)
+#endif
         {
             X = TargetX;
             Y = TargetY;
@@ -154,7 +208,9 @@ public sealed partial class Unit
         CheckMoveProgress(dt);
 
 #if NEX_BETA
-        float step = MathF.Min(MathF.Min(Speed, ColumnSpeed) * dt, distance);
+        float cap = MathF.Min(Speed, ColumnSpeed);
+        float step = _drive == null ? MathF.Min(cap * dt, distance) :
+            SurfaceRun(distance, bearing, cap, dt, false);
 #else
         float step = MathF.Min(Speed * dt, distance);
 #endif
@@ -218,6 +274,9 @@ public sealed partial class Unit
     /// </summary>
     private void RecordBlocked(Unit? blocker, float dt)
     {
+#if NEX_BETA
+        if (_drive != null) _drive.Speed = 0;
+#endif
         _blocker = blocker;
         if (blocker != null) WakeTraffic();
         _freeTime = 0f;

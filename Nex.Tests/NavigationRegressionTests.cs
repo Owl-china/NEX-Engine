@@ -179,6 +179,7 @@ internal static class NavigationRegressionTests
         var tank = new Unit(3, "gtnk", 0, 2, 2, 2);
         tank.MoveTo(12, 5);
         tank.Update(.1f);
+        if (tank.HasDrive) tank.Update(.1f); // 首帧原地转正，第二帧直行。
         t.Check(tank.X > tank.Y && tank.Y > 2, "载具可沿非八向直线行驶");
     }
 #endif

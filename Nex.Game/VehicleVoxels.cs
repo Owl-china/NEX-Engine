@@ -88,6 +88,7 @@ public sealed partial class Ra2Game
             pitch += unit.CrushLift * 0.17f;
             lift += unit.CrushLift * 4f * Zoom;
         }
+        if (!unit.IsAircraft) pitch += unit.DrivePitch;
         var impact = unit.TiltAngle - unit.BodyAngle;
         pitch -= MathF.Cos(impact) * unit.Tilt * .34f;
         roll -= MathF.Sin(impact) * unit.Tilt * .34f;

@@ -7,7 +7,7 @@ using Ink = (byte R,byte G,byte B);
 
 namespace Nex.App;
 
-internal sealed record UnitDetailStyle(bool Enabled=true, int PageSize=5, bool AllowOrdering=true, bool ShowOreMix=true, int ScalePercent=100, bool BottomCenter=true, int SlideMs=200)
+internal sealed record UnitDetailStyle(bool Enabled=true, int PageSize=5, bool AllowOrdering=true, bool ShowOreMix=true, int ScalePercent=100, bool BottomCenter=true, int SlideMs=200, bool ShowMinerHelp=true)
 {
     internal static UnitDetailStyle Active { get; set; } = new();
     internal UnitDetailStyle Apply(Dictionary<string,Dictionary<string,string>> sections)
@@ -23,7 +23,7 @@ internal sealed record UnitDetailStyle(bool Enabled=true, int PageSize=5, bool A
             Math.Clamp(n,1,8) : PageSize, Flag("AllowOrdering",AllowOrdering),Flag("ShowOreMix",ShowOreMix),
             int.TryParse(row.GetValueOrDefault("ScalePercent"),out var percent) ? Math.Clamp(percent,75,100) : ScalePercent,
             Flag("BottomCenter",BottomCenter),
-            int.TryParse(row.GetValueOrDefault("SlideMs"),out var ms) ? Math.Clamp(ms,0,500) : SlideMs);
+            int.TryParse(row.GetValueOrDefault("SlideMs"),out var ms) ? Math.Clamp(ms,0,500) : SlideMs, Flag("ShowMinerHelp",ShowMinerHelp));
     }
 
     internal Unit? Host(IReadOnlyList<Unit> selection,int owner)
@@ -317,6 +317,27 @@ public sealed partial class Ra2Game
         return _world.AssignedMineOf(truck)!=null ? "区内待矿" : "寻找矿区";
     }
 
+    internal static string? MinerHelp(GameWorld world,Unit truck,KeyBindings keys)
+    {
+        string Resume()=>CommandHint("NexHarvest","自动采矿",keys);
+        if(world.MiningPaused(truck)) return "移动不会复工  ·  "+Resume();
+        var state=world.HarvestStatusOf(truck);
+        if(state.Interrupted)
+            return world.MiningResumeSeconds(truck) is >0 and var left
+                ? $"约 {MathF.Ceiling(left)} 秒后自动复工  ·  也可指定矿格" : null;
+        if(world.WaitingForRefineryExit(truck)) return "请移开厂门附近的部队，留出通道";
+        if(world.LeavingRefinery(truck)) return null;
+        if(world.MinerWaitingForSafety(truck)) return "等待安全路线   ·   也可指定其他矿区";
+        if(state.Phase==GameWorld.HarvestPhase.Hauling && world.DeliveryTargetOf(truck)==null)
+            return "请检查精炼厂、厂门和返厂路线";
+        if(state.Phase==GameWorld.HarvestPhase.Unloading && world.DeliveryTargetOf(truck) is {} site && world.RefineryFull(site))
+            return "矿仓已满，腾出容量后继续卸矿";
+        if(state.Phase==GameWorld.HarvestPhase.Approach && !state.HasTarget && world.AssignedMineOf(truck)!=null)
+            return "限定矿区内等待  ·  "+Resume();
+        if(state.Phase==null) return "点击矿格作业  ·  "+Resume();
+        return null;
+    }
+
     private void DrawOreDetails(OpsCanvas g,Unit host,UnitDetailLayout d)
     {
         int amount=_world.HarvesterCargoOf(host),capacity=GameWorld.HarvesterCapacity(host);
@@ -361,6 +382,11 @@ public sealed partial class Ra2Game
         g.Text("预计卸矿收入",x,y+104,14,Mist);
         g.Text($"$ {value:N0}",r,y+99,20,metal,1,1,154);
         g.Text($"剩余容量  {Math.Max(0,capacity-amount)}",d.X+65,y+140,12,Snow,1,.5f,115);
+        if(UnitDetailStyle.Active.ShowMinerHelp && MinerHelp(_world,host,Bindings) is {} hint)
+        {
+            g.Text(hint,x,y+140,12,Amber,max:w);
+            return;
+        }
         g.Text($"满仓矿石  ${_world.CargoValue(host.Owner,capacity,0):N0}",x,y+140,12,Snow,max:w/2-2);
         g.Text($"满仓宝石  ${_world.CargoValue(host.Owner,0,capacity):N0}",r,y+140,12,violet,1,1,w/2-2);
     }

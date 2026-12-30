@@ -13,6 +13,7 @@ internal sealed class MapEntry
     private readonly Lazy<MapFile> _map;
     private readonly MapFile.Summary _summary;
     public MapFile Map => _map.Value;
+    internal bool Parsed => _map.IsValueCreated;
 
     public MapEntry(string source, bool campaign, int ordinal, MapFile.Summary summary, byte[] data)
     {
@@ -27,13 +28,13 @@ internal sealed class MapEntry
     // Keep only the CPU survey and parsed layout. Fresh gameplay terrain is
     // built for each match with the selected quality, clock and sea seed.
     internal FrontierVolcano? Volcano { get; }
-    internal MapEntry(FrontierVolcano layout,int ordinal)
+    internal MapEntry(FrontierVolcano layout,int ordinal,GraphicsQuality quality)
     {
         Source="frontier-volcano.ini";
         Ordinal=ordinal;
         Volcano=layout;
         var settings=new FrontierRules().Apply(layout.Sections);
-        using var survey=new VolcanicTerrain(layout.Material(new VolcanicRules()),GraphicsQuality.Active,layout,settings);
+        using var survey=new VolcanicTerrain(layout.Material(new VolcanicRules()),quality,layout,settings);
         var map=survey.Map;
         _map=new Lazy<MapFile>(()=>map);
         _summary=new(map.Width,map.Height,map.Theater,map.Tiles.Count,map.Tiles[0].TileIndex,map.Tiles[^1].TileIndex);
@@ -121,6 +122,7 @@ internal sealed partial class MapCatalog : IDisposable
 
 #if NEX_BETA
     private bool _campaignLoaded;
+    internal bool CampaignScanned => _campaignLoaded;
     public IReadOnlyList<MapEntry> CampaignMaps
     {
         get
@@ -140,6 +142,11 @@ internal sealed partial class MapCatalog : IDisposable
 
     /// <summary>扫描游戏目录里的地图包；包缺失时对应列表为空，不会抛出。</summary>
     public static MapCatalog Load(string gameDirectory)
+#if NEX_BETA
+        => LoadForMenu(gameDirectory,GraphicsQuality.Active);
+
+    internal static MapCatalog LoadForMenu(string gameDirectory,GraphicsQuality quality)
+#endif
     {
         var catalog = new MapCatalog(gameDirectory);
         catalog.Scan(SkirmishPackages, campaign: false, catalog._skirmish);
@@ -147,7 +154,7 @@ internal sealed partial class MapCatalog : IDisposable
         // Append after package scanning so existing numeric map IDs never move.
         if(FrontierVolcano.Load(skirmish:true) is {} volcano)
         {
-            try { catalog._skirmish.Add(new MapEntry(volcano,catalog._skirmish.Count+1)); }
+            try { catalog._skirmish.Add(new MapEntry(volcano,catalog._skirmish.Count+1,quality)); }
             catch(Exception e) when(e is IOException or UnauthorizedAccessException or FormatException)
             {
                 Console.Error.WriteLine($"Volcanic skirmish unavailable: {e.Message}");
@@ -244,6 +251,7 @@ internal sealed partial class MapCatalog : IDisposable
             return cached;
 
 #if NEX_BETA
+        if(!TrySurvey(entry,out var texture))return null;
         if(_thumbnails.Count>=16)
         {
             using var it=_thumbnails.GetEnumerator();
@@ -254,7 +262,6 @@ internal sealed partial class MapCatalog : IDisposable
                 old.Value?.Dispose();
             }
         }
-        var texture = Survey(entry);
 #else
         var texture = BakeThumbnail(entry);
 #endif
@@ -417,6 +424,7 @@ internal sealed partial class MapCatalog : IDisposable
     public void Dispose()
     {
 #if NEX_BETA
+        FinishSurvey();
         foreach(var thumbnail in _thumbnails.Values) thumbnail?.Dispose();
         _thumbnails.Clear();
 #endif

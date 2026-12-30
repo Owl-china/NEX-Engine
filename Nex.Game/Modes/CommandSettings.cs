@@ -122,7 +122,12 @@ internal static class CommandSettings
         g.Primary("返回    ESC",x+531,y+547,202,Ice);
     }
 
+    private static System.Threading.Tasks.Task<SoundOutput>? opening;
     private static SoundOutput? audio;
+    internal static void PrepareAudio()
+    {
+        if(Volume>0&&audio==null)opening??=System.Threading.Tasks.Task.Run(()=>new SoundOutput());
+    }
     private static SoundClip? pulse;
     public static void Signal()
     {
@@ -137,9 +142,14 @@ internal static class CommandSettings
             }
             pulse=new SoundClip(data,SoundOutput.SampleRate);
         }
-        audio??=new SoundOutput();
+        PrepareAudio();
+        audio??=opening!.GetAwaiter().GetResult();
         audio.Play(pulse,Volume*.55f);
     }
-    public static void CloseAudio(){audio?.Dispose();audio=null;}
+    public static void CloseAudio()
+    {
+        (audio??opening?.GetAwaiter().GetResult())?.Dispose();
+        opening=null;audio=null;
+    }
 }
 #endif

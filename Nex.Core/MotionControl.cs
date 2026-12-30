@@ -4,7 +4,7 @@ using System.Numerics;
 namespace Nex.Core;
 
 /// <summary>How ordered waypoints are advanced. Air targeting and ground occupancy are separate tests.</summary>
-public enum MovementDriver { Infantry, Surface, FixedWing, Helicopter }
+public enum MovementDriver { Infantry, Surface, FixedWing, Helicopter, Airship }
 
 #if NEX_BETA
 /// <summary>Who currently owns the unit's translation. A sea current or slip modifies ordinary motion.</summary>
@@ -13,7 +13,11 @@ public enum MotionOwner { Unit, Cargo, Deck, Path, Wind, Missile, Suspended, Dea
 
 public sealed partial class Unit
 {
-    public MovementDriver Driver => IsAircraft
+    public MovementDriver Driver =>
+#if NEX_BETA
+        IsAircraft && !IsHelicopter && HoldsAltitude ? MovementDriver.Airship :
+#endif
+        IsAircraft
         ? IsHelicopter ? MovementDriver.Helicopter : MovementDriver.FixedWing
 #if NEX_BETA
         : !IsVehicle ? MovementDriver.Infantry
@@ -53,6 +57,9 @@ public sealed partial class Unit
                 UpdateHoverFlight(dt);
                 break;
 #if NEX_BETA
+            case MovementDriver.Airship:
+                MoveToHover(TargetX, TargetY, dt, false);
+                break;
             case MovementDriver.Infantry:
                 CheckMoveProgress(dt);
                 if (WalkInfantry(TargetX, TargetY, MathF.Min(Speed, ColumnSpeed) * dt, dt))
@@ -68,10 +75,17 @@ public sealed partial class Unit
     private void ChaseTarget(IDamageable target, float dx, float dy, float distance, float bearing, float dt)
     {
         var driver = Driver;
-        if (driver is MovementDriver.FixedWing or MovementDriver.Helicopter)
+        if (driver is MovementDriver.FixedWing or MovementDriver.Helicopter or MovementDriver.Airship)
         {
-            if (driver == MovementDriver.FixedWing && UpdateBombRunEscape(dt)) return;
-            FlyTowards(bearing, dt);
+#if NEX_BETA
+            if (driver == MovementDriver.Helicopter && _drive != null)
+            {
+                MoveToHover(target.CenterX, target.CenterY, dt, true);
+                return;
+            }
+#endif
+            if (driver != MovementDriver.Helicopter && UpdateBombRunEscape(dt)) return;
+            FlyTowards(bearing, dt, distance);
             if (driver == MovementDriver.Helicopter) _hoverTranslating = true;
             return;
         }
@@ -111,6 +125,7 @@ public sealed partial class GameWorld
                 MotionOwner.Missile or MotionOwner.Suspended)
             {
                 unit.ReleaseFlightField();
+                unit.ReleaseDrive();
                 unit.CurrentContact = null;
                 unit.AdvanceDamageSmoke(dt);
                 if (owner is MotionOwner.Wind or MotionOwner.Path) unit.BeginWorldStep();

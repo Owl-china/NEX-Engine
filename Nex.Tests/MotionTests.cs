@@ -98,7 +98,8 @@ internal static class MotionTests
             var dt = 1f / fps;
             for (var i = 0; i < fps; i++)
                 tank.Update(dt);
-            t.Check(MathF.Abs(tank.X - 13.48828125f) < 0.001f && !tank.NeedsDetour,
+            float oneSecond = tank.HasDrive ? 10.5f + 2.98828125f * (1 - .55f / 2) : 13.48828125f;
+            t.Check(MathF.Abs(tank.X - oneSecond) < 0.001f && !tank.NeedsDetour,
                 $"{fps} Hz 直线行驶一秒的位移正确，且未误判卡住");
             world.OrderMove(tank, 3.5f, 10.5f);
             var x = tank.X;
@@ -108,7 +109,10 @@ internal static class MotionTests
                 tank.Update(dt);
                 frames++;
             }
-            t.Check(MathF.Abs(frames * dt - 180f / 316.40625f) <= dt + 0.001f,
+            // The new pivot finishes before the first powered tick. Compare the
+            // heading time separately from that first displacement.
+            int turnFrames = tank.HasDrive ? frames - 1 : frames;
+            t.Check(MathF.Abs(turnFrames * dt - 180f / 316.40625f) <= dt + 0.001f,
                 $"{fps} Hz 反向改令后在一帧误差内完成掉头");
         }
 

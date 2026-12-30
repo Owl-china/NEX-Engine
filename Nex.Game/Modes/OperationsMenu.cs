@@ -10,6 +10,13 @@ internal sealed class MainMenuScene
 {
     private enum Page { Home, Labs, Preferences, About, Exit, Keys }
     private readonly OrbitalConsole orbit=new(ConsoleProfile.Active);
+    internal bool LoadingMaps {get;set;}
+    internal MenuAction Preparing=>orbit.Transferring && orbit.Selected is 0 or 1
+        ? Home[orbit.Selected].Action : MenuAction.None;
+    internal CommandGlobe.SurfacePick? CampaignPoint=>orbit.CampaignPoint;
+    internal void CancelTransition()=>orbit.Reset();
+    private readonly MenuLabels labels=new();
+    private bool prepared;
     private bool relief=ConsoleProfile.Active.StartInRelief;
     private float reveal;
     private bool Orbital=>!LabPage && !relief && setup==null;
@@ -87,6 +94,15 @@ internal sealed class MainMenuScene
         keys.Update(input);
         if(CommandSettings.Motion) clock+=delta;
         var g=new OpsCanvas(input,width,height);
+        if(prepared && page==Page.Home && Orbital && !orbit.Transferring && !orbit.Expanded && !LoadingMaps &&
+            !input.LeftPressed&&!input.RightDown&&!input.LeftDown)
+            labels.Step(g);
+        if(LoadingMaps)
+        {
+            if(keys[Key.Escape]||input.LeftPressed&&g.Hit(g.W/2-92,g.H/2+28,184,44))
+            { LoadingMaps=false;Status=null;CancelTransition(); }
+            return MenuAction.None;
+        }
         if(setup!=null)
         {
             var result=setup.Update(g,input,keys);
@@ -176,6 +192,12 @@ internal sealed class MainMenuScene
     public void Draw(SpriteRenderer renderer,InputState input,int width,int height)
     {
         var g=new OpsCanvas(input,width,height,renderer);
+        if(!prepared)
+        {
+            prepared=true;
+            OperationsTerrain.Prepare();
+            CommandSettings.PrepareAudio();
+        }
         if(Orbital)orbit.Draw(g,clock,Labels,Codes);
         else DrawTable(g);
         if(setup!=null)return;
@@ -186,6 +208,12 @@ internal sealed class MainMenuScene
             g.Text(Status,74,g.H-133,17,Red,max:g.W-150);
         }
         DrawPopup(g);
+        if(LoadingMaps)
+        {
+            g.Box(0,0,g.W,g.H,Night,.72f);
+            g.Text("正在读取地图",g.W/2,g.H/2-44,23,Snow,1,.5f);
+            g.Option("取消    ESC",g.W/2-92,g.H/2+28,184,44,false,Ice);
+        }
         if(reveal>0 && CommandSettings.Motion)
             OrbitalArt.Transfer(g,1-reveal/(ConsoleProfile.Active.Transfer*.52f),true);
     }

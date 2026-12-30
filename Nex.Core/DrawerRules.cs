@@ -41,6 +41,13 @@ public sealed record DrawerRules
     public int RepairPercent {get;init;}=0;
     public int RepairStep {get;init;}=10;
     public int PollMs {get;init;}=400;
+    public bool RadarKeepUnits {get;init;}=true;
+    public bool RadarFactoryLayerOnly {get;init;}=true;
+    public bool ShowMiniRadarLayers(bool ready,bool jammed,bool reserve) =>
+        RadarLayers && ready && !jammed && !reserve;
+    public bool CanPickRadarFactory(bool productionVisible, bool unitsSelected) =>
+        RadarLayers && (!RadarKeepUnits || !unitsSelected) && (!RadarFactoryLayerOnly || productionVisible);
+
     public int RadarPickPx {get;init;}=6;
     public int KeyDrawer {get;init;}=119;
     public int BookmarkSlots {get;init;}=3;
@@ -74,6 +81,8 @@ public sealed record DrawerRules
             Archive=Flag(nameof(Archive),Archive),
             Favorites=Flag(nameof(Favorites),Favorites),
             Alerts=Flag(nameof(Alerts),Alerts),
+            RadarKeepUnits=Flag(nameof(RadarKeepUnits),RadarKeepUnits),
+            RadarFactoryLayerOnly=Flag(nameof(RadarFactoryLayerOnly),RadarFactoryLayerOnly),
             RadarLayers=Flag(nameof(RadarLayers),RadarLayers),
             WeatherGlass=Flag(nameof(WeatherGlass),WeatherGlass),
             Startup=Flag(nameof(Startup),Startup),

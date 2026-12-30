@@ -77,48 +77,6 @@ internal readonly struct CommandSymbol(OpsCanvas g,float x,float y,float size,fl
         g.Glow(tip.X,tip.Y,9,Snow,.72f*alpha);
     }
 
-    private static float Relief(float x,float y)
-    {
-        float a=x+.21f,b=y+.08f,c=x-.34f,d=y-.15f;
-        return .58f*Exp(-12*(a*a+b*b))+.40f*Exp(-19*(c*c+d*d))+
-            .06f*Sin(x*8+y*6)*Cos(y*7-x*3)+.06f;
-    }
-    private Vector2 Land(float a,float b)=>Project(a,b,Relief(a,b)-.13f);
-    internal void Terrain(float t)
-    {
-        const int n=20;
-        for(int i=0;i<=n;i++)
-        {
-            float a=i*.07f-.7f;
-            var p=Land(a,-.7f);
-            var q=Land(-.7f,a);
-            for(int j=1;j<=n;j++)
-            {
-                float b=j*.07f-.7f;
-                var u=Land(a,b);
-                var v=Land(b,a);
-                Edge(p,u,i%5==0?.91f:.54f);Edge(q,v,i%5==0?.84f:.45f);
-                p=u;q=v;
-            }
-        }
-        for(int k=0;k<3;k++)
-        for(int i=0;i<4;i++)
-        {
-            float a=i*.5f*PI+PI*.25f;
-            Edge(Project(Cos(a),Sin(a),-.15f-.09f*k),Project(-Sin(a),Cos(a),-.15f-.09f*k),.83f-k*.23f,1.3f);
-        }
-        var station=Land(-.21f,-.08f);
-        float u0=station.X,v0=station.Y-size*.65f;
-        g.Line(station.X,station.Y,u0,v0,ink,alpha,2);
-        g.Dot(station.X,station.Y,3,Snow,alpha);
-        g.Glow(station.X,station.Y,14,ink,alpha*.8f);
-        for(int j=0;j<12;j++)
-        {
-            float v=v0+Sin(j*.5f-t*2.3f)*2.4f;
-            g.Line(u0+size*.034f*j,v,u0+size*.034f*j,v+size*.22f,ink,alpha*.87f,size*.037f);
-        }
-        g.Ring(station.X,station.Y,19,8,ink,.8f*alpha,32);
-    }
     internal void Reactor(float t)
     {
         for(int shell=0;shell<2;shell++)
