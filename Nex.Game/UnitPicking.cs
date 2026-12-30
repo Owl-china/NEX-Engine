@@ -22,11 +22,16 @@ internal sealed record UnitPickRules(int EdgePixels = 0, int FootShadowIndex = 1
 }
 
 // 描述一次实际绘制。默认值用于残骸、图鉴和其他不能成为单位目标的绘制。
-internal readonly struct UnitPickSink(UnitPickFrame? frame, Unit? actor)
+internal readonly struct UnitPickSink(UnitPickFrame? frame, Unit? actor, UnitProjection? measure = null)
 {
     internal void DrawVoxels(SpriteRenderer renderer, VoxelSurface surface, Matrix4x4 model,
         Matrix4x4 projection, float alpha, float flash, UnitLight light)
     {
+        if (measure != null)
+        {
+            measure.Include(surface.Extents, model * projection);
+            return;
+        }
         renderer.DrawVoxels(surface, model, projection, alpha, flash, light);
         if (frame != null && actor != null && alpha > 0)
             frame.Solid(actor, surface, model * projection);

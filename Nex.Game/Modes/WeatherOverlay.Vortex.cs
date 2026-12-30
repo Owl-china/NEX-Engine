@@ -9,18 +9,37 @@ namespace Nex.App;
 internal sealed partial class WeatherOverlay
 {
     // 正常游戏只读世界的固定步状态。无模拟的独立预览也使用同一求解器。
-    private WeatherType _vortexType;
-    private Vector2 _foot, _heading, _vortexWind;
-    private float _life, _spin, _vortexSeed;
+    // Only the compact frame data is per column. Terrain, noise, particle buffers,
+    // scene depth and camera resources all belong to the existing WeatherOverlay.
+    private sealed class ColumnView
+    {
+        internal WeatherType Type;
+        internal int Generation;
+        internal Vector2 Foot,Heading,Wind;
+        internal float Age,Spin,Seed,Depth,Power;
+        internal bool Formed,DepthReady,FootDrawn;
+        internal VortexField.VortexPath Path;
+        internal readonly System.Collections.Generic.List<HullWake> Hulls=new(12);
+        internal Vector2 Conversion=Vector2.UnitX;
+        internal float SceneZ(float local)=>(local-Conversion.Y)/Conversion.X;
+        internal void Reset()
+        {
+            Type=WeatherType.Clear;
+            Age=Spin=Power=0;
+            Formed=DepthReady=FootDrawn=false;
+            Conversion=Vector2.UnitX;
+            Hulls.Clear();
+        }
+    }
+    private readonly ColumnView _primary=new(),_secondary=new();
     private VortexField? _previewField;
-    private int _generation;
-    internal float VortexFraction { get; set; }=1;
-    private bool _formed, _depthReady;
-    private float _footDepth;
     private bool _restart;
-    internal bool VortexVisible => _formed && ScreenX(_foot.X) >= 0 && ScreenX(_foot.X) < _viewWidth &&
-        ScreenY(_foot.Y) >= 0 && ScreenY(_foot.Y) < _viewHeight;
-    internal Vector2? VortexPosition => _formed ? _foot : null;
+    internal float VortexFraction { get; set; }=1;
+    internal bool VortexVisible => InFrame(_primary) || InFrame(_secondary);
+    private bool InFrame(ColumnView v)=>v.Formed && ScreenX(v.Foot.X)>=0 && ScreenX(v.Foot.X)<_viewWidth &&
+        ScreenY(v.Foot.Y)>=0 && ScreenY(v.Foot.Y)<_viewHeight;
+    internal Vector2? VortexPosition => _primary.Formed ? _primary.Foot : null;
+    internal Vector2? SecondVortexPosition => _secondary.Formed ? _secondary.Foot : null;
     internal bool HasVortexSurface(WeatherType type) =>
         type == WeatherType.Waterspout ? HasWater : HasLand;
 
@@ -28,8 +47,8 @@ internal sealed partial class WeatherOverlay
 
     internal Vector2 LabFrameCorrection()
     {
-        if (!_formed || WeatherEvents.Find(_vortexType) is not { FocusInLab:true } p) return default;
-        float x=ScreenX(_foot.X), y=ScreenY(_foot.Y), height=p.Height*_zoom;
+        if (!_primary.Formed || WeatherEvents.Find(_primary.Type) is not { FocusInLab:true } p) return default;
+        float x=ScreenX(_primary.Foot.X), y=ScreenY(_primary.Foot.Y), height=p.Height*_zoom;
         float minimum=MathF.Min(_viewHeight*.79f,height*1.18f+_viewHeight*.015f);
         if (VortexVisible && y>=minimum && y<=_viewHeight*.91f &&
             x>=_viewWidth*.43f && x<=_viewWidth*.85f) return default;
@@ -38,19 +57,19 @@ internal sealed partial class WeatherOverlay
 
     private void ClearVortex()
     {
-        _vortexType = WeatherType.Clear;
-        _life = _spin = 0;
+        _primary.Reset();
+        _secondary.Reset();
         _previewField=null;
-        _formed = _restart = _depthReady = false;
+        _restart=false;
     }
 
     // 先找能容纳风柱和下风路径的地面。世界坐标以地砖投影像素计。
-    private bool PlantVortex(WeatherEventProfile p,VortexField field)
+    private bool PlantVortex(WeatherEventProfile p,VortexField field,bool secondary=false)
     {
         if (_surfaceWorld is not { } world || !HasVortexSurface(p.Type)) return false;
         bool Candidate(Vector2 at) => ProjectedTile(at,out var tile) && field.CanStart(world,tile,p);
         float width = _viewWidth / _zoom, height = _viewHeight / _zoom;
-        var center = new Vector2(.64f*width - _originX/_zoom, .72f*height - _originY/_zoom);
+        var center = new Vector2((secondary?.32f:.64f)*width - _originX/_zoom, .72f*height - _originY/_zoom);
         float best = float.PositiveInfinity;
         Vector2 candidate = default;
         Vector2 move = new(_dirX,_dirY*.5f);
@@ -133,137 +152,174 @@ internal sealed partial class WeatherOverlay
     internal bool NeedsLabSite(VortexField field,WeatherEventProfile p) =>
         !field.Pending(p.Type) && (_restart || field.NeedsSite(p));
 
-    internal void PrepareLabVortex(WeatherEventProfile p)
+    internal void PrepareLabVortex(WeatherEventProfile p,bool secondary=false)
     {
-        if (_surfaceWorld is not {} w || w.Vortex.Pending(p.Type)) return;
-        if (_restart || w.Vortex.NeedsSite(p))
-        {
-            PlantVortex(p,w.Vortex);
-            _restart=false;
-        }
+        if(_surfaceWorld is not {} w)return;
+        var field=secondary?w.SecondVortex:w.Vortex;
+        field.LimitTo(_cells);
+        if(!NeedsLabSite(field,p))return;
+        PlantVortex(p,field,secondary);
+        if(!secondary)_restart=false;
     }
 
-    private float _columnPower;
     private void AdvanceVortex(WeatherType type,float power,float dt)
     {
-        _columnPower=power;
-        if (_surfaceWorld is not {} world || WeatherEvents.Find(type) is not
-            { Enabled:true,Vortex:true } p || power<=0)
-        {
-            if (_formed || _previewField!=null) ClearVortex();
-            return;
-        }
+        if(_surfaceWorld is not {} world){ClearVortex();return;}
         var v=world.Vortex;
-        if(!world.HasWeatherSimulation)
+        if(!world.HasWeatherSimulation && WeatherEvents.Find(type) is {Enabled:true,Vortex:true} p && power>0)
         {
             v=_previewField ??= new();
             v.LimitTo(_cells);
-            if (_restart || v.NeedsSite(p)) PlantVortex(p,v);
+            if(_restart || v.NeedsSite(p))PlantVortex(p,v);
             _restart=false;
             v.Step(world,type,power,_windDirection,dt);
         }
-        _formed=v.Active && v.Type==type;
-        if(!_formed)return;
-        _vortexType=type;
-        float fraction=world.HasWeatherSimulation ? VortexFraction : 1;
-        var phase=v.RenderPhase(fraction);
-        _life=phase.Age;
-        _spin=phase.Spin;
-        _path=phase.Path;
-        _vortexWind=phase.Wind;
-        _heading=new(phase.Heading.X,phase.Heading.Y*.5f);
-        _vortexSeed=v.Seed;
-        _generation=v.Generation;
-        var at=v.InterpolatedCenter(world,fraction);
-        _footDepth=at.X+at.Y;
-        _foot=VortexField.Project(world,at);
+        else if(!world.HasWeatherSimulation)_previewField=null;
+        SampleColumn(_primary,world,v,type,power);
+        var other=world.SecondVortex;
+        if(world.HasWeatherSimulation && other.Active)
+            SampleColumn(_secondary,world,other,other.Type,world.ColumnWeather.PowerOf(other.Type));
+        else if(_secondary.Formed)_secondary.Reset();
     }
 
-    private VortexField.VortexPath _path;
-    internal VortexField.VortexPath PathOfVortex() => _path;
+    private void SampleColumn(ColumnView view,GameWorld world,VortexField v,WeatherType type,float power)
+    {
+        if(!v.Active || type==WeatherType.Clear || v.Type!=type || power<=0){view.Reset();return;}
+        view.Power=power;
+        view.Generation=v.Generation;
+        view.Formed=true;
+        view.Type=type;
+        float fraction=world.HasWeatherSimulation ? VortexFraction : 1;
+        var phase=v.RenderPhase(fraction);
+        view.Age=phase.Age;
+        view.Spin=phase.Spin;
+        view.Path=phase.Path;
+        view.Wind=phase.Wind;
+        view.Heading=new(phase.Heading.X,phase.Heading.Y*.5f);
+        view.Seed=v.Seed;
+        var at=v.InterpolatedCenter(world,fraction);
+        view.Depth=at.X+at.Y;
+        view.Foot=VortexField.Project(world,at);
+    }
+
+    internal VortexField.VortexPath PathOfVortex() => _primary.Path;
 
     private readonly record struct VortexFrame(float X, float Y, float Height, float Opacity,
         float Growth, int Kind, VortexField.VortexPath Path, Vector4 Settings,
         float SkirtDensity, float FlowDetail);
 
-    private bool VortexInView(out VortexFrame frame)
+    private bool VortexInView(ColumnView view,out VortexFrame frame)
     {
         frame=default;
-        if (!_formed || WeatherEvents.Find(_vortexType) is not { Enabled:true } p || _zoom<=0) return false;
+        if (!view.Formed || WeatherEvents.Find(view.Type) is not { Enabled:true } p || _zoom<=0) return false;
         float ramp=MathF.Min(p.RiseSeconds,.45f*p.Lifetime);
-        float tau=MathF.Min(_life,p.Lifetime-_life)/ramp;
-        float growth=Smooth(tau), a=_columnPower*Smooth(tau*2.3f);
+        float tau=MathF.Min(view.Age,p.Lifetime-view.Age)/ramp;
+        float growth=Smooth(tau), a=view.Power*Smooth(tau*2.3f);
         if (a<=.002f) return false;
-        int kind=_vortexType switch
+        int kind=view.Type switch
         {
             WeatherType.DustDevil => 1, WeatherType.FireWhirl => 2, WeatherType.Waterspout => 3, _ => 0
         };
-        float x=ScreenX(_foot.X), y=ScreenY(_foot.Y);
+        float x=ScreenX(view.Foot.X), y=ScreenY(view.Foot.Y);
         float h=p.ColumnHeight(growth)*_zoom;
         float extent=(kind is 0 or 3 ? 2.37f : .97f)*h;
         if (x < -extent || x>_viewWidth+extent || y<-.46f*h || y>_viewHeight+1.79f*h) return false;
-        frame=new(x,y,h,a,growth,kind,PathOfVortex(),new(_life,a,Daylight,(int)GraphicsQuality.Active.Level),
+        frame=new(x,y,h,a,growth,kind,view.Path,new(view.Age,a,Daylight,(int)GraphicsQuality.Active.Level),
             p.SkirtDensity,p.FlowDetail);
         return true;
     }
 
     // Below actors. Shore clipping and relief use the same terrain map as ground fog.
-    private void DrawVortexWake(SpriteRenderer r, GameWorld world)
+    private void DrawVortexWake(ColumnView view,SpriteRenderer r, GameWorld world)
     {
-        if (!VortexInView(out var f)) return;
+        if (!VortexInView(view,out var f)) return;
         float h=f.Height;
         _relief ??= BuildRelief(world);
         r.WeatherQuad(_relief,WeatherEffect.Wake,new(f.X-.91f*h,f.Y-.455f*h,1.82f*h,.91f*h),
-            f.Settings,new(_originX,_originY,1/_zoom,f.FlowDetail),new(f.Kind,_spin,f.Growth,_vortexSeed),
+            f.Settings,new(_originX,_originY,1/_zoom,f.FlowDetail),new(f.Kind,view.Spin,f.Growth,view.Seed),
             new(1f/world.Width,1f/world.Height,world.Width,world.Height),
-            new(_vortexWind.X,_vortexWind.Y,_heading.X,_heading.Y*2));
+            new(view.Wind.X,view.Wind.Y,view.Heading.X,view.Heading.Y*2));
     }
 
     // Use the interpolated position that produced the projection, including on
     // slope boundaries. Height bias belongs to painter sorting, not to the ray.
-    internal float VortexDepth => _formed ? _footDepth : float.PositiveInfinity;
+    internal float VortexDepth => _primary.Formed ? _primary.Depth : float.PositiveInfinity;
+    internal float WindSceneDepth {get;private set;}
     internal static float WindDepth(in SceneItem item, float axis, float scale) =>
         (item.X + item.Y + .5f*(item.W+item.H) - axis)*scale;
+    internal static Vector2 DepthConversion(float axis,float sceneHeight,float foot,float height,float zoom) =>
+        new(sceneHeight/height,(axis-foot)*30*zoom/height);
 
     internal float BeginWindScene(SpriteRenderer renderer)
     {
-        _windHulls.Clear();
-        _depthReady=false;
-        if (!VortexInView(out var f) || !renderer.BeginWindSurfaces(f.Height)) return 0;
-        _depthReady=true;
-        return 30*_zoom/f.Height;
+        bool a=VortexInView(_primary,out var f),b=VortexInView(_secondary,out var g);
+        _primary.Hulls.Clear();
+        _secondary.Hulls.Clear();
+        _primary.FootDrawn=!a;
+        _secondary.FootDrawn=!b;
+        _primary.DepthReady=_secondary.DepthReady=false;
+        _primary.Conversion=_secondary.Conversion=Vector2.UnitX;
+        if(!a && !b){WindSceneDepth=float.PositiveInfinity;return 0;}
+        WindSceneDepth=a && b?(_primary.Depth+_secondary.Depth)*.5f:a?_primary.Depth:_secondary.Depth;
+        // Both stop planes are written once relative to their midpoint. The shader
+        // converts it to the local eye; debris uses the inverse on the CPU.
+        float height=a && b?MathF.Max(f.Height,g.Height)+15*_zoom*MathF.Abs(_primary.Depth-_secondary.Depth):
+            a?f.Height:g.Height;
+        if(!renderer.BeginWindSurfaces(height))return 0;
+        _primary.DepthReady=a;
+        _secondary.DepthReady=b;
+        if(a)_primary.Conversion=DepthConversion(WindSceneDepth,height,_primary.Depth,f.Height,_zoom);
+        if(b)_secondary.Conversion=DepthConversion(WindSceneDepth,height,_secondary.Depth,g.Height,_zoom);
+        return 30*_zoom/height;
     }
 
-    // Rear debris and the low veil receive the same scene lighting as the hulls.
-    internal void DrawVortexFoot(SpriteRenderer r)
+    private bool SecondBehind=>_secondary.Formed && (!_primary.Formed || _secondary.Depth<_primary.Depth);
+    internal bool DrawVortexFoot(SpriteRenderer r,float through=float.PositiveInfinity)
     {
-        if (!VortexInView(out var f)) return;
-        if (_depthReady) DrawOrbit(r,f,false);
-        if (f.SkirtDensity>0) DrawVolume(r,f,true);
+        bool swap=SecondBehind;
+        Foot(swap?_secondary:_primary);
+        Foot(swap?_primary:_secondary);
+        return !_primary.FootDrawn || !_secondary.FootDrawn;
+
+        void Foot(ColumnView view)
+        {
+            if(view.FootDrawn || through<view.Depth)return;
+            view.FootDrawn=true;
+            if(!VortexInView(view,out var f))return;
+            if(view.DepthReady)DrawOrbit(view,r,f,false);
+            if(f.SkirtDensity>0)DrawVolume(view,r,f,true);
+        }
     }
 
-    private void DrawVolume(SpriteRenderer r, in VortexFrame f, bool foot)
+    private void DrawVolume(ColumnView view,SpriteRenderer r, in VortexFrame f, bool foot)
     {
         float h=f.Height;
         var rect=foot ? new Vector4(f.X-.55f*h,f.Y-.48f*h,1.1f*h,.75f*h) :
             new Vector4(f.X-.92f*h,f.Y-1.46f*h,1.84f*h,1.66f*h);
         r.WeatherQuad(Noise,WeatherEffect.Column,rect,f.Settings,
-            new(_vortexWind.X,_vortexWind.Y,_spin,(_depthReady?2:0)+(foot?1:0)),
-            new(f.Kind,GraphicsQuality.Active.ColumnSamples,f.Growth,_vortexSeed),
-            new(f.Path.A,f.Path.B.X,f.Path.B.Y),new(f.Path.C,f.SkirtDensity,f.FlowDetail));
+            new(view.Wind.X,view.Wind.Y,view.Spin,(view.DepthReady?2:0)+(foot?1:0)),
+            new(f.Kind,GraphicsQuality.Active.ColumnSamples,f.Growth,view.Seed),
+            new(f.Path.A,f.Path.B.X,f.Path.B.Y),new(f.Path.C,f.SkirtDensity,f.FlowDetail),depthTransform:view.Conversion);
     }
 
     internal void DrawVortex(SpriteRenderer r, WeatherType type, int width, int height)
     {
-        if (_vortexType!=type || !VortexInView(out var f)) return;
+        bool swap=SecondBehind;
+        DrawColumn(swap?_secondary:_primary,r,width,height);
+        DrawColumn(swap?_primary:_secondary,r,width,height);
+    }
+
+    private void DrawColumn(ColumnView view,SpriteRenderer r,int width,int height)
+    {
+        if(!VortexInView(view,out var f))return;
         float h=f.Height, x=f.X, y=f.Y, a=f.Opacity;
         if (f.Kind is 0 or 3)
         {
             Vector2 top=f.Path.At(1);
             r.WeatherQuad(Noise,WeatherEffect.Canopy,
                 new(x+(top.X-1.96f)*h,y+(.5f*top.Y-1.63f)*h,3.92f*h,1.06f*h),
-                f.Settings,new(_vortexWind.X,_vortexWind.Y,_spin,0),
-                new(f.Kind,_depthReady?1:0,f.Growth,_vortexSeed),default,new(0,top.Y,0,f.FlowDetail));
+                f.Settings,new(view.Wind.X,view.Wind.Y,view.Spin,0),
+                new(f.Kind,view.DepthReady?1:0,f.Growth,view.Seed),default,new(0,top.Y,0,f.FlowDetail),depthTransform:view.Conversion);
         }
         if (f.Kind==2)
         {
@@ -274,15 +330,15 @@ internal sealed partial class WeatherOverlay
                 r.WeatherQuad(_screenCopy!,WeatherEffect.Lens,
                     new(x+h*(mid.X-.29f),y+h*(.5f*mid.Y-.91f),h*.58f,h*1.07f),
                     f.Settings,new(1f/width,1f/height,Math.Clamp(.0025f*h,.34f,2.5f),1),
-                    new(_vortexSeed,_depthReady?1:0,mid.Y,0),default,default);
+                    new(view.Seed,view.DepthReady?1:0,mid.Y,0),default,default,depthTransform:view.Conversion);
             }
             r.BeginAdditive();
-            if (_depthReady)
+            if (view.DepthReady)
             {
                 // Atmospheric bloom ends on the visible surface. The armour
                 // on the camera side receives reflected light from WindLight.
                 r.BeginWindDebris();
-                r.WindDistance(mid.Y);
+                r.WindDistance(view.SceneZ(mid.Y));
                 r.WindMist(x+h*mid.X,y+h*(.5f*mid.Y-.24f),h*.31f,0,h*.49f,
                     1,.256f,.043f,.174f*a);
                 r.EndWindDebris();
@@ -290,28 +346,28 @@ internal sealed partial class WeatherOverlay
             else r.FillGlow(x+h*mid.X,y+h*(.5f*mid.Y-.24f),h*.31f,h*.49f,1,.256f,.043f,.215f*a);
             r.EndAdditive();
         }
-        if (!_depthReady) DrawOrbit(r,f,false);
-        DrawVolume(r,f,false);
-        DrawOrbit(r,f,true);
+        if (!view.DepthReady) DrawOrbit(view,r,f,false);
+        DrawVolume(view,r,f,false);
+        DrawOrbit(view,r,f,true);
     }
 
-    private void DrawOrbit(SpriteRenderer r, in VortexFrame f, bool front)
+    private void DrawOrbit(ColumnView view,SpriteRenderer r, in VortexFrame f, bool front)
     {
         bool water=f.Kind==3, fire=f.Kind==2, dust=f.Kind==1;
         int count=GraphicsQuality.Active.ParticleCount(water ? 610 : fire ? 380 : dust ? 265 : 213);
         if (count==0) return;
         float h=f.Height, scale=Math.Clamp(h/445,.39f,2.3f);
-        float direction=MathF.Sign(_spin);
+        float direction=MathF.Sign(view.Spin);
         if (fire) r.BeginAdditive();
         r.BeginWindDebris();
         r.BeginLineBatch();
         for (int i=0;i<count;i++)
         {
-            float seed=Lattice(i,37+_generation), speed=Lattice(i,117+_generation);
-            float size=Lattice(i,391+_generation);
-            float age=Frac(Lattice(i,901)+_life*(water ? .96f+.72f*speed : .29f+.49f*speed));
+            float seed=Lattice(i,37+view.Generation), speed=Lattice(i,117+view.Generation);
+            float size=Lattice(i,391+view.Generation);
+            float age=Frac(Lattice(i,901)+view.Age*(water ? .96f+.72f*speed : .29f+.49f*speed));
             float spinScale=water ? .57f-.21f*seed : 1.18f-.52f*seed;
-            float angle=MathF.Tau*Lattice(i,8477)+MathF.Tau*_spin*spinScale+age*(1.4f-speed)*direction;
+            float angle=MathF.Tau*Lattice(i,8477)+MathF.Tau*view.Spin*spinScale+age*(1.4f-speed)*direction;
             var (s,c)=MathF.SinCos(angle);
             float near=Smooth(.5f+3.4f*s);
             float share=front ? near : 1-near;
@@ -322,7 +378,7 @@ internal sealed partial class WeatherOverlay
                 (fire ? .035f+.061f*seed+age*.106f*size :
                 (.086f+.23f*seed)*(1-age)+age*(.051f+.093f*speed));
             var center=f.Path.At(lift);
-            r.WindDistance(center.Y+s*radius);
+            r.WindDistance(view.SceneZ(center.Y+s*radius));
             float px=f.X+h*(center.X+c*radius), py=f.Y+h*(.5f*(center.Y+s*radius)-lift);
             // Do not change the brightness in one step at the front/back boundary.
             float rim=.5f+.5f*s;
@@ -335,7 +391,7 @@ internal sealed partial class WeatherOverlay
             {
                 // Airborne spray spreads out and falls back. Only a few drops
                 // catch the sun, each with a narrow fading tail along its path.
-                float glint=.68f+.32f*MathF.Sin(11*_life+i*.62f+age*4);
+                float glint=.68f+.32f*MathF.Sin(11*view.Age+i*.62f+age*4);
                 float light=gain*(.64f+.34f*glint)*(.64f+.36f*Daylight);
                 r.DrawWindChip(px,py,dx,dy,w,.78f+.18f*glint,.917f,1,light,seed);
                 if (size>.75f && f.FlowDetail>0)
@@ -345,7 +401,7 @@ internal sealed partial class WeatherOverlay
             else if (fire)
             {
                 float heat=1-age;
-                float flicker=.72f+.28f*MathF.Sin(8*_life+6*seed+i);
+                float flicker=.72f+.28f*MathF.Sin(8*view.Age+6*seed+i);
                 float burning=gain*(.38f+.62f*heat)*flicker;
                 float flare=Smooth((size-.41f)*2.4f)*f.FlowDetail;
                 float bright=burning*(1+.82f*flare);
@@ -354,7 +410,7 @@ internal sealed partial class WeatherOverlay
                 {
                     // The moving head is hottest. Only the larger pieces
                     // glow around their core and trail a dimmer orange tail.
-                    if (_depthReady)
+                    if (view.DepthReady)
                     {
                         float emberRadius=w*(1.41f+.49f*heat);
                         r.WindMist(px,py,emberRadius,0,emberRadius,1,.64f+.31f*heat,
@@ -370,7 +426,7 @@ internal sealed partial class WeatherOverlay
             else
             {
                 // 片状树皮与砂砾翻滚时亮边和厚度同步变化。使用各自的自转速度。
-                float roll=_life*(6+11*seed)+i*3.43f;
+                float roll=view.Age*(6+11*seed)+i*3.43f;
                 var (tip,face)=MathF.SinCos(roll);
                 float edge=MathF.Abs(face);
                 float shade=(dust ? .32f+.46f*speed : .13f+.31f*speed)*(.49f+.51f*Daylight);
@@ -391,7 +447,7 @@ internal sealed partial class WeatherOverlay
                         .47f*thickness,shade*.84f,shade*.68f,shade*.48f,gain*.87f,speed);
             }
         }
-        if (!front && _windHulls.Count>0) DrawHullWake(r);
+        if (!front && view.Hulls.Count>0) DrawHullWake(view,r);
         r.EndLineBatch();
         r.EndWindDebris();
         if (fire) r.EndAdditive();

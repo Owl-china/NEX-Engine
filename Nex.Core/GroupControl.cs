@@ -11,6 +11,16 @@ public sealed partial class GameWorld
     private int _lastGroupX, _lastGroupY, _lastGroupPriority, _lastGroupSize;
     public int ReusedGroupOrders { get; private set; }
 
+    // Only the explicit stop control holds a miner indefinitely. Guards, scripted
+    // movement and AI also use OrderStop as an intermediate cancellation.
+    public void OrderPlayerStop(Unit unit)
+    {
+        OrderStop(unit);
+        if (unit.Type == ProductCatalog.HarvesterType && !unit.IsDead && !unit.IsLoaded &&
+            !unit.IsAircraft && !unit.IsDeployTransactional && _jobs.TryGetValue(unit.Id, out var job))
+            job.Dispatch.Paused = Mining.StopHolds;
+    }
+
     // 玩家停止只取消地面和舰船的任务。固定翼不能停在半空。
     public void OrderStop(Unit unit)
     {

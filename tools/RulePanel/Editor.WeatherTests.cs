@@ -68,11 +68,27 @@ internal partial class Editor
             Scope(WeatherBook.All);
             Check(current.Count==Book.Pages.Single(p=>p.Code==w.Id).Fields.Count,"天气适用范围 "+w.Id);
         }
-        Go("Heat");
+        Go("Sandstorm");
+        Scope("伴随天气");
         probabilityRegion=1;
+        probabilityHour=14;
         ((ComboBox)Nodes.Children[0]).SelectedIndex=4;
-        Check(refreshChance!=null && weatherInputs.ContainsKey("Weather.Heat/Pair.DES.DustDevil"),"组合与概率页");
+        Check(refreshChance!=null,"沙漠试算页");
+        Check(weatherInputs.ContainsKey("Weather.Sandstorm/Mix.DES") && weatherInputs.ContainsKey("Weather.Sandstorm/MixMembers.DES"),"同场成员及其混合机会 "+string.Join(",",weatherInputs.Keys));
         shot("weather-schedule",1480,940);
+        const string listId="Weather.Sandstorm/MixMembers.DES",mixId="Weather.Sandstorm/Mix.DES";
+        var beforeMix=Book.Text(Book.Definitions[mixId]);
+        var entries=MakeWeatherList(Book.Definitions[listId],(TextBox)weatherInputs[listId].Input).Items.Cast<MenuItem>().ToArray();
+        Check(entries.Length==3,"沙尘暴只列三种同场成员");
+        var ember=entries.Single(m=>m.Tag?.ToString()=="FireWhirl");
+        bool now=!ember.IsChecked;
+        ember.IsChecked=now;
+        ember.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var currentMix=Book.DraftSchedule().GroupFor(Nex.Core.WeatherType.Sandstorm,Nex.Core.WeatherClimate.Desert);
+        Check(currentMix?.Members.Contains(Nex.Core.WeatherType.FireWhirl)==now &&
+            Book.Text(Book.Definitions[mixId])==beforeMix,"成员勾选与整组概率分开编辑");
+        Press(weatherInputs[listId].Reset);
+        Check(!Book.SourceOf(listId).Changed,"同场成员撤销");
         ((ComboBox)Nodes.Children[0]).SelectedIndex=0;
         Go("Schedule");
         Check(weatherInputs.ContainsKey("Weather.Schedule/OpenWaterCells"),"公共天气调度台");

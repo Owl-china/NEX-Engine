@@ -64,7 +64,8 @@ public sealed partial class Ra2Game
                 // Keep the choice on the voyage even when culling destroys this trail.
                 if(track.SoundVariant==0)
                     track.SoundVariant=_navalAudio.Style==0 ? game._wreckStyles.Take() : 1;
-                game.PlayAt(NavalAudio.Name(cue,large),track.Position.X,track.Position.Y,1,
+                float level=GyreAudio.WreckLevel(track.HeardSwallow,cue,NavalRules.Active.Audio);
+                game.PlayAt(NavalAudio.Name(cue,large),track.Position.X,track.Position.Y,level,
                     variant:track.SoundVariant);
             }
 

@@ -257,26 +257,26 @@ public sealed partial class Ra2Game
         double net=_ledgerSample.MiningPerMinute-_ledgerSample.SpendingPerMinute;
         string eta=gap<=0?"资金充足":net<=0?"净收入不足":$"约 {60d*gap/net:0} 秒后可负担";
         g.Text(DeckTitle(_dxItem)+"    /    "+eta,x,y+162,13,gap<=0?Online:Amber,max:392);
-        DxSection(g,x,y+195,"矿车   /   点击定位","载货估值   ·   预计返厂");
+        DxSection(g,x,y+195,"矿车   /   点击定位","载货估值   ·   返厂状态");
         int k=0;
         foreach(var u in DrawerRows(_world.Units.Where(u=>u.Type==ProductCatalog.HarvesterType&&!u.IsDead&&u.Owner==PlayerOwner),4))
         {
             int ore=_world.HarvesterCargoOf(u),cash=_world.CargoValue(u);
             var state=_world.HarvestStatusOf(u);
-            int rank=_world.DockQueuePosition(u);
-            string phase=state.Interrupted?"中断":state.Phase switch
-            {
-                GameWorld.HarvestPhase.Mining=>"采集中",GameWorld.HarvestPhase.Approach=>state.HasTarget?"驶往矿区":"寻找矿区",
-                GameWorld.HarvestPhase.Hauling=>rank>0?$"排队 {rank}":"返厂",GameWorld.HarvestPhase.Unloading=>"卸货",_=>"闲置"
-            };
+            string phase=MinerStateText(u);
             float v=y+225+k++*37;
-            float distance=_world.Structures.Where(s=>Owned(s)&&BuildingCatalog.IsRefinery(s.Type)&&!s.IsUnderConstruction)
-                .Select(s=>MathF.Sqrt(MathF.Pow(s.CenterX-u.X,2)+MathF.Pow(s.CenterY-u.Y,2))).DefaultIfEmpty(-1).Min();
-            string arrival=distance<0?"无矿厂":phase=="返厂"&&u.Speed>0?$"约 {distance/u.Speed:0} s":"—";
+            string arrival=_world.AssignedMineOf(u)!=null ? "指定矿区" : "自动";
+            if (!state.Interrupted && state.Phase==GameWorld.HarvestPhase.Hauling &&
+                _world.DeliveryTargetOf(u) is {} site && _world.DockQueuePosition(u)==0)
+            {
+                float dx=site.CenterX-u.X,dy=site.CenterY-u.Y;
+                arrival=!_world.ReturnsByRoad(u) ? "超时空" :
+                    u.Speed>0 ? $"约 {MathF.Sqrt(dx*dx+dy*dy)/u.Speed:0} s" : "地面返厂";
+            }
             AvButton(g,x,v,392,34,"","dxMiner",data:u,flat:true);
-            g.Text($"#{u.Id}    {phase}",x+3,v+7,13,state.Interrupted||state.Phase==null?Amber:Snow);
+            g.Text($"#{u.Id}    {phase}",x+3,v+7,13,state.Interrupted||state.Phase==null?Amber:Snow,max:150);
             g.Text($"{ore} 份    ${cash:N0}",x+157,v+7,13,AvPale,max:138);
-            g.Text(arrival,x+386,v+7,13,distance<0?Amber:AvBlue,1,1);
+            g.Text(arrival,x+386,v+7,13,AvBlue,1,1,85);
         }
         if(k==0)g.Text("未发现己方矿车",x,y+241,13,Mist);
     }

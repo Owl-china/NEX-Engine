@@ -338,7 +338,7 @@ public sealed partial class SkirmishAi
         float pickup=_policy.Value("RaidPickupRange",0,0), min=_policy.Value("RaidMinDistance",0,0);
         foreach (var h in _world.Units)
         {
-            if (h.Type!=type || !Available(h) || h.IsUnloading || h.Cargo.Count!=0 || h.CargoCapacity<=0 ||
+            if (h.Type!=type || !Available(h) || h.IsUnloading || h.CargoCount!=0 || h.CargoCapacity<=0 ||
                 h.IsLanding || h.Target!=null) continue;
             var party=new List<Unit>();
             int used=0;
@@ -403,7 +403,7 @@ public sealed partial class SkirmishAi
         if (!raid.Departed)
         {
             // 刚离厂的直升机可能在第一批乘员靠近前自动升空。只在全员上机后才允许出发。
-            if (_elapsed<raid.Deadline && h.Cargo.Count<raid.Party.Count && h.IsHelicopter && h.IsAirborne)
+            if (_elapsed<raid.Deadline && h.CargoCount<raid.Party.Count && h.IsHelicopter && h.IsAirborne)
             {
                 h.ToggleHelicopterLanding();
                 return;
@@ -415,7 +415,7 @@ public sealed partial class SkirmishAi
                 raid.Loaded=true;
                 return;
             }
-            if (_elapsed<raid.Deadline && h.Cargo.Count<raid.Party.Count) return;
+            if (_elapsed<raid.Deadline && h.CargoCount<raid.Party.Count) return;
             ReleaseBoarders();
             if (!h.Cargo.Contains(raid.Party[0]))
             {
@@ -429,7 +429,7 @@ public sealed partial class SkirmishAi
             Note("Raid",h.Type);
             Coordinate(h.Type);
         }
-        if (h.Cargo.Count==0)
+        if (h.CargoCount==0)
         {
             // 乘员先按各自能力重新检查现场。工程师和间谍随后统一派遣，避免几人争同一栋楼。
             foreach (var u in raid.Party)

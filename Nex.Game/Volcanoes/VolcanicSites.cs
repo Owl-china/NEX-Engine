@@ -38,7 +38,7 @@ internal sealed partial class VolcanicTerrain
         if(!Fx.Enabled)return;
         int limit=HalfSpan-70;
         int salt=Rules.Seed*31;
-        if(Fx.Bubbles>0 || Fx.Refraction>0)
+        if(Fx.Bubbles>0 || Fx.Refraction>0 || Fx.Eruptions.Runs(Fx.Enabled,Rules.Flow))
         {
             int n=Fx.SeaSpacing;
             for(int j=-limit/n;j<=limit/n;j++)

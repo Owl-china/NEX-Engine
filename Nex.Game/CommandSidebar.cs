@@ -588,8 +588,8 @@ public sealed partial class Ra2Game
         if (_lastHover < 15)
             text = _lastHover switch
             {
-                0 => $"维修 ({Bindings.Label("ToggleRepair")})"+(DeckOn&&DeckRules.RepairSweep?"   拖过多处建筑，松开维修":""),
-                1 => $"出售 ({Bindings.Label("ToggleSell")})",
+                0 => "维修"+(DeckOn&&DeckRules.RepairSweep?"   拖过多处建筑，松开维修":""),
+                1 => "出售",
                 6 => FlightUI?"点击查看本局收支与余额走势":DeckOn?"双击查看本局收支与余额走势":"可用资金",
                 7 => $"电力消耗 {_world.PowerUsageFor(PlayerOwner)} / 产量 {_world.PowerOutputFor(PlayerOwner)}"+
                     (DeckOn?"   按住查看电网，双击定位最大负载":""),
@@ -598,7 +598,7 @@ public sealed partial class Ra2Game
                 9 => _avWeatherFold?"展开天气与风力":"收起天气与风力",
                 10 => "选择进攻、防守或集结标记",
                 11 => $"{SkyLabel(LocalWeather)}  {WindNames[_world.WindDirection]}风 {WindForces.Strength(LocalWeather.Type,LocalWeather.Intensity):0%}    点击查看气象观测",
-                _ => _tabTitles[_lastHover - 2]+" ("+Bindings.Label(TabCommands[_lastHover-2])+")"
+                _ => _tabTitles[_lastHover - 2]
             };
         else
         {

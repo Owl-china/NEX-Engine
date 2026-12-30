@@ -183,7 +183,7 @@ internal static class MapScenario
     /// <summary>该地图归属是否中立（中立建筑不参与逻辑，只作为地图景物）。</summary>
     public static bool IsNeutralOwner(string owner, Faction faction) => OwnerSide(owner, faction) < 0;
 
-    public static void Build(GameWorld world, MapFile map, Faction faction)
+    public static void Build(GameWorld world, MapFile map, Faction faction, bool skirmish = false)
     {
 #if !NEX_BETA
         faction = Faction.Allied;
@@ -194,7 +194,7 @@ internal static class MapScenario
         // 1. 先恢复地图上的资源，独立于桥梁、静态景物与画质配置。
 #if NEX_BETA
         var minerals = new MineralMap(BattleRules.Active?.Row("NexMineralMap"));
-        var hasOre = minerals.Restore(world, map);
+        minerals.Restore(world, map);
 #else
         var hasOre = RestoreOre(world, map);
 #endif
@@ -261,19 +261,19 @@ internal static class MapScenario
             SpawnNear(world, "harv", Scenario.EnemyOwner, hasBase[1] ? yardCells[1] : enemyCell, 1.6f);
 #endif
 
-        // 4. 地图本身没有矿时，在双方基地旁各撒一片，保证经济能起步
+        // 4. 空图沿用开局补矿。仅遭遇战额外检查原图矿格是否过少。
+#if NEX_BETA
+        minerals.SeedStarterFields(world, hasBase[0] ? yardCells[0] : playerCell,
+            hasBase[1] ? yardCells[1] : enemyCell, BaseFootprint, skirmish);
+#else
         if (!hasOre)
         {
-#if NEX_BETA
-            minerals.SeedEmptyMap(world, hasBase[0] ? yardCells[0] : playerCell,
-                hasBase[1] ? yardCells[1] : enemyCell, BaseFootprint);
-#else
             var playerOre = FindOreCell(world, hasBase[0] ? yardCells[0] : playerCell);
             var enemyOre = FindOreCell(world, hasBase[1] ? yardCells[1] : enemyCell);
             world.AddOreField(playerOre.X, playerOre.Y, 4, GameWorld.OrePerCell);
             world.AddOreField(enemyOre.X, enemyOre.Y, 4, GameWorld.OrePerCell);
-#endif
         }
+#endif
     }
 
     /// <summary>

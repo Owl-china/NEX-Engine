@@ -56,8 +56,8 @@ namespace Nex.Engine
 
         // 同一张无缝噪声纹理供所有天气共用，使用固定大小的局部画幅。
         public void WeatherQuad(Texture noise, WeatherEffect effect, Vector4 rect, Vector4 settings,
-            Vector4 motion, Vector4 shape, Vector4 medium, Vector4 light, Texture? regionMap = null)
-            => DrawList.WeatherQuad(noise.Id, effect, rect, settings, motion, shape, medium, light, regionMap?.Id);
+            Vector4 motion, Vector4 shape, Vector4 medium, Vector4 light, Texture? regionMap = null, Vector2 depthTransform=default)
+            => DrawList.WeatherQuad(noise.Id, effect, rect, settings, motion, shape, medium, light, regionMap?.Id, depthTransform);
     }
 }
 
@@ -90,7 +90,7 @@ namespace Nex.Engine.Native
         }
 
         internal void WeatherQuad(int id, WeatherEffect effect, Vector4 rect, Vector4 settings,
-            Vector4 motion, Vector4 shape, Vector4 medium, Vector4 light, int? regionMap)
+            Vector4 motion, Vector4 shape, Vector4 medium, Vector4 light, int? regionMap, Vector2 depthTransform)
         {
             Flush();
             // t2 is shared with the inland material. Rebind it after other scene passes.
@@ -98,7 +98,12 @@ namespace Nex.Engine.Native
                 _cmd.SetGraphicsRootDescriptorTable(5, _images[regionMap ?? id].View);
             else if (effect is WeatherEffect.Column or WeatherEffect.Canopy or WeatherEffect.Lens)
                 _cmd.SetGraphicsRootDescriptorTable(5, _windReady ? _windSurface!.View : _images[id].View);
-            var pose = new Pose(default, default, settings, motion, shape, medium, light);
+            // A single wind depth texture serves every column. Supply the local
+            // affine conversion through two previously unused root constants.
+            Matrix4x4 space=default;
+            space.M11=depthTransform.X>0?depthTransform.X:1;
+            space.M12=depthTransform.Y;
+            var pose = new Pose(space, default, settings, motion, shape, medium, light);
             _cmd.SetGraphicsRoot32BitConstants(1, pose, 0);
             float x = rect.X, y = rect.Y, r = x + rect.Z, b = y + rect.W;
             Quad(id, new(x,y,0,0,0,0), new(r,y,0,1,0,0), new(r,b,0,1,1,0), new(x,b,0,0,1,0));
@@ -119,7 +124,7 @@ namespace Nex.Engine.Native
         private const string WeatherProgram = """
         cbuffer Weather : register(b1)
         {
-            row_major float4x4 unused0;
+            row_major float4x4 windSpace;
             row_major float4x4 unused1;
             float4 settings; // seconds, intensity, daylight, quality
             float4 motion;
@@ -138,6 +143,12 @@ namespace Nex.Engine.Native
             float2 cover=sceneWind.Load(int3(pixel,0));
             return float2(cover.x/max(cover.y,.0001),saturate(cover.y));
         }
+        float2 columnStop(float2 pixel) {
+            float2 hit=windStop(pixel);
+            hit.x=hit.x*windSpace[0][0]+windSpace[0][1];
+            return hit;
+        }
+        // Debris vertices arrive in common scene coordinates already.
         float4 DebrisPS(Fragment i):SV_Target {
             float2 stop=windStop(i.pos.xy);
             float z=(.5-2*i.pos.z)*5;
@@ -196,7 +207,7 @@ namespace Nex.Engine.Native
             if(thickness<.001) return 0;
             float3 rgb=0;
             float transmit=1, visible=0;
-            float2 stop=shape.y>0 ? windStop(i.pos.xy) : 0;
+            float2 stop=shape.y>0 ? columnStop(i.pos.xy) : 0;
             int count=settings.w>=4 ? 6 : settings.w>=2 ? 4 : 2;
             [loop] for(int j=0;j<count;j++) {
                 float z=.61-1.19*(j+.5)/count;
@@ -259,7 +270,7 @@ namespace Nex.Engine.Native
             float trans=1;
             float3 rgb=0;
             float phase=rayPhase(pixel);
-            float2 stop=motion.w>1.5 ? windStop(pixel) : 0;
+            float2 stop=motion.w>1.5 ? columnStop(pixel) : 0;
             float alpha=0;
             [loop] for(int j=0;j<count;j++) {
                 float coverage=rayCoverage(stop,zn-j*stepZ,stepZ);
@@ -408,7 +419,7 @@ namespace Nex.Engine.Native
             float wide=storm?smoothstep(.38,.91,u):.0;
             float warpRay=n2(float2(x,y)*28+seed);
             float jitter=n2(float2(x,y)*68+warpRay*1.31);
-            float2 stop=motion.w>1.5 ? windStop(i.pos.xy) : 0;
+            float2 stop=motion.w>1.5 ? columnStop(i.pos.xy) : 0;
             float alpha=0;
             phase+=wide*(.39*(warpRay-.5)+.54*(jitter-.5));
             float trans=1;
@@ -1084,7 +1095,7 @@ namespace Nex.Engine.Native
             if(motion.w>0) {
                 float attenuation=saturate(1-dot(p,p));
                 if(shape.y>0) {
-                    float2 hit=windStop(i.pos.xy);
+                    float2 hit=columnStop(i.pos.xy);
                     attenuation*=1-hit.y*smoothstep(shape.z-.04,shape.z+.084,hit.x);
                 }
                 float phase=t*3.4+shape.x;
@@ -1211,4 +1222,3 @@ namespace Nex.Engine.Native
     }
 }
 #endif
-

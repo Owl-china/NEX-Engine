@@ -289,6 +289,15 @@ internal static class GyreCycleTests
         Apply(Field(accelerated,"Weather.View","LensStrength","0.543"));
         t.Check(resets==1 && sea.Gyre==eye && cycle.Remaining==remaining && cycle.DriftRemaining==motion &&
             cycle.Drifting,"其他调试项不打断当前路线与生命周期");
+        t.Check(GyreAudioRules.Settings.All(s=>StudioProtocol.Live(beta,GyreAudioRules.Section,s.Name)),
+            "全部漩涡音效字段支持五境前哨临时调试");
+        var mix=Field(Field(accelerated,"GyreAudio","Enabled","no"),"GyreAudio","Surface","0.415");
+        Apply(mix);
+        t.Check(eye.Rules.Audio is {Enabled:false,Surface:.415f} && resets==1 && sea.Gyre==eye &&
+            cycle.Remaining==remaining && cycle.DriftRemaining==motion && cycle.Drifting,
+            "即时调音保持涡眼位置、剩余时间与路线");
+        Apply(accelerated);
+        t.Check(eye.Rules.Audio.Enabled && eye.Rules.Audio.Surface!=.415f && resets==1,"撤回即时调音");
         Apply(Field(accelerated,"SeaGyre","Pull","3.45"));
         t.Check(eye==sea.Gyre && eye.Rules.Pull==3.45f && cycle.Drifting,"实时调节吸力不重选址");
         var disabled=Field(settings,"GyreSpawn","Enabled","no");

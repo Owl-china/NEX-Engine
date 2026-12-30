@@ -179,14 +179,16 @@ public sealed partial class Ra2Game
             Glass(sky,r-231,y,231,45);
             var weather=LocalWeather;
             sky.Dot(r-212,y+23,3,AvBlue);
-            sky.Text(SkyLabel(weather),r-201,y+13,weather.Companion==WeatherType.Clear?14:10,Snow,max:65);
+            sky.Text(SkyLabel(weather.Type,weather.Members,weather.Members.B!=WeatherType.Clear || weather.Members.C!=WeatherType.Clear),
+                r-201,y+13,weather.Companion==WeatherType.Clear?14:10,Snow,max:65);
             sky.Text($"{WindNames[_world.WindDirection]}风  {WindForces.Strength(weather.Type,weather.Intensity):0%}",r-134,y+14,13,AvPale,max:92);
             Area(sky,r-231,y,187,45,"page",SkyPage);
         }
         AvButton(g,r-38,26,30,25,AvKeyName(AvRules.KeyWeather) is {Length:>0} f?f:"±","fold",lit:_avWeatherFold,font:11);
         AvButton(g,r-78,71,78,30,AvKeyName(AvRules.KeyMark)+"   标记","page",MarkPage,lit:_avKind>=0||_deckPage==MarkPage);
         if(_weatherSchedule.Warning is {} warning&&!_avManual&&!_avWeatherFold)
-            g.Text($"{SkyLabel(warning)}将在 {warning.SecondsRemaining} 秒后抵达",r-85,77,12,Amber,1,1,244);
+            g.Text($"{SkyLabel(warning)}将在 {warning.SecondsRemaining} 秒后抵达",r-85,77,
+                warning.Members.C==WeatherType.Clear?12:10,Amber,1,1,280);
     }
 
     private string OrderStatus(ConsoleOrder j)=>_world.GetStructure(j.Building)?.Disconnected==true?"断电":_world.GetStructure(j.Building)?.FactoryHeld==true?"停线":

@@ -143,6 +143,10 @@ public static class InfantryRules
         },
     };
 
+#if NEX_BETA
+    internal static IEnumerable<string> RegisteredTypes => Rules.Keys;
+#endif
+
     /// <summary>取某个引擎兵种类型的规则；载具等非步兵返回 null。</summary>
     public static InfantryRule? Get(string type)
     {

@@ -4,11 +4,22 @@ using System.Numerics;
 
 namespace Nex.Core;
 
-// 每 64 个连续槽位共用四个候选集合。单位只置位，不自行删除工作。
+internal enum UnitWork : byte
+{
+    Traffic, Chase, Position, Weapons, Aircraft, StructureTarget, Eraser, Death,
+    Boarding, Infantry, Deploy, Engineer, Infiltration, Demolition, MindControl,
+    Detector, Sonar, Submarine, Spawned, Ifv, Count
+}
+
+// 每 64 个连续槽位共用一页，内联位图，无逐项分配。单位只置位，当前槽位的系统负责回收。
 // 离场对象的迟到通知至多多检查一次，不能消掉补员的请求或改变迭代顺序。
 internal sealed class UnitActivity
 {
-    internal ulong Traffic, Chase, Position, Weapons;
+    [System.Runtime.CompilerServices.InlineArray((int)UnitWork.Count)]
+    private struct Masks { private ulong _first; }
+    private Masks _masks;
+    internal ref ulong this[UnitWork work] => ref _masks[(int)work];
+    internal void Clear() => _masks = default;
 }
 
 public sealed partial class Unit
@@ -16,12 +27,17 @@ public sealed partial class Unit
     private UnitActivity? _activity;
     private ulong _activityBit;
     // 即使本步没有扣扳机，也要维持展开辐射、车载武器和导弹连射的节拍。
-    internal bool HasWeaponWork => _pendingShot != null || IsDeployed || Cargo.Count != 0 || SpawnPool is { Missile: true };
+    internal bool HasWeaponWork => _pendingShot != null || IsDeployed || CargoCount != 0 || SpawnPool is { Missile: true };
 
-    internal void WakeWeapons()
+    private void Wake(UnitWork work)
     {
-        if (_activity != null) _activity.Weapons |= _activityBit;
+        if (_activity != null) _activity[work] |= _activityBit;
     }
+
+    internal void WakeWeapons() => Wake(UnitWork.Weapons);
+    internal bool HasBoardingWork => _cargo != null || Boarders != null || BoardingTransport != null ||
+        BoardDelay > 0 || IsUnloading;
+    internal bool HasErasureWork => Erases || EraseTarget != null;
 
     internal void BindActivity(UnitActivity page, int index, bool resetTraffic)
     {
@@ -29,33 +45,48 @@ public sealed partial class Unit
         _activityBit = 1UL << (index & 63);
         if (resetTraffic || State == UnitState.Moving || Blocker != null ||
             NeedsResume || NeedsSidestep || NeedsDetour)
-            page.Traffic |= _activityBit;
-        if (IsChasing) page.Chase |= _activityBit;
-        if (HasWeaponWork) page.Weapons |= _activityBit;
+            page[UnitWork.Traffic] |= _activityBit;
+        if (IsChasing) page[UnitWork.Chase] |= _activityBit;
+        if (HasWeaponWork) page[UnitWork.Weapons] |= _activityBit;
+        if (IsAircraft || _crashImpactPending || _crashWingTearPending != 0) page[UnitWork.Aircraft] |= _activityBit;
+        if (Target is Structure) page[UnitWork.StructureTarget] |= _activityBit;
+        if (HasErasureWork) page[UnitWork.Eraser] |= _activityBit;
+        if (IsDead) page[UnitWork.Death] |= _activityBit;
+        if (!IsVehicle) page[UnitWork.Infantry] |= _activityBit;
+        if (DeployInto != null) page[UnitWork.Deploy] |= _activityBit;
+        if (HasBoardingWork) page[UnitWork.Boarding] |= _activityBit;
+        if (Ability?.Detect == true) page[UnitWork.Detector] |= _activityBit;
+        if (SensorRadius > 0) page[UnitWork.Sonar] |= _activityBit;
+        if (IsSubmarine) page[UnitWork.Submarine] |= _activityBit;
+        if (IsSpawned) page[UnitWork.Spawned] |= _activityBit;
+        if (IsIfv) page[UnitWork.Ifv] |= _activityBit;
+        if (Type == ProductCatalog.EngineerType) page[UnitWork.Engineer] |= _activityBit;
+        if (IsInfiltrator) page[UnitWork.Infiltration] |= _activityBit;
+        if (HasC4) page[UnitWork.Demolition] |= _activityBit;
+        if (IsMindController) page[UnitWork.MindControl] |= _activityBit;
         if (!SeparationAnchorValid || SeparationAnchorX != X || SeparationAnchorY != Y)
-            page.Position |= _activityBit;
+            page[UnitWork.Position] |= _activityBit;
     }
 
     partial void WakeTraffic()
     {
-        if (_activity != null) _activity.Traffic |= _activityBit;
+        Wake(UnitWork.Traffic);
     }
 
     private void PositionChanged()
     {
-        if (_activity != null) _activity.Position |= _activityBit;
+        Wake(UnitWork.Position);
     }
 
     private void ChaseChanged()
     {
-        if (_activity != null) _activity.Chase |= _activityBit;
+        Wake(UnitWork.Chase);
         SlotChanged();
     }
 }
 
 public sealed partial class GameWorld
 {
-    private enum Work : byte { Traffic, Chase, Position, Weapons }
     private UnitActivity[] _activity = [];
 
     private void ResetActivity()
@@ -65,23 +96,42 @@ public sealed partial class GameWorld
         for (int i = 0; i < pages; i++)
         {
             var page = _activity[i] ??= new UnitActivity();
-            page.Traffic = page.Chase = page.Position = page.Weapons = 0;
+            page.Clear();
         }
     }
 
+    // 不截取一帧的快照。保持原列表顺序，允许本阶段内唤醒后面的单位。
+    private ActiveUnits Candidates(UnitWork work)
+    {
+        AlignUnitRows();
+        return new ActiveUnits(this, work);
+    }
+
+    // 地图可见性和玩家命令也在模拟步之外查询。结构刚变化时全查，不在读路径重排交通状态。
+    private ActiveUnits ReadCandidates(UnitWork work) =>
+        new(this, work, !UnitRowsCurrent);
+
+    private struct ActiveUnits(GameWorld world, UnitWork work, bool scanAll = false)
+    {
+        private int _index = -1;
+        public readonly ActiveUnits GetEnumerator() => this;
+        public readonly Unit Current => world._units[_index];
+        public bool MoveNext()
+        {
+            _index = scanAll ? _index + 1 : world.NextActive(work, _index + 1, world._units.Count);
+            return _index < world._units.Count;
+        }
+    }
+
+    private void Retire(UnitWork work, int index) =>
+        _activity[index >> 6][work] &= ~(1UL << (index & 63));
+
     // 每次从当前位置重新读取。一次推挤可能立刻唤醒同页内排序靠后的单位。
-    private int NextActive(Work work, int index, int end)
+    private int NextActive(UnitWork work, int index, int end)
     {
         while (index < end)
         {
-            var page = _activity[index >> 6];
-            ulong bits = work switch
-            {
-                Work.Traffic => page.Traffic,
-                Work.Chase => page.Chase,
-                Work.Weapons => page.Weapons,
-                _ => page.Position
-            };
+            ulong bits = _activity[index >> 6][work];
             bits &= ulong.MaxValue << (index & 63);
             if (bits != 0) return (index & ~63) + BitOperations.TrailingZeroCount(bits);
             index = (index & ~63) + 64;

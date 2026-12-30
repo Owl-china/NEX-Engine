@@ -15,6 +15,10 @@ public sealed partial class Ra2Game
     private sealed class Voyage
     {
         public HullProfile Shape;
+        public SpritePose? Swimmer;
+        public int Stroke = -1;
+        public float Drive => Speed * Surface * (Swimmer?.Wake.Drive ?? 1);
+        public float Foam => Swimmer?.Wake.Foam ?? 1;
         public readonly HullResponse Motion = new(_shipSinking);
         public required HullWash Wash;
         public readonly BowSpray Spray = new();
@@ -26,6 +30,7 @@ public sealed partial class Ra2Game
         public SubmarineTrail? Trail;
         public FloodCue FloodStages;
         public int SoundVariant;
+        public bool HeardSwallow;
         public List<(VoxelUnitArt Art, Matrix4x4 Local)>? DeckWrecks;
         public bool Present;
         public int Sample;
@@ -70,17 +75,31 @@ public sealed partial class Ra2Game
     }
 
 
+    // Underwater targeting does not imply that a surface SHP has a diving or sinking model.
+    private bool VisibleSwimmer(Unit u) => !u.IsDead && !u.IsLoaded && !u.ExternallyLifted &&
+        u.DisguiseBlend<.999f && !IsHiddenFromPlayer(u);
+
     private Voyage? FollowShip(Unit unit)
     {
         if (_fleet.TryGetValue(unit,out var existing)) return existing;
-        if (!_unitArts.TryGetValue(ArtKeyOf(unit),out var art)) return null;
-        var dims=art.Waterline();
-        var shape=HullProfile.FromDimensions(dims.X/TileHeight,dims.Y/TileHeight,unit.Weight);
+        SpritePose? sprite=null;
+        HullProfile shape;
+        if (_unitArts.TryGetValue(ArtKeyOf(unit),out var art))
+        {
+            var dims=art.Waterline();
+            shape=HullProfile.FromDimensions(dims.X/TileHeight,dims.Y/TileHeight,unit.Weight);
+        }
+        else
+        {
+            sprite=NavalSprite(unit);
+            if(sprite is not { Wake.Drive: >0 } || !VisibleSwimmer(unit))return null;
+            shape=HullProfile.FromDimensions(sprite.WaterShadow.X,sprite.WaterShadow.Y,unit.Weight);
+        }
         // Keep the ordinary wave spring mass unchanged. Flooding uses the same displacement as the current.
         if (unit.Ship.Class!=ShipClass.None) shape=shape with {RuleWeight=unit.Ship.Weight};
         var track=new Voyage
         {
-            Shape=shape, Wash=new HullWash(shape,unit.Id,GraphicsQuality.Active.HullWashSamples),
+            Swimmer=sprite, Shape=shape, Wash=new HullWash(shape,unit.Id,GraphicsQuality.Active.HullWashSamples),
             Health=unit.IsDead?1:unit.Hp/unit.MaxHp, Heading=unit.BodyAngle, Position=new(unit.X,unit.Y)
         };
         _fleet.Add(unit,track);
@@ -171,25 +190,44 @@ public sealed partial class Ra2Game
         _prune.Clear();
         foreach (var (ship, track) in _fleet)
         {
-            if (!track.Present && !ship.IsDead) { _prune.Add(ship); continue; }
+            if (track.Swimmer!=null ? !track.Present || !VisibleSwimmer(ship) : !track.Present && !ship.IsDead)
+            {
+                _prune.Add(ship);
+                continue;
+            }
             var (x, y) = ship.RenderPosition(_battleClock.Fraction);
             var pos = new Vector2(x, y);
             var travel = Vector2.Distance(pos, track.Position);
-            if (travel > 1.2f) { track.Speed = 0; track.Trail = null; track.Wash.Reset(); track.Spray.Reset(); }
+            if (travel > 1.2f) { track.Speed = 0; track.Stroke = -1; track.Trail = null; track.Wash.Reset(); track.Spray.Reset(); }
             var speed = travel > 1.2f ? 0f : MathF.Min(ship.Speed * 1.3f, travel / MathF.Max(.001f, dt));
             track.Speed = float.Lerp(track.Speed, speed, 1f - MathF.Exp(-8 * dt));
             track.Position = pos;
             float turn = MathF.IEEERemainder(ship.BodyAngle - track.Heading, MathF.Tau) / MathF.Max(dt, .001f);
             track.Heading = ship.BodyAngle;
             track.Turn = float.Lerp(track.Turn, Math.Clamp(turn, -1f, 1f), 1-MathF.Exp(-7*dt));
-            track.Surface = ship.IsSubmarine ? Math.Clamp(1 - 2.65f * ship.DiveDepth, 0, 1) : 1;
+            track.Surface = track.Swimmer!=null ? 1-ship.DisguiseBlend :
+                ship.IsSubmarine ? Math.Clamp(1 - 2.65f * ship.DiveDepth, 0, 1) : 1;
+            if (track.Swimmer is {} swimmer)
+            {
+                bool swimming=ship.State!=UnitState.Idle &&
+                    !(ship.State==UnitState.Attacking && !ship.IsChasing && swimmer.Fire>0);
+                int cycle=swimming ? swimmer.StrokeCycle(ship.AnimTime) : -1;
+                if (track.Stroke>=0 && cycle>track.Stroke && track.Drive>=.08f && swimmer.Wake.Stroke>0)
+                {
+                    var forward=new Vector2(MathF.Cos(track.Heading),MathF.Sin(track.Heading));
+                    var tail=pos+new Vector2(.5f)-forward*track.Shape.Length;
+                    _sea.Wakes.FloodRipple(tail,-forward,track.Shape.Beam*2,
+                        swimmer.Wake.Stroke*MathF.Min(1,track.Drive),_sea.Time);
+                }
+                track.Stroke=cycle;
+            }
             if (ship.IsDead || ship.IsLoaded || IsHiddenFromPlayer(ship) || track.Speed < .08f) continue;
             track.Emission += dt;
             var period = view.Distant ? .155f : .115f;
             bool emit = track.Emission >= period;
             if (emit) track.Emission %= period;
             _sea.Wakes.Displace(pos + new Vector2(.5f), track.Heading, track.Shape,
-                track.Speed * track.Surface, turn, _sea.Time, emit, optics.WakeFoam, wind * optics.FoamDrift);
+                track.Drive, turn, _sea.Time, emit, optics.WakeFoam * track.Foam, wind * optics.FoamDrift);
         }
         foreach (var unit in _prune) _fleet.Remove(unit);
         _prune.Clear();
@@ -198,7 +236,7 @@ public sealed partial class Ra2Game
         {
             var pos = track.Position;
             var target = _sea.SampleHull(pos + new Vector2(.5f), ship.BodyAngle, track.Shape, _waterDepth);
-            if (ship.IsSubmarine)
+            if (track.Swimmer==null && ship.IsSubmarine)
             {
                 track.WaterDepth = SubmarineMotion.DepthFactor(_waterDepth, pos);
                 target = SubmarineMotion.Apply(target, ship.DiveDepth, track.WaterDepth, ship.DiveRequested);
@@ -213,6 +251,8 @@ public sealed partial class Ra2Game
                 int index=InFrontier?Array.IndexOf(_lossBoats,ship):-1;
                 track.Sample=index>=0?index:ship.Id/3;
                 track.LossSite=ship.LossSite;
+                if (ship.LostInGyre && !ship.IsLoaded && !IsHiddenFromPlayer(ship) && !_matchOver)
+                    track.HeardSwallow=_gyreAudio.Lost(this,ship,NavalRules.Active.Audio);
                 loss=ShipLoss.For(ship,NavalRules.Active,index>=0?index:null)
                     with {Deep=InDeepSea(pos)};
             }
@@ -253,10 +293,11 @@ public sealed partial class Ra2Game
             {
                 var pose = HullMotion(ship);
                 var center = pos + new Vector2(.5f);
-                track.Wash.Advance(_sea.Wakes, center, pose, track.Speed, track.Surface, _sea.Time, dt);
+                track.Wash.Advance(_sea.Wakes, center, pose, track.Speed, track.Surface, _sea.Time, dt,
+                    track.Swimmer!=null ? track.Foam * optics.WakeFoam : 0);
                 track.Spray.Advance(this, ship, track, center, pose, wind, optics, dt);
             }
-            if (!ship.IsSubmarine && !ship.IsDead) continue;
+            if (track.Swimmer!=null || !ship.IsSubmarine && !ship.IsDead) continue;
             var stage=ship.IsDead ? _navalAudio.Advance(ref track.FloodStages,track.Motion.Flooding,
                 -track.Motion.Current.Heave,track.Shape.Beam,ship.IsSubmerged) : FloodCue.None;
             if (ship.IsLoaded || IsHiddenFromPlayer(ship) || !IsUnitInView(ship))
@@ -306,7 +347,7 @@ public sealed partial class Ra2Game
     {
         _underwaterModels.Clear();
         foreach (var (ship, voyage) in _fleet)
-            if ((ship.IsDead ? _shipSinking.UnderwaterOpacity>0 || voyage.Trail!=null : ship.IsSubmarine) && !ship.IsLoaded
+            if (voyage.Swimmer==null && (ship.IsDead ? _shipSinking.UnderwaterOpacity>0 || voyage.Trail!=null : ship.IsSubmarine) && !ship.IsLoaded
                 && !IsHiddenFromPlayer(ship) && IsUnitInView(ship))
                 _underwaterModels.Add((ship,voyage));
         // 水下模板在第一次写入后清空。先画近水面的船，再画下沉的船体。
@@ -394,7 +435,7 @@ public sealed partial class Ra2Game
     private void DrawShipSpray(Unit ship)
     {
         if (!_fleet.TryGetValue(ship, out var track)) return;
-        if (ship.IsSubmarine) track.Trail?.DrawSpray(this);
+        if (track.Swimmer==null && ship.IsSubmarine) track.Trail?.DrawSpray(this);
         else track.Spray.Draw(this);
     }
 }

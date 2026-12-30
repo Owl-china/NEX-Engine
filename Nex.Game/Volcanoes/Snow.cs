@@ -6,37 +6,45 @@ using static System.MathF;
 namespace Nex.App;
 public sealed partial class Ra2Game
 {
-    private readonly float[] _snowMass=[0,0,2];
+    private readonly float[] _snowMass=new float[3];
     private float SnowAmount(int i) => _rangeSnow>=0 ? _rangeSnow : _snowMass[RangeZone(i)];
+    private void ResetSummitSnow()
+    {
+        for(int k=0;k<_snowMass.Length;k++)_snowMass[k]=_world.VolcanoRules.Snow.Initial(k);
+    }
     private void AdvanceSnow(float dt)
     {
         var w=_world.Weather;
-        (float limit,float rate)=w.Type switch
+        _snowfall=StepSummitSnow(_world.VolcanoRules.Snow,_snowMass,w.Type,w.Intensity,dt);
+    }
+    // Return unscaled local snowfall for the separate heat/thaw layer. Zone order matches RangeZone.
+    internal static float StepSummitSnow(VolcanoTuning.SnowRules snow,Span<float> mass,WeatherType weather,float intensity,float dt)
+    {
+        var (limit,rate)=weather switch
         {
-            WeatherType.LightSnow=>(1.05f,.029f),
-            WeatherType.Snow=>(2.05f,.063f),
-            WeatherType.HeavySnow=>(2.85f,.118f),
-            WeatherType.Blizzard=>(3f,.19f),
-            _=>(0f,0f)
+            WeatherType.LightSnow=>(snow.LightSnowLimit,snow.LightSnowRate),
+            WeatherType.Snow=>(snow.SnowLimit,snow.SnowRate),
+            WeatherType.HeavySnow=>(snow.HeavySnowLimit,snow.HeavySnowRate),
+            WeatherType.Blizzard=>(snow.BlizzardLimit,snow.BlizzardRate),
+            _=>(-1f,0f)
         };
-        _snowfall=rate*w.Intensity;
         for(int k=0;k<3;k++)
         {
-            float baseline=k==2?2f:0;
-            float depth=_snowMass[k];
-            if(rate>0)
+            float baseline=snow.Initial(k),depth=mass[k];
+            if(limit>=0)
             {
-                float target=k==2?2+limit/3:limit;
-                // Lighter snow never strips a deep pack left by a previous storm.
-                if(depth<target)_snowMass[k]=Min(target,depth+dt*rate*w.Intensity*(k==0?.72f:1));
+                // Fill only the remaining space above the snowy baseline. A weaker storm cannot strip snow.
+                float target=k==2?Min(3,baseline+(3-baseline)*limit/3):limit;
+                if(depth<target)mass[k]=Min(target,depth+dt*rate*intensity*(k==0?snow.DesertRateScale:1));
             }
             else
             {
-                bool hot=w.Type==WeatherType.Heat;
+                bool hot=weather==WeatherType.Heat;
                 float target=hot?0:baseline;
-                if(depth>target)_snowMass[k]=Max(target,depth-dt*(hot?.085f:k==2?.007f:.018f));
+                if(depth>target)mass[k]=Max(target,depth-dt*(hot?snow.HeatMelt:snow.Melt(k)));
             }
         }
+        return rate*intensity;
     }
     private void LoadCaps(int i,RangeArt art)
     {

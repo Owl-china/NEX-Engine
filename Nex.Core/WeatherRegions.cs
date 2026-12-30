@@ -84,14 +84,14 @@ public sealed class WeatherRegions
     }
     internal bool CanPlace(int x,int y,bool water)
     {
-        if(Manual)return true; // explicit sites keep the existing debug placement controls
+        if(Manual && column==null)return true; // single-effect preview may target any valid surface
         if(column!=null && column!=At(x,y))return false;
         return !water || WaterPatch(x,y)>=WeatherEvents.Schedule.Settings.OpenWaterCells;
     }
     bool ColumnsFree(RegionalWeather owner)
     {
         if(!Mixed)return true;
-        // There is exactly one physical field. Reserve its place when it enters the forecast.
+        // Reserve both fields for a single storm system, including its warning period.
         foreach(var z in present)
             if(z!=owner && (z.Schedule.ColumnReserved || z.Sky.ColumnType!=WeatherType.Clear))return false;
         return true;
@@ -127,7 +127,21 @@ public sealed class WeatherRegions
             {
                 z.Sky.Set(WeatherType.Clear);z.Sky.SnapToTarget();
             }
-            else z.Sky.Set(table.Permits(z.Climate,change.Companion)?change:new(change.Type,change.Intensity));
+            else
+            {
+                var extras=change.Members;
+                var group=table.GroupFor(change.Type,z.Climate);
+                for(int i=0;i<WeatherMembers.Capacity;i++)
+                {
+                    var t=extras[i];
+                    if(t==WeatherType.Clear)continue;
+                    if(group==null || !group.Value.Members.Contains(t) || !table.Permits(z.Climate,t) ||
+                       table[t].Tickets(z.Climate)==0 || (table[t].Column && !(table[t].Water?z.HasOpenWater:z.HasLand)))
+                        extras=extras.With(i,WeatherType.Clear);
+                }
+                z.Sky.Set(change with {Members=extras});
+                if(extras!=default && z.Sky.ColumnType!=WeatherType.Clear)column=z;
+            }
         }
         CheckDamage();
     }

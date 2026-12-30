@@ -11,8 +11,6 @@ public sealed partial class GameWorld
     private readonly Dictionary<int,(int Index,bool Obstacle)> _windTrees=new();
     private readonly Dictionary<int,int> _windBrush=new();
     private readonly HashSet<int> _strippedTrees=new(),_strippedBrush=new();
-    private float _stripTime;
-    private int _stripGeneration;
 
     public void RegisterWindPlant(int x,int y,int index,bool tree)
     {
@@ -29,11 +27,15 @@ public sealed partial class GameWorld
 
     private void StepVortexPlants()
     {
-        var v=Vortex;
+        StripWindPlants(Vortex);
+        if(SecondVortex.HasForce)StripWindPlants(SecondVortex);
+    }
+    private void StripWindPlants(VortexField v)
+    {
         if(!v.HasForce || v.Profile is not {Impact:var f} || f.StripRadius<=0 || f.StripCount<=0 ||
-            (v.Generation==_stripGeneration && MatchSeconds<_stripTime))return;
-        _stripGeneration=v.Generation;
-        _stripTime=MatchSeconds+f.StripInterval;
+            (v.Generation==v.StripGeneration && MatchSeconds<v.StripTime))return;
+        v.StripGeneration=v.Generation;
+        v.StripTime=MatchSeconds+f.StripInterval;
         float r=f.StripRadius*MathF.Sqrt(v.Strength);
         int x0=Math.Max(0,(int)MathF.Floor(v.Center.X-r)), x1=Math.Min(Width-1,(int)(v.Center.X+r));
         int y0=Math.Max(0,(int)MathF.Floor(v.Center.Y-r)), y1=Math.Min(Height-1,(int)(v.Center.Y+r));

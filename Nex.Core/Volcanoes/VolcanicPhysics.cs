@@ -17,7 +17,7 @@ public sealed class VolcanoBody
     public float Born, LandedAt;
     public VolcanoBodyType Kind;
     public Vector3 Position,Velocity;
-    public float Radius,Time,Spin,Wait,Travel,MaxRun,Drag,Gravity=660;
+    public float Radius,Time,Spin,Wait,Travel,MaxRun,Drag,Gravity=VolcanoTuning.Default.Rocks.Gravity;
     public bool Stopped,Started;
     public int Bounces;
     public Vector2 Goal;
@@ -29,7 +29,7 @@ public sealed class VolcanoBody
     public Vector2 Drift {get;internal set;}
     public Vector3 At(float t)
     {
-        float f=Drag>0?(1-Exp(-Drag*t))/Drag:t;
+        float f=VolcanoTuning.RocksRules.HorizontalTravel(Drag,t);
         var p=Origin+new Vector3(Initial.X*f,Initial.Y*f,Initial.Z*t-Gravity*t*t*.5f);
         return Drift==Vector2.Zero?p:p+new Vector3(Drift*(.5f*t*t),0);
     }
@@ -40,6 +40,7 @@ public enum VolcanoPhase { Dormant, Warning, Erupting, Cooling }
 /// never to the transient projectiles or the moving lava sensors.</summary>
 public sealed class Volcano
 {
+    public VolcanoTuning.RocksRules Rocks {get;}
     public int Id { get; }
     public int X { get; }
     public int Y { get; }
@@ -70,8 +71,9 @@ public sealed class Volcano
     private Func<float,float,float>? RockSurface;
     private int _serial;
 
-    internal Volcano(int id,int x,int y,(int X,int Y,int H,int R)[] vents,List<int> footprint)
+    internal Volcano(int id,int x,int y,(int X,int Y,int H,int R)[] vents,List<int> footprint,VolcanoTuning.RocksRules rocks)
     {
+        Rocks=rocks;
         Id=id;X=x;Y=y;Vents=vents;Footprint=footprint;
     }
     public void RestoreCycles(int count)
@@ -109,7 +111,7 @@ public sealed class Volcano
     public VolcanoBody EmitFragment(Vector3 origin,Vector3 velocity,float radius,float spin,
         float drag,float delay=0,bool secondary=false)
         =>Emit(new VolcanoBody{Kind=secondary?VolcanoBodyType.Shard:VolcanoBodyType.Bomb,
-            Position=origin,Velocity=velocity,Radius=radius,Spin=spin,Drag=drag,Wait=delay},
+            Position=origin,Velocity=velocity,Radius=radius,Spin=spin,Drag=drag,Gravity=Rocks.Gravity,Wait=delay},
             secondary?_shards:_bombs);
     public VolcanoBody EmitLavaFront(Vector3 origin,Vector2 goal,float delay)
         =>Emit(new VolcanoBody{Kind=VolcanoBodyType.Lava,Position=origin,Goal=goal,
@@ -157,9 +159,11 @@ public sealed class Volcano
                     b.LandedAt=Age;
                     GroundContact?.Invoke(b);
                 }
-                if(b.Kind==VolcanoBodyType.Shard && b.Bounces++<1 && Abs(b.Velocity.Z)>55)
+                if(b.Kind==VolcanoBodyType.Shard && b.Bounces<Rocks.MaxBounces && Rocks.VerticalRetention>0 &&
+                    Abs(b.Velocity.Z)>Rocks.MinBounceSpeed)
                 {
-                    b.Velocity*=new Vector3(.54f,.54f,-.31f);
+                    b.Bounces++;
+                    b.Velocity*=new Vector3(Rocks.HorizontalRetention,Rocks.HorizontalRetention,-Rocks.VerticalRetention);
                     b.Origin=b.Position;b.Initial=b.Velocity;b.Time=0;continue;
                 }
                 b.Stopped=true;
@@ -169,6 +173,8 @@ public sealed class Volcano
 }
 public sealed partial class GameWorld
 {
+    // Installed before terrain registration. Each world owns an immutable set of inputs.
+    public VolcanoTuning VolcanoRules {get;set;}=VolcanoTuning.Default;
     public readonly HashSet<int> BasaltCells=new();
     private readonly Dictionary<int,Volcano> _volcanoes=new();
     private readonly Dictionary<int,Volcano> _volcanoCells=new();
@@ -178,7 +184,7 @@ public sealed partial class GameWorld
     public void AddVolcano(int id,int x,int y,(int X,int Y,int H,int R)[] vents,byte[] mask)
     {
         var cells=new List<int>(mask.Length/2);
-        var volcano=new Volcano(id,x,y,vents,cells);
+        var volcano=new Volcano(id,x,y,vents,cells,VolcanoRules.Rocks);
         _volcanoes.Add(id,volcano);
         for(int i=0;i<mask.Length;i+=2)
         {

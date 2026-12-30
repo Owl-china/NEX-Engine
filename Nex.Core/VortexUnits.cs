@@ -26,6 +26,7 @@ public sealed partial class Unit
     internal bool ReducedToAsh => !IsVehicle && Exposure.AshOnDeath && LethalHit?.Origin.Cause==DeathCause.FireWhirl;
     internal bool LostInVortex => LethalHit?.Origin.Cause==DeathCause.VortexCapture;
     internal bool SkipGroundBody => LostInVortex || ReducedToAsh;
+    public WeatherType VortexSource=>CarriedByWind?.Source??WeatherType.Clear;
     public bool LiftedByVortex => CarriedByWind!=null && !IsDead;
     public float VortexHeight => LiftedByVortex ? CarriedByWind!.LocalHeight(this) : 0;
     public float RenderWindHeight(float fraction) =>
@@ -56,82 +57,13 @@ public sealed partial class GameWorld
         return u.IsVehicle ? f.Vehicles : f.Infantry;
     }
 
-    private bool LegalGround(Unit u,Vector2 at)
-    {
-        if(!Vortex.OnMap(this,at) || !CanStandAt(u,at.X,at.Y))return false;
-        // 正常行走允许涉浅滩，空投陆地车辆时不把水格选作停放点。
-        return !u.IsVehicle || u.IsNaval || u.IsHovering || AccessOf(u)==MarineAccess.Amphibious ||
-            TerrainAt((int)at.X,(int)at.Y)!=TerrainType.Water;
-    }
-
     private Vector2 FindFooting(Unit u,VortexFlight flight) =>
         FindFooting(u,flight.Target,flight.Start,flight.LandingSearch);
-
-    // 风柱与技能共用落点规则。若被挡，在落点和起点附近选最近的空地。
-    // 全部被占就交回正常的单位分离流程，不能把单位永久悬在高度 0。
-    private Vector2 FindFooting(Unit u,Vector2 target,Vector2 start,int search)
-    {
-        Vector2? crowded=null;
-        bool Test(Vector2 at)
-        {
-            if(!LegalGround(u,at))return false;
-            if(!OverlapsOtherUnit(u,at.X,at.Y))return true;
-            crowded??=at;
-            return false;
-        }
-        for(int pass=0;pass<2;pass++)
-        {
-            Vector2 origin=pass==0 ? target : start;
-            if(Test(origin))return origin;
-            int x=(int)Floor(origin.X),y=(int)Floor(origin.Y);
-            for(int n=0;n<=search;n++)
-            {
-                Vector2 best=default;
-                float score=float.MaxValue;
-                for(int j=-n;j<=n;j++)
-                for(int i=-n;i<=n;i++)
-                {
-                    if(Max(Abs(i),Abs(j))!=n)continue;
-                    Vector2 q=new(x+i+.5f,y+j+.5f);
-                    float dist=Vector2.DistanceSquared(origin,q);
-                    if(dist>=score || !Test(q))continue;
-                    best=q;score=dist;
-                }
-                if(score<float.MaxValue)return best;
-            }
-        }
-        if(crowded.HasValue)return crowded.Value;
-        // 极端情况：起点在滞空期间也被改造成禁行地形。沿地图边界有界地查找合法地格。
-        int sx=(int)start.X,sy=(int)start.Y;
-        int edge=Math.Max(Math.Max(sx,Width-1-sx),Math.Max(sy,Height-1-sy));
-        for(int n=search+1;n<=edge;n++)
-        {
-            for(int k=-n;k<=n;k++)
-            {
-                Vector2 q=new(sx+k+.5f,sy-n+.5f);
-                if(LegalGround(u,q))return q;
-                q.Y+=2*n;
-                if(LegalGround(u,q))return q;
-                q=new(sx-n+.5f,sy+k+.5f);
-                if(LegalGround(u,q))return q;
-                q.X+=2*n;
-                if(LegalGround(u,q))return q;
-            }
-        }
-        return start;
-    }
-
-    private static void SettleUnit(Unit u, Vector2 at)
-    {
-        u.TeleportTo(at.X,at.Y);
-        u.BeginWorldStep();
-        u.SeparationAnchorValid=false;
-    }
 
     private void MoveCarried(Unit u,VortexFlight flight,float dt)
     {
         u.LastLift=flight.Height;
-        bool falling=flight.Falling,landed=flight.Step(Vortex,dt,u,MatchSeconds);
+        bool falling=flight.Falling,landed=flight.Step(VortexFor(flight.Source),dt,u,MatchSeconds);
         if (!falling && flight.Falling && !landed)flight.LandAt(FindFooting(u,flight));
         if(!landed)
         {
@@ -171,14 +103,22 @@ public sealed partial class GameWorld
     private void StepVortexUnits(float dt)
     {
         _vortexImpacts.Clear();
-        if(!Vortex.HasForce && !_windRecovery && _windLosses.Count==0)return;
+        if(!Vortex.HasForce && !SecondVortex.HasForce && !_windRecovery && _windLosses.Count==0)return;
         _windRecovery=false;
-        var tuning=Vortex.HasForce ? Vortex.Profile!.Impact : null;
+        bool dual=SecondVortex.HasForce;
         // 已经阵亡的步兵只剩空中动作，仍占用本次风柱的携带名额。
         AdvanceWindLosses(dt);
-        int held=_windLosses.Count;
-        if(tuning is { MaxLifted:>0 })
-            foreach(var u in _units) if (u.LiftedByVortex) held++;
+        int firstHeld=0,secondHeld=0;
+        if(Vortex.HasForce || dual)
+        {
+            foreach(var loss in _windLosses)
+                if(dual && loss.Source==SecondVortex.Type)secondHeld++;else firstHeld++;
+            foreach(var carried in _units)
+                if(carried.LiftedByVortex)
+                {
+                    if(dual && carried.VortexSource==SecondVortex.Type)secondHeld++;else firstHeld++;
+                }
+        }
         foreach(var u in _units)
         {
             if(u.IsDead || u.IsLoaded)
@@ -191,21 +131,24 @@ public sealed partial class GameWorld
             }
             if(u.IsAircraft)
             {
-                StepWindAircraft(u,tuning,dt,ref held);
+                StepWindAircraft(u,dt,ref firstHeld,ref secondHeld);
                 _windRecovery|=u.LiftedByVortex;
                 continue;
             }
             if(u.SettlingByWind is {} settling && settling.AdvanceRighting(dt))u.SettlingByWind=null;
             var point=new Vector2(u.X,u.Y);
+            var field=u.CarriedByWind is {} hold ? VortexFor(hold.Source):VortexAt(point);
+            var tuning=field.HasForce ? field.Profile!.Impact : null;
+            ref int held=ref (field==SecondVortex ? ref secondHeld:ref firstHeld);
             if(tuning==null && u.CarriedByWind==null && u.SettlingByWind==null && !u.Exposure.Active && u.VortexLean==0 && !u.Slip.Moving)continue;
-            float distance=tuning!=null ? Vector2.Distance(point,Vortex.Center) : float.MaxValue;
+            float distance=tuning!=null ? Vector2.Distance(point,field.Center) : float.MaxValue;
             float local=tuning!=null && distance<tuning.ForceRadius && CanTouch(u,tuning)
-                ? Vortex.ForceAt(distance) : 0;
+                ? field.ForceAt(distance) : 0;
             float weight=local>0 ? WeatherEvents.UnitWeight(u,tuning!) : 1;
             if(local>0 || u.Exposure.Active || u.CarriedByWind!=null)
             {
-                float damage=u.IsVehicle ? u.Exposure.Advance(Vortex,local,dt,true) :
-                    u.Exposure.AdvanceLiving(Vortex,local,dt,u.CarriedByWind);
+                float damage=u.IsVehicle ? u.Exposure.Advance(field,local,dt,true) :
+                    u.Exposure.AdvanceLiving(field,local,dt,u.CarriedByWind);
                 if(damage>0)
                 {
                     DamageUnit(u,damage,null,new DamageOrigin(DeathCause.FireWhirl,(point.X,point.Y),Warhead:"Fire"));
@@ -223,10 +166,10 @@ public sealed partial class GameWorld
                 !u.BeingErased && u.PhaseDelay<=0 && (!u.Disabled || tuning?.MoveDisabled==true);
             if (u.CarriedByWind==null && mobile && local>0 && MatchSeconds>=u.WindRecovery && tuning!=null
                 && held<tuning.MaxLifted && (!u.IsNaval || u.IsHovering) && (!u.IsVehicle || tuning.LiftVehicles)
-                && VortexFlight.CanLift(Vortex,distance,weight))
+                && VortexFlight.CanLift(field,distance,weight))
             {
                 // 保存当前自行移动和上一步滑移的合速度，再停用地面控制。
-                var takeoff=new VortexFlight(Vortex,point,weight,u,dt);
+                var takeoff=new VortexFlight(field,point,weight,u,dt);
                 u.Slip=default;
                 u.Stop();
                 u.StopUnload();
@@ -235,7 +178,7 @@ public sealed partial class GameWorld
                 u.CarriedByWind=takeoff;
                 held++;
                 bool lost=tuning.FatalCapture(u);
-                _vortexImpacts.Add(new(VortexContact.Lift,Vortex.Type,point,local,0,u.Id){FatalCapture=lost});
+                _vortexImpacts.Add(new(VortexContact.Lift,field.Type,point,local,0,u.Id){FatalCapture=lost});
                 if(lost)
                 {
                     LoseInfantry(u,takeoff,tuning,point,dt);
@@ -246,25 +189,16 @@ public sealed partial class GameWorld
                 MoveCarried(u,flight,dt);
             else if (mobile && (local>0 || u.Slip.Moving))
             {
-                var step=u.Slip.Step(Vortex,point,dt,weight,local>0);
+                var step=u.Slip.Step(field,point,dt,weight,local>0);
                 if(step!=default && !TryDrift(u,point,step))u.Slip=default;
             }
             else u.Slip=default;
-            float lean=mobile ? Vortex.Handedness*local/WeatherEvents.WindLoad.Inertia(weight) : 0;
+            float lean=mobile ? field.Handedness*local/WeatherEvents.WindLoad.Inertia(weight) : 0;
             u.VortexLean=float.Lerp(u.VortexLean,lean,1-Exp(-dt*7));
             if(Abs(u.VortexLean)<.0001f)u.VortexLean=0;
             _windRecovery|=u.LiftedByVortex || u.SettlingByWind!=null || u.Exposure.Active || u.VortexLean!=0 || u.Slip.Moving;
         }
     }
 
-    private bool TryDrift(Unit u,Vector2 from,Vector2 step) => TryPlaceGroundStep(u,from,from+step);
-
-    private bool TryPlaceGroundStep(Unit u,Vector2 from,Vector2 q)
-    {
-        if(!Vortex.OnMap(this,q) || !CanStandAt(u,q.X,q.Y) || OverlapsOtherUnit(u,q.X,q.Y) ||
-            !CanStep((int)from.X,(int)from.Y,(int)q.X,(int)q.Y))return false;
-        u.SetPosition(q.X,q.Y);
-        return true;
-    }
 }
 #endif

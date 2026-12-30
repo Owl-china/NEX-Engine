@@ -87,6 +87,7 @@ public sealed partial class Unit
     internal GyreContact? CurrentContact;
     public float GyreStrength => CurrentContact?.Strength ?? 0;
     public float GyreExposure => CurrentContact?.Seconds ?? 0;
+    public bool InGyreCore => CurrentContact?.Inside ?? false;
     public bool LostInGyre { get; internal set; }
     public SeaGyre? LossSite {get;internal set;}
     public Vector2 LossEye=>LossSite?.SurfaceCenter??default;
@@ -98,6 +99,7 @@ internal sealed class GyreContact(float response)
 {
     public readonly float Mobility=response;
     public float SpeedFactor;
+    public bool Inside;
     public float Thrust=1, Seconds, Strength;
 }
 
@@ -119,18 +121,16 @@ public sealed partial class GameWorld
             return;
         }
         var profile=rules[ship.Ship.Class];
-        var state=ship.CurrentContact ??= new(Pow(rules.MediumAt/ship.Ship.Weight,rules.Inertia));
+        var state=ship.CurrentContact ??= new(MotionKinematics.Mobility(rules.MediumAt,ship.Ship.Weight,rules.Inertia));
         float d=Sqrt(square);
         Vector2 normal=d>.0001f ? offset/d : Vector2.UnitX;
-        var tangent=new Vector2(-normal.Y,normal.X);
         float strength=Math.Clamp((rules.Radius-d)/(rules.Radius-rules.Capture+.0001f),0,1);
-        state.Strength=strength*strength*(3-2*strength)*gyre.Strength;
+        state.Strength=MotionKinematics.Smooth(strength)*gyre.Strength;
         state.Thrust=float.Lerp(1,profile.Thrust,state.Strength);
         // Fade the radial component at a stable orbit. Use a tangential velocity instead of
         // rotating coordinates directly: collision, the coast and other hulls still block the pull.
-        float target=rules.Orbit;
-        float radial=Math.Clamp((d-target)/rules.Core,-1,1);
-        float spin=Min(1,d/rules.Core);
+        float radial=MotionKinematics.RadialGain(d,rules.Orbit,rules.Core);
+        float spin=MotionKinematics.SwirlGain(d,rules.Core);
         // Smooth speed in the rotating frame. Retaining last tick's world direction would
         // throw light boats into a stable orbit outside the eye at high angular velocity.
         float drift=state.Strength*state.Mobility;
@@ -139,13 +139,13 @@ public sealed partial class GameWorld
         if (profile.Thrust>0 && !ship.Disabled && ship.State==UnitState.Moving &&
             Vector2.DistanceSquared(new(ship.GoalX,ship.GoalY),gyre.Center)>rules.Core*rules.Core)
             drift*=1-profile.Thrust*rules.Helm;
-        state.SpeedFactor=float.Lerp(state.SpeedFactor,drift,1-Exp(-rules.Response*dt));
+        state.SpeedFactor=float.Lerp(state.SpeedFactor,drift,MotionKinematics.DecayBlend(rules.Response*dt));
         // At the eye match the rate of turn to the helm. A restrained heavy cruiser
         // must not yaw back and forth as the current crosses the stern.
         float around=rules.Swirl*spin*state.SpeedFactor;
         if (d<rules.Core)
             around=float.Lerp(Min(around,profile.TurnRate*d),around,Math.Clamp((d-rules.Orbit)/(rules.Core-rules.Orbit),0,1));
-        var flow=around*tangent-rules.Pull*radial*state.SpeedFactor*normal;
+        var flow=MotionKinematics.Polar(normal,-rules.Pull*radial*state.SpeedFactor,around);
         var step=flow*dt;
         // Substeps prevent an unusually fast light hull from tunnelling through a narrow bank.
         int pieces=Math.Max(1,(int)Ceiling(step.Length()/.25f));
@@ -169,6 +169,7 @@ public sealed partial class GameWorld
         }
         bool inside=Vector2.DistanceSquared(new(ship.X,ship.Y),gyre.Center)<=rules.Core*rules.Core;
         gyre.Affected++;
+        state.Inside=inside;
         if(inside)gyre.Captured++;
         if (profile.SinkAfter<=0) return;
         state.Seconds=inside ? state.Seconds+dt*gyre.Strength : Max(0,state.Seconds-rules.Release*dt);

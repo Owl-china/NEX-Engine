@@ -30,6 +30,14 @@ public sealed partial class Ra2Game
         return wet;
     }
     private float Warning=>_waves.Warning;
+    internal static VolcanoTuning ReadVolcanoTuning(string path) => File.Exists(path)
+        ? new VolcanoTuning(UnitRules.ParseSections(File.ReadAllText(path))) : VolcanoTuning.Default;
+    private void BindVolcanoTuning()
+    {
+        _world.VolcanoRules=ReadVolcanoTuning(VPath(VolcanoTuning.FileName));
+        ResetSummitSnow();
+        _pulses.Clear();
+    }
     private void ClearVents()
     {
         foreach(var lake in _lakes)lake?.Drop();
@@ -46,7 +54,7 @@ public sealed partial class Ra2Game
         _scorched.Clear();_affected.Clear();
         _queuedChannels=null;_queuedSite=-1;Array.Clear(_rasterLanes);
         _channels=[];_flowShape=-1;_trialSite=-1;_trialUnits.Clear();
-        _snowMass[0]=_snowMass[1]=0;_snowMass[2]=2;
+        Array.Clear(_snowMass);
         Array.Clear(_periods);_manualPreset=-1;ClearClimate();
         _bombSheet?.Dispose();_bombSheet=null;_spallSheet?.Dispose();_spallSheet=null;
     }
@@ -126,19 +134,18 @@ public sealed partial class Ra2Game
             float u=Cos(angle)*reach,v=Sin(angle)*reach;
             var (x,y)=AtFoot(site,u,v);
             if(!_world.IsInside(x,y)||_world.TerrainAt((int)x,(int)y)==TerrainType.Water)continue;
-            float radius=(8+12*HashE(43+seed))*_waves.StoneScale,drag=1.8f/radius;
+            float radius=(8+12*HashE(43+seed))*_waves.StoneScale;
             var launch=LakeAt(site).LaunchPoint(_ventRandom,mouth,vent,radius,_waves.LaunchSpread);
             float span=(_waves.FlightBase+_waves.FlightPower*wave.Intensity+
                 HashE(23+seed)*_waves.FlightJitter*profile.Jitter)*profile.Flight;
             // Derive the velocity from the chosen flight time so a lower arc
             // still reaches the indicated sector instead of hitting the rim.
-            span=Max(span,Sqrt(Max(0,launch.Z)/330f)+profile.RiseMargin);
+            var shot=source.Rocks.Launch(radius,launch.Z,span,profile.RiseMargin);
             float release=_waves.Release(slot,profile,j,wave.Count,HashE(99+seed));
-            float factor=drag/(1-Exp(-drag*span));
             // Launch velocity and gravity determine where a rock actually touches the DEM.
             source.EmitFragment(launch,
-                new((u-launch.X)*factor,(v-launch.Y)*factor,330*span-launch.Z/span),
-                radius,(HashE(17+seed)-.5f)*6.2f,drag,Warning+release);
+                new((u-launch.X)*shot.Scale,(v-launch.Y)*shot.Scale,shot.Vertical),
+                radius,(HashE(17+seed)-.5f)*6.2f,shot.Drag,Warning+release);
         }
     }
     private static bool Exposed(Unit u)=>!u.IsDead && !u.IsLoaded && !u.IsAircraft && !u.IsNaval && !u.IsSubmarine;
@@ -148,12 +155,14 @@ public sealed partial class Ra2Game
         var (x,y)=AtFoot(b.SourceId,p.X,p.Y);
         bool shard=b.Kind==VolcanoBodyType.Shard;
         float strikeSpeed=Math.Clamp(-b.Velocity.Z/(shard?220:550),.3f,1.25f);
-        if(b.Kind==VolcanoBodyType.Shard)
+        var shake=_world.VolcanoRules.Shake;
+        if(shard)
         {
-            ShakeScreen(x,y,.23f*b.Radius*strikeSpeed,.16f,930,11,_active);
+            ShakeScreen(x,y,shake.FragmentStrength*b.Radius*strikeSpeed,shake.FragmentSeconds,shake.FragmentRange,shake.FragmentHz,_active);
             return;
         }
-        ShakeScreen(x,y,.24f*b.Radius*strikeSpeed,.34f,1230,10,_active);
+        ShakeScreen(x,y,shake.RockStrength*b.Radius*strikeSpeed,shake.RockSeconds,shake.RockRange,shake.RockHz,_active);
+        var rocks=_active!.Rocks;
         // The same emitter handles direct pool deposition, trails and scripted events.
         // Only primary impacts can excavate a pit and deposit melt.
         if(_world.IsInside(x,y) && _world.TerrainAt((int)x,(int)y)!=TerrainType.Water
@@ -181,24 +190,26 @@ public sealed partial class Ra2Game
         }
         Cue("impact",.22f+b.Radius*.011f,.19f,p.X);
         AddExplosionScorch(x,y,b.Radius>18?2.4f:1f);
-        float r=64+b.Radius*2.6f;
+        float r=rocks.Blast(b.Radius);
         foreach(var unit in _world.Units)
         {
             if(!Exposed(unit))continue;
             var (u,v)=RelativeTo(_eventSite,unit);
             float falloff=1-(SquareE(u-p.X)+SquareE(v-p.Y))/(r*r);
             if(falloff<=0)continue;
+            float damage=rocks.Damage(b.Radius,falloff);
+            if(damage<=0)continue;
             float hp=unit.Hp;
-            unit.TakeDamage((86+3*b.Radius)*falloff);
+            unit.TakeDamage(damage);
             _rockDamage+=hp-Max(unit.Hp,0);if(hp>unit.Hp)_hits++;
         }
         StrikeEnvironment(p.X,p.Y,r);
-        for(int j=0;j<9;j++)
+        for(int j=0;j<rocks.FragmentsPerImpact;j++)
         {
             float a=HashE(b.Id*29+j)*Tau,speed=58+HashE(b.Id*13+j)*139;
-            _active!.EmitFragment(p+new Vector3(0,0,5),
+            _active.EmitFragment(p+new Vector3(0,0,5),
                 new(Cos(a)*speed,Sin(a)*speed,75+HashE(b.Id*17+j)*177),
-                2+HashE(j*33+b.Id)*4,2+HashE(j*11)*5,.45f,secondary:true);
+                2+HashE(j*33+b.Id)*4,2+HashE(j*11)*5,rocks.FragmentDrag,secondary:true);
         }
     }
     private void StepVolcano(float dt)

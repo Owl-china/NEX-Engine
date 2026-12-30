@@ -1,6 +1,7 @@
 #if NEX_BETA
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Nex.Core;
 
@@ -41,21 +42,71 @@ public sealed partial class WeatherState
 
     /// <summary>目标强度。切换天气后强度朝这个值靠拢。</summary>
     public float TargetIntensity { get; private set; }
-    public WeatherType Companion {get;private set;}
-    public float CompanionIntensity {get;private set;}
-    public float CompanionTarget {get;private set;}
-    public WeatherType ColumnType=>WeatherEvents.Find(Companion)?.Vortex==true ? Companion :
-        WeatherEvents.Find(Type)?.Vortex==true?Type:WeatherType.Clear;
-    public float ColumnIntensity=>ColumnType==Companion?CompanionIntensity:Intensity;
-    public float AuroraIntensity=>Type==WeatherType.Aurora?Intensity:Companion==WeatherType.Aurora?CompanionIntensity:0;
+    private WeatherMembers members;
+    private Vector3 powers,targets;
+    public WeatherMembers Members=>members;
+    public WeatherType Companion=>members.First;
+    public float CompanionIntensity=>PowerOf(Companion);
+    public float CompanionTarget=>Companion==WeatherType.Clear ? 0 : targets[Slot(Companion)];
+    private int Slot(WeatherType t)=>members.A==t?0:members.B==t?1:2;
+    public float PowerOf(WeatherType type)=>type==WeatherType.Clear?0:
+        Type==type?Intensity:members.Contains(type)?powers[Slot(type)]:0;
+    public float AuroraIntensity=>PowerOf(WeatherType.Aurora);
+    public float HeatIntensity=>PowerOf(WeatherType.Heat);
+    public float ElectricIntensity=>PowerOf(WeatherType.ElectromagneticStorm);
 
+    public WeatherType ColumnType=>Column(0);
+    public WeatherType SecondColumnType=>Column(1);
+    public float ColumnIntensity=>PowerOf(ColumnType);
+    WeatherType Column(int n)
+    {
+        if(WeatherEvents.Find(Type)?.Vortex==true && n--==0)return Type;
+        for(int i=0;i<WeatherMembers.Capacity;i++)
+        {
+            var kind=members[i];
+            if(kind!=WeatherType.Clear && WeatherEvents.Find(kind)?.Vortex==true && n--==0)return kind;
+        }
+        return WeatherType.Clear;
+    }
     public void Set(WeatherRequest request)
     {
         Set(request.Type,request.Intensity);
-        if(request.Type==WeatherType.Clear || request.Companion==WeatherType.Clear)return;
-        if(Companion!=request.Companion)CompanionIntensity=0;
-        Companion=request.Companion;
-        CompanionTarget=Math.Clamp(request.CompanionIntensity,0,1);
+        if(request.Type==WeatherType.Clear)return;
+        for(int i=0;i<WeatherMembers.Capacity;i++)
+        {
+            var t=request.Members[i];
+            if(t==WeatherType.Clear || t==request.Type)continue;
+            // A repeated request (e.g. a companion expired) must not restart its siblings.
+            if(members[i]!=t)powers[i]=0;
+            members=members.With(i,t);
+            targets[i]=Math.Clamp(request.Powers[i],0,1);
+        }
+    }
+    private void AdvanceMembers(float step)
+    {
+        if(members==default)return;
+        // A stronger member must not survive the parent's last frame. A member
+        // that was already fading faster is still allowed to finish early.
+        bool ending=TargetIntensity<=IdleThreshold;
+        if(ending && Intensity<=step+IdleThreshold)
+        {
+            members=default;
+            powers=targets=default;
+            return;
+        }
+        float fraction=ending ? 1-step/Intensity : 1;
+        for(int i=0;i<WeatherMembers.Capacity;i++)
+        {
+            if(members[i]==WeatherType.Clear)continue;
+            float old=powers[i];
+            powers[i]=ending ? MathF.Min(old*fraction,MathF.Max(0,old-step)) :
+                old+Math.Clamp(targets[i]-old,-step,step);
+            if(powers[i]<=IdleThreshold && targets[i]<=IdleThreshold)
+            {
+                members=members.With(i,WeatherType.Clear);
+                powers[i]=targets[i]=0;
+            }
+        }
     }
 
     /// <summary>是否正在下东西：晴天或强度已归零时为 false。</summary>
@@ -84,8 +135,8 @@ public sealed partial class WeatherState
     /// </summary>
     public void Set(WeatherType type, float intensity = 1f)
     {
-        CompanionTarget=0;
-        if(type!=Type && type!=WeatherType.Clear){Companion=WeatherType.Clear;CompanionIntensity=0;}
+        targets=default;
+        if(type!=Type && type!=WeatherType.Clear){members=default;powers=default;}
         TargetIntensity = type == WeatherType.Clear ? 0f : Math.Clamp(intensity, 0f, 1f);
 
         // 切到晴天不立即改类型：让 Update 把强度淡到零，再把状态收回 Clear，
@@ -104,8 +155,7 @@ public sealed partial class WeatherState
     public void SnapToTarget()
     {
         Intensity = TargetIntensity;
-        CompanionIntensity=CompanionTarget;
-        if(CompanionTarget<=IdleThreshold)Companion=WeatherType.Clear;
+        AdvanceMembers(1);
 
         if (Intensity <= IdleThreshold && TargetIntensity <= IdleThreshold)
         {
@@ -118,12 +168,7 @@ public sealed partial class WeatherState
     public void Update(float dt)
     {
         var step = IntensityRate * MathF.Max(0f, dt);
-        if(Companion!=WeatherType.Clear)
-        {
-            CompanionIntensity+=Math.Clamp(CompanionTarget-CompanionIntensity,-step,step);
-            if(CompanionIntensity<=IdleThreshold && CompanionTarget<=IdleThreshold)
-            { Companion=WeatherType.Clear; CompanionIntensity=0; }
-        }
+        AdvanceMembers(step);
         if (Intensity < TargetIntensity)
             Intensity = MathF.Min(TargetIntensity, Intensity + step);
         else if (Intensity > TargetIntensity)
@@ -138,8 +183,17 @@ public sealed partial class WeatherState
 }
 
 /// <summary>排程给出的一次天气变化：开始某种天气，或 Type=Clear 表示到时收晴。</summary>
-public readonly record struct WeatherRequest(WeatherType Type,float Intensity,
-    WeatherType Companion=WeatherType.Clear,float CompanionIntensity=0);
+public readonly record struct WeatherRequest(WeatherType Type,float Intensity,WeatherMembers Members=default,Vector3 Powers=default)
+{
+    public WeatherRequest(WeatherType type,float intensity,WeatherType child,float strength)
+        : this(type,intensity,new WeatherMembers(child),new Vector3(strength,0,0)) { }
+    public WeatherType Companion=>Members.First;
+    public float CompanionIntensity=>Companion==WeatherType.Clear?0:
+        Companion==Members.A?Powers.X:Companion==Members.B?Powers.Y:Powers.Z;
+}
 
-public readonly record struct WeatherWarning(WeatherType Type,int SecondsRemaining,WeatherType Companion=WeatherType.Clear);
+public readonly record struct WeatherWarning(WeatherType Type,int SecondsRemaining,WeatherMembers Members=default)
+{
+    public WeatherType Companion=>Members.First;
+}
 #endif

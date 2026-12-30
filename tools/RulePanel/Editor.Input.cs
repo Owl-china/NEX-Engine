@@ -73,7 +73,12 @@ internal partial class Editor
         if(f.Original==""&&Numeric(f.DefaultText,out var def))start=def;
         var suffix=f.Original.EndsWith('%')?"%":"";
         bool fraction=!f.Whole && (f.Original.Contains('.')||f.Minimum.HasValue&&f.Key is not ("Motion.LandingSearch" or "FootprintWidth" or "FootprintLength" or "Strength" or "Passengers" or "Ammo"));
-        double Step()=>fraction?(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?1:.1):Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?10:1;
+        double Step()
+        {
+            double step=!fraction?1:f.File.Name==Nex.Core.VolcanoTuning.FileName
+                ? f.Maximum switch { <=1=>.001, <=16=>.01, _=>.1 } : .1;
+            return Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?step*10:step;
+        }
         void Adjust(double delta)
         {
             if(!Numeric(box.Text,out var n)){if(box.Text!="")return;n=f.AutoTime?.Invoke()??start;}

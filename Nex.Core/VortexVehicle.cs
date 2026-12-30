@@ -27,12 +27,6 @@ public sealed partial class VortexFlight
     }
     private readonly WindBody? _body;
 
-    private static Vector2 Limited(Vector2 v,float limit)
-    {
-        float length=v.LengthSquared();
-        return length>limit*limit ? v*(limit/Sqrt(length)) : v;
-    }
-
     private float Gravity => 2*_rule.LiftHeight/(_rule.FallSeconds*_rule.FallSeconds);
 
     private void CarryBody(WindBody b,VortexField f,float dt,float elapsed,float datum=0)
@@ -40,8 +34,8 @@ public sealed partial class VortexFlight
         if(dt<=0)return;
         float lag=_rule.AirDragSeconds*b.Inertia;
         // 刚切入风柱时保留进场动量，机体受力在响应时间内逐步建立。
-        float coupling=_air==null ? 1 : 1-Exp(-(_age-.5f*Min(dt,_age))/(_rule.AircraftResponseSeconds*b.Inertia));
-        float blend=1-Exp(-dt*coupling/lag);
+        float coupling=_air==null ? 1 : MotionKinematics.Response(_age-.5f*Min(dt,_age),_rule.AircraftResponseSeconds*b.Inertia);
+        float blend=MotionKinematics.Response(dt*coupling,lag);
         float entry=_air?.EntryHeight??0;
         float load=Max(.01f,_heightLimit-entry);
         float high=Math.Clamp((Height-entry)/load,0,1);
@@ -56,7 +50,7 @@ public sealed partial class VortexFlight
         float release=VortexField.Ease((elapsed-_rule.ShedStart)/(1-_rule.ShedStart));
         float climb=_air==null ? Sqrt(1-high) : float.Lerp(_rule.AircraftClimbFraction,1,release);
         float up=load/_rule.CarrySeconds*_rule.AirClimb*climb*f.Strength*(1+gust);
-        float lift=float.Lerp(b.Vertical,up,blend);
+        float lift=MotionKinematics.LiftVelocity(b.Vertical,up,blend);
         // 让升力提前衰减，避免碰到高度上限后突然停住。预留 v²/(2g) 的惯性上冲空间，
         // 即使自定义极短卷升、极长下落组合也不会在脱离后冲出风柱数倍高度。
         float half=dt*.5f, room=Max(0,_heightLimit-Height-half*b.Vertical);
@@ -68,8 +62,8 @@ public sealed partial class VortexFlight
         var last=Axis;
         Axis=ColumnAxis(f,Height+datum,_air!=null);
         // 移动风眼的速度经过惯性过滤，沿岸偏转、弯曲或换风时不会拖着车瞬移。
-        var axisMotion=Limited((Axis-last)/dt,_rule.AirSpeedLimit);
-        b.AxisVelocity=Vector2.Lerp(b.AxisVelocity,axisMotion,1-Exp(-2*dt/lag));
+        var axisMotion=MotionKinematics.Limit((Axis-last)/dt,_rule.AirSpeedLimit);
+        b.AxisVelocity=Vector2.Lerp(b.AxisVelocity,axisMotion,MotionKinematics.Response(2*dt,lag));
         // 风眼取步中点，机体也预估到同一时刻，否则低帧率下风力会一直落后半步。
         Vector2 offset=Position-.5f*(Axis+last);
         if(_air!=null)offset+=b.Velocity*half;
@@ -78,14 +72,13 @@ public sealed partial class VortexFlight
         float q2=offset.LengthSquared()/(eye*eye);
         // 内圈近似刚体旋转，外圈切向风速随半径反比衰减。压差牵引在外抛前逐渐卸载。
         float rotation=spin*_orbitalSpeed*_rule.AirSwirl*(1+gust*.48f);
-        Vector2 swirl=new(-offset.Y,offset.X);
-        swirl*=rotation*2/(1+q2);
+        float spinGain=rotation*2/(1+q2);
         float pull=_air==null ? _rule.PullSpeed : _rule.AircraftPullSpeed;
         float intake=pull*(1-release)/Sqrt(eye*eye*.45f+offset.LengthSquared());
         Vector2 eddy=new(Sin(phase*.83f),Cos(phase*1.27f));
         eddy*=(_rule.SwirlSpeed*_rule.AirGust);
-        var wind=b.AxisVelocity+f.Strength*(swirl-offset*intake+eddy);
-        var velocity=Vector2.Lerp(b.Velocity,Limited(wind,_rule.AirSpeedLimit),blend);
+        var wind=b.AxisVelocity+f.Strength*(MotionKinematics.Polar(offset,-intake,spinGain)+eddy);
+        var velocity=Vector2.Lerp(b.Velocity,MotionKinematics.Limit(wind,_rule.AirSpeedLimit),blend);
         Position+=.5f*(b.Velocity+velocity)*dt;
 
         // 将实际加速度投到车体前轴和侧轴。用阻尼弹簧表现惯性与不平衡的悬挂载荷。

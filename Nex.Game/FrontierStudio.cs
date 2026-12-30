@@ -157,6 +157,7 @@ internal sealed class FrontierStudio
                 return old.Count!=now.Count || old.Any(pair=>now.GetValueOrDefault(pair.Key)!=pair.Value);
             }
             bool spawn=ChangedSection(GyreSpawnRules.Section),drift=ChangedSection(GyreDriftRules.Section);
+            bool audio=ChangedSection(GyreAudioRules.Section);
             bool pull=ChangedSection("SeaGyre")||ChangedSection("ShipWeights");
             var previous=previousRules?.GetValueOrDefault(ModelLayout.Section);
             var layouts=rows.GetValueOrDefault(ModelLayout.Section);
@@ -181,7 +182,7 @@ internal sealed class FrontierStudio
             RankStyle.Active=new RankStyle().Apply(shared).Apply(rows);
             WadingStyle.Active=new WadingStyle().Apply(shared).Apply(rows);
             SnowTrackStyle.Active=new SnowTrackStyle().Apply(shared).Apply(rows);
-            if(spawn || drift || pull)
+            if(spawn || drift || pull || audio)
             {
                 float radius=NavalRules.Active.Radius;
                 NavalRules.Reset();
@@ -193,7 +194,7 @@ internal sealed class FrontierStudio
                 // Reuse the original map exclusions and renderer when re-enabling a disabled gyre.
                 if(replace)RestartGyres?.Invoke();
                 gyreStatus=!naval.Spawn.Enabled?"  ·  漩涡已关闭":replace?"  ·  已重置漩涡刷新":
-                    drift?"  ·  已更新漂移与停留":"  ·  已更新舰船受力";
+                    drift?"  ·  已更新漂移与停留":pull?"  ·  已更新舰船受力":"  ·  已更新漩涡音效";
             }
             world.RefreshStudioUnits();
             world.Fog.FullVisibility=map.Apply(rows).Reveal;

@@ -19,7 +19,7 @@ internal partial class Editor
         string unit=d.Unit;
         if(!d.Writable)return "仅供参考";
         if(d.Editor=="switch")return "";
-        if(d.Kind=="list")return d.Key=="Theaters"?"地形":"型号";
+        if(d.Kind=="list")return d.Key=="Theaters"?"地形":d.Key.StartsWith("MixMembers.")?"天气":"型号";
         if(d.Kind=="choice")return "";
         if(c.Lower is double x && c.Upper is double y)
             return (d.ExclusiveMin?"> ":"")+WeatherNumber(x)+"–"+WeatherNumber(y)+" "+unit;
@@ -34,6 +34,7 @@ internal partial class Editor
         if(f.Editor=="switch")return v is "1" or "yes"?"开启":"关闭";
         if(f.Kind=="choice")return Book.Option("radar",v);
         if(f.Key=="Theaters")return v==""?"仅手动":string.Join("、",v.Split(',').Select(x=>Book.Option("theaters",x)));
+        if(f.Key.StartsWith("MixMembers.") && !rawView)return v==""?"不伴随":string.Join("＋",v.Split(',').Select(x=>Book.WeatherName(x)));
         if(f.Kind=="list" && !rawView && v.Length>0)
         {
             var labels=WeatherChoices(f).ToDictionary(x=>x.Code,x=>x.Label,Store.Eq);
@@ -53,7 +54,7 @@ internal partial class Editor
     {
         var row=new Grid{Margin=new Thickness(19,8,10,8)};
         row.ColumnDefinitions.Add(new());
-        row.ColumnDefinitions.Add(new(){Width=new GridLength(187)});
+        row.ColumnDefinitions.Add(new(){Width=new GridLength(d.Key.StartsWith("MixMembers.")?220:187)});
         row.ColumnDefinitions.Add(new(){Width=new GridLength(36)});
         var line=new Border{Child=row,BorderBrush=Line,BorderThickness=new Thickness(0,0,0,1)};
         Fields.Children.Add(line);

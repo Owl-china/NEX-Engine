@@ -292,25 +292,40 @@ public sealed partial class Ra2Game
         DrawOrderTools(g,d,manifest);
     }
 
+    // 同一任务在单车详情和资金页显示一致。等待时区分命令、危险、厂门和库存。
+    private string MinerStateText(Unit truck)
+    {
+        var state=_world.HarvestStatusOf(truck);
+        if (_world.MiningPaused(truck)) return "已停止";
+        if (state.Interrupted) return _world.HasTacticalOrder(truck) || truck.State!=UnitState.Idle
+            ? "执行指令" : "等待复工";
+        if (_world.WaitingForRefineryExit(truck)) return "等待出厂";
+        if (_world.LeavingRefinery(truck)) return "正在离厂";
+        if (_world.MinerWaitingForSafety(truck)) return "等待安全";
+        if (state.Phase==GameWorld.HarvestPhase.Hauling)
+        {
+            int rank=_world.DockQueuePosition(truck);
+            if (rank>0) return $"排队第 {rank} 辆";
+            return _world.DeliveryTargetOf(truck)==null ? "等待矿厂" : "返厂交矿";
+        }
+        if (state.Phase==GameWorld.HarvestPhase.Unloading)
+            return _world.DeliveryTargetOf(truck) is {} site && _world.RefineryFull(site)
+                ? "矿仓已满" : "正在卸矿";
+        if (state.Phase==GameWorld.HarvestPhase.Mining) return "正在采矿";
+        if (state.Phase!=GameWorld.HarvestPhase.Approach) return "未分配任务";
+        if (state.HasTarget) return "前往矿区";
+        return _world.AssignedMineOf(truck)!=null ? "区内待矿" : "寻找矿区";
+    }
+
     private void DrawOreDetails(OpsCanvas g,Unit host,UnitDetailLayout d)
     {
         int amount=_world.HarvesterCargoOf(host),capacity=GameWorld.HarvesterCapacity(host);
         int value=_world.CargoValue(host);
         float x=d.X+145,y=d.Y,r=d.X+d.W-16,w=r-x;
-        string phase=_world.HarvestStatusOf(host) switch
-        {
-            { Interrupted:true } => "采矿暂停",
-            { Phase:GameWorld.HarvestPhase.Approach,HasTarget:true } => "前往矿区",
-            { Phase:GameWorld.HarvestPhase.Approach } => "寻找矿区",
-            { Phase:GameWorld.HarvestPhase.Mining } => "正在采矿",
-            { Phase:GameWorld.HarvestPhase.Hauling } => _world.DockQueuePosition(host) is >0 and var rank
-                ? $"排队第 {rank} 辆" : "返厂交矿",
-            { Phase:GameWorld.HarvestPhase.Unloading } => "正在卸矿",
-            _ => "未分配任务"
-        };
+        string phase=MinerStateText(host);
         Ink metal=g.FineText ? TacticalSymbols.Tint(UnitBadge.Ore) : Amber;
-        g.Text("矿仓",x,y+6,14,Snow);
-        g.Text(phase,r,y+6,14,metal,1,1);
+        g.Text(_world.AssignedMineOf(host)!=null ? "矿仓 · 指定矿区" : "矿仓",x,y+6,14,Snow,max:120);
+        g.Text(phase,r,y+6,14,metal,1,1,w-125);
         bool mix=UnitDetailStyle.Active.ShowOreMix;
         int gems=mix ? Math.Clamp(_world.HarvesterGemsOf(host),0,amount) : 0;
         int ore=amount-gems;

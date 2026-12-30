@@ -86,7 +86,7 @@ public sealed partial class Ra2Game
         }
         else
         {
-            if (_playerFaction==Faction.Allied) _baseButtonsReady=SetupTestBases();
+            if (_playerFaction==Faction.Allied && (_frontierSession==null || _frontierRules.Base)) _baseButtonsReady=SetupTestBases();
             if (_baseButtonsReady && _labStartSite==0)
             {
                 _zoom=1.85f;

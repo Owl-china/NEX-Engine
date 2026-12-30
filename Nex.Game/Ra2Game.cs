@@ -2356,7 +2356,7 @@ public sealed partial class Ra2Game : GameHost
         bool? gyreMap = null;
         GraphicsQuality.BeginScene(Width, Height);
         var battleLayout=_pendingMap?.Volcano;
-        var layout=battleLayout ?? (InFrontier && volcanic ? FrontierVolcano.Load() : null);
+        var layout=battleLayout ?? (InFrontier && volcanic ? _frontierSession?.Volcano ?? FrontierVolcano.Load() : null);
         if(InFrontier || battleLayout!=null)volcanic=layout!=null;
         bool volcanoDemo=volcanic && battleLayout==null;
         string mapTitle = battleLayout!=null ? FrontierVolcano.Name :
@@ -2391,6 +2391,7 @@ public sealed partial class Ra2Game : GameHost
             _wildlifeShadowStrength=3.45f;
             _frontierRules = new();
             _mountainFlight = new();
+            BindVolcanoTuning();
             LoadRules(library,sections=>
             {
                 artRules.Merge(sections);
@@ -2403,11 +2404,21 @@ public sealed partial class Ra2Game : GameHost
             ScenePalette.Begin();
             // Resolve preview weather after the simulation terrain and climate map exist.
             if(layout!=null)_frontierRules=_frontierRules.Apply(layout.Sections);
-            else if(InFrontier && _frontierSession!=null)
+            if(_frontierSession is {} form)
             {
-                var selection=UnitRules.ParseSections(_frontierSession.Overrides());
-                _frontierRules=_frontierRules.Apply(selection);
-                artRules.Merge(selection);
+                if(form.Action==MenuAction.OpenFrontier)
+                {
+                    var selection=UnitRules.ParseSections(form.Overrides());
+                    _frontierRules=_frontierRules.Apply(selection);
+                    artRules.Merge(selection);
+                }
+                else _frontierRules=form.Selection();
+                if(form.Action==MenuAction.OpenProvingGround)
+                {
+                    _labClock.Reset(_frontierRules.LabHour);
+                    if(!_frontierRules.LockHour)_labClock.Toggle();
+                    _labHidden=_frontierRules.HideWeatherPanel;
+                }
             }
             MatchArt = layout!=null ? new SkirmishArtProfile() :
                 InFrontier ? artRules.Resolve("tem","Frontier",_frontierRules.Seed) : artRules.Resolve(!_weatherLab && !lunarLab && !_flatPerf && !_coastPreview &&
@@ -2484,14 +2495,27 @@ public sealed partial class Ra2Game : GameHost
                 else if (_earth!=null) _earth.Populate(_world,_playerFaction,_labCorners!);
                 else if (_weatherLab)
                 {
-                    WeatherLabMap.Populate(_world, _playerFaction);
+                    if(_frontierSession?.Action==MenuAction.OpenProvingGround)
+                    {
+                        var lab=_frontierRules;
+                        FrontierMap.ApplyBattleRules(_world,lab);
+                        _world.AddCredits(PlayerOwner,lab.Credits-_world.Credits,GameWorld.LedgerEntry.Opening);
+                        WeatherLabMap.Populate(_world,_playerFaction,lab.Base,lab.Tanks,lab.Fleet);
+                    }
+                    else WeatherLabMap.Populate(_world,_playerFaction);
                     if(HasRanges)PrepareRanges();
                 }
                 else
 #endif
-                    MapScenario.Build(_world, _map, _playerFaction);
+                    MapScenario.Build(_world, _map, _playerFaction, skirmish: _pendingMap is { Campaign: false });
             }
 #if NEX_BETA
+            else if (_flatPerf && _frontierSession?.Action==MenuAction.OpenPerfTest)
+            {
+                _world.PlayerFaction=_playerFaction;
+                _world.Fog.FullVisibility=_frontierRules.Reveal;
+                if(_frontierRules.ExploreMap)_world.Fog.RevealAll();
+            }
             else if (!_flatPerf)
             {
                 // 性能测试场不摆基地车：纯平地只放双方压测部队
@@ -3043,7 +3067,7 @@ public sealed partial class Ra2Game : GameHost
             int view=_frontierSession?.StartView??(_launchMode=="frontier"?_mapOrdinal:0);
             if(layout!=null)
             {
-                view=FrontierVolcano.SummitView;
+                view=_frontierSession?.StartView??FrontierVolcano.SummitView;
                 Console.WriteLine($"Frontier {FrontierVolcano.Name} peak={layout.Peak} camp={layout.Camp} views={layout.Looks.Length}");
             }
             FocusFrontier(view);
@@ -4504,7 +4528,7 @@ public sealed partial class Ra2Game : GameHost
         if (_ecoTrace) EcoFrame(ref delta);
         // 音效库的内部时钟用于「同一事件最小间隔」保护
         _sound?.Update(delta);
-        if (_optionsOpen) { UpdateBattleOptions(); return; }
+        if (_optionsOpen) { SilenceTerrainSounds(); UpdateBattleOptions(); return; }
         JournalRequested = CommandSettings.Editor==null && Bindings.Pressed(Input,"NexJournal");
         if (CommandSettings.Editor==null && UpdateMediaBrowser(delta))
         {
@@ -4529,7 +4553,7 @@ public sealed partial class Ra2Game : GameHost
         if(_powerNotice>0)_powerNotice-=delta;
         CheckKeyboardWorld();
         _performance.Keys(Bindings.Pressed(Input,"NexPerformance"),Bindings.Pressed(Input,"NexLimit"));
-        if (UpdateObserver(ref delta)) return;
+        if (UpdateObserver(ref delta)) { SilenceTerrainSounds(); return; }
 #endif
         _elapsed += delta;
 #if NEX_BETA
@@ -4567,7 +4591,13 @@ public sealed partial class Ra2Game : GameHost
         if (!_observing) UpdateBattleInput(delta);
 #if NEX_BETA
         else ClampCamera();
-        if (TerrainPreview || _optionsOpen || FlightUI && _avPaused) return;
+        if (_optionsOpen || FlightUI && _avPaused) { SilenceTerrainSounds(); return; }
+        if (_volcanic is { SeaAudio: {} seaSounds, Eruptions: {} bursts } terrain)
+        {
+            terrain.AdvanceSea(_elapsed);
+            seaSounds.Step(this,bursts,delta);
+        }
+        if (TerrainPreview) { _gyreAudio.Silence(this); return; }
 #endif
         UpdateSimulation(delta);
     }
@@ -4773,7 +4803,7 @@ public sealed partial class Ra2Game : GameHost
         // 世界这一帧攒下的音效（阵亡、建筑倒塌）在这里统一播掉
         PlayWorldSoundCues();
         AnnouncePower();
-        UpdateBattleAudio();
+        UpdateBattleAudio(delta);
         UpdateSiteAudio();
         UpdateStructureDamageSounds();
         if(DeckOn)RefreshConsoleOrders();
@@ -5778,14 +5808,13 @@ public sealed partial class Ra2Game : GameHost
 #endif
                     return;
                 }
-
-                foreach (var harvester in units)
-                    _world.CancelHarvest(harvester);
             }
 
+#if !NEX_BETA
             foreach (var unit in units)
                 if (unit.Type == "harv")
                     _world.CancelHarvest(unit);
+#endif
 
             // 运输船与普通单位一样按左键移动：船里有没有人都只是开过去，
             // 想让乘客下船只能按 F 键逐个放出
@@ -6451,12 +6480,11 @@ public sealed partial class Ra2Game : GameHost
         return lift;
     }
 
-#if !NEX_BETA
-    private bool TryGetUnitBodyRect(Unit unit, out float left, out float top, out float right, out float bottom)
+    private bool TryGetUnitBodyRect(Unit unit, out float left, out float top, out float right, out float bottom,
+        float shrink = .8f)
     {
-        // 命中框取可见像素范围靠中的一块：不向轮廓外扩，还要从轮廓边缘再收进去一点
+        // 旧版点选框向内收，登车遮挡使用原尺寸。
         const float margin = 0f;
-        const float shrink = 0.8f;
 
         left = top = right = bottom = 0f;
         var artKey = ArtKeyOf(unit);
@@ -6542,6 +6570,7 @@ public sealed partial class Ra2Game : GameHost
         return true;
     }
 
+#if !NEX_BETA
     private void UpdateControlGroups()
     {
         for (var number = 1; number <= 9; number++)
@@ -6663,14 +6692,14 @@ public sealed partial class Ra2Game : GameHost
         if (_lastMagneticThunder!=_weatherOverlay.ThunderVersion)
         {
             _lastMagneticThunder=_weatherOverlay.ThunderVersion;
-            if (weather.Type==WeatherType.ElectromagneticStorm)
+            if (weather.ElectricIntensity>0)
                 _sound.PlayMagneticThunder(_weatherOverlay.ThunderVolume,_weatherOverlay.DistantThunder);
         }
         if (_weatherOverlay.PulseVersion != _lastDischarge)
         {
             _lastDischarge = _weatherOverlay.PulseVersion;
-            if (weather.Type == WeatherType.ElectromagneticStorm)
-                _sound.PlayDischargePulse(.32f * weather.Intensity * (WeatherEvents.Find(weather.Type)?.Sound ?? 1));
+            if (weather.ElectricIntensity>0)
+                _sound.PlayDischargePulse(.32f * weather.ElectricIntensity * (WeatherEvents.Find(WeatherType.ElectromagneticStorm)?.Sound ?? 1));
         }
     }
 
@@ -6713,9 +6742,13 @@ public sealed partial class Ra2Game : GameHost
                 _dryPulse, _weatherOverlay.Daylight),
             _bedTargets);
 
-        if(weather.Companion!=WeatherType.Clear && weather.CompanionIntensity>0)
-            WeatherAudioPlan.AddCompanion(new(weather.Companion,weather.CompanionIntensity,
+        for(int i=0;i<WeatherMembers.Capacity;i++)
+        {
+            var child=weather.Members[i];
+            float power=weather.PowerOf(child);
+            if(power>0)WeatherAudioPlan.AddCompanion(new(child,power,
                 _cricketPulse,_dryPulse,_weatherOverlay.Daylight),_bedTargets);
+        }
         foreach (var bed in _bedTargets)
         {
             if (_weatherBeds.TryGetValue(bed.Key, out var handle) && handle != 0)
@@ -7229,29 +7262,28 @@ public sealed partial class Ra2Game : GameHost
             else if (action == MenuAction.OpenCampaign)
                 EnterMapSelect(MapSelectMode.Campaign);
 #if NEX_BETA
-            else if (action == MenuAction.OpenPerfTest)
+            else if (action is MenuAction.OpenPerfTest or MenuAction.OpenFrontier or
+                MenuAction.OpenFrontierVolcano or MenuAction.OpenProvingGround)
             {
-                // 主菜单的「性能测试」：纯平地 + 双方各 2000 辆坦克
-                _pendingMap = null;
-                _flatPerf = true;
-                EnterTestMode();
-            }
-            else if (action==MenuAction.OpenFrontier && _menu.ReadyFrontier==null)
-                _menu.OpenFrontierSetup(_shotPath==null);
-            else if (action is MenuAction.OpenFrontier or MenuAction.OpenFrontierVolcano)
-            {
-                _frontierSession=_menu.ReadyFrontier;
+                // 鼠标、沙盘图钉和数字键共用同一个确认入口。
+                if (_menu.ReadyFrontier is not {} selected)
+                {
+                    _menu.OpenFrontierSetup(_shotPath==null,action);
+                    return;
+                }
+                _frontierSession=selected;
                 _menu.ReleaseFrontierSetup();
                 _pendingMap=null;
-                _flatPerf=false;
-                EnterTestMode(frontier:true,volcano:action==MenuAction.OpenFrontierVolcano);
-            }
-            else if (action == MenuAction.OpenProvingGround)
-            {
-                _labStartSite = 0;
-                _pendingMap = null;
-                _flatPerf = false;
-                EnterTestMode(weatherLab:true);
+                _flatPerf=action==MenuAction.OpenPerfTest;
+                _labStartSite=action==MenuAction.OpenProvingGround?selected.StartView:-1;
+                if(_flatPerf)
+                {
+                    _previousPerfHud=_performance.Visible;
+                    _performance.Visible=selected["PerformanceHud"]!=0;
+                }
+                EnterTestMode(weatherLab:action==MenuAction.OpenProvingGround,
+                    frontier:action is MenuAction.OpenFrontier or MenuAction.OpenFrontierVolcano,
+                    volcano:action==MenuAction.OpenFrontierVolcano);
             }
 #endif
             else if (action == MenuAction.Quit)
@@ -7381,7 +7413,7 @@ public sealed partial class Ra2Game : GameHost
         {
             _playerFaction = _menu.SelectedFaction;
             _difficulty = _menu.SelectedDifficulty;
-            if (frontier && _frontierSession!=null)
+            if (_frontierSession!=null)
             {
                 _frontierPreviousFaction=_playerFaction;
                 _playerFaction=_frontierSession.Faction;
@@ -7413,6 +7445,9 @@ public sealed partial class Ra2Game : GameHost
             // 载具的阵营色是按加载时的阵营烘的，换阵营必须整体重载一次素材（并换一个干净世界），
             // 否则苏军坦克会沿用盟军局里的敌方红色；打完的局也要重开，免得一进来就停在结算画面
             if (frontier || _world.Width != _mapSize
+#if NEX_BETA
+                || _frontierSession!=null
+#endif
                 || (_testAssetsLoaded
                     && (
 #if NEX_BETA
@@ -7432,11 +7467,12 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
             // 大规模单位压测：环境变量 NEX_STRESS=<每边坦克数> 时开局直接摆两军对冲
             if(!InFrontier) SpawnStressArmyIfRequested();
-            else if(_frontierSession!=null && _shotPath==null)
+            if(_flatPerf && _frontierSession!=null)_world.Fog.Recompute(_world,PlayerOwner);
+            if(_frontierSession!=null && _shotPath==null)
             {
-                try {_frontierSession.Save(FrontierOptions.UserPath);}
+                try {_frontierSession.Save(_frontierSession.SavePath);}
                 catch(Exception e) when(e is IOException or UnauthorizedAccessException)
-                {Console.Error.WriteLine($"五境前哨仅本局生效，未能保存设置。{e.Message}");}
+                {Console.Error.WriteLine($"{_frontierSession.Title}仅本局生效，未能保存设置。{e.Message}");}
             }
 #endif
 
@@ -7448,9 +7484,12 @@ public sealed partial class Ra2Game : GameHost
         catch (Exception exception)
         {
 #if NEX_BETA
-            if(frontier || _pendingMap?.Volcano!=null)
+            if(frontier || _frontierSession!=null || _pendingMap?.Volcano!=null)
             {
                 InFrontier=false;
+                _weatherLab=false;
+                _flatPerf=false;
+                _labStartSite=-1;
                 CloseFrontierSession();
                 _zoom=entryZoom;
                 ResetBattleWorld();
@@ -7467,8 +7506,9 @@ public sealed partial class Ra2Game : GameHost
     /// 压测规模：每边多少辆。没设 NEX_STRESS 时按 2000 对 2000；
     /// 设成 0 或负数表示不摆压测部队。
     /// </summary>
-    private static int StressPerSideRequested()
+    private int StressPerSideRequested()
     {
+        if(_frontierSession?.Action==MenuAction.OpenPerfTest)return _frontierSession["StressPerSide"];
         var raw = Environment.GetEnvironmentVariable("NEX_STRESS");
         if (string.IsNullOrWhiteSpace(raw))
             return EcoStressRequested?500:2000;
@@ -7476,30 +7516,14 @@ public sealed partial class Ra2Game : GameHost
         return int.TryParse(raw, out var perSide) ? Math.Clamp(perSide, 0, 20000) : 0;
     }
 
-    /// <summary>
-    /// 压测部队的列阵间距（格）。车与车之间必须留出空位，方阵才走得动；
-    /// 规模越大间距越紧，保证整块平地装得下双方。
-    /// </summary>
-    private static float StressPitch(int perSide) => perSide <= 1200 ? 3f : perSide <= 4000 ? 2f : 1f;
+    internal static StressFormation PerfFormation(int perSide) =>
+        new(perSide,perSide>0 && EcoStressRequested?160:FlatPerfMapSize);
 
-    /// <summary>
-    /// 性能测试场的边长：两军各摆一个纵深方阵，边长按规模、间距与正面的空隙算出来——
-    /// 太小就挤成一堵墙，谁都开不出去，测出来的是堵车而不是对战。
-    /// </summary>
-    private static int PerfMapSizeFor(int perSide)
-    {
-        if (perSide <= 0)
-            return FlatPerfMapSize;
-
-        var rows = (int)MathF.Ceiling(MathF.Sqrt(perSide));
-        var depth = (perSide + rows - 1) / rows;
-        var needed = (int)MathF.Ceiling(2 * depth * StressPitch(perSide) + 16);
-        return Math.Clamp(needed, EcoStressRequested?160:FlatPerfMapSize, 256);
-    }
+    private static int PerfMapSizeFor(int perSide)=>PerfFormation(perSide).Size;
 
     /// <summary>
     /// 在性能测试场里摆出双方压测部队，并让两军对冲。
-    /// 规模由 NEX_STRESS 控制，不设时按每边 1000 辆。
+    /// 菜单使用本图设置。直达模式仍读取 NEX_STRESS。
     /// </summary>
     private void SpawnStressArmyIfRequested()
     {
@@ -7518,28 +7542,15 @@ public sealed partial class Ra2Game : GameHost
         // 压测场直接摆成「一对一并肩」的格网：每辆蓝车旁边就站着一辆红车，
         // 间距在坦克射程之内，开局全部单位同时开火——测的就是大规模交火本身的成本。
         // 摆成两个方阵对冲的话只有最前排能打到人，后排光走路，量不到对战负载
-        var pitch = StressPitch(perSide);
-        var rows = Math.Min(
-            Math.Max(1, (int)MathF.Ceiling(MathF.Sqrt(perSide))),
-            Math.Max(1, (_mapSize - 4) / 2));
-        var columns = (perSide + rows - 1) / rows;
-        var maxColumns = Math.Max(1, (int)((_mapSize - 16) / (2 * pitch)));
-        columns = Math.Min(columns, maxColumns);
-
-        var centerX = _mapSize * 0.5f;
-        var centerY = _mapSize * 0.5f;
-        var left = centerX - columns * pitch;
-        var top = centerY - rows * pitch * 0.5f;
+        var formation=PerfFormation(perSide);
+        var pitch=formation.Pitch;
 
         var playerUnits = new List<Unit>(perSide);
         var enemyUnits = new List<Unit>(perSide);
 
         for (var i = 0; i < perSide; i++)
         {
-            var column = i / rows % maxColumns;
-            var row = i % rows;
-            var y = top + row * pitch + 0.5f;
-            var x = left + column * pitch * 2 + 0.5f;
+            var (x,y)=formation.Position(i);
 
             // 第五个参数是移动速度：给 0 的车会钉在原地
             playerUnits.Add(_world.Spawn(playerType, Scenario.PlayerOwner, x, y, 1.6f));
@@ -7727,11 +7738,11 @@ public sealed partial class Ra2Game : GameHost
         {
             _zoom=_frontierOldZoom;
             InFrontier=false;
-            CloseFrontierSession();
             _frontierViews=[];
             ReleaseFrontierRanges();
             _frontierCity=null;
         }
+        CloseFrontierSession();
         ReleasePowers();
         FadeBattleSources();
         StopWeatherBeds();
@@ -12467,6 +12478,8 @@ public sealed partial class Ra2Game : GameHost
         QueueScenery();
 #if NEX_BETA
         PrepareUnitRows(previousRows);
+        if (_boardingDraw.Pending)
+            _boardingDraw.Apply(_drawOrder, TransportSettings.Active.BoardingDrawRange, BoardingOverlap);
 #else
         _sceneOrder.Sort(_drawOrder);
 #endif
@@ -12502,8 +12515,8 @@ public sealed partial class Ra2Game : GameHost
             if(boat.IsHovering && _hoverTracks.TryGetValue(boat,out var hover)) DrawCushionSpray(hover);
             else if(boat.IsNaval && !boat.IsHovering) DrawShipSpray(boat);
         }
-        float vortexDepth=_weatherOverlay.VortexDepth;
         float windScale=_windDepthScale=_weatherOverlay.BeginWindScene(Renderer);
+        float vortexDepth=_weatherOverlay.WindSceneDepth;
         bool pendingVortex=windScale==0 && float.IsFinite(vortexDepth);
 #endif
         foreach (var item in _drawOrder)
@@ -12512,11 +12525,7 @@ public sealed partial class Ra2Game : GameHost
             TrackPickCover(item);
             if (windScale>0)
                 Renderer.WindDistance(WeatherOverlay.WindDepth(item, vortexDepth, windScale));
-            else if (pendingVortex && item.Depth>=vortexDepth)
-            {
-                _weatherOverlay.DrawVortexFoot(Renderer);
-                pendingVortex=false;
-            }
+            else if(pendingVortex)pendingVortex=_weatherOverlay.DrawVortexFoot(Renderer,item.Depth);
 #endif
 #if NEX_BETA
             bool covered = item.Unit==null && ClipSceneItem(item);
@@ -13799,7 +13808,7 @@ public sealed partial class Ra2Game : GameHost
             if (_windDepthScale>0)
             {
                 if (!append) { Renderer.ResumeWindSurfaces(); append=true; }
-                Renderer.WindDistance(WeatherOverlay.WindDepth(item, _weatherOverlay.VortexDepth, _windDepthScale));
+                Renderer.WindDistance(WeatherOverlay.WindDepth(item, _weatherOverlay.WindSceneDepth, _windDepthScale));
             }
 #endif
 #if NEX_BETA
@@ -14370,7 +14379,7 @@ public sealed partial class Ra2Game : GameHost
 
 #if NEX_BETA
         if (figure.Dust > 0)
-            DrawTumbleVeil(figure, feetX, feetY);
+            DrawTumbleVeil(figure, feetX, feetY, unit.VortexSource);
         if (unit.IsVehicle && !unit.IsAircraft && !unit.IsNaval && !unit.IsHovering && !unit.IsDead)
             DrawVehicleWash(unit, feetX, feetY);
 #endif

@@ -14,13 +14,20 @@ internal static class FrontierMap
     internal const int Size=100, Center=Size-1, Width=2*Size-1;
     internal const int West=-34, East=34;
     // Geometry of the ash-soil material in the 1x, vertically uncompressed projection.
-    // Weather and the ground baker share this footprint. No runtime emitter is involved.
+    // Only a separately scheduled ash region needs this material footprint.
     internal const int AshEdge=710, AshCore=370;
-    internal static WeatherClimate Climate(int x,int y)
+    internal static WeatherClimate Climate(int x,int y) => Zone(x,y) switch
     {
-        int zone=Zone(x,y);
-        if(zone==2)return WeatherClimate.Snow;
-        if(zone!=0)return WeatherClimate.Temperate;
+        0=>WeatherClimate.Desert, 2=>WeatherClimate.Snow, _=>WeatherClimate.Temperate
+    };
+
+    internal static Func<int,int,WeatherClimate> WeatherZones(FrontierRules rules) =>
+        rules.VolcanoSharesDesertWeather ? Climate : ClimateWithAsh;
+
+    static WeatherClimate ClimateWithAsh(int x,int y)
+    {
+        var climate=Climate(x,y);
+        if(climate!=WeatherClimate.Desert)return climate;
         int u=(x-y-(Volcano.X-Volcano.Y))*30,v=(x+y-(Volcano.X+Volcano.Y))*30;
         return u*u+v*v<=AshEdge*AshEdge?WeatherClimate.Volcanic:WeatherClimate.Desert;
     }
@@ -128,24 +135,27 @@ internal static class FrontierMap
         return Sqrt(2*(vx*vx+vy*vy));
     }
 
+    internal static void ApplyBattleRules(GameWorld world,FrontierRules rules)
+    {
+        world.PlayerTechLevel=rules.TechLevel;
+        world.AllowSuperWeapons=rules.AllowSuperWeapons;
+        world.AllowMcvRedeploy=rules.AllowMcvRedeploy;
+        world.AllowStolenTech=rules.AllowStolenTech;
+        world.AllowNavalCombat=rules.AllowNavalCombat;
+        world.MultiEngineer=rules.MultiEngineer;
+        world.CaptureTeamSize=rules.CaptureTeamSize;
+        world.BuildSpeedFactor=rules.BuildSpeed*.01f;
+        world.BlackoutDrill=rules.Blackout;
+        if(rules.ExploreMap)world.Fog.RevealAll();
+    }
+
     internal static void Deploy(GameWorld world,Faction faction,FrontierRules rules,
-        IReadOnlyList<(int X,int Y)>? patrol=null,(int X,int Y)? camp=null)
+        IReadOnlyList<(int X,int Y)>? patrol=null,(int X,int Y)? camp=null,bool interactive=false)
     {
         var (cx,cy)=camp??(Center,Center);
         world.PlayerFaction=faction;
-        world.PlayerTechLevel=camp==null?rules.TechLevel:0;
-        if(camp==null)
-        {
-            world.AllowSuperWeapons=rules.AllowSuperWeapons;
-            world.AllowMcvRedeploy=rules.AllowMcvRedeploy;
-            world.AllowStolenTech=rules.AllowStolenTech;
-            world.AllowNavalCombat=rules.AllowNavalCombat;
-            world.MultiEngineer=rules.MultiEngineer;
-            world.CaptureTeamSize=rules.CaptureTeamSize;
-            world.BuildSpeedFactor=rules.BuildSpeed*.01f;
-            world.BlackoutDrill=rules.Blackout;
-            if(rules.ExploreMap)world.Fog.RevealAll();
-        }
+        if(camp==null || interactive)ApplyBattleRules(world,rules);
+        else world.PlayerTechLevel=0;
         world.AddCredits(Scenario.PlayerOwner,rules.Credits-world.Credits,GameWorld.LedgerEntry.Opening);
         bool red=faction==Faction.Soviet;
         void Building(string allied,string soviet,int x,int y)

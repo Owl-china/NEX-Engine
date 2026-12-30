@@ -8,7 +8,7 @@ from PIL import Image
 import ispc_texcomp as bc
 
 def bake(path):
-    sprite = path.parent.name == "WaterImpacts" or "FieldArt" in path.parts
+    sprite = path.parent.name in ("WaterImpacts", "Volcanic") or "FieldArt" in path.parts
     settings = bc.BC7EncSettings.from_profile("alpha_basic" if sprite else "basic")
     with Image.open(path) as source:
         image = source.convert("RGBA")
@@ -48,6 +48,9 @@ if __name__=="__main__":
     paths = sorted(p for name in ("GroundV3","GroundV4") for p in (assets/name).rglob("*.png")
                    if not {"UrbanV2","Harbor03","CliffFaces"}.intersection(p.relative_to(assets).parts)
                    and not p.is_relative_to(assets/"GroundV3"/"FieldArt"/"Shadows"))
+    # OreoFX sprites retain the same alpha, UV packing and single mip as impact sheets.
+    eruptions = sorted(p for size in (256, 512) for p in (assets/"Volcanic").glob(f"Lava*.{size}.png"))
+    paths = eruptions if "--sea-eruptions" in sys.argv else paths + eruptions
     if "--update" in sys.argv:
         paths = [p for p in paths if not p.with_suffix(".dds").exists() or
                  p.stat().st_mtime_ns > p.with_suffix(".dds").stat().st_mtime_ns]

@@ -20,6 +20,7 @@ public sealed partial class Unit
         {
             _canCloak=data.Has("Cloakable");
             SensorRadius=data.Value("SensorsSight",0,0,1024);
+            if (SensorRadius > 0) Wake(UnitWork.Sonar);
             if(_canCloak)
             {
                 float delay=rules.General.Value("CloakDelay",.02f,0,100)*60;
@@ -93,7 +94,7 @@ public sealed partial class GameWorld
     {
         if(!target.SilentTarget || target.Owner==observer || target.IsDead)return false;
         float attenuation=SonarFactor(target);
-        foreach(var u in _units)
+        foreach(var u in ReadCandidates(UnitWork.Sonar))
         {
             if(u.Owner!=observer || u.SensorRadius<=0 || u.IsLoaded || u.IsDead || u.Suspended)continue;
             float radius=u.SensorRadius*attenuation;

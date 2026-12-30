@@ -26,4 +26,8 @@
     <DebugSymbols>true</DebugSymbols>
   </PropertyGroup>
 
+  <!-- The Windows executable and its window share the same multi-resolution ICO. -->
+  <PropertyGroup>
+    <ApplicationIcon Condition="Exists('$(MSBuildThisFileDirectory)assets/Icons/$(MSBuildProjectName).ico')">$(MSBuildThisFileDirectory)assets/Icons/$(MSBuildProjectName).ico</ApplicationIcon>
+  </PropertyGroup>
 </Project>

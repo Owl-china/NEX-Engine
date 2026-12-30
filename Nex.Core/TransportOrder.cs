@@ -28,7 +28,10 @@ public sealed partial class Unit
 
     internal void ForgetBoarder(Unit passenger)
     {
-        if (Boarders == null || !Boarders.Remove(passenger) || Boarders.Count != 0) return;
+        if (Boarders == null || !Boarders.Remove(passenger)) return;
+        if (AtRamp == passenger) AtRamp = null;
+        QueueRefresh = 0;
+        if (Boarders.Count != 0) return;
         Boarders = null;
         CustomBoarding = false;
     }
@@ -40,11 +43,13 @@ public sealed partial class Unit
         // 停止后同一帧重新下令，旧位置不能沿用。
         ForgetBoarder(passenger);
         var line = Boarders ??= new();
+        Wake(UnitWork.Boarding);
         int index = line.Count;
         // 世界的单位表按生成编号递增，默认仍由世界按该顺序判定。
         if (!CustomBoarding)
             while (index > 0 && line[index - 1].Id > passenger.Id) index--;
         line.Insert(index, passenger);
+        QueueRefresh = 0;
     }
 }
 
@@ -72,7 +77,12 @@ public sealed partial class GameWorld
             if (i != keep) line[keep] = p;
             keep++;
         }
-        if (keep < line.Count) line.RemoveRange(keep, line.Count - keep);
+        if (keep < line.Count)
+        {
+            if (host.AtRamp is {} head && !WaitingHere(host, head)) host.AtRamp = null;
+            host.QueueRefresh = 0;
+            line.RemoveRange(keep, line.Count - keep);
+        }
         if (keep != 0) return;
         host.Boarders = null;
         host.CustomBoarding = false;
@@ -113,6 +123,8 @@ public sealed partial class GameWorld
     {
         if (boarding)
         {
+            host.QueueRefresh = 0;
+            host.AtRamp = null;
             host.CustomBoarding = true;
             return host.Boarders!;
         }
@@ -152,6 +164,8 @@ public sealed partial class GameWorld
         if (boarding)
         {
             if (!host.CustomBoarding) return false;
+            host.QueueRefresh = 0;
+            host.AtRamp = null;
             host.Boarders!.Sort(static (a, b) => a.Id.CompareTo(b.Id));
             host.CustomBoarding = false;
         }

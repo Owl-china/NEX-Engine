@@ -9,9 +9,23 @@ using Wave=Nex.App.Ra2Game.WaveTrain;
 
 namespace Nex.App;
 
+internal sealed record SeaEruptionRules
+{
+    internal sealed record Group(SeaPlume Id,EffectRange Period,List<(SeaPlume Kind,int Weight)> Variants);
+    internal List<Group> Groups { get; init; }=new();
+    internal SeaAudioRules Audio { get; init; }=new();
+    internal bool Enabled=true;
+    internal int Region=1500,Limit=12,Attempts=18,Clearance=26,Separation=92,Mirror=50;
+    internal EffectRange Scale=new(.8f,1.17f);
+    internal float LeadIn=1.2f,Heat=1;
+
+    internal bool Runs(bool activity,int flow)=>activity && Enabled && flow>0 && Limit>0 && Groups.Count>0;
+}
+
 internal sealed record TerrainActivityRules
 {
     internal bool Enabled=true,Cycle=true,Manual=true,QuickPreview=true;
+    internal SeaEruptionRules Eruptions { get; init; }=new();
     internal bool Shore=true;
     internal int AshWidth=52,CrustWidth=19;
     internal float Scree=1;
@@ -48,6 +62,49 @@ internal sealed record TerrainActivityRules
         r.Bubbles=Percent("Bubbles",r.Bubbles,160);
         r.Roll=Percent("Roll",r.Roll);
         r.Spray=Percent("Spray",r.Spray);
+        section="SeaEruptions";
+        var p=r.Eruptions;
+        p.Enabled=I("Enabled",1,0,1)!=0;
+        p.Region=I("Region",p.Region,640,6000);
+        p.Limit=I("Limit",p.Limit,0,48);
+        p.Attempts=I("Attempts",p.Attempts,1,64);
+        p.Clearance=I("Clearance",p.Clearance,18,110);
+        p.Separation=I("Separation",p.Separation,0,800);
+        p.Mirror=I("Mirror",p.Mirror,0,100);
+        p.LeadIn=F("LeadIn",p.LeadIn,0,120);
+        float scale=F("ScaleMin",p.Scale.Min,.4f,2);
+        p.Scale=new(scale,F("ScaleMax",MathF.Max(scale,p.Scale.Max),scale,2));
+        p.Heat=Percent("Heat",p.Heat);
+        // Each section supplies one independent timer and its weighted playlist.
+        // Iterate timers in stable order, regardless of the order of INI sections.
+        foreach(var id in Enum.GetValues<SeaPlume>())
+        {
+            section="SeaEruptions."+id;
+            if(!values.TryGetValue(section,out var group))continue;
+            float min=F("Min",0,0,600);
+            if(min==0)continue;
+            min=MathF.Max(1,min);
+            var variants=new List<(SeaPlume,int)>();
+            foreach(string key in group.Keys)
+            {
+                if(!Enum.TryParse<SeaPlume>(key,true,out var kind) ||
+                    !key.Equals(kind.ToString(),StringComparison.OrdinalIgnoreCase) || !Enum.IsDefined(kind))continue;
+                int weight=I(key,0,0,100);
+                if(weight>0)variants.Add((kind,weight));
+            }
+            if(variants.Count>0)p.Groups.Add(new(id,new(min,F("Max",min,min,600)),variants));
+        }
+        section="SeaEruptionAudio";
+        var sound=p.Audio;
+        sound.Enabled=I("Enabled",1,0,1)!=0;
+        sound.Master=Percent("Master",sound.Master,100);
+        sound.MaxShots=I("MaxShots",sound.MaxShots,0,8);
+        sound.RepeatSeconds=F("RepeatSeconds",sound.RepeatSeconds,0,5);
+        sound.FadeSeconds=F("FadeSeconds",sound.FadeSeconds,0,1);
+        sound.LateSeconds=F("LateSeconds",sound.LateSeconds,0,1);
+        sound.Pitch=Percent("Pitch",sound.Pitch,12);
+        foreach(var kind in Enum.GetValues<SeaPlume>())
+            if(values.TryGetValue(section+"."+kind,out var tracks))sound.Read(kind,tracks);
         section="Rock";
         r.BankSpacing=I("Spacing",r.BankSpacing,80,640);
         r.Seep=Percent("Seep",r.Seep);

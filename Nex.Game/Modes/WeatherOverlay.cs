@@ -325,7 +325,7 @@ internal sealed partial class WeatherOverlay
     private float _time;
 
     /// <summary>最近一帧的天气强度，绘制沙尘暴的漫天土黄薄幕时要用。</summary>
-    private float _intensity;
+    private float _intensity, _heatPower, _electricPower;
 
     /// <summary>距离下一次落雷的秒数。</summary>
     private float _nextStrike = 2.2f;
@@ -367,7 +367,9 @@ internal sealed partial class WeatherOverlay
         _intensity = Math.Clamp(intensity, 0f, 1f);
 
         UpdateAirDirection(dt);
-        AdvanceElectric(type, dt);
+        _heatPower=type==WeatherType.Heat?_intensity:_observed?.HeatIntensity??0;
+        _electricPower=type==WeatherType.ElectromagneticStorm?_intensity:_observed?.ElectricIntensity??0;
+        AdvanceElectric(_electricPower,dt);
         AdvanceSurface(dt, type);
         AdvanceResponse(type, dt);
         AdvanceFall(type, dt);
@@ -404,11 +406,13 @@ internal sealed partial class WeatherOverlay
         UpdateGlass(dt,type);
 
         // 极热的局部热浪团：随机位置出现、几秒后散掉，屏上只留两三团
-        UpdateHeat(type, _intensity, dt);
-        UpdateHeatDust(type, _intensity, dt, width, height);
+        var thermal=_heatPower>0?WeatherType.Heat:WeatherType.Clear;
+        UpdateHeat(thermal,_heatPower,dt);
+        UpdateHeatDust(thermal,_heatPower,dt,width,height);
 
 
-        UpdateLightning(type, intensity, dt);
+        if(_electricPower>0)UpdateLightning(WeatherType.ElectromagneticStorm,_electricPower,dt);
+        else UpdateLightning(type,intensity,dt);
     }
 
     /// <summary>绘制空气、粒子和闪电，最后由镜头层折射场景。界面另行绘制。</summary>
@@ -426,8 +430,8 @@ internal sealed partial class WeatherOverlay
 
         // 极热：先把干净画面整屏拷下来做热浪折射，再压暖色。
         // 必须放在最前面，拷到的才是没有天气层的场景
-        if (type == WeatherType.Heat)
-            DrawHeat(renderer, width, height, _intensity * (.12f + .88f * Daylight));
+        if (_heatPower>.01f)
+            DrawHeat(renderer,width,height,_heatPower*(.12f + .88f * Daylight));
 
         // 沙尘暴：先压一层漫天土黄薄幕，再把尘带柔化、压上尘雾，最后才画风沙颗粒
         if (type == WeatherType.Sandstorm && _intensity > 0.01f)
@@ -471,7 +475,7 @@ internal sealed partial class WeatherOverlay
         if (type == WeatherType.AcidRain && _intensity > 0.01f)
             DrawAcidBubbles(renderer, width, height, _intensity);
 
-        if (type == WeatherType.ElectromagneticStorm)
+        if (_electricPower>.01f)
             DrawElectric(renderer);
         DrawLightning(renderer, height);
 

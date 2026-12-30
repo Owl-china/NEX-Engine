@@ -29,9 +29,11 @@ internal static class WeatherClimateTests
             ReadBeta();
             var beta=WeatherEvents.Schedule;
             foreach(var kind in kinds)t.Equal(builtin[kind],beta[kind],kind+" 规则文件和缺省排程一致");
-            t.Check(builtin.Pairs.SequenceEqual(beta.Pairs) && builtin.Settings==beta.Settings,"规则文件与缺省组合及时序一致");
+            t.Check(builtin.Groups.SequenceEqual(beta.Groups) && builtin.Settings==beta.Settings,"规则文件与缺省组合及时序一致");
             Eligibility(t,beta);
-            Pairs(t,beta);
+            Groups(t,beta);
+            AcidCooldown(t);
+            CombinedForces(t);
             CliffMotion(t);
             VolcanicCliffs(t);
             Mixed(t);
@@ -41,29 +43,29 @@ internal static class WeatherClimateTests
     }
     static void Eligibility(TestRunner t,WeatherTimetable table)
     {
-        (T Type,int[] Tickets,int Start,int End)[] source=[
-            (T.Clear,[22,34,23,25],0,24),
-            (T.Wind,[16,21,14,25],0,24),
-            (T.LightRain,[18,2,0,0],0,24),
-            (T.Rain,[14,1,0,0],0,24),
-            (T.HeavyRain,[8,0,0,0],0,24),
-            (T.Rainstorm,[4,0,0,0],12,23),
-            (T.LightSnow,[0,0,22,0],0,24),
-            (T.Snow,[0,0,17,0],0,24),
-            (T.HeavySnow,[0,0,9,0],0,24),
-            (T.Blizzard,[0,0,5,0],0,24),
-            (T.Storm,[5,0,0,0],13,23),
-            (T.Sandstorm,[0,13,0,0],9,20),
-            (T.Smog,[5,0,0,14],4,10),
-            (T.Heat,[2,20,0,25],10,18),
-            (T.Aurora,[0,0,7,0],20,5),
-            (T.Hail,[2,0,1,0],12,20),
-            (T.AcidRain,[1,0,0,0],0,24),
-            (T.Tornado,[1,0,0,0],13,22),
-            (T.DustDevil,[0,6,0,5],10,18),
-            (T.FireWhirl,[0,1,0,4],11,19),
-            (T.Waterspout,[1,0,1,0],6,20),
-            (T.ElectromagneticStorm,[1,2,1,2],0,24),
+        (T Type,int[] Tickets,int Start,int End,int SnowStart,int SnowEnd,int Min,int Max)[] source=[
+            (T.Clear,[25,30,15,25],0,24,0,24,25,60),
+            (T.Wind,[15,20,10,15],0,24,0,24,28,65),
+            (T.LightRain,[13,1,1,0],0,24,11,17,30,65),
+            (T.Rain,[8,1,1,0],0,24,12,16,25,52),
+            (T.HeavyRain,[5,1,0,0],12,22,12,22,20,42),
+            (T.Rainstorm,[4,0,0,0],13,23,13,23,18,36),
+            (T.LightSnow,[4,0,25,0],18,9,0,24,35,72),
+            (T.Snow,[3,0,15,0],19,8,0,24,30,60),
+            (T.HeavySnow,[2,0,10,0],20,7,0,24,24,48),
+            (T.Blizzard,[1,0,5,0],20,8,0,24,25,46),
+            (T.Storm,[3,0,0,0],13,23,13,23,26,48),
+            (T.Sandstorm,[0,10,0,1],10,20,10,20,26,50),
+            (T.Smog,[10,0,1,10],4,10,4,10,20,45),
+            (T.Heat,[0,20,0,30],10,18,10,18,25,48),
+            (T.Aurora,[0,0,10,0],20,5,20,5,35,68),
+            (T.Hail,[1,0,2,0],12,20,12,20,12,24),
+            (T.AcidRain,[0,0,0,5],0,24,0,24,8,14),
+            (T.Tornado,[3,2,1,3],12,22,12,22,26,48),
+            (T.DustDevil,[0,7,0,0],10,18,10,18,20,40),
+            (T.FireWhirl,[0,7,0,10],11,19,11,19,20,38),
+            (T.Waterspout,[3,1,1,0],6,20,6,20,24,46),
+            (T.ElectromagneticStorm,[0,0,3,1],0,24,0,24,22,42),
         ];
         t.Equal(Enum.GetValues<T>().Length,source.Length,"全部天气有归属");
         C[] climates=[C.Temperate,C.Desert,C.Snow,C.Volcanic];
@@ -71,8 +73,10 @@ internal static class WeatherClimateTests
         {
             var c=climates[k];
             t.Equal(100,table.Pool(c).Count,c+" 全天基础票合计");
-            foreach(var (type,tickets,begin,end) in source)
+            foreach(var (type,tickets,start,stop,snowStart,snowEnd,min,max) in source)
             {
+                int begin=c==C.Snow?snowStart:start,end=c==C.Snow?snowEnd:stop;
+                t.Check(table[type].MinSeconds==min && table[type].MaxSeconds==max,type+" 默认时长");
                 t.Equal(tickets[k],table.Weight(type,c,true,true),c+" "+type+" 基准权重");
                 bool all=c==C.Volcanic && type is T.Smog or T.Heat or T.FireWhirl;
                 for(int h=0;h<24;h++)
@@ -107,43 +111,167 @@ internal static class WeatherClimateTests
         t.Check(table[T.Aurora].InWindow(C.Snow,23.999f) && table[T.Aurora].InWindow(C.Snow,4.999f) &&
             !table[T.Aurora].InWindow(C.Snow,5),"极光跨午夜且五点整关闭");
     }
-    static void Pairs(TestRunner t,WeatherTimetable table)
+    static void Groups(TestRunner t,WeatherTimetable table)
     {
-        (T Root,C Climate,T Second,int Percent)[] pairs=[
-            (T.LightSnow,C.Snow,T.Aurora,25),
-            (T.Snow,C.Snow,T.Aurora,12),
-            (T.Heat,C.Desert,T.DustDevil,20),
-            (T.Heat,C.Desert,T.FireWhirl,5),
-            (T.Sandstorm,C.Desert,T.DustDevil,14),
-            (T.Sandstorm,C.Desert,T.FireWhirl,4),
-            (T.Heat,C.Volcanic,T.DustDevil,12),
-            (T.Heat,C.Volcanic,T.FireWhirl,20),
-            (T.Storm,C.Temperate,T.Tornado,8),
-            (T.Storm,C.Temperate,T.Waterspout,6),
+        (T Root,C Climate,int Chance,WeatherMembers Mix,int Hour)[] expected=[
+            (T.LightSnow,C.Snow,25,new(T.Aurora),23),
+            (T.Snow,C.Snow,12,new(T.Aurora),23),
+            (T.Blizzard,C.Snow,20,new(T.ElectromagneticStorm),23),
+            (T.Storm,C.Temperate,35,new(T.Tornado,T.Waterspout),14),
+            (T.Sandstorm,C.Desert,30,new(T.Heat,T.FireWhirl,T.DustDevil),14)
         ];
-        t.Equal(pairs.Length,table.Pairs.Count,"全部伴随组合");
-        foreach(var (root,c,child,p) in pairs)
+        t.Equal(expected.Length,table.Groups.Count,"五组主天气，没有按排列组合逐项抽取");
+        foreach(var (root,c,chance,mix,hour) in expected)
         {
-            int hour=child==T.Aurora?23:14;
             var rolls=Enumerable.Range(0,100).Select(r=>table.Accompany(root,c,true,true,hour,r)).ToArray();
-            t.Equal(p,rolls.Count(x=>x==child),$"{c} {root} + {child} 条件概率");
+            t.Equal(chance,rolls.Count(x=>x==mix),$"{c} {root} 整组出现的机会");
+            t.Equal(100-chance,rolls.Count(x=>x==default),"未命中时没有零散成员");
+            var labels=Enumerable.Range(0,3).Select(i=>mix[i]).Where(v=>v!=T.Clear);
+            var preview=Ra2Game.PreviewWeather(root+"+"+string.Join("+",labels.Reverse()));
+            t.Equal(mix,preview.Members,"乱序预览按同一组生成");
             var sky=new WeatherState();
-            sky.Set(Ra2Game.PreviewWeather(root+"+"+child));
-            sky.SnapToTarget();
-            t.Equal(root,sky.Type,"组合预览主天气");
-            t.Equal(child,sky.Companion,"组合预览伴随天气");
-            t.Check(child==T.Aurora?sky.AuroraIntensity>0:sky.ColumnType==child && sky.ColumnIntensity>0,"伴随天气有独立强度");
+            sky.Set(preview);sky.SnapToTarget();
+            t.Equal(root,sky.Type,"预览保留主天气");
             var sounds=new List<WeatherBed>();
             WeatherAudioPlan.Collect(new(root,1),sounds);
-            WeatherAudioPlan.AddCompanion(new(child,1),sounds);
-            t.Check(sounds.Count==sounds.Select(b=>b.Key).Distinct().Count(),"伴随天气不重复叠加声道");
+            foreach(var kind in labels)
+            {
+                t.Check(sky.PowerOf(kind)>0,kind+" 独立强度");
+                WeatherAudioPlan.AddCompanion(new(kind,sky.PowerOf(kind)),sounds);
+            }
+            t.Check(sounds.Count==sounds.Select(b=>b.Key).Distinct().Count(),"组合预览没有重复音轨");
             sky.Set(T.Clear);sky.Update(2);
-            t.Check(sky.Type==T.Clear && sky.Companion==T.Clear,"主次天气一并淡出");
+            t.Check(sky.Type==T.Clear && sky.Members==default,"转晴时所有同场效果退出");
+            sky.Set(new WeatherRequest(root,.22f,mix,new(1,1,1)));
+            sky.SnapToTarget();
+            sky.Set(T.Clear);
+            sky.Update(.2f);
+            t.Check(sky.Type==root && labels.All(k=>MathF.Abs(sky.PowerOf(k)-.5f)<.001f),
+                root+" 强成员按较弱主天气的剩余时间淡出");
+            sky.Update(.2f);
+            t.Check(sky.Type==T.Clear && sky.Members==default && labels.All(k=>sky.PowerOf(k)==0),
+                root+" 晴朗第一帧没有残留成员");
         }
-        t.Equal(T.Clear,table.Accompany(T.LightSnow,C.Snow,true,true,12,0),"白天降雪无极光");
-        t.Equal(T.Clear,table.Accompany(T.Storm,C.Temperate,true,false,14,9),"没有开阔水域时不转赠海龙卷概率");
-        t.Equal(T.Clear,table.Accompany(T.Heat,C.Desert,true,false,14,0,false),"已有风柱时不叠加第二根");
-        t.Equal(T.Clear,Ra2Game.PreviewWeather("heat+snow").Companion,"无矛盾组合");
+        t.Equal(default(WeatherMembers),table.Accompany(T.LightSnow,C.Snow,true,true,12,0),"白天降雪无极光");
+        t.Equal(default(WeatherMembers),table.Accompany(T.Blizzard,C.Temperate,true,true,23,0),"常温暴风雪绝不触发电磁风暴");
+        t.Equal(new WeatherMembers(T.Tornado),table.Accompany(T.Storm,C.Temperate,true,false,14,0),"无水只跳过海龙卷");
+        t.Equal(new WeatherMembers(T.Clear,T.Waterspout),table.Accompany(T.Storm,C.Temperate,false,true,14,0),"无地只跳过陆龙卷");
+        t.Equal(new WeatherMembers(T.Heat),table.Accompany(T.Sandstorm,C.Desert,true,false,14,0,false),"其他区域占用风柱时仍有极热");
+        t.Equal(new WeatherMembers(T.Heat,T.Clear,T.DustDevil),table.Accompany(T.Sandstorm,C.Desert,true,false,10,0),"火龙卷时段未到，其他两项不受影响");
+        t.Equal(default(WeatherMembers),table.Accompany(T.Sandstorm,C.Volcanic,true,false,14,0),"火山沙尘暴不继承沙漠风柱");
+        t.Equal(default(WeatherMembers),table.Accompany(T.Heat,C.Desert,true,false,14,0),"极热不会反向触发混合风柱");
+        t.Equal(T.Clear,Ra2Game.PreviewWeather("heat+snow").Companion,"过滤矛盾组合");
+    }
+    static void AcidCooldown(TestRunner t)
+    {
+        ReadBeta();
+        const string fast="[Weather.Schedule]\nFirstGapMin=0\nFirstGapMax=0\nGapMin=1\nGapMax=1\nWarningSeconds=0\n";
+        string acidOnly=string.Concat(Enum.GetValues<T>().Where(x=>x!=T.AcidRain)
+            .Select(x=>$"[Weather.{x}]\nWeight=0\n"));
+        Apply(acidOnly+fast+"[Weather.Clear]\nMinSeconds=1\nMaxSeconds=1\n");
+        var sim=new WeatherScheduler(314);
+        var sky=new WeatherState();
+        double start=-1000,ended=-1000;
+        int count=0;
+        bool valid=true;
+        for(int i=0;i<6000;i++)
+        {
+            double now=i*.125;
+            if(sim.Update(.125f,C.Volcanic,true,false,14,0) is {} req)
+            {
+                if(req.Type==T.AcidRain){start=now;valid&=now-ended>=240;count++;}
+                else if(req.Type==T.Clear)valid&=now-start is >=8 and <=14.125;
+                sky.Set(req);
+            }
+            bool active=sky.Type==T.AcidRain;
+            sky.Update(.125f);
+            if(active && sky.Type==T.Clear)ended=now;
+            if(i==480)Apply("[Weather.Wind]\nWeight.DES=8");
+        }
+        t.Check(valid && count>=3,"固定时刻、仅酸雨票池及热更新下，短酸雨结束后至少 240 秒才可再现");
+        Apply("[Weather.AcidRain]\nCooldownSeconds=0");
+        sim=new WeatherScheduler(314);
+        count=0;
+        for(int i=0;i<600;i++)if(sim.Update(.125f,C.Volcanic,true,false,14,0)?.Type==T.AcidRain)count++;
+        t.Check(count>=4,"关闭冷却后按原始间隔出现");
+        ReadBeta();
+    }
+    static void CombinedForces(TestRunner t)
+    {
+        ReadBeta();
+        Apply("[Weather.FireWhirl]\nTravel=0\nRiseSeconds=.2\n[Weather.DustDevil]\nTravel=0\nRiseSeconds=.2\nLiftWeight=2\n");
+        var w=new GameWorld(56,56);
+        w.ConfigureClimates(C.Desert);
+        var req=Ra2Game.PreviewWeather("sandstorm+heat+firewhirl+dustdevil");
+        w.SetWeather(req);
+        w.SnapWeather();
+        bool placed=w.Vortex.RequestSite(w,T.FireWhirl,new(14.5f,26.5f)) &&
+            w.SecondVortex.RequestSite(w,T.DustDevil,new(38.5f,26.5f));
+        var tank=w.Spawn("gtnk",0,14.5f,26.5f,2,500);
+        var soldier=w.Spawn("gi",0,38.5f,26.5f,2);
+        var far=w.Spawn("gi",0,45.5f,42.5f,2);
+        int hits=0;
+        for(int i=0;i<72;i++)
+        {
+            w.Update(1f/60);
+            hits+=w.VortexImpacts.Count(hit=>hit.Object==soldier.Id && hit.Source==T.DustDevil && hit.Kind==VortexContact.Lift);
+        }
+        t.Check(placed && w.Weather.Type==T.Sandstorm && w.Weather.HeatIntensity>0 &&
+            w.Vortex.Type==T.FireWhirl && w.SecondVortex.Type==T.DustDevil && w.Vortex.Active && w.SecondVortex.Active,
+            "同场沙尘暴、极热、火龙卷与尘卷风同时生效");
+        t.Check(tank.Hp<500 && hits==1 && soldier.IsDead && far.Hp==far.MaxHp,
+            $"两根风柱各自作用，单位不重复更新。火区车辆 {tank.Hp:F1}，尘区卷入 {hits} 次");
+        var overlay=new WeatherOverlay();
+        overlay.SetView(w,650,-220,1,viewWidth:1400,viewHeight:900);
+        overlay.SetLocalSky(w.Weather);
+        overlay.Update(.1f,T.Sandstorm,1,1400,900);
+        t.Check(overlay.VortexPosition.HasValue && overlay.SecondVortexPosition.HasValue &&
+            overlay.VortexPosition!=overlay.SecondVortexPosition,"两根柱各自投影");
+        var old=w.SecondVortex;
+        int generation=old.Generation;
+        var at=old.Center;
+        w.SetWeather(Ra2Game.PreviewWeather("sandstorm+dustdevil"));
+        w.SnapWeather();w.Update(1f/60);
+        t.Check(w.Vortex==old && old.Generation==generation && old.Center==at && !w.SecondVortex.Active,
+            "第一根消散后第二根不跳位、不重新生成");
+        w.SetWeather(T.Clear);w.SnapWeather();w.Update(.1f);
+        t.Check(!w.Vortex.Active && !w.SecondVortex.Active && w.Weather.Members==default,"天气结束清除两根风柱");
+        foreach(float axis in new[]{20f,96f})
+        foreach(float height in new[]{150f,260f,405f})
+        {
+            float foot=axis+8.25f;
+            var cv=WeatherOverlay.DepthConversion(axis,720,foot,height,1.5f);
+            float local=(axis+4.5f-axis)*45/720*cv.X+cv.Y;
+            t.Check(Math.Abs(local-(axis+4.5f-foot)*45/height)<.0001f,"共享场景深度转换到各柱局部深度");
+        }
+        ReadBeta();
+        var coastal=new GameWorld(48,48);
+        coastal.FillTerrain(24,0,24,48,TerrainType.Water);
+        coastal.ConfigureClimates(C.Temperate);
+        coastal.SetWeather(Ra2Game.PreviewWeather("storm+tornado+waterspout"));
+        coastal.SnapWeather();
+        for(int i=0;i<120;i++)coastal.Update(.05f);
+        t.Check(coastal.Vortex is {Type:T.Tornado,Active:true} && coastal.SecondVortex is {Type:T.Waterspout,Active:true} &&
+            coastal.Vortex.Suitable(coastal,coastal.Vortex.Center,false) &&
+            coastal.SecondVortex.Suitable(coastal,coastal.SecondVortex.Center,true),"暴风雨陆龙卷与海龙卷分别在陆地和开阔水面");
+        var inland=new GameWorld(24,24);
+        inland.FillTerrain(8,8,2,2,TerrainType.Water);
+        inland.ConfigureClimates(C.Temperate);
+        inland.SetWeather(Ra2Game.PreviewWeather("storm+waterspout+tornado"));
+        inland.SnapWeather();inland.Update(.05f);
+        t.Check(inland.Weather.Type==T.Storm && inland.Vortex.Active && !inland.SecondVortex.Active &&
+            !inland.Weather.Members.Contains(T.Waterspout),"小池塘不足以生成同场海龙卷");
+        var snow=new GameWorld(36,36);
+        snow.ConfigureClimates(C.Snow);
+        snow.SetWeather(Ra2Game.PreviewWeather("blizzard+electromagneticstorm"));
+        snow.SnapWeather();
+        var em=new WeatherOverlay();
+        em.SetView(snow,400,-160,1,viewWidth:800,viewHeight:520);
+        em.SetLocalSky(snow.Weather);
+        for(int i=0;i<500;i++)em.Update(.05f,T.Blizzard,1,800,520);
+        t.Check(snow.Weather.Type==T.Blizzard && snow.Weather.ElectricIntensity>0 && em.PulseVersion>0 &&
+            em.StrikeVersion>0 && em.ThunderVersion>0,"暴风雪保留降雪并触发放电、闪电与雷声");
+        ReadBeta();
     }
     static void CliffMotion(TestRunner t)
     {
@@ -284,12 +412,35 @@ internal static class WeatherClimateTests
     }
     static void Mixed(TestRunner t)
     {
-        C[] expected=[C.Temperate,C.Desert,C.Snow,C.Temperate,C.Volcanic,C.Snow];
+        C[] expected=[C.Temperate,C.Desert,C.Snow,C.Temperate,C.Desert,C.Snow];
         for(int i=0;i<expected.Length;i++)
         {
             var v=FrontierMap.LandViews[i];
             t.Equal(expected[i],FrontierMap.Climate(v.X,v.Y),"五境前哨 "+v.Label);
         }
+        var frontier=new GameWorld(FrontierMap.Width,FrontierMap.Width);
+        var rules=new FrontierRules();
+        frontier.ConfigureClimates(C.Temperate,null,FrontierMap.WeatherZones(rules),17);
+        var areas=frontier.Climates!;
+        var (_,dx,dy)=FrontierMap.LandViews[1];
+        var (vx,vy)=FrontierMap.Volcano;
+        var desert=areas.At(dx,dy);
+        t.Check(desert.Climate==C.Desert && areas.For(C.Volcanic)==null &&
+            ReferenceEquals(desert.Schedule,areas.At(vx,vy).Schedule),"火山和沙漠只排一次天气及预报");
+        bool continuous=true;
+        for(int i=0;i<=40;i++)
+            continuous &= ReferenceEquals(desert,areas.At(dx+(vx-dx)*i/40,dy+(vy-dy)*i/40));
+        t.Check(continuous,"沙漠到火山跨过灰土边界时天气区连续");
+        foreach(var kind in new[]{T.Sandstorm,T.Heat,T.Wind,T.Clear})
+        {
+            desert.Sky.Set(kind);
+            desert.Sky.SnapToTarget();
+            t.Check(frontier.WeatherAt(vx,vy).Type==kind &&
+                ReferenceEquals(desert.Sky,frontier.WeatherAt(vx,vy)),"火山实时共用沙漠天气 "+kind);
+        }
+        var separate=rules.Apply(UnitRules.ParseSections("[Frontier]\nVolcanoSharesDesertWeather=no"));
+        t.Equal(C.Volcanic,FrontierMap.WeatherZones(separate)(vx,vy),"可恢复独立灰土气候");
+        t.Equal(C.Desert,FrontierMap.WeatherZones(separate)(dx,dy),"恢复后沙漠气候不变");
         var world=new GameWorld(32,32);
         world.FillTerrain(2,2,3,3,TerrainType.Water);
         world.FillTerrain(26,24,1,2,TerrainType.Water);
@@ -298,7 +449,7 @@ internal static class WeatherClimateTests
         t.Check(map.Default.HasOpenWater && !map.For(C.Volcanic)!.HasOpenWater,"3×3 连片水面才可能生成海龙卷");
         var wet=world.Spawn("gi",Scenario.PlayerOwner,9.5f,11.5f,2);
         var dry=world.Spawn("gi",Scenario.PlayerOwner,22.5f,11.5f,2);
-        foreach(var k in new[]{T.LightRain,T.Rain,T.HeavyRain,T.Rainstorm,T.Storm,T.AcidRain,T.Hail,
+        foreach(var k in new[]{T.LightRain,T.Rain,T.HeavyRain,T.Rainstorm,T.Storm,T.Hail,
             T.LightSnow,T.Snow,T.HeavySnow,T.Blizzard,T.Waterspout})
         {
             world.SetWeather(k,1);world.SnapWeather();
@@ -306,8 +457,12 @@ internal static class WeatherClimateTests
             t.Equal(T.Clear,world.WeatherAt(22,11).Type,"火山阻止手动降水 "+k);
         }
         world.SetWeather(T.AcidRain);world.SnapWeather();
+        t.Equal(T.AcidRain,world.WeatherAt(22,11).Type,"火山允许独立的酸雨例外");
+        Apply("[Weather.Schedule]\nVolcanicAcidRain=no");
+        world.SetWeather(T.AcidRain);world.SnapWeather();
         for(int i=0;i<60;i++)world.Update(1f/60);
-        t.Check(wet.Hp<wet.MaxHp && dry.Hp==dry.MaxHp,"酸雨伤害按单位所在格结算");
+        t.Check(wet.Hp<wet.MaxHp && dry.Hp==dry.MaxHp,"关闭酸雨例外时按单位所在格结算");
+        ReadBeta();
         var moon=new GameWorld(9,9);
         moon.ConfigureClimates(C.Lunar);
         moon.SetWeather(T.Wind);moon.SnapWeather();
@@ -325,7 +480,7 @@ internal static class WeatherClimateTests
         map.Advance(.01f,15,0);
         world.SnapWeather();
         world.Update(.05f);
-        t.Equal(1,map.All.Count(z=>z.Sky.ColumnType!=T.Clear),"同一地图一次只有一个物理风柱");
+        t.Equal(1,map.All.Count(z=>z.Sky.ColumnType!=T.Clear),"独立风柱一次只给一个气候区分配名额");
         t.Check(world.Vortex.Active && map.At((int)world.Vortex.Center.X,(int)world.Vortex.Center.Y).Climate==map.ColumnClimate,
             "自动风柱在自己的气候区生成");
         t.Check(!world.Vortex.Suitable(world,new(21,15),false),"自动风柱不能穿出气候区");
@@ -355,46 +510,46 @@ internal static class WeatherClimateTests
         Apply("[Weather.Schedule]\nEnabled=no\n");
         t.Equal(T.Clear,sim.Update(.1f,"SNO",hour:4.99f)?.Type,"关闭排程后收晴");
         ReadBeta();
-        Apply("[Weather.Heat]\nPair.DES.DustDevil=100\nPair.DES.FireWhirl=100\n");
-        t.Equal(50,Enumerable.Range(0,100).Count(r=>WeatherEvents.Schedule.Accompany(T.Heat,C.Desert,true,false,14,r)==T.FireWhirl),
-            "伴随概率超额按比例分配");
+        Apply("[Weather.Sandstorm]\nMix.DES=100\nMixMembers.DES=DustDevil,Heat");
+        t.Equal(new WeatherMembers(T.Heat,T.Clear,T.DustDevil),WeatherEvents.Schedule.Accompany(T.Sandstorm,C.Desert,true,false,14,99),
+            "单一概率、成员筛选和顺序不随 INI 排列改变");
+        Apply("[Weather.Sandstorm]\nMixMembers.DES=Heat,FireWhirl,DustDevil\nMix.DES=0");
+        t.Equal(default(WeatherMembers),WeatherEvents.Schedule.Accompany(T.Sandstorm,C.Desert,true,false,14,0),"单组可关闭");
         Apply("[Weather.Schedule]\nCompanions=no\n");
-        t.Equal(T.Clear,WeatherEvents.Schedule.Accompany(T.Heat,C.Desert,true,false,14,0),"可关闭伴随天气");
+        t.Equal(default(WeatherMembers),WeatherEvents.Schedule.Accompany(T.Storm,C.Temperate,true,true,14,0),"可整体关闭伴随天气");
         ReadBeta();
-        var all=new HashSet<(T,C,T)>();
+        var all=new HashSet<(T,C,WeatherMembers)>();
         foreach(var c in new[]{C.Temperate,C.Desert,C.Snow,C.Volcanic})
         {
             var timeline=new WeatherScheduler(141+(int)c);
             bool valid=true,unexpected=false;
-            (T,T)? announced=null;
+            (T,WeatherMembers)? announced=null;
             T current=T.Clear;
             for(int tick=0;tick<600000;tick++)
             {
                 float hour=(tick%480)*.05f;
                 var req=timeline.Update(.5f,c,true,true,hour,.1f);
-                if(timeline.Warning is {} warning)announced=(warning.Type,warning.Companion);
+                if(timeline.Warning is {} warning)announced=(warning.Type,warning.Members);
                 else if(announced!=null)
                 {
-                    unexpected|=req==null || announced!=(req.Value.Type,req.Value.Companion);
+                    unexpected|=req==null || announced!=(req.Value.Type,req.Value.Members);
                     announced=null;
                 }
                 if(req is not {} next)continue;
                 if(next.Type!=T.Clear && current!=next.Type)
                 {
                     valid&=WeatherEvents.Schedule.Weight(next.Type,c,true,true,hour)>0;
-                    if(next.Companion!=T.Clear)
-                    {
-                        all.Add((next.Type,c,next.Companion));
-                        valid&=WeatherEvents.Schedule.Weight(next.Companion,c,true,true,hour)>0;
-                    }
+                    all.Add((next.Type,c,next.Members));
+                    for(int j=0;j<WeatherMembers.Capacity;j++)
+                        if(next.Members[j]!=T.Clear)valid&=WeatherEvents.Schedule.Weight(next.Members[j],c,true,true,hour)>0;
                 }
                 current=next.Type;
             }
             t.Check(valid,c+" 实际到达时仍满足时间窗");
             t.Check(!unexpected,c+" 预警后兑现相同组合");
         }
-        foreach(var pair in WeatherEvents.Schedule.Pairs)
-            t.Check(all.Contains((pair.Main,pair.Climate,pair.Companion)),pair.Key+" 可自然排出");
+        foreach(var group in WeatherEvents.Schedule.Groups)
+            t.Check(all.Contains((group.Main,group.Climate,group.Members)),group.Main+" "+group.Key+" 可自然同场排出全部成员");
     }
 }
 #endif

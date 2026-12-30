@@ -56,7 +56,7 @@ internal static class MineralMapTests
             ["GemsPerCell"]="60", ["DensityLevels"]="6", ["FallbackIfEmpty"]="no"
         }));
         var custom = new GameWorld(24,24);
-        overrideRules.SeedEmptyMap(custom,(4,4),(16,16),4);
+        overrideRules.SeedStarterFields(custom,(4,4),(16,16),4,skirmish:true);
         t.Check(!custom.OreCells().Any(), "可以关闭空图补矿");
         t.Check(overrideRules.Restore(custom,map) && custom.OreAt(4,4)==12 && custom.OreAt(5,4)==0 &&
             custom.OreAt(6,4)==10 && custom.IsGemCell(6,4) && custom.OreAt(7,4)==12,
@@ -82,10 +82,40 @@ internal static class MineralMapTests
         coast.FillTerrain(0,0,58,4,TerrainType.Water);
         coast.FillTerrain(14,0,1,36,TerrainType.Rock);
         coast.FillTerrain(42,0,1,36,TerrainType.Water);
-        rules.SeedEmptyMap(coast,(5,7),(50,7),4);
+        rules.SeedStarterFields(coast,(5,7),(50,7),4,skirmish:false);
         t.Check(coast.OreCells().Count()==82 && coast.OreCells().All(c=>
             (c.X<14 || c.X>42) && coast.IsPassable(c.X,c.Y) && c.Amount==40),
             "空图按双方可达陆地各补一片完整菱形，不越过海峡、岩壁或地图边缘");
+
+        var starts = new[] { new MapWaypoint { Index=0, X=8, Y=9 }, new MapWaypoint { Index=1, X=46, Y=9 } };
+        var sparse = MapFile.CreateTerrain("sparse","TEMPERATE",30,30,new MapTileEntry[59*30],starts);
+        sparse.SetRuntimeOverlay(5,8,"GEM01",new object());
+        for(int i=0;i<6;i++) sparse.SetRuntimeOverlay(24+i,24,"TIB01",new object());
+        GameWorld Deploy(bool skirmish)
+        {
+            var w = new GameWorld(59,59);
+            MapScenario.Build(w,sparse,Faction.Allied,skirmish);
+            return w;
+        }
+        var supplied = Deploy(true);
+        t.Check(supplied.OreCells().Count()==89 && supplied.OreCells().Count(c=>c.X<20)==42 &&
+            supplied.OreCells().Count(c=>c.X>35)==41 && supplied.IsGemCell(5,8) && supplied.OreAt(5,8)==80 &&
+            starts.All(s=>!supplied.OreCells().Any(c=>(uint)(c.X-s.X)<4 && (uint)(c.Y-s.Y)<4)),
+            "七格矿遭遇战双方各补一片，保留原宝石和两侧基地占地");
+        t.Equal(7,Deploy(false).OreCells().Count(),"同一份稀疏地图作为战役保留原矿量");
+        sparse.SetRuntimeOverlay(30,24,"TIB01",new object());
+        t.Equal(8,Deploy(true).OreCells().Count(),"达到八格的遭遇战不重复补矿");
+        static int Supplied(int minimum)
+        {
+            var settings = new RuleRow(new Dictionary<string,string>
+                { ["SkirmishMinCells"]=minimum.ToString(), ["FallbackRadius"]="1" });
+            var w = new GameWorld(59,59);
+            w.AddGemField(27,24,0,7);
+            new MineralMap(settings).SeedStarterFields(w,(8,9),(46,9),4,skirmish:true);
+            return w.OreCells().Sum(c=>c.Amount);
+        }
+        t.Check(Supplied(0)==7 && Supplied(1)==7 && Supplied(2)==407,
+            "少矿阈值可禁用或调整，补矿沿用半径配置且不改变原有宝石丰度");
     }
 
     // Seven actual map tiles. The last byte of the eight-cell ore strip is outside the footprint.

@@ -11,6 +11,14 @@ public sealed record TransportSettings
 {
     public static TransportSettings Active { get; private set; } = new();
     public bool Enabled { get; init; } = true;
+    public bool RearQueue { get; init; } = true;
+    public float QueueDistance { get; init; } = 1.65f;
+    public float QueueGap { get; init; } = 1f;
+    public float QueueArrival { get; init; } = .4f;
+    public float QueueClearance { get; init; } = 1.25f;
+    public float QueueRetry { get; init; } = .35f;
+    public float BoardingDrawRange { get; init; } = 3.2f;
+    internal bool UsesQueue => Enabled && RearQueue;
     public float Approach { get; init; } = .54f;
     public float Tolerance { get; init; } = .82f;
     public float TransferSeconds { get; init; } = .24f;
@@ -26,6 +34,13 @@ public sealed record TransportSettings
     public TransportSettings Apply(Dictionary<string,string> row) => this with
     {
         Enabled=UnitRules.TryParseFlag(row,"Enabled",out bool on)?on:Enabled,
+        RearQueue=UnitRules.TryParseFlag(row,"RearQueue",out bool rear)?rear:RearQueue,
+        QueueDistance=Read(row,"QueueDistance",QueueDistance,1f,3f),
+        QueueGap=Read(row,"QueueGap",QueueGap,.5f,3f),
+        QueueArrival=Read(row,"QueueArrival",QueueArrival,.1f,1f),
+        QueueClearance=Read(row,"QueueClearance",QueueClearance,.5f,2.5f),
+        QueueRetry=Read(row,"QueueRetry",QueueRetry,.1f,2f),
+        BoardingDrawRange=Read(row,"BoardingDrawRange",BoardingDrawRange,0,6f),
         Approach=Read(row,"Approach",Approach,.25f,1.2f),
         Tolerance=Read(row,"Tolerance",Tolerance,.4f,1.2f),
         TransferSeconds=Read(row,"TransferSeconds",TransferSeconds,0,.35f),
@@ -44,6 +59,13 @@ public readonly record struct TransportDoor(Vector2 Center, Vector2 Normal, floa
 {
     // 门位和接驳寻路使用原有的门口坐标。模型的显示偏移只由 RenderFootOffset 换算。
     internal static Vector2 FootOffset(Unit p) => p.IsVehicle?Vector2.Zero:new Vector2(.5f);
+    public static Vector2 Rear(Unit host)
+    {
+        var (sin,cos)=MathF.SinCos(host.BodyAngle);
+        return new(-cos,-sin);
+    }
+    internal static bool Aligned(Vector2 direction,Vector2 axis) =>
+        Vector2.Dot(direction,axis)>=.90f*direction.Length();
     public Vector2 Port => Center + Normal*Offset;
     public Vector2 Approach => Port + Normal*TransportSettings.Active.Approach;
     public static bool SideDoors(Unit host) =>
@@ -73,9 +95,9 @@ public readonly record struct TransportDoor(Vector2 Center, Vector2 Normal, floa
     internal static TransportDoor Default(Unit host,Vector2 from,bool opposite)
     {
         var center=new Vector2(host.X,host.Y);
-        var (sin,cos)=MathF.SinCos(host.BodyAngle);
         bool sides=SideDoors(host);
-        var axis=sides?new Vector2(-sin,cos):new Vector2(-cos,-sin);
+        var rear=Rear(host);
+        var axis=sides?new Vector2(rear.Y,-rear.X):rear;
         if(sides && (Vector2.Dot(from-center,axis)<0 ^ opposite))axis=-axis;
         float offset=UnitRules.Get(host.Type)?.DoorOffset ?? (host.IsNaval?.94f:sides?.45f:.57f);
         return new(center,axis,offset);
@@ -105,6 +127,9 @@ public sealed partial class Unit
     private Unit? _enteringHost;
     private bool _turningRamp;
     public bool ShowingEntry => IsLoaded && _enteringHost is { IsDead:false, IsLoaded:false } && !IsDead && _transferLeft>0;
+    // EnterTransport 会先清空候乘指令，进舱插值结束前仍由同一个载具遮挡。
+    public Unit? BoardingHost => ShowingEntry ? _enteringHost :
+        !IsDead && !IsLoaded && BoardingTransport is { IsDead:false, IsLoaded:false } host ? host : null;
     public float LoadFlash => _flashLeft<=0 || IsDead || IsLoaded ? 0 :
         TransportSettings.Active.LoadFlashStrength * Math.Clamp(_flashLeft/Math.Max(.001f,TransportSettings.Active.LoadFlashSeconds),0,1);
 
@@ -126,7 +151,7 @@ public sealed partial class Unit
     {
         if(_turningRamp || State==UnitState.Moving)return false;
         var direction=landing-door.Center;
-        if(Vector2.Dot(direction,door.Normal)>=.90f*direction.Length())return true;
+        if(TransportDoor.Aligned(direction,door.Normal))return true;
         _turningRamp=true;
         float delta=MathF.Atan2(direction.Y,direction.X)-MathF.Atan2(door.Normal.Y,door.Normal.X);
         _bodyAngle=RotateTowards(_bodyAngle,_bodyAngle+delta,_bodyStepRate*dt);
@@ -194,9 +219,17 @@ public sealed partial class GameWorld
         if (host.IsNaval && !CanStepOntoShip(p,host))
             return delta.LengthSquared()<=BoardingRange*BoardingRange;
         float r=TransportSettings.Active.Tolerance;
-        var local=pos-TransportDoor.FootOffset(p);
+        var local=pos-(TransportSettings.Active.UsesQueue ? Vector2.Zero : TransportDoor.FootOffset(p));
         return Vector2.Dot(local-door.Center,door.Normal)>0 &&
             (Vector2.DistanceSquared(local,door.Approach)<=r*r || Vector2.DistanceSquared(local,door.Port)<=r*r);
+    }
+
+    // 岸点与队位使用相同的滩涂代价，避免把能涉水的乘员派到更深的一排。
+    private float BeachPenalty(Vector2 pos)
+    {
+        int x=(int)pos.X, y=(int)pos.Y;
+        return Sea is {} sea && sea.KindAt(x,y)==WaterKind.Beach
+            ? 2.1f*sea[x,y].BeachRow+1.35f*sea.DepthAt(pos.X,pos.Y) : 0;
     }
 
     // 只在装卸时搜索。沿用地形、载具占格和步兵 2×2 小格判定。两侧门分别评估。
@@ -207,7 +240,7 @@ public sealed partial class GameWorld
         var from=new Vector2(p.X,p.Y);
         bool sides=TransportDoor.SideDoors(host);
         bool shore=host.IsNaval && !CanStepOntoShip(p,host);
-        var shift=shore?Vector2.Zero:TransportDoor.FootOffset(p);
+        var shift=shore || boarding && TransportSettings.Active.UsesQueue ? Vector2.Zero : TransportDoor.FootOffset(p);
         int n=p.IsVehicle?1:2, radius=BoardingSearchRadius*n;
         int cx=(int)host.X*n, cy=(int)host.Y*n;
         float best=float.PositiveInfinity;
@@ -233,8 +266,7 @@ public sealed partial class GameWorld
                     // 宽潮滩最外排虽然可通行，画面上仍在水里。优先对准干滩，避免落在艇底。
                     float gap=delta.Length()-(door.Offset+(p.IsVehicle?1.05f:.72f));
                     cost=.13f*cost+gap*gap;
-                    if(Sea is {} sea && sea.KindAt(i/n,j/n)==WaterKind.Beach)
-                        cost+=2.1f*sea[i/n,j/n].BeachRow+1.35f*sea.DepthAt(pos.X,pos.Y);
+                    cost+=BeachPenalty(pos);
                 }
                 if(boarding && !shore && cost>TransportSettings.Active.Tolerance*TransportSettings.Active.Tolerance)continue;
                 if(boarding)cost+=.24f*Vector2.Distance(pos,from);

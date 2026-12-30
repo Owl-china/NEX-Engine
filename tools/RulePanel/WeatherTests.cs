@@ -47,6 +47,15 @@ static class WeatherTests
             plan.Weight(Nex.Core.WeatherType.Rain,Nex.Core.WeatherClimate.Temperate,true,true,5)==0 &&
             plan.Weight(Nex.Core.WeatherType.Rain,Nex.Core.WeatherClimate.Volcanic,true,true,23)==0,
             "未保存的跨夜时段与火山禁雨");
+        book.Import("""{"Weather.Sandstorm/Mix.DES":100,"Weather.Sandstorm/MixMembers.DES":["Heat","FireWhirl","DustDevil"],"Weather.Sandstorm/Enabled":true,"Weather.Sandstorm/Theaters":["DES"],"Weather.Sandstorm/Weight":10,"Weather.Sandstorm/Weight.DES":10,"Weather.Sandstorm/StartHour":10,"Weather.Sandstorm/EndHour":20}""");
+        var mixed=book.DraftSchedule();
+        var sand=mixed.GroupFor(Nex.Core.WeatherType.Sandstorm,Nex.Core.WeatherClimate.Desert);
+        Check(sand is {Percent:100} && sand.Value.Members.Contains(Nex.Core.WeatherType.Heat) &&
+            sand.Value.Members.Contains(Nex.Core.WeatherType.DustDevil) &&
+            sand.Value.Members.Contains(Nex.Core.WeatherType.FireWhirl),"多成员名单共享一个概率");
+        book.Import("""{"Weather.Sandstorm/MixMembers.DES":["Heat"]}""");
+        Check(book.DraftSchedule().GroupFor(Nex.Core.WeatherType.Sandstorm,Nex.Core.WeatherClimate.Desert)?.Members==
+            new Nex.Core.WeatherMembers(Nex.Core.WeatherType.Heat),"只勾选一个成员不改组概率");
         book.Import(baseline);
         Check(JsonSerializer.Deserialize<JsonElement>(baseline).EnumerateObject().Select(p=>p.Name).ToHashSet().SetEquals(ids),"预设字段");
         Check(book.Import(baseline)==0 && !store.Changes.Any(),"载入当前预设不产生覆盖");

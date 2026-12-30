@@ -55,6 +55,15 @@ public sealed partial class Ra2Game
             _unitPicks.Sprite(unit,tex.Coverage,left,top,width,height,sx,sy,sw,sh,unit.VortexTumble,feetX,pivotY);
             return;
         }
+        if(unit.IsNaval && _fleet.TryGetValue(unit,out var track) && track.Swimmer is {} swimmer)
+        {
+            var bounds=tex.OpaqueBounds;
+            _unitPicks.Anchor(unit,feetX,top+(bounds.Top+bounds.Bottom)*.5f*Zoom);
+            Renderer.DrawLitUnit(tex,sx,sy,sw,sh,left,top,width,height,LightAtUnit(unit),
+                waterCover:swimmer.Wake.Cover);
+            _unitPicks.Sprite(unit,tex.Coverage,left,top,width,height,sx,sy,sw,sh);
+            return;
+        }
         if(unit.Swimming)
         {
             float wave=MathF.Sin(_sea.Time*3.15f+unit.Id)*.65f;

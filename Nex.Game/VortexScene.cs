@@ -33,7 +33,7 @@ public sealed partial class Ra2Game
         _windShapes.Clear();
         _windRemnants.Clear();
         _windTraces.Clear();
-        _traceGeneration=_traceIndex=0;
+        _traceIndex=0;
         for (int i=0;i<_decorations.Count;i++)
         {
             var d=_decorations[i];
@@ -47,12 +47,13 @@ public sealed partial class Ra2Game
 
     private void StepWindScene(float dt)
     {
-        var field=_world.Vortex;
         float now=_world.MatchSeconds;
-        MarkWindTrail(field,now);
+        MarkWindTrail(_world.Vortex,now);
+        if(_world.SecondVortex.Active)MarkWindTrail(_world.SecondVortex,now);
         for(int i=_windRemnants.Count-1;i>=0;i--)
         {
             var a=_windRemnants[i];
+            var field=_world.VortexFor(a.Hit.Source);
             if(a.Air is {} air)
             {
                 if(air.Step(field,dt))_windRemnants.RemoveAt(i);
@@ -61,7 +62,7 @@ public sealed partial class Ra2Game
             if(a.Fall is { Still:false } tree)
             {
                 float distance=V.Distance(a.Hit.Point,field.Center);
-                bool same=a.Generation==field.Generation;
+                bool same=a.Hit.Source==field.Type && a.Generation==field.Generation;
                 float force=same ? field.ForceAt(distance) : 0;
                 float load=a.Rule.LiftWeight*WeatherEvents.TreeFall.TreeLoad;
                 float lift=same && VortexFlight.CanLift(field,distance,load,out float up) ? up : 0;
@@ -73,7 +74,7 @@ public sealed partial class Ra2Game
             }
             if(now-a.Start>=a.Life)_windRemnants.RemoveAt(i);
         }
-        _wildlife?.StepWind(field,dt);
+        _wildlife?.StepWind(_world.Vortex,dt);
         foreach(var hit in _world.VortexImpacts)AddWindContact(hit,now);
     }
 
@@ -89,7 +90,7 @@ public sealed partial class Ra2Game
         if(hit.Kind==VortexContact.Eject || hit.Kind==VortexContact.Lift && hit.Height>0)return;
         if(WeatherEvents.Find(hit.Source) is not {Impact:var rule})return;
         var a=new WindRemnant(hit,now,rule);
-        var field=_world.Vortex;
+        var field=_world.VortexFor(hit.Source);
         a.Generation=field.Generation;
         a.Life=.82f;
         a.Flow=field.Heading;

@@ -59,7 +59,7 @@ internal partial class Editor:Window
     {
         int Order(Field field)
         {
-            if(p.Group==NavalTuning.Category)return 0;
+            if(p.Group==NavalTuning.Category || p.SourceName==Nex.Core.VolcanoTuning.FileName)return 0;
             if(p.Module=="Rules")
             {
                 if(!movement && field.Layout)return 3;
@@ -199,6 +199,7 @@ internal partial class Editor:Window
             .ThenByDescending(p=>Contains(p.Title,term)).ThenByDescending(p=>Contains(p.English,term)).ThenBy(p=>Array.IndexOf(Categories,p.Group))
             .ThenBy(p=>Array.IndexOf(new[]{"Skirmish","Easy","Normal","Hard","Nightmare"},p.Code) is int i && i>=0?i:10)
             .ThenBy(p=>p.Group==NavalTuning.Category?NavalTuning.Order(p.Code):0)
+            .ThenBy(p=>p.SourceName==Nex.Core.VolcanoTuning.FileName?VolcanoPanel.Order(p.Code):0)
             .ThenBy(p=>p.Title).ToArray();
         Total.Text=pages.Length.ToString();Objects.ItemsSource=pages;
         if(pages.Length>0){Objects.SelectedItem=target??pages.FirstOrDefault(p=>p.Code==keep)??pages[0];Objects.ScrollIntoView(Objects.SelectedItem);}
@@ -241,7 +242,7 @@ internal partial class Editor:Window
         weatherInputs.Clear();weatherInvalid.Clear();
         PrepareRows(filtering);
         rowsToShow=entries;rowsShown=0;moreRows=null;spans.Clear();
-        AppendRows(module=="Weather"?16:12);
+        AppendRows(!preview && page?.SourceName==Nex.Core.VolcanoTuning.FileName ? entries.Count : module=="Weather"?16:12);
         RenderPreview();
         if(current.Count==0)Fields.Children.Add(new TextBlock{Text=preview?"没有待输出的改动":"未找到匹配属性",Margin=new Thickness(20),Foreground=Grey});
         Rows.ScrollToTop();
@@ -465,7 +466,7 @@ internal partial class Editor:Window
         if(keys.Length+missing.Count>0)throw new Exception("未翻译字段或选项 "+string.Join(",",keys.Concat(missing).Take(10)));
         return $"中文字段 {fields.Count}，未翻译键名 {keys.Length}，未翻译选项 {missing.Count}，可选覆盖 {fields.Count(f=>f.Pending)}";
     }
-    internal bool TestSelection(string? folder)
+    internal bool TestSelection(string? folder,bool weatherOnly=false,bool gyreOnly=false)
     {
         void Shot(string id,int w,int h)
         {
@@ -479,6 +480,9 @@ internal partial class Editor:Window
             using var stream=File.Create(Path.Combine(folder,id+".png"));encoder.Save(stream);
         }
         string Contents()=>string.Join("\n",CodeScroll.Items.Cast<PreviewLine>().Select(l=>l.Key+l.Text));
+        if(gyreOnly){TestGyreUi(Shot);return true;}
+        if(weatherOnly){TestWeatherUi(Shot);return true;}
+        TestVolcanoUi(Shot);
         TestGyreUi(Shot);
         TestWeatherUi(Shot);
         TestStudio(Shot,folder);

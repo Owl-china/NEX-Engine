@@ -232,7 +232,7 @@ sealed class Store
     public readonly Dictionary<string,string[]> Lists=new(Eq);
     static readonly Dictionary<string,string> Titles=new(Eq)
     {
-        ["GyreSpawn"]="漩涡随机刷新",["GyreDrift"]="漩涡移动与停留",
+        ["GyreSpawn"]="漩涡随机刷新",["GyreDrift"]="漩涡移动与停留",["GyreAudio"]="漩涡音效",
         ["Easy"]="简单",["Normal"]="中等",["Hard"]="困难",["Nightmare"]="噩梦",["Skirmish"]="全局策略",
         ["Allied"]="盟军编制",["Soviet"]="苏军编制",["Allied.Nightmare"]="盟军 · 噩梦",["Soviet.Nightmare"]="苏军 · 噩梦",
         ["Allied.Easy"]="盟军 · 简单",["Soviet.Easy"]="苏军 · 简单",["Frontier"]="五境前哨",
@@ -250,7 +250,10 @@ sealed class Store
             var dir=Path.Combine(Root,sub);
             if(Directory.Exists(dir))
                 foreach(string file in Directory.EnumerateFiles(dir).Where(f=>Path.GetExtension(f).ToLowerInvariant() is ".ini" or ".json").Order())
+                {
+                    if(sub==@"Nex.Game\Assets\Volcanic" && VolcanoPanel.IsAtlas(file))continue;
                     Files.Add(new(file));
+                }
         }
         string keyboard=Path.Combine(Root,@"assets\YR\MixFiles\langmd\keyboardmd.ini");
         if(File.Exists(keyboard))Files.Add(new(keyboard));

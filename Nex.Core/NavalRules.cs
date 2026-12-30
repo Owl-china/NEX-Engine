@@ -14,6 +14,7 @@ public sealed class NavalRules
 {
     public GyreSpawnRules Spawn { get; } = new();
     public GyreDriftRules Drift { get; } = new();
+    public GyreAudioRules Audio { get; } = new();
     public static NavalRules Active { get; private set; } = new();
     public static void Reset() => Active = new();
     private readonly Dictionary<string,float> _weights = new(StringComparer.OrdinalIgnoreCase);
@@ -60,6 +61,7 @@ public sealed class NavalRules
     {
         Spawn.Apply(sections);
         Drift.Apply(sections);
+        Audio.Apply(sections);
         static bool Number(string? raw, out float n) =>
             float.TryParse(raw,NumberStyles.Float,CultureInfo.InvariantCulture,out n) && float.IsFinite(n);
         if (sections.TryGetValue("ShipWeights",out var ships))

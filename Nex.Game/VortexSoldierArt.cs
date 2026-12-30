@@ -23,7 +23,7 @@ public sealed partial class Ra2Game
         var pose=loss.RenderFigure(f);
         if(pose.Figure==WindFigure.Tumbling)
             DrawAirborneSoldier(loss.Owner,pose,x,y,_unitLighting.Sample(p.X,p.Y,0));
-        if(pose.Dust>0)DrawTumbleVeil(pose,x,y);
+        if(pose.Dust>0)DrawTumbleVeil(pose,x,y,loss.Source);
         if(loss.Fire>0)DrawWindFire(x,y-5*Zoom,.67f*Zoom,loss.Fire,loss.Id);
     }
 
@@ -41,11 +41,11 @@ public sealed partial class Ra2Game
     }
 
     // 在原单位所在深度卷出一小股尘雾，交接窗口由模拟时钟给出，所有画质都保留中心遮挡。
-    private void DrawTumbleVeil(WindFigurePose p,float x,float y)
+    private void DrawTumbleVeil(WindFigurePose p,float x,float y,WeatherType source)
     {
         float z = Zoom, a = p.Dust, phase = p.Time*14 + p.Seed*Tau;
         y -= 10*z;
-        Vector3 dust = _world.Vortex.Type switch
+        Vector3 dust = source switch
         {
             WeatherType.Waterspout => new(.60f,.73f,.76f),
             WeatherType.FireWhirl => new(.46f,.31f,.21f),

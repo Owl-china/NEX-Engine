@@ -53,8 +53,12 @@ public static partial class RainPools
 internal sealed partial class WeatherOverlay
 {
     private enum Touch { Drop, Boot, Wheel }
-    private readonly record struct Patch(PoolSite Site, float Radius, float Opacity)
+    private readonly record struct Patch(PoolSite Site, float Radius, float Opacity) : IHitRegion
     {
+        public (float Left, float Top, float Right, float Bottom) Bounds =>
+            (Site.X - Radius, Site.Y - Radius * GroundSquash, Site.X + Radius, Site.Y + Radius * GroundSquash);
+        public bool Hit(float x, float y) => !(Opacity < .14f) && Contains(x,y);
+
         public bool Contains(float x, float y)
         {
             float dx = x-Site.X, dy = (y-Site.Y)/GroundSquash;
@@ -66,7 +70,7 @@ internal sealed partial class WeatherOverlay
 
     private readonly record struct Disturbance(PoolSite Site, Touch Kind, float X, float Y,
         float Born, float Ux, float Uy, float Side, float Power, float Seed);
-    private readonly List<Patch> _visiblePools = new();
+    private readonly OrderedRegions<Patch> _visiblePools = new();
     private readonly Dictionary<int,RainPools.Stride> _strides = new();
     private readonly List<Disturbance> _waves = new(384);
     private readonly Random _poolRandom = new(1781);
@@ -88,18 +92,8 @@ internal sealed partial class WeatherOverlay
         return new(site,site.Size*MathF.Sqrt(f),Smooth(f*8)*(1-_cover));
     }
 
-    private bool FindPatch(float x, float y, out Patch patch)
-    {
-        for (int i = _visiblePools.Count-1; i >= 0; --i)
-        {
-            var p = _visiblePools[i];
-            if (p.Opacity < .14f || !p.Contains(x,y)) continue;
-            patch = p;
-            return true;
-        }
-        patch = default;
-        return false;
-    }
+    private bool FindPatch(float x, float y, out Patch patch) =>
+        _visiblePools.TryFind(x, y, out patch);
 
     private void Disturb(Patch p, Touch kind, float x, float y, float power,
         float ux = 0, float uy = 0, float side = 0)

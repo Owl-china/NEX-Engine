@@ -115,6 +115,7 @@ internal partial class Editor
         if(f.Layout)return "常用属性";
         if(f.Simple)return f.SimpleGroup+(f.Switch?" · 开关":" · 数值");
         if(f.Naval is {} naval)return naval.Group;
+        if(f.File.Name==Nex.Core.VolcanoTuning.FileName)return VolcanoPanel.Group(f);
         string k=f.Key;
         if(k is "BuildTimeSeconds" or "DeploySeconds" or "Strength" or "Cost" or "Speed" or "Armor" or "Primary" or "Secondary" or "Sight" or "Power" or "TechLevel" or "Damage" or "Range" or "ROF" or "BuildTimeMultiplier" or "Prerequisite")return "常用属性";
         if(k.Contains("Rotor"))return "旋翼";

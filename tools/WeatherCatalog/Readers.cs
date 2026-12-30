@@ -24,7 +24,15 @@ static class Readers
     public static object Call(object target,string method,params object[] args)
     {
         var type=target as Type ?? target.GetType();
-        return type.GetMethod(method,Any)?.Invoke(target is Type ? null : target,args)
+        var source=type.GetMethod(method,Any) ?? throw new InvalidDataException($"缺少读取入口 {type.Name}.{method}");
+        var parameters=source.GetParameters();
+        if(args.Length!=parameters.Length)
+        {
+            if(args.Length>parameters.Length || parameters.Skip(args.Length).Any(p=>!p.HasDefaultValue))
+                throw new InvalidDataException($"读取入口参数不匹配 {type.Name}.{method}");
+            args=[..args,..parameters.Skip(args.Length).Select(p=>p.DefaultValue!)];
+        }
+        return source.Invoke(target is Type ? null : target,args)
             ?? throw new InvalidDataException($"无法读取 {type.Name}.{method}");
     }
     public static Type ViewType(string name) => Game.Assembly.GetType("Nex.App."+name,true)!;
@@ -91,9 +99,12 @@ static class Readers
                 var t=timetable[obj is WeatherTiming entry?entry.Type:((WeatherEventProfile)obj).Type];
                 if(key=="Theaters")return t.Theaters.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)
                     .Select(x=>x.TrimStart('.').ToUpperInvariant()).Distinct().Order().ToArray();
-                if(key.StartsWith("Pair.",StringComparison.Ordinal))
-                    return timetable.Pairs.Single(p=>p.Main==t.Type && p.Key==key).Percent;
+                if(key.StartsWith("Mix.",StringComparison.Ordinal))
+                    return timetable.Groups.Single(p=>p.Main==t.Type && p.Key==key).Percent;
+                if(key.StartsWith("MixMembers.",StringComparison.Ordinal))
+                    return timetable.Groups.Single(p=>p.Main==t.Type && p.MembersKey==key).Names();
                 string member=key switch{
+                    "StartHour.SNO"=>nameof(t.SnowStartHour),"EndHour.SNO"=>nameof(t.SnowEndHour),
                     "Weight.DES"=>nameof(t.DesertWeight),"Weight.SNO"=>nameof(t.SnowWeight),
                     "Weight.VOL"=>nameof(t.VolcanicWeight),"AllDay.VOL"=>nameof(t.VolcanicAllDay),_=>key};
                 if(typeof(WeatherTiming).GetProperty(member)!=null)return Canonical(Value(t,member));

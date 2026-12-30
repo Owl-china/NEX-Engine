@@ -23,7 +23,8 @@ public sealed partial class Ra2Game
     private static (float X,float Y) AtFoot(int site,float u,float v)
     {
         var (a,b)=LabRanges.Center(site);
-        return (a+(v+u)/60f,b+(v-u)/60f);
+        var point=LocalToTile(new System.Numerics.Vector2(a,b),new(u,v));
+        return (point.X,point.Y);
     }
     private static (float U,float V) RelativeTo(int site,Unit unit)
     {

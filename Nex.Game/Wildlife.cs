@@ -31,6 +31,7 @@ public sealed partial class Ra2Game
         int total=custom?Math.Clamp(count,0,12000):_flatPerf?2000:
             _weatherLab || RemasterSkirmish ? int.MaxValue : Math.Clamp(_map!.Width*_map.Height/360,4,180);
         if (RemasterSkirmish) total=Math.Min(total,MatchArt.AnimalLimit);
+        if (_wildLab && _frontierSession!=null)total=Math.Min(total,_frontierRules.LabAnimalLimit);
         if (total==0) return;
         try { _wildlife=new Wildlife(this,total,custom||EcoStress,ground); }
         catch(Exception e) when(e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)

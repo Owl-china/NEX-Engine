@@ -103,10 +103,17 @@ internal sealed class MineralMap
         return true;
     }
 
-    /// <summary>Only an entirely empty map receives starter fields. Respect both deployment footprints.</summary>
-    internal void SeedEmptyMap(GameWorld world, (int X,int Y) home, (int X,int Y) enemy, int footprint)
+    /// <summary>Seed empty maps and sparse skirmishes without replacing any authored deposits.</summary>
+    internal void SeedStarterFields(GameWorld world, (int X,int Y) home, (int X,int Y) enemy, int footprint, bool skirmish)
     {
-        if (!settings.Has("FallbackIfEmpty",true)) return;
+        // Count valid cells after both overlay layers have been merged. Stop as soon as
+        // we have enough. A campaign with even one deposit keeps its original economy.
+        int minimum = skirmish ? settings.Int("SkirmishMinCells",8,0,4096) : 0;
+        int count = 0;
+        foreach (var _ in world.OreCells())
+            if (++count >= minimum) return;
+        if (count == 0 && !settings.Has("FallbackIfEmpty",true)) return;
+
         int radius = settings.Int("FallbackRadius",4,0,12);
         int search = settings.Int("FallbackSearchRadius",14,footprint,64);
         bool Reserved((int X,int Y) origin,int x,int y) =>

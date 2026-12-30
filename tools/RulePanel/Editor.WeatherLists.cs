@@ -7,6 +7,7 @@ internal partial class Editor
 {
     IEnumerable<Choice> WeatherChoices(WeatherField d)
     {
+        if(d.Key.StartsWith("MixMembers."))return d.Options.Select(x=>new Choice(x,Book.WeatherName(x)+(rawView?"    "+x:"")));
         if(d.Options.Length>0)return d.Options.Select(x=>new Choice(x,Book.Option("theaters",x)+(rawView?"    "+x:"")));
         bool vehicle=d.Key=="CrashTypes";
         var names=Book.Definitions.Values.Where(f=>f.Codec=="weight" && f.Writable &&

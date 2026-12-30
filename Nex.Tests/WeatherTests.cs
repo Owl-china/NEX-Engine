@@ -8,8 +8,65 @@ namespace Nex.Tests;
 /// <summary>环境天气：类型切换、强度过渡与晴天回收。</summary>
 internal static class WeatherTests
 {
+    private readonly record struct TestRegion(int Id, float X, float Y, float Radius, bool Active = true) : IHitRegion
+    {
+        public (float Left, float Top, float Right, float Bottom) Bounds =>
+            (X - Radius, Y - Radius * .5f, X + Radius, Y + Radius * .5f);
+        public bool Hit(float x, float y) =>
+            Active && MathF.Abs(x-X) < Radius && MathF.Abs((y-Y)*2) < Radius;
+    }
+
+    private static void RegionOrder(TestRunner t)
+    {
+        var regions = new OrderedRegions<TestRegion>();
+        var all = new System.Collections.Generic.List<TestRegion>();
+        void Add(TestRegion r) { regions.Add(r); all.Add(r); }
+        int At(float x, float y) => regions.TryFind(x,y,out var found) ? found.Id : -1;
+        int Scan(float x, float y)
+        {
+            for (int i = all.Count-1; i >= 0; --i) if (all[i].Hit(x,y)) return all[i].Id;
+            return -1;
+        }
+
+        t.Equal(-1,At(0,0),"无投影区域");
+        for (int i = 0; i < 63; ++i) Add(new(i, -128, 256, 7));
+        t.Equal(62,At(-128,256),"小集合按相反登记顺序命中");
+        Add(new(63, -128, 256, 5, false));
+        t.Equal(62,At(-128,256),"首次建索引时跳过不能命中的重叠区");
+        Add(new(64, -128, 256, 3));
+        t.Equal(64,At(-128,256),"建索引后追加区域");
+        t.Equal(62,At(-125,256),"精判保留开区间边缘");
+        t.Equal(-1,At(-128,259.5f),"压缩后的纵向边缘");
+        regions.Clear();
+        all.Clear();
+        for (int i = 0; i < 65; ++i) Add(new(i+80, 8064, 256, 3));
+        t.Equal(-1,At(-128,256),"等长重建后同桶远点不命中");
+        t.Equal(144,At(8064,256),"等长重建后返回新成员");
+        Add(new(145, 0, 0, 18000));
+        t.Equal(145,At(-16250,-8888),"超出桶周期的区域仍参与查找");
+        var random = new Random(250);
+        foreach (int count in new[]{ 1, 63, 64, 65, 257, 1024 })
+        {
+            regions.Clear();
+            all.Clear();
+            bool same = At(0,0) == -1;
+            for (int i=0; i<count; ++i) Add(new(i, random.Next(-2050,2050), random.Next(-1024,1024),
+                1+random.NextSingle()*142, i%11!=0));
+            for (int i=0; i<2048; ++i)
+            {
+                var p=all[i%all.Count];
+                float x = i%4==0 ? p.X : i%4==1 ? MathF.BitDecrement(p.X+p.Radius) : random.Next(-2192,2192);
+                float y = i%4<2 ? p.Y : random.Next(-1100,1100);
+                same &= At(x,y)==Scan(x,y);
+            }
+            t.Check(same, "投影区域候选与逐项逆序扫描一致 " + count);
+        }
+    }
+
+
     public static void Run(TestRunner t)
     {
+        RegionOrder(t);
         {
             float AfterRain(WeatherType rain, float strength = 1) => RainPools.Advance(0,rain,strength,8,1);
             float light = AfterRain(WeatherType.LightRain), rain = AfterRain(WeatherType.Rain);
@@ -150,7 +207,7 @@ internal static class WeatherTests
         weather.SnapToTarget();
         t.EqualFloat(0.9f, weather.Intensity, "雾霾强度到位");
 
-        // 剧场限定：温带 / 城市下雨刮风，雪地下雪刮风，沙漠只出沙尘暴，月球没有天气
+        // 候选表是各地形的全天并集。实际出现还会检查当地时钟和水面。
         static bool Allows(string extension, WeatherType type)
         {
             foreach (var candidate in WeatherRules.ForTheater(extension))
@@ -162,8 +219,8 @@ internal static class WeatherTests
 
         t.Check(Allows(".tem", WeatherType.Rain), "温带会下雨");
         t.Check(Allows(".tem", WeatherType.Wind), "温带会刮风");
-        t.Check(!Allows(".tem", WeatherType.Snow), "温带不下雪");
-        t.Check(!Allows(".tem", WeatherType.LightSnow), "温带不下小雪");
+        t.Check(Allows(".tem", WeatherType.Snow), "温带夜间可下雪");
+        t.Check(Allows(".tem", WeatherType.LightSnow), "温带夜间可下小雪");
         t.Check(!Allows(".tem", WeatherType.Sandstorm), "温带没有沙尘暴");
         t.Check(Allows(".urb", WeatherType.Rain), "城市会下雨");
         t.Check(Allows(".urb", WeatherType.Wind), "城市会刮风");
@@ -171,7 +228,7 @@ internal static class WeatherTests
         t.Check(Allows(".tem", WeatherType.HeavyRain), "温带会下大雨");
         t.Check(Allows(".tem", WeatherType.Rainstorm), "温带会下暴雨");
         t.Check(Allows(".urb", WeatherType.Rainstorm), "城市会下暴雨");
-        t.Check(!Allows(".sno", WeatherType.LightRain), "雪地不下小雨");
+        t.Check(Allows(".sno", WeatherType.LightRain), "雪地午间可下小雨");
 
         // 雨势分级：小雨 0 到暴雨 3，暴风雨按暴雨
         t.Equal(0, WeatherRules.RainLevel(WeatherType.LightRain), "小雨是 0 级");
@@ -195,7 +252,7 @@ internal static class WeatherTests
         // 雾霾：温带 / 城市会起霾，雪地与沙漠不会；既不算降雨也不算降雪
         t.Check(Allows(".tem", WeatherType.Smog), "温带会起雾霾");
         t.Check(Allows(".urb", WeatherType.Smog), "城市会起雾霾");
-        t.Check(!Allows(".sno", WeatherType.Smog), "雪地没有雾霾");
+        t.Check(Allows(".sno", WeatherType.Smog), "雪地清晨偶有雾霾");
         t.Check(!Allows(".des", WeatherType.Smog), "沙漠没有雾霾");
         t.Equal(-1, WeatherRules.RainLevel(WeatherType.Smog), "雾霾不是降雨");
         t.Equal(-1, WeatherRules.SnowLevel(WeatherType.Smog), "雾霾不是降雪");
@@ -203,7 +260,7 @@ internal static class WeatherTests
         // 极热：只有画面热浪折射，既不算降雨也不算降雪，温带夏日也有低概率出现
         t.Equal(-1, WeatherRules.RainLevel(WeatherType.Heat), "极热不是降雨");
         t.Equal(-1, WeatherRules.SnowLevel(WeatherType.Heat), "极热不是降雪");
-        t.Check(Allows(".tem", WeatherType.Heat), "温带有低概率极热");
+        t.Check(!Allows(".tem", WeatherType.Heat), "温带不再自动出现极热");
 
         // 极光：雪地专属的极夜天象，既不是降雨也不是降雪，同样走类型切换 + 强度过渡
         weather.Set(WeatherType.Aurora, 0.9f);
@@ -234,12 +291,12 @@ internal static class WeatherTests
         t.EqualFloat(0.9f, weather.Intensity, "酸雨强度到位");
         t.Equal(1, WeatherRules.RainLevel(WeatherType.AcidRain), "酸雨按中雨渲染");
         t.Equal(-1, WeatherRules.SnowLevel(WeatherType.AcidRain), "酸雨不是降雪");
-        t.Check(Allows(".tem", WeatherType.AcidRain) && Allows(".urb", WeatherType.AcidRain),
-            "温带与城市会下酸雨");
+        t.Check(!Allows(".tem", WeatherType.AcidRain) && !Allows(".urb", WeatherType.AcidRain) &&
+            Allows(".vol",WeatherType.AcidRain),"酸雨转入火山地形");
         t.Check(!Allows(".sno", WeatherType.AcidRain), "雪地没有酸雨");
 
         t.Check(Allows(".sno", WeatherType.Wind), "雪地会刮风");
-        t.Check(!Allows(".sno", WeatherType.Rain), "雪地不下雨");
+        t.Check(Allows(".sno", WeatherType.Rain), "雪地午间可下中雨");
         t.Check(!Allows(".des", WeatherType.Snow)
             && Allows(".des", WeatherType.Sandstorm)
             && Allows(".des", WeatherType.Heat) && Allows(".des", WeatherType.DustDevil)
@@ -254,7 +311,8 @@ internal static class WeatherTests
 
         t.Check(snowStart is not null, "雪地两分钟内会排到天气");
         t.Check(snowStart!.Value.Type is WeatherType.Wind or WeatherType.Aurora or WeatherType.Hail
-                or WeatherType.Waterspout or WeatherType.ElectromagneticStorm
+                or WeatherType.Waterspout or WeatherType.ElectromagneticStorm or WeatherType.Tornado
+                or WeatherType.LightRain or WeatherType.Rain or WeatherType.Smog
                 || WeatherRules.SnowLevel(snowStart.Value.Type) >= 0,
             "雪地仅出现雪地剧场的天气");
         t.Check(snowStart.Value.Intensity > 0f && snowStart.Value.Intensity <= 1f, "排程强度在 0~1");
@@ -272,8 +330,8 @@ internal static class WeatherTests
             {
                 desertStart = value;
                 t.Check(value.Type is WeatherType.Sandstorm or WeatherType.Heat or WeatherType.DustDevil
-                    or WeatherType.FireWhirl or WeatherType.ElectromagneticStorm or WeatherType.Wind
-                    or WeatherType.LightRain or WeatherType.Rain, "沙漠可以有少量降雨，没有海龙卷和暴雨");
+                    or WeatherType.FireWhirl or WeatherType.Tornado or WeatherType.Waterspout or WeatherType.Wind
+                    or WeatherType.LightRain or WeatherType.Rain or WeatherType.HeavyRain, "沙漠允许少量降雨和水陆风柱，禁电磁风暴");
             }
             else if (value.Type == WeatherType.Clear)
             {
@@ -304,7 +362,7 @@ internal static class WeatherTests
         foreach (var theater in new[] { ".tem", ".sno", ".des", ".vol", ".lun" })
         {
             var schedule = new WeatherScheduler(42);
-            (WeatherType Main, WeatherType Companion)? warned = null;
+            (WeatherType Main, WeatherMembers Members)? warned = null;
             int ticks = 0;
             WeatherRequest? previous=null;
             bool valid = true;
@@ -313,21 +371,23 @@ internal static class WeatherTests
                 var request = schedule.Update(1f / 60f, theater, hour:14);
                 if (schedule.Warning is { } warning)
                 {
-                    warned ??= (warning.Type,warning.Companion);
-                    valid &= request is null && (warning.Type,warning.Companion) == warned && warning.SecondsRemaining == 15 - ticks / 60;
+                    warned ??= (warning.Type,warning.Members);
+                    valid &= request is null && (warning.Type,warning.Members) == warned && warning.SecondsRemaining == 15 - ticks / 60;
                     ticks++;
                 }
                 else if (request is { } next)
                 {
                     // A shorter companion can finish without starting another storm.
                     bool continued=previous is {} ongoing && ongoing.Type==next.Type &&
-                        ongoing.Companion!=WeatherType.Clear && next.Companion==WeatherType.Clear;
+                        ongoing.Members!=next.Members && ongoing.Members!=default;
                     if(continued)valid&=ticks==0 && previous!.Value.Intensity==next.Intensity;
-                    else if (WeatherRules.IsExtreme(next.Type) || WeatherRules.IsExtreme(next.Companion))
+                    else if (WeatherRules.IsExtreme(next.Type) || WeatherRules.IsExtreme(next.Members.A) ||
+                             WeatherRules.IsExtreme(next.Members.B) || WeatherRules.IsExtreme(next.Members.C))
                     {
-                        valid &= ticks == 900 && warned == (next.Type,next.Companion);
+                        valid &= ticks == 900 && warned == (next.Type,next.Members);
                         if(WeatherRules.IsExtreme(next.Type))seen.Add(next.Type);
-                        if(WeatherRules.IsExtreme(next.Companion))seen.Add(next.Companion);
+                        for(int j=0;j<WeatherMembers.Capacity;j++)
+                            if(WeatherRules.IsExtreme(next.Members[j]))seen.Add(next.Members[j]);
                     }
                     else valid &= ticks == 0;
                     previous=next;
@@ -341,11 +401,11 @@ internal static class WeatherTests
         }
         t.Equal(9, seen.Count, "九种极端天气均可在自动对局中预警并出现");
         var first = new WeatherScheduler(3);
-        for (var i = 0; i < 1000 && first.Warning == null; i++) first.Update(.25f, ".des");
+        for (var i = 0; i < 12000 && first.Warning == null; i++) first.Update(.25f, ".des");
         t.Check(first.Warning != null, "切图前有预警");
         first.Update(0, ".lun");
         t.Check(first.Warning == null, "切换到月球后预警消失");
-        for (var i = 0; i < 1000 && first.Warning == null; i++) first.Update(.25f, ".des");
+        for (var i = 0; i < 12000 && first.Warning == null; i++) first.Update(.25f, ".des");
         first.Reset();
         t.Check(first.Warning == null, "重新开局清空预警");
     }

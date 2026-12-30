@@ -61,6 +61,16 @@ internal static class SwellTests
         t.Check(a.Height==0 && a.Foam==0 && sea.SampleHull(pos,0,hull,water)==original,
             "待命水纹不产生推进尾流和浮力反馈");
         t.EqualFloat(field.Tile(9,9)!.Sample(1,.25f).Ripple,a.Ripple,"跨水格短波连续");
+        var swimmer=new HullWash(HullProfile.FromDimensions(1.04f,.34f,0),7,2);
+        var pool=new WakeField();
+        pool.Begin(0,water);
+        swimmer.Advance(pool,pos,pose,0,1,0,.05f,.4f);
+        swimmer.Advance(pool,pos,pressed,0,1,.1f,.05f,.4f);
+        pool.Begin(.35f,water);
+        var side=pool.At(10,9.5f);
+        t.Check(side.Foam>0 && side.Bubbles>0 && side.Height==0,"静止海豚下压时有水线微沫，不产生推进波高");
+        pool.Begin(2.1f,water);
+        t.Check(pool.TileCount==0,"海豚离水后短浪和泡沫自行消散");
         var control = new WakeField();
         var still = new HullWash(hull,5,3);
         control.Begin(0,water);

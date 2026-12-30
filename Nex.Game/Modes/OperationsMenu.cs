@@ -53,13 +53,13 @@ internal sealed class MainMenuScene
     }
     private FrontierSetup? setup;
     internal FrontierOptions? ReadyFrontier {get;private set;}
-    internal void OpenFrontierSetup(bool personal)
+    internal void OpenFrontierSetup(bool personal,MenuAction action=MenuAction.OpenFrontier)
     {
         Status=null;
         ReadyFrontier=null;
-        try {setup=new FrontierSetup(Ra2Game.ReadFrontierOptions(personal));}
-        catch(Exception e) when(e is System.IO.IOException or UnauthorizedAccessException)
-        {Status="无法读取五境前哨配置，"+e.Message;}
+        try {setup=new FrontierSetup(Ra2Game.ReadFrontierOptions(personal,action));}
+        catch(Exception e) when(e is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException)
+        {Status="无法读取测试图配置，"+e.Message;}
     }
     internal void ReleaseFrontierSetup()
     {
@@ -87,7 +87,7 @@ internal sealed class MainMenuScene
             ReleaseFrontierSetup();
             if(result==FrontierSetup.Result.Back)return MenuAction.None;
             ReadyFrontier=draft;
-            return MenuAction.OpenFrontier;
+            return draft.Action;
         }
         camera.Update(g,input,delta,clock,page is Page.Home or Page.Labs,true);
         bool click=input.LeftPressed,esc=keys[Key.Escape],enter=keys[13];
@@ -180,7 +180,7 @@ internal sealed class MainMenuScene
         }
         if(CommandSettings.Motion)
             g.Text("右键拖动   转动沙盘       滚轮   缩放       T   地形扫描",g.W-60,g.H-96,13,Mist,1,1);
-        g.Text("6   "+FrontierMap.DisplayName+"     7   "+FrontierVolcano.Name+"     ↑ ↓   选择     ENTER   确认     ESC   返回",g.W-60,g.H-69,14,Mist,1,1);
+        g.Text("4   "+WeatherLabMap.DisplayName+"     6   "+FrontierMap.DisplayName+"     7   "+FrontierVolcano.Name+"     ↑ ↓   选择     ENTER   确认     ESC   返回",g.W-60,g.H-69,14,Mist,1,1);
         if(!string.IsNullOrEmpty(Status))g.Text(Status,74,g.H-126,17,Red,max:g.W-150);
         if(page==Page.Preferences)CommandSettings.Draw(g);
         if(page is Page.Exit or Page.About)

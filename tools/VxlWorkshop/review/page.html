@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
+<title>车辆检视台 · NEX / VXL</title>
+<style>/*review.css*/</style>
+</head>
+<body>
+<header>
+ <div class="brand"><i aria-hidden="true"></i><span>NEX<small>VXL WORKSHOP</small></span></div>
+ <nav id="models" aria-label="选择构型"></nav>
+ <button id="reset" title="恢复视角与姿态 (R)">重置 <kbd>R</kbd></button>
+</header>
+<main>
+ <section id="stage">
+   <canvas id="view" aria-label="三维车辆，可拖动和缩放" tabindex="0"></canvas>
+   <div class="overlay head"><div id="code"></div><h1 id="name">车辆检视台</h1></div>
+   <div class="overlay status" id="viewLabel"></div>
+   <div id="busy"><div class="loader"></div><span id="progress">正在打开离线工程</span></div>
+   <div id="divider" hidden><span>VXL</span><i>↔</i><span>3D</span></div>
+   <output id="pick" hidden></output>
+   <div class="bottom">
+     <div class="cameras" id="cameras" aria-label="视角"></div>
+     <div class="tip" id="tip">左键旋转　·　滚轮缩放　·　右键平移　·　单击查看部件</div>
+   </div>
+ </section>
+ <aside>
+   <div id="spec"><span>当前装配</span><strong id="stats"></strong></div>
+   <div class="section">
+     <h2>显示模式</h2>
+     <div class="grid two" id="modes"></div>
+     <div id="difference" hidden>
+       <div id="diffModes" class="grid two"></div>
+       <div id="splitBox" hidden>
+         <label class="range"><div><span>体素占比</span><output id="cutValue">50%</output></div><input type="range" aria-label="体素占比" id="cut" min="0" max="100" value="50"></label>
+         <div id="sourcePaint" class="grid"></div>
+         <p>拖动竖线比较同一姿态。原色用 unittem 色盘，映射仅改所属色。</p>
+       </div>
+       <div id="metric">
+       <div id="legend"><span>重合</span><span>原件</span><span>模型</span></div>
+       <div class="row"><span class="sampleLabel">屏幕轮廓估计</span><div id="percent" aria-live="polite"></div></div>
+       </div>
+     </div>
+     <div id="swatches">
+       <h2>所属色</h2>
+       <div class="grid two" id="paints"></div>
+     </div>
+   </div>
+   <div class="section">
+     <h2>部件范围</h2>
+     <div class="grid" id="focus"></div>
+     <label class="switch"><input type="checkbox" id="details" checked><b></b>显示精细配件</label>
+   </div>
+   <section class="section" id="sweep" hidden aria-labelledby="sweepTitle">
+    <div class="row"><h2 id="sweepTitle">角度复查</h2><span id="sweepLayer" class="sampleLabel"></span></div>
+    <div class="row sweepScore"><span>当前采样 <b id="sweepPoint"></b></span><span>平均 <b id="sweepMean"></b></span></div>
+    <div id="plot">
+      <canvas id="directions" width="360" height="91" tabindex="0" role="group" aria-label="方向图，点选或用方向键逐度转动。横向为方位角，纵向为仰角。"></canvas>
+      <i id="plotPin"></i>
+    </div>
+    <div class="row tick"><span>0°</span><span>90°</span><span>180°</span><span>270°</span><span>360°</span></div>
+    <div class="row keyLine"><span id="plotLow"></span><i></i><span id="plotHigh"></span></div>
+    <div class="row coords">
+      <label>方位 <input id="sampleAz" type="number" min="0" max="359" step="1" value="0">°</label>
+      <label>仰角 <input id="sampleEl" type="number" min="-90" max="90" step="1" value="0">°</label>
+    </div>
+    <button id="goLowest">查看最低重合率</button>
+    <p id="sweepHelp">点击色图转到对应角度。横向为方位，纵向从水平升到俯视。采样值取最近整度的全幅轮廓，与屏幕估计会有小幅差异。</p>
+   </section>
+   <div class="section" id="joints">
+    <div class="row"><h2>姿态调整</h2><button id="zero" class="text">关节归零</button></div>
+    <div id="sliders"></div>
+   </div>
+   <div class="section info"><p id="remark"></p><div class="stamp">LOCAL &nbsp; / &nbsp; WEBGL 2 &nbsp; / &nbsp; PBR 1K</div></div>
+ </aside>
+</main>
+<script type="application/json" id="sweepData"><!--angles--></script>
+<script type="application/json" id="assets"><!--assets--></script>
+<script>
+'use strict'
+/*matrix.js*/
+/*render.js*/
+/*angles.js*/
+/*controls.js*/
+</script>
+</body>
+</html>

@@ -109,17 +109,24 @@ public sealed partial class Ra2Game
             _world.Vortex.LimitTo(_mapCells);
         }
         // 只改变模拟时钟，保留鼠标、镜头和界面的实际时间。
-        if (InFrontier && Ember == null) delta *= _frontierRules.GameSpeed * .01f;
+        if (_frontierSession != null || InFrontier && Ember == null) delta *= _frontierRules.GameSpeed * .01f;
         var steps = _battleClock.Advance(delta);
         for (var i = 0; i < steps && _world.Outcome == SkirmishOutcome.Ongoing; i++)
         {
             UpdateWeatherSchedule(BattleClock.Step);
-            if ((_weatherLab || preview) && WeatherEvents.Find(_world.ColumnWeather.ColumnType) is {Vortex:true,Enabled:true} storm
-                && (_weatherLab || storm.Impact.LabPlacement) && _weatherOverlay.NeedsLabSite(_world.Vortex,storm))
+            if(_weatherLab || preview)
             {
+                var sky=_world.ColumnWeather;
+                PrepareColumn(_world.Vortex,sky.ColumnType,false);
+                if(sky.SecondColumnType!=WeatherType.Clear)PrepareColumn(_world.SecondVortex,sky.SecondColumnType,true);
+            }
+            void PrepareColumn(VortexField field,WeatherType type,bool secondary)
+            {
+                if(WeatherEvents.Find(type) is not {Vortex:true,Enabled:true} storm ||
+                   !(_weatherLab || storm.Impact.LabPlacement) || !_weatherOverlay.NeedsLabSite(field,storm))return;
                 var origin=TileToScreen(0,0);
                 _weatherOverlay.SetView(_world,origin.X,origin.Y,Zoom,_maxTileLevel,_mapCells,(int)SidebarLeft,Height);
-                _weatherOverlay.PrepareLabVortex(storm);
+                _weatherOverlay.PrepareLabVortex(storm,secondary);
             }
             if (_ecoAi!=null)
                 foreach (var ai in _ecoAi) ai.Update(BattleClock.Step);

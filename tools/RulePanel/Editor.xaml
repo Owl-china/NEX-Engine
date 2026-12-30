@@ -2,7 +2,6 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="NEX Studio" WindowStartupLocation="CenterScreen"
  Background="#0B1016" Foreground="#F3F4F3" FontFamily="Segoe UI, Microsoft YaHei UI"
  FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
- <Window.Icon><DrawingImage><DrawingImage.Drawing><GeometryDrawing Brush="#FFBD62" Geometry="M0 29 10 3h6l8 16 6-16h7L27 29h-6L13 13 7 29Z"/></DrawingImage.Drawing></DrawingImage></Window.Icon>
  <Window.Resources>
   <local:CardConverter x:Key="CardData"/>
   <SolidColorBrush x:Key="Gold" Color="#FFBD62"/>

@@ -11,7 +11,9 @@ static class Program
     static int Main(string[] args)
     {
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-        bool test=args.Contains("--self-test");
+        bool weatherOnly=args.Length>=3 && args[1]=="--weather-test";
+        bool gyreOnly=args.Length>=3 && args[1]=="--gyre-test";
+        bool test=gyreOnly || weatherOnly || args.Contains("--self-test");
         try
         {
             string root=Path.GetFullPath(args.Length>0?args[0]:Environment.CurrentDirectory);
@@ -35,7 +37,7 @@ static class Program
             if(test)
             {
                 string log=args[2];
-                File.WriteAllText(log,Tests(store,Path.GetDirectoryName(Path.GetFullPath(log))!,args.Length>3?args[3]:null));
+                File.WriteAllText(log,Tests(store,Path.GetDirectoryName(Path.GetFullPath(log))!,args.Length>3?args[3]:null,weatherOnly,gyreOnly));
                 return 0;
             }
             app.ShutdownMode=ShutdownMode.OnMainWindowClose;app.Run(new Editor(store));
@@ -48,12 +50,42 @@ static class Program
             return 1;
         }
     }
-    static string Tests(Store store,string temp,string? preview)
+    static string TrialCopy(Store store,string temp)
+    {
+        var dir=Directory.CreateDirectory(Path.Combine(temp,"panel-"+Guid.NewGuid().ToString("N"))).FullName;
+        foreach(var file in store.Files)
+        {
+            var path=Path.Combine(dir,Path.GetRelativePath(store.Root,file.PathName));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.Copy(file.PathName,path);
+        }
+        var sidebar=Path.Combine(store.Root,@"Nex.Game\CommandSidebar.cs");
+        if(File.Exists(sidebar))File.Copy(sidebar,Path.Combine(dir,@"Nex.Game\CommandSidebar.cs"));
+        return dir;
+    }
+
+    static string Tests(Store store,string temp,string? preview,bool weatherOnly,bool gyreOnly)
     {
         var log=new StringBuilder();
+        if(gyreOnly)
+        {
+            var trial=TrialCopy(store,temp);
+            GyrePanelTests.RoundTrip(trial,log);
+            var editor=new Editor(new Store(trial),store.Root);
+            if(!editor.TestSelection(preview,gyreOnly:true))throw new InvalidDataException("漩涡界面自测失败");
+            log.AppendLine("PASS  漩涡刷新、移动、受力与音效页面，全部实时调音字段可见");
+            return log.ToString();
+        }
         var index=store.Index;
         if(store.Weather==null)throw new InvalidDataException(store.WeatherError);
         log.AppendLine($"Weather pages={store.Weather.Profiles.Count} fields={store.Weather.Definitions.Count} inherited={store.Files.Sum(f=>f.Fields.Count(x=>x.Virtual && x.Weather!=null))}");
+        if(weatherOnly)
+        {
+            WeatherTests.Run(store,temp,log);
+            var editor=new Editor(store,store.Root);
+            if(!editor.TestSelection(preview,weatherOnly:true))throw new InvalidDataException("天气界面自测失败");
+            log.AppendLine("PASS  Weather 天气全页导航、试算、同场成员、参数编辑、预设与撤销");
+            return log.ToString();
+        }
         string Line(Page p)
         {
             string Names(IEnumerable<Page> objects)=>string.Join("、",objects.Distinct().Select(x=>x.Display+" ["+x.Module+"/"+x.Code+"]"));
@@ -84,16 +116,10 @@ static class Program
             store.Files.Where(f=>f.Fields.Any(x=>Store.Eq.Equals(x.Section,"SnowTracks"))).All(f=>f.Build().SequenceEqual(f.Bytes)),
             "车辙宽度只编辑车型，保留全局雪地渲染原文");
         foreach(var group in store.Pages.GroupBy(p=>p.Group))log.AppendLine($"{group.Key} {group.Count()}");
-        var dir=Directory.CreateDirectory(Path.Combine(temp,"panel-"+Guid.NewGuid().ToString("N"))).FullName;
-        foreach(var file in store.Files)
-        {
-            var path=Path.Combine(dir,Path.GetRelativePath(store.Root,file.PathName));
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.Copy(file.PathName,path);
-        }
-        var sidebar=Path.Combine(store.Root,@"Nex.Game\CommandSidebar.cs");
-        if(File.Exists(sidebar))File.Copy(sidebar,Path.Combine(dir,@"Nex.Game\CommandSidebar.cs"));
+        var dir=TrialCopy(store,temp);
         WeatherTests.Run(store,temp,log);
         GyrePanelTests.RoundTrip(dir,log);
+        VolcanoPanelTests.RoundTrip(dir,log);
         var copy=new Store(dir);
         var maps=copy.Files.SelectMany(file=>file.Fields).Where(f=>f.Layout).ToArray();
         Test(maps.Length>0&&maps.Select(f=>f.Key).Distinct(Store.Eq).Count()==maps.Length,"素材操作图按运行时代号去重，共 "+maps.Length+" 条");

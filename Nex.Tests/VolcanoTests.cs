@@ -256,6 +256,7 @@ internal static class VolcanoTests
     }
     public static void Run(TestRunner t)
     {
+        VolcanoTuningTests.Run(t);
         VentClimateTests.Run(t);
         Presets(t);
         Outlets(t);

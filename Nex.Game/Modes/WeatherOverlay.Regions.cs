@@ -83,19 +83,19 @@ internal sealed partial class WeatherOverlay
         return Texture.FromPixels(w,h,data);
     }
 
-    private float Accumulate(ref GroundWaterState m,WeatherType type,float strength,float dt)
+    private float Accumulate(ref GroundWaterState m,WeatherType type,float strength,float dt,bool hot)
     {
         int snow = WeatherRules.SnowLevel(type), rain = WeatherRules.RainLevel(type);
         float deposition = snow < 0 ? 0 : (snow switch { 0 => .012f, 1 => .024f, 2 => .043f, _ => .066f }) * strength;
         float water = rain >= 0 ? (.08f + rain * .095f) * strength :
             type == WeatherType.Hail ? .13f * strength : 0f;
-        float melt = snow >= 0 ? 0f : MathF.Min(m.Cover, dt * (type == WeatherType.Heat ? .22f : .043f + .16f * water));
+        float melt = snow >= 0 ? 0f : MathF.Min(m.Cover, dt * (hot ? .22f : .043f + .16f * water));
         m.Cover = Math.Clamp(m.Cover + dt * deposition - melt, 0, 1);
-        float drying = type == WeatherType.Heat ? .24f : .018f + .026f * Daylight;
+        float drying = hot ? .24f : .018f + .026f * Daylight;
         // Exposed meltwater evaporates more slowly while the ground is still cold.
-        if (melt > 0 && type != WeatherType.Heat) drying *= .16f;
+        if (melt > 0 && !hot) drying *= .16f;
         m.Wet = Math.Clamp(m.Wet + .7f * melt + dt * (water - (water > 0 ? 0 : drying)), 0, 1);
-        m.Pool = RainPools.Advance(m.Pool,type,strength,dt,Daylight);
+        m.Pool = RainPools.Advance(m.Pool,hot?WeatherType.Heat:type,strength,dt,Daylight);
         m.Power = (rain+1)*.25f*strength;
         m.Clock += dt*2.4f*m.Power;
         return deposition;
@@ -109,7 +109,7 @@ internal sealed partial class WeatherOverlay
             foreach(var area in _areas)
             {
                 var sky=area.Region.Sky;
-                float added=Accumulate(ref area.Soil,sky.Type,sky.Intensity,dt);
+                float added=Accumulate(ref area.Soil,sky.Type,sky.Intensity,dt,sky.HeatIntensity>.01f);
                 AdvanceTracks(ref area.Tracks,area.Region.Climate==WeatherClimate.Snow,area.Soil.Cover,dt,added);
             }
             state=_local.Soil;
@@ -117,7 +117,7 @@ internal sealed partial class WeatherOverlay
         else
         {
             state=new(){Wet=_wet,Cover=_cover,Pool=_poolLevel,Clock=_poolClock};
-            float deposit=Accumulate(ref state,type,_intensity,dt);
+            float deposit=Accumulate(ref state,type,_intensity,dt,_heatPower>.01f);
             AdvanceTracks(ref _plainTracks,SnowTerrain,state.Cover,dt,deposit);
         }
         _wet=state.Wet;_cover=state.Cover;

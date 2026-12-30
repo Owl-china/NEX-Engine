@@ -123,8 +123,20 @@ internal static class WeaponPresentationTests
                 [WeaponSpriteWaterShadow]
                 dlph=1.04,0.34,0.72,5
                 invalid=1,1,0,NaN
+                bad=1,1,1,0
+                off=1,1,1,0
+                [WeaponSpriteWake]
+                dlph=0.30,0.40,0.35,0,0.70
+                invalid=1,1,1,0,1
+                bad=1,1,1,6,1
+                off=0,1,1,0,1
                 """));
             var dolphin=Ra2Game.ReadSpritePose(cfg,"dlph",6,6,232);
+            t.Check(dolphin.Wake==new Ra2Game.SpriteWake(.30f,.40f,.35f,0,.70f) &&
+                dolphin.StrokeCycle(.49f)<dolphin.StrokeCycle(.51f) &&
+                dolphin.StrokeCycle(.51f)==dolphin.StrokeCycle(.98f),"海豚摆尾按游动帧计次");
+            foreach(var type in new[]{"invalid","bad","off","sqd"})
+                t.Check(Ra2Game.ReadSpritePose(cfg,type,6,6,232).Wake==default,"缺少水线、无效入水帧、关闭或未配置排水 "+type);
             int[] fireStarts={56,97,91,85,79,74,68,62};
             for(int dir=0;dir<8;dir++)
             {

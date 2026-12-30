@@ -147,7 +147,8 @@ internal sealed partial class WeatherOverlay
     {
         var world = _surfaceWorld;
         if (world is null) return;
-        if (_formed) DrawVortexWake(r,world);
+        if (_primary.Formed) DrawVortexWake(_primary,r,world);
+        if (_secondary.Formed) DrawVortexWake(_secondary,r,world);
         if (_wet < .005f && _cover < .005f && _poolLevel < .02f)
         {
             DrawTracks(r,width,height);

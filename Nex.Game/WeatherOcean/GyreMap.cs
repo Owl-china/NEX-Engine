@@ -82,7 +82,10 @@ public sealed partial class Ra2Game
             _waterDepth.StartGyres(_world,naval,_mapCells,fixedPoint,Inland);
         }
         if(_waterDepth.Gyre!=null || _waterDepth.Gyres is {CandidateCount:>0})
+        {
+            GyreAudio.Prepare(_sound);
             _oceanMesh.PrepareGyre(Renderer);
+        }
         if(InFrontier && _waterDepth.Gyres is {} cycle)
             Console.WriteLine($"Frontier gyre seed={cycle.Seed} candidates={cycle.CandidateCount} phase={cycle.Phase} center={_waterDepth.Gyre?.Center} time={cycle.Remaining:F2}");
     }

@@ -34,9 +34,16 @@ public sealed partial class GameWorld
 
     private void UpdateGarrisons()
     {
-        foreach (var u in _units)
+        AlignUnitRows();
+        for (int slot = 0; (slot = NextActive(UnitWork.StructureTarget, slot, _units.Count)) < _units.Count; slot++)
         {
-            if (u.Suspended || u.Target is not Structure b || b.Owner!=u.Owner || u.Ability?.Text("OccupyWeapon")==null) continue;
+            var u = _units[slot];
+            if (u.Target is not Structure b)
+            {
+                Retire(UnitWork.StructureTarget, slot);
+                continue;
+            }
+            if (u.Suspended || b.Owner!=u.Owner || u.Ability?.Text("OccupyWeapon")==null) continue;
             if (!CanGarrison(u,b)) { u.Stop(); continue; }
             if (DistanceToStructure(u.X,u.Y,b)>Abilities.Number("GarrisonRange")) continue;
             if (!_garrisons.TryGetValue(b,out var team)) _garrisons[b]=team=new();

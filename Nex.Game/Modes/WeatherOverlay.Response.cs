@@ -49,21 +49,24 @@ internal sealed partial class WeatherOverlay
         float flutter=.135f*MathF.Sin(phase*8+_time*5.63f);
         Vector2 force=_airDirection*(_windLoad*gust);
         force+=new Vector2(-_airDirection.Y,_airDirection.X)*(_windLoad*flutter);
-        if (_formed && WeatherEvents.Find(_vortexType) is { Vortex: true } p)
-        {
-            float local=LocalForce(x,y,_foot,p.ResponseRadius);
-            var towards=new Vector2(ScreenX(_foot.X)-x,2*(ScreenY(_foot.Y)-y));
-            var tangent=new Vector2(-towards.Y,towards.X)*MathF.Sign(p.Rotation);
-            force+=(towards*.63f+tangent)*(local*_columnPower*p.Response/MathF.Max(12,towards.Length()));
-        }
+        force+=CrownForce(_primary,x,y);
+        if(_secondary.Formed)force+=CrownForce(_secondary,x,y);
         return Vector2.Clamp(force,new(-1.35f),new(1.35f));
+    }
+    private Vector2 CrownForce(ColumnView view,float x,float y)
+    {
+        if(!view.Formed || WeatherEvents.Find(view.Type) is not {Vortex:true} p)return default;
+        float local=LocalForce(x,y,view.Foot,p.ResponseRadius);
+        var towards=new Vector2(ScreenX(view.Foot.X)-x,2*(ScreenY(view.Foot.Y)-y));
+        var tangent=new Vector2(-towards.Y,towards.X)*MathF.Sign(p.Rotation);
+        return (towards*.63f+tangent)*(local*view.Power*p.Response/MathF.Max(12,towards.Length()));
     }
 
     private readonly (float X,float Y,int Id)[] _eventContacts=new (float,float,int)[32];
 
     public void RegisterEventContact(float x,float y,int id)
     {
-        if (_feetCount<_eventContacts.Length && (_formed || WeatherEvents.Find(_skyType)!=null))
+        if (_feetCount<_eventContacts.Length && (_primary.Formed || _secondary.Formed || _electricPower>0))
             _eventContacts[_feetCount++]=(x,y,id);
     }
 
@@ -73,18 +76,21 @@ internal sealed partial class WeatherOverlay
         {
             var (x,y,id)=_eventContacts[i];
             float phase=Frac(_time*2.1f+id*.317f);
-            DrawEventContact(r,_formed?_vortexType:type,x,y,Math.Clamp(_zoom,.6f,2),phase,(_formed?_columnPower:_intensity)*MathF.Sin(phase*MathF.PI));
+            float pulse=MathF.Sin(phase*MathF.PI),z=Math.Clamp(_zoom,.6f,2);
+            if(_primary.Formed)DrawEventContact(r,_primary.Type,_primary.Foot,x,y,z,phase,_primary.Power*pulse);
+            if(_secondary.Formed)DrawEventContact(r,_secondary.Type,_secondary.Foot,x,y,z,phase,_secondary.Power*pulse);
+            if(_electricPower>0 && _ionSite)DrawEventContact(r,WeatherType.ElectromagneticStorm,_ionCenter,x,y,z,phase,_electricPower*pulse);
         }
         _feetCount=0;
     }
 
     // 只给这一帧已绘制的移动单位附着局部反馈。没有新的目标搜索或模拟随机数消耗。
-    private void DrawEventContact(SpriteRenderer r, WeatherType type,
+    private void DrawEventContact(SpriteRenderer r, WeatherType type,Vector2 center,
         float x,float y,float z,float phase,float alpha)
     {
         if (WeatherEvents.Find(type) is not { } p) return;
-        if (p.Response==0 || (p.Vortex ? !_formed : !_ionSite)) return;
-        float power=LocalForce(x,y,p.Vortex?_foot:_ionCenter,p.ResponseRadius)*p.Response*alpha;
+        if (p.Response==0) return;
+        float power=LocalForce(x,y,center,p.ResponseRadius)*p.Response*alpha;
         if (power<=.008f) return;
         if (!p.Vortex)
         {

@@ -53,7 +53,7 @@ public sealed class HullWash
     }
 
     public void Advance(WakeField water, Vector2 center, ShipMotion pose, float speed,
-        float surface, float time, float dt)
+        float surface, float time, float dt, float contactFoam=0)
     {
         if (speed >= .78f || surface <= 0 || dt > .25f)
         {
@@ -87,7 +87,7 @@ public sealed class HullWash
             float push = MathF.Abs(dy) / dt;
             float power = strength * push / (.029f + push) * (dy > 0 ? 1f : -.68f);
             var normal = forward * source.Normal.X + right * source.Normal.Y;
-            water.EmitShortWave(center + forward * p.X + right * p.Y, normal, source.Span, power, time);
+            water.EmitShortWave(center + forward * p.X + right * p.Y, normal, source.Span, power, time, contactFoam);
             source.Travel = 0;
             source.NextTime = time + .32f + 18f * source.Threshold;
         }
@@ -111,11 +111,11 @@ public sealed partial class WakeField
         _shortWaves.Add(new(origin,normal,span,.60f*wet,time,.83f,.89f*wet));
     }
 
-    internal void EmitShortWave(Vector2 origin, Vector2 normal, float span, float power, float time)
+    internal void EmitShortWave(Vector2 origin, Vector2 normal, float span, float power, float time, float contactFoam=0)
     {
         if (MathF.Abs(power) < .025f || _water?.WaveFactor(origin.X, origin.Y) <= 0) return;
         _shortWaves.Add(new(origin, normal, MathF.Max(.38f, span), power, time,
-            .73f + .22f * MathF.Abs(power)));
+            .73f + .22f * MathF.Abs(power), contactFoam*MathF.Max(0,power)));
     }
 
     private void AdvanceShortWaves(float time)

@@ -199,11 +199,13 @@ public sealed partial class Ra2Game
         return turret;
     }
 
-    private Vector4 SpriteWaterShadow(Unit unit)
+    private Vector4 SpriteWaterShadow(Unit unit) => NavalSprite(unit)?.WaterShadow ?? default;
+
+    private SpritePose? NavalSprite(Unit unit)
     {
         if(!unit.IsNaval || unit.IsDead || unit.IsLoaded || unit.IsHovering ||
             !_spriteVehicles.TryGetValue(unit.Type,out var action))return default;
-        return SpriteWeaponPose(unit.Type,action.Walk,action.Fire,GetArt(unit).FrameCount).WaterShadow;
+        return SpriteWeaponPose(unit.Type,action.Walk,action.Fire,GetArt(unit).FrameCount);
     }
 
     private void DrawNavalContact(VoxelSprite mask,(float X,float Y) anchor,float alpha,float squash=1)
@@ -274,7 +276,14 @@ public sealed partial class Ra2Game
         if (!underwater && unit.IsSubmarine && unit.DiveDepth > .92f)
             return;
         var light = !underwater && _unitRows[slot].Prepared != null ? _framePoses[slot].Light : LightAtUnit(unit, slot);
-        var pick = _unitPicks.For(unit);
+        if (!underwater && slot != 0) projection.M43 += _unitRows[slot].DepthOffset;
+        VehicleParts(unit, art, model, projection, frame, alpha, flash, light, _unitPicks.For(unit));
+    }
+
+    // 投影测量和实际提交共用同一组车体、炮塔和后坐变换。
+    private void VehicleParts(Unit unit, VoxelUnitArt art, Matrix4x4 model, Matrix4x4 projection,
+        int frame, float alpha, float flash, UnitLight light, UnitPickSink pick)
+    {
         var layout=PartLayout(unit);
         art.DrawSolid(Renderer, frame, model, projection, alpha, flash, light, pick,layout);
         if (unit.IsAircraft) return;

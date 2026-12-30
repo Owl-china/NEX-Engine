@@ -104,17 +104,18 @@ internal static class WeatherEventTests
     private static void Layers(TestRunner t)
     {
         var original=WeatherRules.ForTheater(".tem");
-        t.Equal(1,original.Count(v=>v==WeatherType.Tornado),"默认常温龙卷风一票");
+        t.Equal(3,original.Count(v=>v==WeatherType.Tornado),"默认常温龙卷风三票");
         t.Check(!WeatherRules.ForTheater("lun").Any(), "月面没有随机电磁风暴或风柱");
         t.Check(!WeatherRules.ForTheater("TEM",true,false).Contains(WeatherType.Waterspout),
             "纯陆地自动排程排除海龙卷");
-        t.Check(!WeatherRules.ForTheater(".des",false,true).Any(v=>Vortices.Contains(v)),
+        t.Check(!WeatherRules.ForTheater(".des",false,true).Any(v=>Vortices.Contains(v) && v!=WeatherType.Waterspout),
             "沙漠纯水域不能抽到地面风柱");
         t.Check(!WeatherRules.ForTheater("TEM",false,true).Contains(WeatherType.Tornado),
             "未找到陆地时排除龙卷风");
         Apply("""
             [weather.tornado]
             Theaters=URB, .SNO
+            Weight.SNO=-1
             Weight=19
             Rotation=-1.25
             Height=350
@@ -167,6 +168,7 @@ internal static class WeatherEventTests
     {
         Apply("""
             [Weather.ElectromagneticStorm]
+            Theaters=SNO
             Weight=64
             MinSeconds=4
             MaxSeconds=4
@@ -180,15 +182,15 @@ internal static class WeatherEventTests
             int seconds=0;
             for(int tick=0;tick<300;tick++)
             {
-                var request=scheduler.Update(1,".urb",true,false);
+                var request=scheduler.Update(1,".sno",true,false);
                 if (scheduler.Warning?.Type==WeatherType.ElectromagneticStorm) seconds++;
                 if (request is not { } value) continue;
                 if (value.Type!=WeatherType.ElectromagneticStorm) break;
                 seen=true;
                 t.Equal(WeatherScheduler.WarningSeconds,seconds,"电磁风暴预警有完整倒计时");
                 t.EqualFloat(.624f,value.Intensity,"INI 的强度区间进入实际排程");
-                t.Check(scheduler.Update(3,".urb",true,false)==null &&
-                    scheduler.Update(1,".urb",true,false)?.Type==WeatherType.Clear,"INI 四秒持续时间到点收晴");
+                t.Check(scheduler.Update(3,".sno",true,false)==null &&
+                    scheduler.Update(1,".sno",true,false)?.Type==WeatherType.Clear,"INI 四秒持续时间到点收晴");
                 break;
             }
         }

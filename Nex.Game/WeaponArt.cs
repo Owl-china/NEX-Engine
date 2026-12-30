@@ -161,10 +161,15 @@ public sealed partial class Ra2Game
         }
     }
 
+    internal readonly record struct SpriteWake(float Drive,float Foam,float Stroke,int ContactFrame,float Cover);
+
     // A sprite vehicle can carry one block of idle frames between the walk and attack banks.
     internal sealed record SpritePose(int Walk,int Idle,int Fire,float Fps,int[]? Facings,int[]? FireStarts,
-        Vector4 WaterShadow)
+        Vector4 WaterShadow,SpriteWake Wake)
     {
+        // Phase follows the walk bank, even if a render update skips over the contact frame.
+        internal int StrokeCycle(float seconds) => ((int)(seconds*Fps)+Walk-Wake.ContactFrame)/Walk;
+
         internal int Frame(int frames,int direction,bool firing,bool stationary,float seconds) =>
             SpriteAttackFrame(Walk,Idle,Fire,frames,Facings?[direction]??direction,firing,stationary,seconds,Fps,FireStarts);
     }
@@ -207,15 +212,22 @@ public sealed partial class Ra2Game
         if(starts!=null && ((long)walk+idle)*8+starts[8]>frames)starts=null;
         if(starts==null && ((long)walk+fire+idle)*8>frames)idle=0;
         float fps=Math.Max(1,media.NumberAt("WeaponSpriteFrameRate",type,12,60));
+        static float Value(string s) => float.TryParse(s,System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture,out float n)?n:float.NaN;
         Vector4 shadow=default;
         if(media.Field("WeaponSpriteWaterShadow",type)?.Split(',') is [var l,var b,var y,var dy])
         {
-            static float Value(string s) => float.TryParse(s,System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture,out float n)?n:float.NaN;
             var v=new Vector4(Value(l),Value(b),Value(y),Value(dy));
             if(v.X is >0 and <=16 && v.Y is >0 and <=16 && v.Z is >0 and <=1 && v.W is >=0 and <=64)shadow=v;
         }
-        return new(walk,idle,fire,fps,ReadMap(false),starts,shadow);
+        SpriteWake wake=default;
+        if(shadow.X>0 && media.Field("WeaponSpriteWake",type)?.Split(',') is [var drive,var foam,var stroke,var contact,var cover]
+            && int.TryParse(contact,out int frame) && frame>=0 && frame<walk)
+        {
+            var v=new SpriteWake(Value(drive),Value(foam),Value(stroke),frame,Value(cover));
+            if(v.Drive is >0 and <=1 && v.Foam is >=0 and <=1 && v.Stroke is >=0 and <=1 && v.Cover is >=0 and <=1)wake=v;
+        }
+        return new(walk,idle,fire,fps,ReadMap(false),starts,shadow,wake);
     }
     internal static int SpriteAttackFrame(int walk,int idle,int fire,int frames,int direction,
         bool attacking,bool stationary,float seconds,float fps,int[]? fireStarts=null)

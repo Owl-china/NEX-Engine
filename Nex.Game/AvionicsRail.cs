@@ -153,6 +153,9 @@ public sealed partial class Ra2Game
         while(size>9 && UiText.Measure(summary,size*g.S,true).Width>86*g.S)size--;
         if(UiText.Measure(summary,size*g.S,true).Width>86*g.S)
             summary=warn && _weatherSchedule.Warning is {} forecast?name+" "+forecast.SecondsRemaining+"s":name;
+        if(UiText.Measure(summary,size*g.S,true).Width>86*g.S)
+            summary=warn && _weatherSchedule.Warning is {} brief?SkyLabel(brief.Type,brief.Members,true)+" "+brief.SecondsRemaining+"s":
+                SkyLabel(weather.Type,weather.Members,true);
         bool hover=!_avWeatherFold && g.Hit(left,24,90,19);
         g.Box(left+1,24,88,18,hover||_deckPage==SkyPage?BlueSteel:AvFace,.88f*reveal);
         g.Text(summary,mid,row+1,size,warn?Amber:hover?Snow:AvBlue,reveal,.5f,88);

@@ -136,7 +136,7 @@ public sealed partial class Ra2Game
         if(Tactical)ScopeMotion();
         if(_avMapDrag && Input.LeftDown && AvPick() is {Id:"map"} a) AvMapFocus(a);
         if(_deckPage==SalePage && (_avSale==null||!Owned(_avSale)))_deckPage=0;
-        if(_avPickHost is {} host && (_skillTarget!=null||_superWeaponTargeting!=null||BuildType!=null||CursorModeActive||!EligibleForKey(host) || !_world.SelectedUnits.Contains(host)))_avPickHost=null;
+        if(_avPickHost is {} host && (_skillTarget!=null||_superWeaponTargeting!=null||BuildType!=null||CursorModeActive||!EligibleForKey(host) || !_world.IsSelected(host)))_avPickHost=null;
     }
 
     private bool AvWheel(float steps)

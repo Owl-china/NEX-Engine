@@ -159,7 +159,7 @@ public sealed partial class Ra2Game
             var channel=_channels[_lanes[i]];
             var b=v.EmitLavaFront(channel.Bank[0].Pos,_goals[i],(refill?0:Warning)+FlowStart+_delays[i]);
             var field=_fields[b.Id]=new LavaFlowField(LocalToTile(v,Local(channel.Bank[channel.Foot])),
-                LocalToTile(v,b.Goal),i%2==0?-1:1,b.Supply,_guides[i]);
+                LocalToTile(v,b.Goal),i%2==0?-1:1,b.Supply,_guides[i],_world.VolcanoRules.Flow);
             _runs[b.Id]=new Runoff(channel,field,(.81f+.29f*_ventRandom.NextSingle())*profile.Width);
             _runs[b.Id].FeedTime=feed;
             var head=channel.Bank[0];
@@ -171,8 +171,9 @@ public sealed partial class Ra2Game
         }
         _planned=-1;
     }
-    private static Vector2 LocalToTile(Volcano v,Vector2 uv)=>
-        new(v.X+(uv.X+uv.Y)/60,v.Y+(uv.Y-uv.X)/60);
+    private static Vector2 LocalToTile(Volcano v,Vector2 uv)=>LocalToTile(new Vector2(v.X,v.Y),uv);
+    internal static Vector2 LocalToTile(Vector2 center,Vector2 uv)=>
+        new(center.X+(uv.X+uv.Y)/60,center.Y+(uv.Y-uv.X)/60);
     private static Vector2 TileToLocal(Volcano v,Vector2 xy)=>
         new(30*(xy.X-v.X-xy.Y+v.Y),30*(xy.X-v.X+xy.Y-v.Y));
 
@@ -238,9 +239,9 @@ public sealed partial class Ra2Game
             else if(flow.Bends>0)_turned++;
         }
         flow.Departed=true;
-        AdvanceField(run,Min(dt,front.Time-bank[channel.Foot].Eta)*3.6f,front);
+        AdvanceField(run,Min(dt,front.Time-bank[channel.Foot].Eta)*flow.Rules.PioneerSpeed,front);
         front.Velocity=(front.Position-from)/Max(.00001f,dt);
-        front.Stopped=flow.Distance>=flow.Length || flow.Supply.Empty || front.Time>11.5f;
+        front.Stopped=flow.Distance>=flow.Length || flow.Supply.Empty || front.Time>flow.Rules.PioneerLifetime;
         if(front.Stopped){flow.Finished=true;flow.Redirecting=false;}
     }
     private void AdvanceField(Runoff run,float stride,VolcanoBody? front)
@@ -252,7 +253,7 @@ public sealed partial class Ra2Game
         var foot=bank[run.Channel.Foot];
         while(stride>0 && flow.Distance<flow.Length && !supply.Empty)
         {
-            float step=Min(Min(stride,.071f),flow.Length-flow.Distance);
+            float step=Min(Min(stride,flow.Rules.PioneerMaxStep),flow.Length-flow.Distance);
             var prev=flow.At(flow.Distance);
             flow.Distance=Min(flow.Length,flow.Distance+step);
             var pos=flow.At(flow.Distance);
@@ -263,8 +264,8 @@ public sealed partial class Ra2Game
             var dir=Vector2.Normalize(new Vector2(d.X-d.Y,d.X+d.Y));
             supply.GoalDirection=new(dir,0);
             float progress=flow.Distance/Max(.001f,flow.Length);
-            supply.Time=foot.Eta+flow.Distance/3.6f;
-            run.MoveMaterial(step/3.6f);
+            supply.Time=foot.Eta+flow.Distance/flow.Rules.PioneerSpeed;
+            run.MoveMaterial(step/flow.Rules.PioneerSpeed);
             int sample=run.Channel.Foot+(int)((bank.Length-1-run.Channel.Foot)*progress);
             float radius=float.Lerp(foot.Radius,bank[sample].Radius*run.Width,SmoothPlume(flow.Distance/1.4f))/42.4264f;
             radius=Math.Clamp(radius*(1+.095f*Sin(flow.Distance*4.1f)),.2f,_waves.MaxRadius);
@@ -293,7 +294,7 @@ public sealed partial class Ra2Game
                 if(flow.Redirecting)_redirects++;
             }
             if(!flow.Redirecting)continue;
-            AdvanceField(run,dt*3.6f,null);
+            AdvanceField(run,dt*flow.Rules.PioneerSpeed,null);
             if(flow.Distance>=flow.Length || flow.Supply.Empty)flow.Redirecting=false;
         }
     }

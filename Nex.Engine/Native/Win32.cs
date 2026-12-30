@@ -145,6 +145,22 @@ internal static class Win32
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr LoadCursorW(IntPtr instance, int cursorName);
 
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr LoadImageW(IntPtr instance, IntPtr name, uint type, int width, int height, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    // The .NET apphost copies the application icon group (IDI_APPLICATION).
+    // Shared handles live with the module and must not be destroyed by the window.
+    internal static IntPtr ApplicationIcon(IntPtr module, bool small)
+    {
+        const int IDI_APPLICATION = 32512, SM_CXICON = 11, SM_CXSMICON = 49;
+        const uint IMAGE_ICON = 1, LR_SHARED = 0x8000;
+        int size = GetSystemMetrics(small ? SM_CXSMICON : SM_CXICON);
+        return LoadImageW(module, IDI_APPLICATION, IMAGE_ICON, size, size, LR_SHARED);
+    }
+
     [DllImport("user32.dll")]
     public static extern IntPtr SetCursor(IntPtr hCursor);
 

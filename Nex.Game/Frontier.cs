@@ -53,6 +53,7 @@ internal sealed record FrontierRules
     internal Faction StartFaction {get;init;}=Faction.Allied;
     internal WeatherType? StartWeather {get;init;}
     internal int Seed {get;init;}=2741;
+    internal bool VolcanoSharesDesertWeather {get;init;}=true;
     internal int VolcanoScale {get;init;}=60;
     internal int MountainScale {get;init;}=62;
     internal int LavaRate {get;init;}=15;
@@ -60,9 +61,17 @@ internal sealed record FrontierRules
     internal int Trees {get;init;}=100;
     internal bool Reveal {get;init;}=true;
 
-    internal FrontierRules Apply(Dictionary<string,Dictionary<string,string>> sections)
+    internal int StressPerSide {get;init;}=2000;
+    internal bool PerformanceHud {get;init;}
+    internal int LabHour {get;init;}=12;
+    internal bool LockHour {get;init;}
+    internal bool HideWeatherPanel {get;init;}
+    internal int LabAnimalLimit {get;init;}=12000;
+
+    internal FrontierRules Apply(Dictionary<string,Dictionary<string,string>> sections,
+        string section="Frontier",int lastView=8)
     {
-        if(!sections.TryGetValue("Frontier",out var v))return this;
+        if(!sections.TryGetValue(section,out var v))return this;
         int Read(string key,int value,int min,int max) =>
             int.TryParse(v.GetValueOrDefault(key),out int n)?Math.Clamp(n,min,max):value;
         bool Flag(string key,bool value) => v.GetValueOrDefault(key)?.ToLowerInvariant() switch
@@ -89,7 +98,13 @@ internal sealed record FrontierRules
             Blackout=Flag(nameof(Blackout),Blackout),
             CaptureTeamSize=Read(nameof(CaptureTeamSize),CaptureTeamSize,2,10),
             TechLevel=Read(nameof(TechLevel),TechLevel,0,10),
-            StartView=Read(nameof(StartView),StartView,0,8),
+            StartView=Read(nameof(StartView),StartView,0,lastView),
+            StressPerSide=Read(nameof(StressPerSide),StressPerSide,0,20000),
+            PerformanceHud=Flag(nameof(PerformanceHud),PerformanceHud),
+            LabHour=Read(nameof(LabHour),LabHour,0,23),
+            LockHour=Flag(nameof(LockHour),LockHour),
+            HideWeatherPanel=Flag(nameof(HideWeatherPanel),HideWeatherPanel),
+            LabAnimalLimit=Read(nameof(LabAnimalLimit),LabAnimalLimit,0,12000),
             StartFaction=Enum.TryParse<Faction>(v.GetValueOrDefault(nameof(StartFaction)),true,out var side) &&
                 Enum.IsDefined(side) ? side : StartFaction,
             StartWeather=string.Equals(v.GetValueOrDefault(nameof(StartWeather)),"Auto",StringComparison.OrdinalIgnoreCase)
@@ -115,6 +130,7 @@ internal sealed record FrontierRules
             Base=Flag(nameof(Base),Base), Fleet=Flag(nameof(Fleet),Fleet), Reveal=Flag(nameof(Reveal),Reveal),
             Tanks=Read(nameof(Tanks),Tanks,0,10), Credits=Read(nameof(Credits),Credits,0,999999),
             Seed=Read(nameof(Seed),Seed,0,1000000), Trees=Read(nameof(Trees),Trees,0,200),
+            VolcanoSharesDesertWeather=Flag(nameof(VolcanoSharesDesertWeather),VolcanoSharesDesertWeather),
             VolcanoScale=Read(nameof(VolcanoScale),VolcanoScale,35,70),
             MountainScale=Read(nameof(MountainScale),MountainScale,35,70),
             LavaRate=Read(nameof(LavaRate),LavaRate,0,30), AshDensity=Read(nameof(AshDensity),AshDensity,0,150)
@@ -144,7 +160,7 @@ public sealed partial class Ra2Game
         _frontierCity?.Block(_world);
         PrepareFrontierRanges();
         _world.Fog.FullVisibility=_frontierRules.Reveal;
-        FrontierMap.Deploy(_world,_playerFaction,_frontierRules,_volcanoPatrol,Ember?.Camp);
+        FrontierMap.Deploy(_world,_playerFaction,_frontierRules,_volcanoPatrol,Ember?.Camp,_frontierSession!=null);
     }
 
     private void ConfigureFrontierGround()

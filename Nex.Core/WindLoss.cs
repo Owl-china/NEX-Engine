@@ -21,7 +21,7 @@ public sealed class WindLoss
     public float Fire => _heat.Level;
     public float Height => _flight.Height;
     public Vector2 Position { get; private set; }
-    internal WeatherType Source => _flight.Source;
+    public WeatherType Source => _flight.Source;
     internal bool Ash => _rule.BurnToAsh;
 
     internal WindLoss(Unit unit,VortexFlight flight,VortexTuning rule)
@@ -82,7 +82,7 @@ public sealed partial class GameWorld
         unit.CarriedByWind=null;
         unit.LastLift=unit.VortexLean=0;
         unit.Exposure=default;
-        if(loss.Advance(Vortex,dt))_windLosses.Add(loss);
+        if(loss.Advance(VortexFor(loss.Source),dt))_windLosses.Add(loss);
     }
 
     private void AdvanceWindLosses(float dt)
@@ -90,7 +90,7 @@ public sealed partial class GameWorld
         for(int i=_windLosses.Count-1;i>=0;i--)
         {
             var loss=_windLosses[i];
-            if(loss.Advance(Vortex,dt))continue;
+            if(loss.Advance(VortexFor(loss.Source),dt))continue;
             if(loss.Ash && loss.Height>0 && Vortex.OnMap(this,loss.Position))
                 _vortexImpacts.Add(new(VortexContact.Ash,loss.Source,loss.Position,1,loss.Height,loss.Id));
             _windLosses.RemoveAt(i);

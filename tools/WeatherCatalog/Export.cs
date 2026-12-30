@@ -117,7 +117,8 @@ static class Export
                 "runtime 属于当前场景控制。weather、pools、quality、surfaceSamples、codeReferences 为只读快照。",
                 "surfaceSamples 记录满强度下独立计算的 1 秒地表变化及白天从干地开始 10、30、60 秒后的水洼水位。",
                 "tickets 为全天有陆有水基础票数。实时按时段、地表和风柱占用归一化。月面无抽选。",
-                "伴随天气由 Pair.地形.天气 设置条件百分比，同地形同时最多一个伴随天气。总和超过 100 时等比例缩放。"
+                "Mix.地形 为主天气的单次混合概率。MixMembers.地形 指定整组成员，满足各自条件的成员可同时生效。",
+                "CooldownSeconds 为淡出后的区域冷却。火山地形普通降水和酸雨使用独立开关。"
             }
         };
         // 全量预设也是合法补丁。若完全相同，不应产生任何写回。

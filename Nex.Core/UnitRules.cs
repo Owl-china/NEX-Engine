@@ -741,6 +741,10 @@ public static class UnitRules
         },
     };
 
+#if NEX_BETA
+    internal static IEnumerable<string> RegisteredTypes => Rules.Keys;
+#endif
+
     /// <summary>取某个类型的规则；未登记的类型返回 null，由调用方退回内置兜底值。</summary>
     public static UnitRule? Get(string type)
     {

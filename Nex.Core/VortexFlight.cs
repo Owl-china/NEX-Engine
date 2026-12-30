@@ -38,7 +38,7 @@ public sealed partial class VortexFlight
 
     // 进入外环的物体先卷绕，靠近轴线的物体受到更强的垂直升力。
     private static float Updraft(VortexTuning f,float distance,float radius) =>
-        1-f.LiftShear*VortexField.Ease(distance/Max(.001f,radius));
+        MotionKinematics.LiftFactor(distance,radius,f.LiftShear);
 
     public static bool CanLift(VortexField field,float distance,float weight) =>
         CanLift(field,distance,weight,out _);

@@ -18,6 +18,9 @@ static class GyrePanelTests
             throw new InvalidDataException("应拦截无效的"+label);
         }
         const string spawn=GyreSpawnRules.Section, drift=GyreDriftRules.Section;
+        const string audio=GyreAudioRules.Section;
+        Reject(()=>Row(audio,"Master").Check("1.2"),"漩涡总音量");
+        Reject(()=>Row(audio,"MaxShots").Check("2.5"),"短音并发数");
         var seed=Row(spawn,"Seed");
         Reject(()=>seed.Check("1.5"),"刷新种子");
         Reject(()=>Row(drift,"Bend").Check("61"),"最大偏角");
@@ -45,6 +48,9 @@ static class GyrePanelTests
         Set(drift,"SpeedMax","1.25");
         Set(drift,"Chance","83");
         Set(drift,"Enabled","yes");
+        Set(audio,"Master",".37");
+        Set(audio,"MaxShots","2");
+        Set(audio,"StrainLarge",".46");
         int count=panel.Changes.Count();
         string history=Path.Combine(root,"gyre-history");
         string backup=panel.Save(history);
@@ -56,6 +62,8 @@ static class GyrePanelTests
         Require(model.Spawn.Seed==int.Parse(next) && model.Spawn is {LifeMin:25,LifeMax:30} &&
             model.Drift is {Enabled:true,Chance:83,HoldMin:1.25f,HoldMax:3.5f,SpeedMin:.45f,SpeedMax:1.25f},
             "使用游戏读取器回读刷新和漂移设置");
+        Require(model.Audio is {Master:.37f,MaxShots:2,StrainLarge:.46f},"实时音效参数回读");
+        log.AppendLine($"PASS  漩涡音效 · {GyreAudioRules.Settings.Length} 项、总音量、船型分层和并发限制");
         Require(saved.RestorePreview(backup)==count,"恢复变动数");
         saved.Save(history);
         Require(file.Bytes.SequenceEqual(File.ReadAllBytes(file.PathName)),"保留编码、换行和注释");
@@ -91,6 +99,21 @@ internal partial class Editor
         Check(drift.Fields.All(SupportsTrial),"实时漂移字段");
         ExplainField(drift.Fields.Single(f=>f.Key=="Chance"));
         shot("gyre-drift",1510,1120);
+        var audio=data.Index.Get(NavalTuning.Category,GyreAudioRules.Section)!;
+        Objects.SelectedItem=audio;
+        Check(audio.Fields.Count(f=>f.Tunable)==GyreAudioRules.Settings.Length &&
+            audio.Fields.All(SupportsTrial),"实时调音字段");
+        while(moreRows!=null)moreRows.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+        Check(audio.Fields.Where(f=>f.Tunable).All(editors.ContainsKey),"全部漩涡音效输入框均已加载");
+        var cap=audio.Fields.Single(f=>f.Key=="MaxShots");
+        var channels=(TextBox)editors[cap];
+        string initial=channels.Text;
+        string replacement=initial=="3"?"2":"3";
+        channels.Text=replacement;
+        Check(cap.Value==replacement,"音效并发限制输入");
+        channels.Text=initial;
+        ExplainField(audio.Fields.Single(f=>f.Key=="StrainLarge"));
+        shot("gyre-audio",1510,1940);
         Objects.SelectedItem=data.Index.Get(NavalTuning.Category,"SeaGyre")!;
         shot("gyre-force",1510,1000);
         Check(!data.Changes.Any(),"界面测试已还原");

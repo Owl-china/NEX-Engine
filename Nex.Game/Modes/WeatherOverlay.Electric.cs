@@ -26,10 +26,10 @@ internal sealed partial class WeatherOverlay
         public float Delay, Duration;
     }
 
-    private void AdvanceElectric(WeatherType type, float dt)
+    private void AdvanceElectric(float power,float dt)
     {
-        if (type != WeatherType.ElectromagneticStorm || _intensity < .02f ||
-            WeatherEvents.Find(type) is not { Enabled:true } config)
+        if (power < .02f ||
+            WeatherEvents.Find(WeatherType.ElectromagneticStorm) is not { Enabled:true } config)
         {
             _gale = _arc = _electricAge = _charge = 0;
             _ionSite = false;
@@ -46,7 +46,7 @@ internal sealed partial class WeatherOverlay
                 float x = _viewWidth*(.475f+_magneticRandom.NextSingle()*.283f);
                 float y = _viewHeight*(.454f+_magneticRandom.NextSingle()*.304f);
                 Vector2 site = new((x-_originX)/_zoom, (y-_originY)/_zoom);
-                if (!MapTerrain(site.X,site.Y,out _)) continue;
+                if (!MapTerrain(site.X,site.Y,out _,out _,true)) continue;
                 _ionCenter = site;
                 _ionSite = true;
                 break;
@@ -176,8 +176,8 @@ internal sealed partial class WeatherOverlay
 
     private void DrawElectric(SpriteRenderer r)
     {
-        if (!_ionSite || _intensity < .02f) return;
-        float power = _intensity*_arc;
+        if (!_ionSite || _electricPower < .02f) return;
+        float power = _electricPower*_arc;
         if (power<.004f) return;
         float x=ScreenX(_ionCenter.X), y=ScreenY(_ionCenter.Y);
         float cloud = MathF.Exp(-1.1f*MathF.Abs(_charge));

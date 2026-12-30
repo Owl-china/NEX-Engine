@@ -97,7 +97,7 @@ public sealed record WindLoadTuning
     public float SpinLoss { get; init; } = .39f;
 
     // 以重量 1 为基准。软化极轻目标的响应，同时保留 1 以下的差异。
-    public float Inertia(float weight) => Sqrt((Max(0,weight)+Bias)/(1+Bias));
+    public float Inertia(float weight) => MotionKinematics.Inertia(weight,Bias);
 }
 
 // 地面速度累积和离开风区后的滑行共用同一积分。通行检查仍由各自的移动系统完成。
@@ -116,7 +116,7 @@ public struct VortexSlip
             _response=p.Impact.DriftSeconds*WeatherEvents.WindLoad.Inertia(weight);
             target=field.GroundFlow(at,weight)*scale;
         }
-        float blend=_response>0 ? 1-Exp(-dt/_response) : 1;
+        float blend=MotionKinematics.Response(dt,_response);
         _speed=Vector2.Lerp(_speed,target,blend);
         if(_speed.LengthSquared()<.000001f)_speed=default;
         return _speed*dt;

@@ -18,6 +18,8 @@
     <Compile Include="..\..\Nex.Core\BuildingCatalog.cs" Link="BuildingCatalog.cs" />
     <Compile Include="..\..\Nex.Game\StudioProtocol.cs" Link="StudioProtocol.cs"/>
     <Compile Include="..\..\Nex.Core\GyreSpawnRules.cs" Link="GyreSpawnRules.cs"/>
+    <Compile Include="..\..\Nex.Core\Volcanoes\VolcanoTuning.cs" Link="VolcanoTuning.cs"/>
+    <Compile Include="..\..\Nex.Core\GyreAudioRules.cs" Link="GyreAudioRules.cs"/>
     <Compile Include="..\..\Nex.Core\NavalRules.cs" Link="NavalRules.cs"/>
     <Compile Include="..\..\Nex.Core\MotionPath.cs" Link="MotionPath.cs"/>
     <Compile Include="..\..\Nex.Engine\Formats\VxlFile.cs" Link="Formats\VxlFile.cs"/>

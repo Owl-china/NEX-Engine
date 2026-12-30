@@ -173,7 +173,10 @@ static class Profiles
             "MaxGrit,近景沙团,团|MaxSplashes,溅水,处|MaxRipples,水面涟漪,处|RingSegments,涟漪圆环,段|"+
             "GroundSquash,地面投影纵向压缩,倍率|BoltPoints,闪电主干,点|BranchPoints,闪电分支,点|"+
             "MaxHeatPatches,热浪区域,块|MaxHeatDust,热尘,粒");
-        Group(overlay,view+".Tracks.cs","地表","TrackLife,痕迹持续时间,秒");
+        var tracks=Readers.Static(Readers.ViewType("SnowTrackStyle"),"Active");
+        tracks=Readers.Call(Readers.Call(tracks,"Apply",inputs.Local),"Apply",inputs.Merged);
+        result.Add(new("SnowTracks/Lifetime","地表","无新增降雪时痕迹保留时间",Readers.Value(tracks,"Lifetime"),
+            "秒","Nex.Game/SnowImprints.cs"));
         Group(overlay,view+".Map.cs","落雷","ViewStrikeChance,常规落雷优先落在视野内,比例");
         Group(overlay,view+".Clouds.cs","晴天云层","CloudMargin,云场外延,投影像素");
         Group(overlay,view+".CloudTerrain.cs","晴天云层","ReliefPitch,云影地形采样间距,投影像素");

@@ -46,7 +46,7 @@ public sealed partial class SkirmishAi
     }
 
     private bool FreeGround(Unit u) => Combatant(u) && !u.IsNaval && !u.IsAircraft && !u.IsAirTarget &&
-        !u.IsUnloading && u.Cargo.Count==0 && !_guardOrders.ContainsKey(u) &&
+        !u.IsUnloading && u.CargoCount==0 && !_guardOrders.ContainsKey(u) &&
         u.Hp>=u.MaxHp*_policy.Value("RetreatBelow",0,0,1) &&
         u.State==UnitState.Idle && !_world.HasTacticalOrder(u);
 
@@ -308,7 +308,7 @@ public sealed partial class SkirmishAi
             float Dist(Unit u)=>DistanceSquared(u.X,u.Y,miner.X,miner.Y);
             var group=_ownForce.Where(u=>Dist(u)<=radius*radius && CanEngage(u,threat) &&
                 (FreeGround(u) || u.Target==threat && Available(u) && !InOperation(u) && !_special.Contains(u.Type)
-                    && !u.IsAirTarget && !u.IsNaval && !u.IsAircraft && u.AttackDamage>0 && u.Cargo.Count==0))
+                    && !u.IsAirTarget && !u.IsNaval && !u.IsAircraft && u.AttackDamage>0 && u.CargoCount==0))
                 .OrderBy(u=>Dist(u)).Take(_policy.Int("GuardSize",3,1,16)).ToList();
             if(group.Count<_policy.Int("GuardMinimum",2,1,16))continue;
             var guard=new Section("Guard",group,_elapsed,miner.X,miner.Y){Protected=miner};

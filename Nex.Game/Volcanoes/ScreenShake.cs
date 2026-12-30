@@ -13,17 +13,18 @@ public sealed partial class Ra2Game
         public object? Owner;
         public float X,Y,Strength,Duration,Range,Age,Hz,Rise;
     }
-    private readonly List<Pulse> _pulses=new(64);
+    private readonly List<Pulse> _pulses=new();
 
     /// <summary>World tile coordinates, peak pixels at 1x, seconds, unzoomed pixel
     /// radius and frequency. Optional owner permits selective cancellation.</summary>
     public void ShakeScreen(float x,float y,float strength,float seconds,float range=1500,
         float hz=8,object? owner=null,float rise=0)
     {
-        if(strength<=0 || seconds<=0 || range<=0)return;
+        int capacity=_world.VolcanoRules.Shake.MaxPulses;
+        if(capacity==0 || strength<=0 || seconds<=0 || range<=0)return;
         var p=new Pulse{X=x,Y=y,Strength=strength,Duration=seconds,Range=range,Hz=hz,
             Owner=owner,Rise=Math.Clamp(rise,0,seconds)};
-        if(_pulses.Count<64){_pulses.Add(p);return;}
+        if(_pulses.Count<capacity){_pulses.Add(p);return;}
         int weakest=-1;float limit=strength;
         for(int i=0;i<_pulses.Count;i++)
         {

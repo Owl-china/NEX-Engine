@@ -71,12 +71,15 @@ public sealed class Texture : IDisposable
     public void SetMaterial(SceneMaterial kind,float weight) => _owner.SetMaterial(Id,kind,weight);
 
     // Baked ground has no picking bounds. Avoid scanning its full alpha plane on the render thread.
+    // One-shot and streamed terrain both need upright UVs and the original
+    // alpha if an optional shader falls back to an ordinary sprite.
+    private static Texture CreateGround(int width, int height, byte[]? rgba, bool linear)
+        => new(DxRenderer.Current.Upload(width, height, rgba, linear ? DxRenderer.LinearSprite : 0),
+            width, height, (0,0,width,height));
     public static Texture FromLinearGround(int width, int height, byte[] rgba)
-        // A layer may also be drawn as an ordinary transparent sprite when its
-        // effect is unavailable. Only CaptureScreen uses flipped opaque sampling.
-        => new(DxRenderer.Current.Upload(width, height, rgba, DxRenderer.LinearSprite), width, height, (0,0,width,height));
+        => CreateGround(width, height, rgba, true);
     public static Texture FromGround(int width, int height, byte[] rgba)
-        => new(DxRenderer.Current.Upload(width, height, rgba, 0), width, height, (0,0,width,height));
+        => CreateGround(width, height, rgba, false);
 
     // 只有最后一行上传完成才移交所有权，中途换图也可以安全释放。
     public void RefreshSurface(byte[] rgba){if(rgba.Length!=Width*Height*4)throw new ArgumentException();_owner.UploadGroundRows(Id,Width,0,Height,rgba);}
@@ -96,8 +99,7 @@ public sealed class Texture : IDisposable
         private int _row;
         public GroundUpload(int width, int height, bool linear=false)
         {
-            _target = new Texture(DxRenderer.Current.Upload(width, height, null, linear ? 2 : 0),
-                width, height, (0, 0, width, height));
+            _target = CreateGround(width, height, null, linear);
         }
 
         public Texture? Advance(byte[] rgba, int maxBytes)

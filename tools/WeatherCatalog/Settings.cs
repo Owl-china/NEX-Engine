@@ -110,15 +110,15 @@ sealed class Settings(Inputs inputs)
                 if(clear && !d.Key.StartsWith("Weight."))continue;
                 bindings.Add((clear?d with { Gates=[] }:d,section,[type]));
             }
-            foreach(var pair in WeatherEvents.Schedule.Pairs.Where(p=>p.Main==t))
+            foreach(var group in WeatherGroup.Defaults.Where(g=>g.Main==t))
             {
-                string location=pair.Climate switch {
+                string location=group.Climate switch {
                     WeatherClimate.Desert=>"沙漠",WeatherClimate.Snow=>"雪地",WeatherClimate.Volcanic=>"火山",_=>"常温与城市"};
-                string name=pair.Companion switch{
-                    WeatherType.Aurora=>"极光",WeatherType.Tornado=>"龙卷风",WeatherType.FireWhirl=>"火龙卷",
-                    WeatherType.DustDevil=>"尘卷风",WeatherType.Waterspout=>"海龙卷",_=>pair.Companion.ToString()};
-                bindings.Add((new("Schedule","伴随天气",pair.Key,location+" · "+name,"%",
-                    "主天气出现后抽取一次。目标仍需满足时段、地表和开关，条件不符时空出此概率。同组总和超过 100 时按比例缩放。",
+                bindings.Add((new("Schedule","伴随天气",group.Key,location+" · 混合机会","%",
+                    "主天气每场只抽一次。命中时整组同时启动，不满足条件的成员单独跳过。",
+                    ["Enabled"]),section,[type]));
+                bindings.Add((new("Schedule","伴随天气",group.MembersKey,location+" · 同场成员","",
+                    "勾选可一起出现的天气。各自检查开启状态、票数、时段与落点，分别计时，最迟随主天气结束。",
                     ["Enabled"]),section,[type]));
             }
         }
@@ -199,6 +199,7 @@ sealed class Settings(Inputs inputs)
                 string v=current.Get(s,d.Key) switch
                 {
                     bool=>high?"yes":"no",string[] when d.Key=="Theaters"=>high?"TEM":"SNO",
+                    string[] when d.Key.StartsWith("MixMembers.")=>high?string.Join(',',MemberOptions(s,d.Key)):"",
                     string[]=>high?"id_b":"id_a",string=>high?"Jammed":"Online",
                     _=>high?"2147483647":"-2147483648"
                 };
@@ -207,6 +208,9 @@ sealed class Settings(Inputs inputs)
         }
         return new(UnitRules.ParseSections(ini.ToString()));
     }
+
+    static string[] MemberOptions(string section,string key)=>
+        WeatherGroup.Defaults.Single(g=>"Weather."+g.Main==section && g.MembersKey==key).Names();
 
     public void Build()
     {
@@ -242,7 +246,7 @@ sealed class Settings(Inputs inputs)
             Items.Add(new(id,d.Group,d.Label,d.Unit,d.Description,Inputs.Beta,s,key,applies,
                 kind,codec,value,defaults.Get(s,key),numeric?lo:null,numeric?hi:null,
                 row?.Value,row?.File,Reader(d.Family),Gates(s,d),
-                kind=="choice"?RadarModes:key=="Theaters"?Theaters:[],
+                kind=="choice"?RadarModes:key=="Theaters"?Theaters:key.StartsWith("MixMembers.")?MemberOptions(s,key):[],
                 lower==null?null:s+"/"+lower,upper==null?null:s+"/"+upper,
                 Reset:d.Family=="Weight"?"weightFallback":"engine",Reserved:reserved));
         }

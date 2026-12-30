@@ -13,7 +13,7 @@ public sealed partial class Ra2Game
         // 沿用动物群分区。只查询风眼附近和还未落地、熄灭的群，不依赖可见清单。
         private readonly HashSet<Pack> _windPacks=new();
         private readonly List<Pack> _quietPacks=new();
-        internal void StepWind(VortexField v,float dt)
+        private void GatherWindPacks(VortexField v)
         {
             var rule=v.HasForce && v.Profile is {Impact.Animals:true} p ? p.Impact : null;
             if (rule!=null)
@@ -30,18 +30,30 @@ public sealed partial class Ra2Game
                             _windPacks.Add(g);
                 }
             }
+        }
+        internal void StepWind(VortexField first,float dt)
+        {
+            GatherWindPacks(first);
+            if(_world.SecondVortex.HasForce)GatherWindPacks(_world.SecondVortex);
             if(_windPacks.Count==0)return;
             _quietPacks.Clear();
             foreach(var g in _windPacks)
             {
                 bool panic=false,tracked=false;
-                float weight=rule!=null ? WeatherEvents.AnimalWeight(g.Kind.Atlas,rule,g.Kind.Type) : 1;
+                V panicOrigin=default;
+                float panicDelay=0,panicRange=float.MaxValue;
                 for(int k=g.Members.Count-1;k>=0;k--)
                 {
                     var a=g.Members[k];
+                    var v=a.Carried is {} old ? _world.VortexFor(old.Source):_world.VortexAt(a.Position);
+                    var rule=v.HasForce && v.Profile is {Impact.Animals:true} p ? p.Impact:null;
+                    float weight=rule!=null ? WeatherEvents.AnimalWeight(g.Kind.Atlas,rule,g.Kind.Type) : 1;
                     float distance=V.Distance(a.Position,v.Center);
                     float force=rule!=null?v.ForceAt(distance):0;
-                    if(rule!=null && distance<rule.PanicRadius)panic=true;
+                    if(rule!=null && distance<rule.PanicRadius && distance<panicRange)
+                    {
+                        panic=true;panicOrigin=v.Center;panicRange=distance;panicDelay=rule.PanicInterval;
+                    }
                     if(force>0 && rule!=null)
                     {
                         if(a.Carried==null && _world.MatchSeconds>=a.WindReady &&
@@ -97,8 +109,8 @@ public sealed partial class Ra2Game
                 }
                 if(panic && g.Members.Count>0 && g.WindAlert<=_world.MatchSeconds)
                 {
-                    Flee(g,v.Center,true);
-                    g.WindAlert=_world.MatchSeconds+rule!.PanicInterval;
+                    Flee(g,panicOrigin,true);
+                    g.WindAlert=_world.MatchSeconds+panicDelay;
                 }
                 if(!tracked && !panic)_quietPacks.Add(g);
             }

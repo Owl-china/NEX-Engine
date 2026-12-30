@@ -72,6 +72,7 @@ internal static class NavalTrials
             }
             return w;
         }
+        GyreAudioTests.Run(t,()=>Scene(),cfg,cells);
         GyreCycleTests.Run(t,()=>Scene(),cfg,cells);
         GyreCycleTests.Live(t,()=>Scene(),cfg,cells);
         Ra2Game.LoadRules(library);

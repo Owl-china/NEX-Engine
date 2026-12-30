@@ -113,7 +113,7 @@ public sealed partial class Ra2Game
                 _planning=false;
                 _route.Clear();
                 _skillTarget=null;
-                foreach(var u in OwnSelectedUnits())_world.OrderStop(u);
+                foreach(var u in OwnSelectedUnits())_world.OrderPlayerStop(u);
                 break;
             case "DeployObject":
                 if(_world.SelectedStructure is {} site && site.Owner==PlayerOwner && _world.Evacuate(site))break;

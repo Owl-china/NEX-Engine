@@ -34,6 +34,8 @@ public sealed class FogOfWar
     private int _viewer;
     private bool _allVisible;
     private readonly System.Collections.Generic.HashSet<int> _announced=new();
+    private readonly System.Collections.Generic.Dictionary<string, float> _profileSight = new(StringComparer.Ordinal);
+    private readonly System.Collections.Generic.Dictionary<float, int[]> _sightRows = new();
 #endif
 
     public FogOfWar(int width, int height)
@@ -113,6 +115,9 @@ public sealed class FogOfWar
     private void ProjectUnitSight(GameWorld world, int owner)
     {
         Array.Clear(_visible);
+#if NEX_BETA
+        _profileSight.Clear(); // 仅在这次投影内共享。换规则、同一帧重算也必须重新取值。
+#endif
         foreach (var unit in world.Units)
         {
             if (unit.Owner != owner || unit.IsDead)
@@ -121,12 +126,15 @@ public sealed class FogOfWar
 #if NEX_BETA
             if(unit.IsLoaded)continue;
 #endif
-            var radius = SightRadiusForUnit(unit.ProfileType);
 #if NEX_BETA
+            if (!_profileSight.TryGetValue(unit.ProfileType, out float radius))
+                _profileSight.Add(unit.ProfileType, radius = SightRadiusForUnit(unit.ProfileType));
             radius = world.WeatherAt(unit.X,unit.Y).UnitSight(unit.PromotedSight(radius));
             if(unit.CameraUntil>world.MatchSeconds)radius=Math.Max(radius,unit.CameraSight);
             if (world.Avionics is { UnitAbilities:true } avionics && unit.PulseUntil > world.MatchSeconds && !unit.IsLoaded)
                 radius = Math.Max(radius, avionics.ScanRadius);
+#else
+            var radius = SightRadiusForUnit(unit.ProfileType);
 #endif
             RevealCircle(unit.X, unit.Y, radius);
         }
@@ -241,9 +249,44 @@ public sealed class FogOfWar
         _ => 8f,
     };
 
+#if NEX_BETA
+    // 格心投影的 dx、dy 为整数，逐行沿用精确的闭圆判定。只缓存几何，不缓存可见性。
+    private bool RevealCentered(int cx, int cy, float radius)
+    {
+        if (!_sightRows.TryGetValue(radius, out var widths))
+        {
+            // 连续变化的半径或大范围技能走通用分支，缓存容量不限制视野。
+            if (_sightRows.Count >= 32 || !(radius >= 0 && radius <= 128)) return false;
+            int half = (int)radius;
+            widths = new int[half + 1];
+            float r2 = radius * radius;
+            for (int dy = 0, dx = half; dy <= half; dy++)
+            {
+                while (dx * dx + dy * dy > r2) dx--;
+                widths[dy] = dx;
+            }
+            _sightRows.Add(radius, widths);
+        }
+        int first = Math.Max(0, cy - widths.Length + 1);
+        int last = Math.Min(_height - 1, cy + widths.Length - 1);
+        for (int y = first; y <= last; y++)
+        {
+            int half = widths[Math.Abs(y - cy)];
+            int left = Math.Max(0, cx - half), right = Math.Min(_width - 1, cx + half);
+            _visible.AsSpan(y * _width + left, right - left + 1).Fill(true);
+        }
+        return true;
+    }
+#endif
+
     /// <summary>把以 (centerX, centerY) 为圆心、半径 radius 内的格子标进本帧视野表。</summary>
     private void RevealCircle(float centerX, float centerY, float radius)
     {
+#if NEX_BETA
+        int cx = (int)centerX, cy = (int)centerY;
+        if (centerX == cx + .5f && centerY == cy + .5f && IsInside(cx, cy) && RevealCentered(cx, cy, radius))
+            return;
+#endif
         var minX = Math.Max(0, (int)MathF.Floor(centerX - radius));
         var maxX = Math.Min(_width - 1, (int)MathF.Ceiling(centerX + radius));
         var minY = Math.Max(0, (int)MathF.Floor(centerY - radius));

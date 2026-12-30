@@ -31,11 +31,11 @@ public static partial class WeatherEvents
 {
     private static readonly WeatherEventProfile[] Defaults =
     [
-        new(WeatherType.Tornado, "TEM,URB", 1, true, 36, 72, .80f, 1, 32, 405, .48f, .75f),
-        new(WeatherType.DustDevil, "DES,VOL", 6, false, 24, 52, .63f, .95f, 24, 265, .65f, .10f, Lifetime: 22),
-        new(WeatherType.FireWhirl, "DES,VOL", 1, true, 26, 45, .80f, 1, 14, 310, .68f, .10f, Lifetime: 24),
-        new(WeatherType.Waterspout, "TEM,URB,SNO", 1, true, 32, 64, .74f, 1, 28, 398, .55f, .90f),
-        new(WeatherType.ElectromagneticStorm, "TEM,URB,DES,SNO,VOL", 1, true, 30, 55, .78f, 1, 0, 0, 0, .24f)
+        new(WeatherType.Tornado, "TEM,URB,DES,SNO,VOL", 3, true, 26, 48, .80f, 1, 32, 405, .48f, .75f),
+        new(WeatherType.DustDevil, "DES", 7, false, 20, 40, .63f, .95f, 24, 265, .65f, .10f, Lifetime: 22),
+        new(WeatherType.FireWhirl, "DES,VOL", 7, true, 20, 38, .80f, 1, 14, 310, .68f, .10f, Lifetime: 24),
+        new(WeatherType.Waterspout, "TEM,URB,DES,SNO", 3, true, 24, 46, .74f, 1, 28, 398, .55f, .90f),
+        new(WeatherType.ElectromagneticStorm, "SNO,VOL", 3, true, 22, 42, .78f, 1, 0, 0, 0, .24f)
     ];
 
     // 共享表现参数不影响排程、判定和随机数。风向时间表示速度逼近目标 90% 所需秒数。

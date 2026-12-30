@@ -15,7 +15,17 @@
 
 成功进入对局后，仅将改过的值写入 `%LOCALAPPDATA%\NexEngine\Beta\frontier.ini`。未改的值继续跟随项目。`[Frontier]` 新增 `TechLevel=0`（不额外设限），设置页默认 `StartFaction=Allied`（或 Soviet）、`StartView=0`（0～8）、`StartWeather=Auto`（或 WeatherType 名，例如 Blizzard）。动物数量和海床处数使用 `[SkirmishArt.Frontier]` 的 `AnimalLimit` 和 `OceanSites`。
 
-`--mode frontiersetup` 打开设置页。`run-frontier.cmd 0` 至 `run-frontier.cmd 8`、`--mode frontier` 和调试台均保留直达入口，不读写个人设置。开发抓帧使用项目基准。独立的烬冠火山入口及其他地图也不读取个人设置。
+`--mode frontiersetup` 打开设置页。`run-frontier.cmd 0` 至 `run-frontier.cmd 8`、`--mode frontier` 和调试台均保留直达入口，不读写个人设置。开发抓帧使用项目基准。其他实验室地图各自保存个人设置。普通遭遇战和开发直达不读取实验室的偏好。
+
+### 其他实验室入口
+
+菜单、图钉和数字键都会先打开对应的设置页。成功进入地图后，在 `%LOCALAPPDATA%\NexEngine\Beta` 下只保存该图与项目默认值不同的选项。返回放弃当前编辑，恢复默认只影响当前地图。四图共用设置页操作。仅列出相应地图能用的项目。
+
+| 入口 | 个人文件 | 可调内容与项目默认值 |
+| --- | --- | --- |
+| 综合试验场（4） | `provingground.ini` | `[ProvingGroundSetup]` 提供观测点 0～9、基地和舰队、天气、锁定时间、面板与动物上限等。0 号延续原开局，盟军有基地时优先定位沙漠基地车，其他情况使用观测站。 |
+| 性能测试 | `performance.ini` | `[PerformanceSetup]` 的 StressPerSide 为每方 0～20000 辆，默认 2000。左侧阵列为抽样示意。开局显示性能统计，退出恢复原状态。直达命令仍使用 NEX_STRESS。 |
+| 烬冠火山（7） | `frontier-volcano.ini` | 先使用 `[Frontier]`，再叠加火山布局，最后应用个人选项。开局默认主峰，可选 9 个镜头，能调整火山大小、熔岩速度和烟气。直接作战中的同名地图保持独立。 |
 
 ## 定位区域
 
@@ -98,6 +108,27 @@ Beta 主菜单按 **1** 进入「直接作战」，选择置顶的 **烬冠火�
 - `Ore` 和 `Gems` 用空格分隔多片矿田，每片写为 `x,y,半径`，半径 0–10 格。默认每方 82 格起步金矿，另有两片各 13 格宝石。矿格数量由半径决定，单格含量沿用遭遇战规则。
 - `[SkirmishCoast]` 只在对战版追加岩台轮廓，与 `[Coast]` 共用坐标、投影和边缘算法。出生区被阻断、矿点越界或相互重叠的配置会在目录加载时被拒绝。
 - 两种入口都读取 `[VolcanicTerrain]` 的 `SeaSeed`。默认值 0 在每次开局生成新的岩浆海图案，正整数 1–2147483647 可复现流场。地形种子 `Seed` 独立控制岸线细节和岩块分布。
+
+### 岩浆海喷发
+
+展示版和遭遇战共用 `Nex.Game/Assets/Volcanic/terrain-activity.ini`。开局时在开阔岩浆海中选点，两侧落点和熔滴触地范围都要避开前景崖壁。每片海域独立计时。默认的岩浆柱、日珥高拱、双层火幕和扇形爆发均为环境效果，不造成伤害，不改变通行和建造判定。
+
+| 计时组 | 默认间隔 | 默认素材权重 |
+| --- | --- | --- |
+| `[SeaEruptions.Spire]` | 5–12 秒 | 短促喷柱 `Spire=100` |
+| `[SeaEruptions.Arc]` | 15–30 秒 | 双层火幕 `Veil=42`、日珥高拱 `Arc=58` |
+| `[SeaEruptions.Fan]` | 45–90 秒 | 扇形爆发 `Fan=100` |
+
+- 各组都可配置任意一种或多种素材。填入 `Min` 和 `Max` 指定间隔，`Min=0` 关闭这一组。要让火幕独立计时，可把 `Veil` 从火拱组移到 `[SeaEruptions.Veil]` 并为它指定间隔。
+- 间隔随地形的岩浆流动时钟推进。上表对应平静期、流速 100%。`[SeaEruptions]` 下 `Region=1500` 控制区域宽度，`Limit=12` 限制全图同时存在的喷发数。没有合适的落点时跳过这一轮。
+- `[SeaEruptions]` 下 `Enabled=0` 仅关闭这四款喷发，`[Sea]` 的 `Bubbles=0` 可单独关闭气泡。修改源配置后重新构建、开局读取。固定同一布局、地形种子与 `SeaSeed` 可复现喷发。
+
+#### 喷发音效
+
+四种喷发各有起喷和回落两段声音，跟随同一片岩浆的流动时钟。起喷声来自喷口，回落声在图集的 `landingFrameHint` 帧从落点响起。镜头移远时声音衰减，移回时不会补播已经错过的喷发。声音遵循战场视野，关掉声音不会改变喷发顺序或位置。
+
+- 在 `terrain-activity.ini` 的 `[SeaEruptionAudio]` 下设置 `Enabled=0` 可单独静音。默认总音量 `Master=62`，最多同时播放 `MaxShots=4` 段。同一采样最短间隔为 0.45 秒，`Pitch=4` 允许原速和上下 4% 三种变化。
+- 例如 `[SeaEruptionAudio.Arc]` 中的 `LavaArcFall=Landing,0,100,84,1` 从落点播放 `Volcanic/LavaArcFall.s16`。五个值依次为参照帧（`Start` 或 `Landing`）、帧偏移、声源从喷口到落点的位置百分比、音量百分比和优先级。采样沿用 22050 Hz 单声道有符号 16 位小端 PCM。缺少单个采样时只跳过该声音。
 
 ## 山脉与火山高度
 
@@ -190,6 +221,17 @@ Beta 主菜单按 **1** 进入「直接作战」，选择置顶的 **烬冠火�
 | 选址 | MinDepth=9（0–18 格），ShoreGap=0（0–32 格），ShipGap=1.5（0–100 格），MinShift=18（0–1000 格）。Attempts=36（1–256 次），Retry=5（1–600 秒）。没有海面时不反复搜索 |
 | `[GyreDrift]` 起停 | Enabled=yes。HoldMin/Max=3、7（0.25–600 秒）。每轮停留后按 Chance=80（0–100%）尝试起漂。关闭漂移仍可在消退后换点 |
 | 漂移路径 | SpeedMin/Max=0.35、0.7（峰值 0.05–3 格/秒），DistanceMin/Max=2、5（起终点 0.5–18 格）。Bend=24（最大偏角 0–60 度），Range=12（距本轮生成点 0–120 格），Attempts=16（1–64 条）。起止平滑变速，无法安全走完全段时停留 |
+
+### 漩涡音效
+
+在五境前哨选「深海 → 漩涡试航」可同时试听三档船壳。定位漩涡只移动镜头。漩涡形成、起漂、停留和消退时有不同的水声，漂移水声有两种变体。水面和涡心各占一个持续声道，实际速度改变水面浪声，距离、缩放和战争迷雾决定听感。离开视野会淡出，切回时不会补放已经发生的碰撞。各画质相同。
+
+- 调音入口在 NEX Studio 的「规则 → 海洋与舰船 → 漩涡音效」。使用 `rules/rulesmd.beta.ini` 中的 `[GyreAudio]`，可临时同步到当前调试局，保留原位置、漂移路线、吸力和剩余时间。
+- `Enabled=yes`、`Master=0.83`。各层音量及系数均在 0 到 1 之间。Surface 和 Undertow 控制旋流及低鸣，MovingBoost 控制漂移时的水声增量。Open、Surge、Settle、Close 控制四个阶段的短音。
+- `Contact=0.14`（0.01 到 1）是首次受流的强度阈值。Touch 和 Strain 分别按 Small、Medium、Large 选用拍水和内圈承压音。内圈用模拟层已有的判定。StrainSeconds 默认 6.5 秒，范围 0 到 60，填 0 则一次受流中只播放一次。Submerged 是潜航音量系数。
+- Release 控制脱离，Swallow 控制小船卷入，Plunge 控制其他吨位卷入。默认重舰只受困。只有漩涡造成的沉没才播放卷入声，WreckBlend 默认 0.13，减少卷入时与普通撞击和进水音重叠。排气、触底和爆炸仍归 `[NavalAudio]`。深海没有触底和爆炸。
+- 同类短音最短间隔 RepeatSeconds 默认 0.45 秒（0 到 5）。MaxShots 默认 4（0 到 10），卷入声优先。FadeSeconds 默认 0.22 秒（0.02 到 2）。`Enabled=no` 只静音该组，不影响舰船模拟和普通沉船。
+- 16 个原创 PCM 采样以 22050 Hz、单声道、16 位嵌入 Beta，在具备漩涡条件的地图按音频设备可用性注册。循环采样由引擎执行等功率交叉淡化，丢失某个采样只跳过该音效。
 
 ### 舰船与海流配置
 

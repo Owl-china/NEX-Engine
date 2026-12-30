@@ -16,6 +16,7 @@ internal sealed partial class VolcanicTerrain : IDisposable
     bool loaded;
     public void Dispose()
     {
+        ReleaseSeaEruptions();
         caldera?.Dispose();
         oceanRafts?.Dispose();oceanRafts=null;
         joints?.Dispose();joints=null;
@@ -124,6 +125,15 @@ internal sealed partial class VolcanicTerrain : IDisposable
         }
         foreach(var s in Boils)
             Thermal(s.Position-new V(0,28),58+s.Size,65+s.Size,.64f);
+        if(Eruptions!=null && Fx.Eruptions.Heat>0)
+            foreach(var b in Eruptions.Active)
+            {
+                float age=(float)(Eruptions.Time-b.Start)/b.Atlas.Duration;
+                float lift=b.Width*Sin(PI*age);
+                if(lift<=0)continue;
+                V center=V.Lerp(b.Root,b.Landing,Ease(age))-new V(0,.28f*lift);
+                Thermal(center,.31f*b.Width,.39f*b.Width,Fx.Eruptions.Heat*lift/b.Width);
+            }
         foreach(var f in Fissures)
             Thermal(f.Root.Position-new V(0,20),38*f.Root.Size,48*f.Root.Size,.57f);
         foreach(var a in alcoves)

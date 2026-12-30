@@ -274,7 +274,7 @@ public sealed partial class Ra2Game
                             if (u.IsHelicopter) u.ToggleHelicopterLanding();
                             else u.ToggleDeploy();
                             break;
-                        case Stop: _world.OrderStop(u); break;
+                        case Stop: _world.OrderPlayerStop(u); break;
                         case Harvest: _world.OrderHarvest(u); break;
                         case Unload: _world.OrderUnloadAll(u); break;
                         case Dive: u.ToggleDive(); break;
@@ -317,8 +317,6 @@ public sealed partial class Ra2Game
             }
             else if (cmd == Move)
             {
-                foreach (var u in units)
-                    if (u.Type == ProductCatalog.HarvesterType) _world.CancelHarvest(u);
                 _world.OrderMoveGroup(units,x,y);
             }
             else

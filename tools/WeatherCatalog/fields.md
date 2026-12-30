@@ -10,11 +10,15 @@
 |Weather.Schedule|自动排程|GapMin|最短晴天间隔|秒|天气结束至下一次抽取的最小间隔。|Enabled|
 |Weather.Schedule|自动排程|GapMax|最长晴天间隔|秒|天气结束至下一次抽取的最大间隔。|Enabled|
 |Weather.Schedule|自动排程|WarningSeconds|提前预警|秒|主天气或伴随天气任一需要预警即预报整组。0 关闭提醒。|Enabled|
-|Weather.Schedule|自动排程|Companions|允许伴随天气|开关|每次主天气最多搭配一种伴随天气。|Enabled|
-|Weather.Schedule|地形限制|VolcanicDry|火山地形禁降水|开关|阻止雨、雪、冰雹、酸雨、海龙卷，包括手动预览。关闭后仍须满足自动候选表。||
+|Weather.Schedule|自动排程|Companions|允许伴随天气|开关|同一场主天气只判定一次，命中时同时启用满足地形、时段和地表条件的所有已勾选成员。|Enabled|
+|Weather.Schedule|地形限制|VolcanicDry|火山禁普通降水|开关|禁止火山地形上的普通降雨、雪、冰雹和海龙卷，包括手动预览。酸雨单独控制。||
+|Weather.Schedule|地形限制|VolcanicAcidRain|允许火山短时酸雨|开关|仅控制火山地形上的酸雨资格。时长与冷却可在酸雨页调整，不放行其他降水。||
 |Weather.Schedule|地形限制|OpenWaterCells|海龙卷水格下限|格|以水格为中心的 3×3 范围内至少有多少个可用水格。|Enabled|
 |Schedule|自动排程|StartHour|开始时刻|时|当地游戏小时，含起始整点。开始大于结束时跨午夜。两者相同为全天。|Enabled|
 |Schedule|自动排程|EndHour|结束时刻|时|当地游戏小时，结束整点起关闭，24 表示当日结束。|Enabled|
+|Schedule|自动排程|StartHour.SNO|雪地开始时刻|时|−1 继承通用时段，0 到 23 指定雪地开始整点。|Enabled|
+|Schedule|自动排程|EndHour.SNO|雪地结束时刻|时|−1 或 0 继承通用时段，1 到 24 指定雪地结束整点。|Enabled|
+|Schedule|自动排程|CooldownSeconds|再次出现冷却|秒|这场天气淡出后，在同一区域再次出现前至少等待的游戏秒数。0 表示没有额外等待。|Enabled|
 |Schedule|自动排程|AllDay.VOL|火山地形全天有效|开关|允许该天气在火山地形忽略时段限制，仍检查地形名单与票数。|Enabled|
 |Schedule|地形票数|Weight.DES|沙漠票数|票|−1 沿用基础票数，0 禁止在沙漠抽到。须先勾选 DES。|Enabled|
 |Schedule|地形票数|Weight.SNO|雪地票数|票|−1 沿用基础票数，0 禁止在雪地抽到。须先勾选 SNO。|Enabled|

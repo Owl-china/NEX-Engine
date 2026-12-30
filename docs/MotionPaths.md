@@ -33,7 +33,7 @@ Motion.OriginNoUpdate=no
 
 | 通用键 | 默认值 | 用法 |
 | --- | --- | --- |
-| Mode | 必填 | ReachTarget、Bezier、Speed、MoveTo、Circle 或 Freeze |
+| Mode | 必填 | ReachTarget、Bezier、Speed、MoveTo、Circle、Freeze 或 [Field](MotionFields.md) |
 | Duration | 剩余时长 | 本段固定秒数，0.0001 至 86400 |
 | Fraction | 未设 | 本段占传入总时长的比例，0.0001 至 1。和 Duration 二选一，后读的键生效 |
 | Next | 无 | 下段节名，同一模拟步剩余的时间继续推进下段 |
@@ -60,7 +60,7 @@ Motion.OriginNoUpdate=no
 | ArcRotation | 0 | 把向上拱起的偏移绕水平前向旋转，90° 转到负侧向 |
 | Spread | 0 | 同批次两端弹体在路径中点的侧向偏移，起点和终点归零。单发无偏移 |
 
-ReachTarget 和 Bezier 需要有限时长，按段进度抵达目标。Speed 按直线导引点的速度推进，在此基础上叠加弧线等偏移，因此弧线上实际移动的距离可能更长。Freeze 保持段起点。
+ReachTarget 和 Bezier 需要有限时长，按段进度抵达目标。Speed 按直线导引点的速度推进，在此基础上叠加弧线等偏移，因此弧线上实际移动的距离可能更长。Freeze 保持段起点。Field 通过径向、切向与升力分量更新速度，配置和示例见 [单位运动与力场](MotionFields.md)。
 
 ### 圆周与螺旋
 
@@ -135,5 +135,5 @@ Motion.Airborne=yes
 - 系统按原有 INI 层级合并同名节的键，节名、键名和枚举值忽略大小写。Next 或 Origin.UseVector 写 none 可取消旧引用。新定义只影响之后创建的实例。
 - 缺少 Mode、非法数值、引用缺失、Next 与子路径组成循环、展开总段数超过 32 都会使相关路径不可用。其他合法路径仍能使用。后续配置层可补齐引用或修正参数。
 - 上层单独控制总时限。弹体的 FlightTime 默认取原飞行时长。单位绑定需提供正 TimeLimit。中间段请指定 Duration 或 Fraction，给后段留出时间。子路径和主路径各自计时。
-- 最后一段定时到达或 Speed 追上目标时 ReachedTarget 才为真。Circle、MoveTo、Freeze 自然结束及 Speed 超时仅表示运动停止。实际命中还取决于外层碰撞或距离规则。
+- 最后一段定时到达或 Speed 追上目标时 ReachedTarget 才为真。Circle、MoveTo、Freeze、Field 自然结束及 Speed 超时仅表示运动停止。实际命中还取决于外层碰撞或距离规则。
 - 对应回归用例在 `Nex.Tests/MotionPathTests.cs`，覆盖跨段、提前追上、锁定和移动目标、双发收束、圆心停留以及坏引用隔离。

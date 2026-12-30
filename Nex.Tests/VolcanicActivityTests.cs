@@ -19,7 +19,14 @@ internal static class VolcanicActivityTests
         var modes=Ra2Game.WaveTrain.Load(File.ReadAllLines(pulses),out int selected);
         var calendar=EruptionClimate.Open(climate);
         var rules=TerrainActivityRules.Parse(File.ReadAllText(config));
-        t.Check(rules==new TerrainActivityRules(),"火山动态默认参数与 Beta 输出的 INI 一致");
+        // The playlist has no scalar default. SeaEruptionTests checks the
+        // identity, interval and full weighted contents of each shipped group.
+        var defaults=new TerrainActivityRules { Eruptions=new()
+        {
+            Groups=rules.Eruptions.Groups,
+            Audio=new() { Cues=rules.Eruptions.Audio.Cues }
+        } };
+        t.Check(rules==defaults,"火山动态所有标量默认值与 Beta 输出的 INI 一致");
         var invalid=TerrainActivityRules.Parse("""
             [activity]
             Shape=0

@@ -19,7 +19,8 @@ sealed partial class WeatherBook
             Setting("FirstGapMin").GetSingle(),Setting("FirstGapMax").GetSingle(),
             Setting("GapMin").GetSingle(),Setting("GapMax").GetSingle(),
             Setting("WarningSeconds").GetInt32(),Setting("VolcanicDry").GetBoolean(),
-            Setting("OpenWaterCells").GetInt32(),Setting("Companions").GetBoolean());
+            Setting("OpenWaterCells").GetInt32(),Setting("Companions").GetBoolean(),
+            Setting("VolcanicAcidRain").GetBoolean());
         var kinds=Enum.GetValues<T>();
         var data=new WeatherTiming[kinds.Length];
         foreach(var type in kinds)
@@ -36,25 +37,31 @@ sealed partial class WeatherBook
             {
                 Enabled=clear || V("Enabled").GetBoolean(),
                 Column=ground is "land" or "water",Water=ground=="water",
+                SnowStartHour=clear?-1:V("StartHour.SNO").GetInt32(),
+                SnowEndHour=clear?-1:V("EndHour.SNO").GetInt32(),
+                CooldownSeconds=clear?0:V("CooldownSeconds").GetSingle(),
                 DesertWeight=V("Weight.DES").GetInt32(),SnowWeight=V("Weight.SNO").GetInt32(),
                 VolcanicWeight=V("Weight.VOL").GetInt32(),VolcanicAllDay=!clear && V("AllDay.VOL").GetBoolean()
             };
         }
-        var pairs=new List<WeatherPair>();
-        foreach(var field in Definitions.Values.Where(d=>d.Key.StartsWith("Pair.",StringComparison.Ordinal)))
+        var groups=WeatherGroup.Defaults.Select(group=>
         {
-            var parts=field.Key.Split('.');
-            pairs.Add(new(Enum.Parse<T>(field.AppliesTo.Single()),WeatherClimates.From(parts[1]),Enum.Parse<T>(parts[2]),
-                Current[field.Id].Value.GetInt32()));
-        }
-        return new(intervals,data,pairs.ToArray());
+            string prefix="Weather."+group.Main+"/";
+            int chance=Current[prefix+group.Key].Value.GetInt32();
+            var names=Current[prefix+group.MembersKey].Value.EnumerateArray().Select(e=>e.GetString());
+            return group with {Percent=chance,Members=group.SelectMembers(string.Join(",",names))};
+        });
+        return new(intervals,data,groups.ToArray());
     }
 
     internal string WindowLabel(WeatherTiming t)
     {
-        if(t.AllDay(C.Temperate))return "全天";
-        string suffix=t.VolcanicAllDay && t.Tickets(C.Volcanic)>0?" · 火山全天":"";
-        return $"{t.StartHour:00}–{t.EndHour:00} 时"+(t.StartHour>t.EndHour?"（跨夜）":"")+suffix;
+        string Span(C climate)=>t.AllDay(climate)?"全天":
+            $"{t.Start(climate):00}–{(t.Start(climate)>t.End(climate)?"次日":"")}{t.End(climate):00} 时";
+        string label=Span(C.Temperate);
+        if(t.Tickets(C.Snow)>0 && Span(C.Snow)!=label)label+=" · 雪地"+Span(C.Snow);
+        if(t.Tickets(C.Volcanic)>0 && t.VolcanicAllDay && !t.AllDay(C.Temperate))label+=" · 火山全天";
+        return label;
     }
 }
 
@@ -122,17 +129,23 @@ internal partial class Editor
                 line.Children.Add(chance);
                 line.Children.Add(new TextBlock{Text=Book.WeatherName(id)+"   "+n+" 票",Foreground=color,FontSize=13});
                 output.Children.Add(line);
-                if(!rules.Settings.Companions || !rules.Pairs.Any(p=>p.Main==type))continue;
-                foreach(var item in Enumerable.Range(0,100).Select(i=>rules.Accompany(type,c,land,water,probabilityHour,i,!columnBusy))
-                    .Where(x=>x!=T.Clear).GroupBy(x=>x))
+                var row=rules[type];
+                if(row.CooldownSeconds>0)Note($"  淡出后至少间隔 {row.CooldownSeconds:0.#} 秒",Grey,12,1);
+                if(!rules.Settings.Companions || rules.GroupFor(type,c) is not {Percent:>0} group)continue;
+                var mix=rules.Accompany(type,c,land,water,probabilityHour,0,!columnBusy);
+                if(mix==default)
                 {
-                    int p=item.Count();
-                    Note($"  ＋{Book.WeatherName(item.Key.ToString())} {p}%  ·  合计 {n*(double)p/sum:0.##}%",Pale,12,1);
+                    Note("  当前无符合条件的伴随天气",Grey,12,1);
+                    continue;
                 }
+                var names=Enumerable.Range(0,WeatherMembers.Capacity).Select(i=>mix[i]).Where(k=>k!=T.Clear)
+                    .Select(k=>Book.WeatherName(k.ToString()));
+                Note($"  ＋{string.Join("＋",names)}",Pale,12,1);
+                Note($"  整组 {group.Percent}%  ·  单次抽中 {n*(double)group.Percent/sum:0.##}%",Pale,12,1);
             }
-            Note("按当前编辑值计算，含尚未保存的修改。晴朗中签会延长晴天。",Grey,12,12);
-            Note("＋号后为主天气出现时的伴随概率。合计为单次抽取同时出现两者的概率。",Grey);
-            Note($"海龙卷需 3×3 内至少 {rules.Settings.OpenWaterCells} 格水面。同一时间全图最多一根风柱。",Grey);
+            Note("按当前草稿试算，假定冷却已结束。实战会剔除冷却中或剩余时段不足的天气。",Grey,12,12);
+            Note("每场主天气统一判定一次。命中时已勾选且满足条件的成员同时出现，分别计时。",Grey);
+            Note($"海龙卷需 3×3 内至少 {rules.Settings.OpenWaterCells} 格水面。其他区域占用风柱时仍可伴随极热、极光等天气。",Grey);
         }
         climate.SelectionChanged+=(_,_)=>Update();
         hour.SelectionChanged+=(_,_)=>Update();

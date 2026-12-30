@@ -6,7 +6,11 @@ using static System.MathF;
 namespace Nex.Core;
 
 public enum OverlayTrigger { Movement, Explosion, Skill }
-public readonly record struct OverlayRule(string Name,float Radius,float Lifetime);
+public readonly record struct OverlayRule(string Name,float Radius,float Lifetime)
+{
+    // Puddles stay local even when their lifetime exceeds that of a short-lived effect.
+    public bool LocalPool {get;init;}
+}
 /// <summary>The source's allocation outlives its moving front but never resets on reroute.</summary>
 public sealed class LavaSupply(int sourceId,int tileLimit)
 {
@@ -108,7 +112,7 @@ public sealed partial class GameWorld
                         tile.Until[q]=until;
                         tile.Source[q]=emitter?.SourceId??origin;
                         tile.Impact[q]=impact;
-                        tile.Pool[q]=emitter==null && rule.Lifetime<7.5f;
+                        tile.Pool[q]=emitter==null && (rule.LocalPool || rule.Lifetime<7.5f);
                     }
                 }
             }
@@ -195,6 +199,7 @@ public sealed partial class GameWorld
     }
     private void TrackUnit(Unit u)
     {
+        var tracks=VolcanoRules.Tracks;
         var pos=new Vector2(u.X,u.Y);
         if(!_treads.TryGetValue(u.Id,out var prev)){_treads[u.Id]=(pos,0,-1);return;}
         float distance=Vector2.Distance(prev.At,pos);
@@ -207,20 +212,25 @@ public sealed partial class GameWorld
         {
             var p=Vector2.Lerp(prev.At,pos,j/(float)steps);
             TriggerOverlay(OverlayTrigger.Movement,u.Type,p.X,p.Y);
-            if(!u.IsVehicle || u.IsHovering || _hot.Count==0)continue;
+            if(!u.IsVehicle || u.IsHovering || _hot.Count==0 || tracks.CarryLimit==0)continue;
             for(int side=-1;side<=1;side+=2)
             {
                 var at=p+lateral*side;
+                if(!IsInside(at.X,at.Y))continue;
                 int key=(int)at.Y*Width+(int)at.X,q=((int)(at.Y*8)&7)*8+((int)(at.X*8)&7);
-                if(SurfaceOverlays.TryGetValue(key,out var t) && t.Until[q]>_surfaceClock && t.Depth[q]>120)
+                if(SurfaceOverlays.TryGetValue(key,out var t) && t.Until[q]>_surfaceClock && t.Depth[q]>tracks.PickupThreshold)
                 {
-                    int lift=Math.Min(52,(int)(1600-carry));
+                    // A low threshold can expose a layer thinner than one configured pickup.
+                    int lift=Math.Min((int)t.Depth[q],Math.Min(tracks.PickupAmount,tracks.CarryLimit-(int)carry));
+                    if(lift<=0)continue;
                     t.Depth[q]-=(byte)lift;carry+=lift;owner=t.Source[q];
+                    if(t.Depth[q]==0)t.Until[q]=0;
                 }
-                else if(carry>=16)
+                else if(carry>=tracks.ReleaseThreshold && tracks.ReleaseAmount>0 && tracks.DropSeconds>0)
                 {
-                    float load=Min(carry,70);
-                    GenerateOverlay(new("LAVA",.125f,1.6f),at.X,at.Y,null,load/178,owner);
+                    float load=Min(carry,tracks.ReleaseAmount);
+                    GenerateOverlay(new("LAVA",tracks.DropRadius,tracks.DropSeconds){LocalPool=true},
+                        at.X,at.Y,null,load/178,owner);
                     carry-=load;DragDeposits++;
                 }
             }
@@ -232,19 +242,20 @@ public sealed partial class GameWorld
         _surfaceClock+=dt;
         if(_hot.Count==0 && OverlayRules.Count==0){if(_treads.Count>0)_treads.Clear();return;}
         Settle();
+        var damage=VolcanoRules.Damage;
         foreach(var u in _units)
         {
             if(u.IsDead||u.IsLoaded||u.IsAircraft||u.IsNaval||u.IsSubmarine){_treads.Remove(u.Id);continue;}
             if(u.IsVehicle||OverlayRules.Count!=0)TrackUnit(u);
-            if(!MoltenAt(u.X,u.Y,u.IsVehicle?.19f:.09f))continue;
-            float hp=u.Hp;u.TakeDamage(60*dt);
+            if(damage.UnitDps<=0 || !MoltenAt(u.X,u.Y,u.IsVehicle?.19f:.09f))continue;
+            float hp=u.Hp;u.TakeDamage(damage.UnitDps*dt);
             if(u.Hp<hp)UnitBurned?.Invoke(u,hp-Max(0,u.Hp));
         }
-        if(_hot.Count==0)return;
+        if(_hot.Count==0 || damage.BuildingDps<=0)return;
         foreach(var s in _structures)
         {
             if(s.IsDead || s.IsInvulnerable || !AtBase(s))continue;
-            s.TakeDamage(199*dt);LavaDamage?.Invoke(s);
+            s.TakeDamage(damage.BuildingDps*dt);LavaDamage?.Invoke(s);
             if(s.IsDead)_effects.Add(new Effect(EffectKind.Explosion,s.CenterX,s.CenterY,2.6f,2.5f));
         }
     }

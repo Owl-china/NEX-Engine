@@ -380,6 +380,7 @@ internal static class GraphicsQualityTests
         VolcanicTerrainTests.Run(t);
         VolcanicTerrainTests.CheckRift(t);
         VolcanicActivityTests.Run(t);
+        SeaEruptionTests.Run(t);
         VolcanicTerrainTests.CheckShore(t);
         CalderaTests.Run(t);
         CheckUrbanStoneBank(t);

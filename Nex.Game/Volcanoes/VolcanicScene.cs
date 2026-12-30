@@ -78,6 +78,8 @@ public sealed partial class Ra2Game
         _terrainScale=1;
         _baseOffsetX=_baseOffsetY=0;
         _temperateView=new TemperateView(palette,terrain);
+        terrain.PrepareSeaEruptions(VPath(""));
+        if(_sound is {IsAudible:true})terrain.PrepareSeaAudio(VolcanicClip,_sound.RegisterClips);
         return terrain.CreateLavaTexture();
     }
 
@@ -91,6 +93,14 @@ internal sealed partial class VolcanicTerrain
 {
     private readonly List<Vector3> vents=new();
 
+    // The update and any additional renders of the same instant share one clock.
+    internal void AdvanceSea(float seconds)
+    {
+        float now=seconds*Rules.Flow*.01f;
+        if(Activity.Time!=now)Activity.Advance(now);
+        if(Eruptions!=null && Eruptions.Time!=Activity.FlowTime)Eruptions.Advance(Activity.FlowTime);
+    }
+
     internal void DrawSea(SpriteRenderer renderer,Texture material,float x,float y,float zoom,float seconds, ref Texture? fallback,int width=4096,int height=2160)
     {
         // At overview zoom the camera can see past the playable diamond.
@@ -98,7 +108,7 @@ internal sealed partial class VolcanicTerrain
         int stretch=Layout==null?1:2, span=HalfSpan*stretch;
         Vector4 rect=new(x-span*zoom,y+(Origin-span/2)*zoom,2*span*zoom,span*zoom);
         flowingLava=material;
-        Activity.Advance(seconds*Rules.Flow*.01f);
+        AdvanceSea(seconds);
         float time=Activity.FlowTime;
         Vector4 dynamics=Fx.Enabled?new(Activity.Surge,Activity.Heat,Activity.SleepCrust,Fx.Roll):default;
         var cooling=geology.Enabled?new Vector4(geology.Crust,geology.FreezeSeconds,0,0):default;
@@ -117,8 +127,8 @@ internal sealed partial class VolcanicTerrain
     internal void DrawVents(SpriteRenderer renderer,float x,float y,float zoom,int width,int height,float seconds)
     {
         var g=new GroundView(renderer,new(x,y+Origin*zoom),zoom,width,height);
-        float now=seconds*Rules.Flow*.01f;
-        if(Activity.Time!=now)Activity.Advance(now);
+        AdvanceSea(seconds);
+        DrawSeaEruptions(g);
         caldera?.Draw(renderer,x,y+(Origin-rise)*zoom,zoom,width,height,Activity.FlowTime,Fx.Ash*.04f);
         if(Fx.Enabled)DrawSurface(g);
         DrawMouthLight(renderer,x,y,zoom,width,height,Activity.FlowTime);

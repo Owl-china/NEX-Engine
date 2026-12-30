@@ -19,6 +19,10 @@ internal static class SelectionTests
         AssignAndRecallControlGroup(t);
         DeadMembersPruned(t);
         ControlGroupIndexLookup(t);
+#if NEX_BETA
+        IndexedMembership(t);
+        IndexedTeamEvents(t);
+#endif
     }
 
     /// <summary>新开一个干净的世界并生成一名指定归属的步兵，避免用例之间互相影响。</summary>
@@ -154,6 +158,134 @@ internal static class SelectionTests
         t.Equal(0, world.ControlGroup(3).Count, "成员全部阵亡后编队为空");
         t.Check(!world.HasControlGroup(3), "空编队不再报告存在");
     }
+
+#if NEX_BETA
+    private static void IndexedTeamEvents(TestRunner t)
+    {
+        GameWorld NewWorld() => new(64, 64) { EnemyAi = null, TrackOutcome = false };
+
+        static Unit[] Fill(GameWorld w, Unit last)
+        {
+            var members = new Unit[65];
+            for (int i = 0; i < 64; ++i)
+                members[i] = w.Spawn("gi", 0, 22.5f + 2 * (i % 8), 30.5f + 2 * (i / 8), 2);
+            members[64] = last;
+            w.SelectMany(members);
+            w.AssignControlGroup(10);
+            return members;
+        }
+
+        var dock = NewWorld();
+        dock.FillTerrain(8, 0, 8, 16, TerrainType.Water);
+        var ship = dock.Spawn("lcrf", 0, 10.5f, 5.5f, 1);
+        var tank = dock.Spawn("gtnk", 0, 7.5f, 5.5f, 2);
+        var crew = Fill(dock, tank);
+        t.Check(dock.IsSelected(tank) && dock.ControlGroupIndexOf(tank) == 10, "装船前第十组与选择已建索引");
+        dock.OrderLoad([tank], ship);
+        dock.Update(.05f);
+        t.Check(tank.IsLoaded && !dock.IsSelected(tank) && dock.ControlGroupIndexOf(tank) == 0 &&
+            dock.ControlGroup(10).Count == 64 && dock.IsSelected(crew[63]), "装船后移除成员并保留其余选择");
+        dock.SelectMany(crew[1..64]);
+        dock.AssignControlGroup(2);
+        dock.SelectMany(dock.ControlGroup(10));
+        t.Check(dock.Selected == crew[0] && dock.SelectedUnits.Count == 64 &&
+            dock.ControlGroupIndexOf(crew[0]) == 10 && dock.ControlGroupIndexOf(crew[1]) == 2,
+            "跨队召回保留首选单位和最低编号标识");
+
+        var psi = NewWorld();
+        var trooper = psi.Spawn("ptroop", 1, 8.5f, 8.5f, 2.5f);
+        var victim = psi.Spawn("cons", 0, 12.5f, 8.5f, 2f);
+        var team = Fill(psi, victim);
+        t.Check(psi.IsSelected(victim) && psi.ControlGroupIndexOf(victim) == 10, "控制前已建立编队索引");
+        psi.OrderAttack(new[] { trooper }, victim);
+        psi.Update(.1f);
+        t.Check(victim.Owner == 1 && !psi.IsSelected(victim) && psi.ControlGroupIndexOf(victim) == 0 &&
+            psi.ControlGroup(10).Count == 64 && psi.ControlGroupIndexOf(team[0]) == 10, "易主后编队与选择立即同步");
+
+        var barracks = NewWorld();
+        barracks.Avionics = new();
+        barracks.EnableDrawer(new DrawerRules());
+        barracks.PlaceStructure(BuildingCatalog.ConstructionYard, 0, 2, 2, 4, 4, 0);
+        barracks.PlaceStructure(BuildingCatalog.PowerPlant, 0, 2, 8, 2, 2, 0);
+        barracks.PlaceStructure(BuildingCatalog.Barracks, 0, 9, 10, 3, 2, 0);
+        var old = barracks.Spawn("gi", 0, 20, 20, 2);
+        var main = Fill(barracks, old);
+        t.Check(barracks.ControlGroupIndexOf(old) == 10, "大编队补员前有完整标识");
+        old.TakeDamage(old.MaxHp);
+        barracks.Update(.2f);
+        t.Check(barracks.ControlGroup(10).Count == 64 && barracks.ControlGroupIndexOf(main[0]) == 10 &&
+            barracks.ControlGroupIndexOf(old) == 0, "阵亡后重建余下 64 人的编队索引");
+        barracks.AutoTeams.Add(10);
+        for (int i = 0; i < 160 && barracks.ControlGroup(10).Count < 65; ++i)
+            barracks.Update(.1f);
+        var group = barracks.ControlGroup(10);
+        var fresh = group[^1];
+        t.Check(group.Count == 65 && fresh != old && fresh != main[63] && !barracks.IsSelected(fresh) &&
+            barracks.ControlGroupIndexOf(fresh) == 10, "自动补员追加到已建立索引的编队且不抢选中");
+        barracks.SelectMany(group);
+        t.Check(barracks.IsSelected(fresh) && barracks.Selected == main[0] && barracks.SelectedUnits.Count == 65,
+            "召回大编队时包含新成员且顺序不变");
+    }
+
+    private static void IndexedMembership(TestRunner t)
+    {
+        var world = new GameWorld(64, 64);
+        var pool = new Unit[144];
+        for (int i = 0; i < pool.Length; i++)
+            pool[i] = world.Spawn("gi", 0, 2.5f + (i % 16) * 2, 2.5f + (i / 16) * 2, 2f);
+        var live = world.SelectedUnits;
+        foreach (int count in new[] { 1, 63, 64, 65, 128 })
+        {
+            world.SelectMany(pool[..count]);
+            t.Check(live.Count == count && live[0] == pool[0] && world.IsSelected(pool[count - 1]) &&
+                !world.IsSelected(pool[count]), "替换选择时只读视图和成员查询一致 " + count);
+            world.AddToSelection(pool[count]);
+            world.AddToSelection(pool[count]);
+            t.Check(live.Count == count + 1 && live[count] == pool[count] && world.IsSelected(pool[count]),
+                "加选成员只出现一次 " + count);
+            world.ToggleSelection(pool[count - 1]);
+            t.Check(live.Count == count && !world.IsSelected(pool[count - 1]) && world.IsSelected(pool[count]),
+                "等量换人立即更新成员查询 " + count);
+        }
+        world.SelectMany(pool[..96]);
+        world.AssignControlGroup(8);
+        world.SelectMany(pool[32..128]);
+        world.AssignControlGroup(3);
+        t.Check(world.ControlGroupIndexOf(pool[31]) == 8 && world.ControlGroupIndexOf(pool[33]) == 3 &&
+            world.ControlGroupIndexOf(pool[129]) == 0, "大编队反查保留最低编号和独立快照");
+        var old = world.ControlGroup(3);
+        world.SelectMany(pool[48..]);
+        world.AssignControlGroup(3);
+        t.Check(old[0] == pool[32] && world.ControlGroup(3)[0] == pool[48] &&
+            world.ControlGroupIndexOf(pool[33]) == 8, "等长替换编队不复用旧成员");
+        var duplicate = new List<Unit>(pool[..96]) { pool[1] };
+        world.SelectMany(duplicate);
+        t.Check(world.IsSelected(pool[1]) && live.Count == 97, "批量选择保留重复输入");
+        world.ToggleSelection(pool[1]);
+        t.Check(live.Count == 96 && live[^1] == pool[1] && live[1] == pool[2] && world.IsSelected(pool[1]),
+            "单次切换只移除首个重复引用");
+        world.ModifySelection(new[] { pool[1], pool[1], pool[109], pool[110] }, true);
+        t.Check(!world.IsSelected(pool[1]) && world.IsSelected(pool[110]) && live[^2] == pool[109] &&
+            live[^1] == pool[110], "大选择的反选去重和追加顺序");
+        world.ModifySelection(new[] { pool[104], pool[107] }, false);
+        t.Check(world.IsSelected(pool[104]) && live[^1] == pool[107], "已建索引后批量追加");
+        var victim = pool[60];
+        t.Check(world.IsSelected(victim) && world.ControlGroupIndexOf(victim) == 3, "阵亡前预热选择和编队");
+        victim.TakeDamage(victim.MaxHp * 2);
+        t.Check(world.ControlGroup(3).Count == 95 && world.ControlGroupIndexOf(victim) == 8,
+            "取出编队只清理该编队的死亡成员");
+        world.Update(1f / 60);
+        t.Check(!world.IsSelected(victim) && world.ControlGroupIndexOf(victim) == 0,
+            "模拟步清理已建立索引的阵亡成员");
+        world.ModifySelection(live, true);
+        t.Check(live.Count == 0 && !world.IsSelected(pool[109]), "直接反选只读视图安全清空");
+        world.SelectMany(pool[..90]);
+        t.Check(world.IsSelected(pool[4]), "清空后重建选择");
+        world.ClearSelection();
+        world.SelectMany(pool[70..]);
+        t.Check(!world.IsSelected(pool[4]) && world.IsSelected(pool[140]), "清空后不复用旧索引");
+    }
+#endif
 
     private static void ControlGroupIndexLookup(TestRunner t)
     {

@@ -60,6 +60,9 @@ public sealed class VortexField
     private WeatherType _requestedType;
     private int _sequence;
 
+    internal int StripGeneration;
+    internal float StripTime;
+    internal void ShareBounds(VortexField first)=>_cells=first._cells;
     public void LimitTo(bool[]? playable) => _cells=playable;
     public bool OnMap(GameWorld w,Vector2 q)
         => w.IsInside(q.X,q.Y) && (_cells==null || _cells[(int)q.Y*w.Width+(int)q.X]);
@@ -171,11 +174,7 @@ public sealed class VortexField
         return false;
     }
 
-    public static float Ease(float x)
-    {
-        x=Math.Clamp(x,0,1);
-        return x*x*(3-2*x);
-    }
+    public static float Ease(float x) => MotionKinematics.Smooth(x);
 
     // 1 倍投影坐标 (X, 2Y) 与地格位移互转，平移不受坡高和变焦影响。
     public static Vector2 Tiles(Vector2 v) => new((v.Y+v.X)/60,(v.Y-v.X)/60);
@@ -322,13 +321,28 @@ public sealed class VortexField
         float t=eye>0 ? distance/eye : 1;
         float pull=cfg.PullSpeed*Ease(t);
         float swirl=cfg.SwirlSpeed*Min(1,t);
-        return speed*(-pull*radial+Handedness*swirl*new Vector2(-radial.Y,radial.X));
+        return speed*MotionKinematics.Polar(radial,-pull,Handedness*swirl);
     }
 }
 
 public sealed partial class GameWorld
 {
-    public VortexField Vortex { get; } = new();
+    public VortexField Vortex { get; private set; } = new();
+    public VortexField SecondVortex { get; private set; } = new();
+    public VortexField VortexFor(WeatherType source)=>SecondVortex.Active && SecondVortex.Type==source ? SecondVortex:Vortex;
+
+    // Choose the stronger field only for a fresh encounter. A captured object keeps
+    // its original source; the other column cannot advance its motion a second time.
+    public VortexField VortexAt(Vector2 q)
+    {
+        var a=Vortex;
+        var b=SecondVortex;
+        if(!b.HasForce)return a;
+        if(!a.HasForce)return b;
+        float da=Vector2.Distance(q,a.Center),db=Vector2.Distance(q,b.Center);
+        float fa=a.ForceAt(da),fb=b.ForceAt(db);
+        return fb>fa || fb==fa && db<da ? b:a;
+    }
     // Volcanic maps classify both lava and cliff faces as impassable rock.
     public Func<int,int,bool>? VortexWall { get; set; }
     internal bool BlocksVortex(int x,int y) =>
@@ -339,7 +353,19 @@ public sealed partial class GameWorld
     {
         HasWeatherSimulation=true;
         var column=ColumnWeather;
-        Vortex.Step(this,column.ColumnType,column.ColumnIntensity,WindDirection,dt);
+        var first=column.ColumnType;
+        var second=column.SecondColumnType;
+        // If the first member fades sooner, promote the remaining object without
+        // changing its center, lifetime, path, generation or captured units.
+        if(first!=WeatherType.Clear && SecondVortex.Type==first && Vortex.Type!=first)
+            (Vortex,SecondVortex)=(SecondVortex,Vortex);
+        Vortex.Step(this,first,column.PowerOf(first),WindDirection,dt);
+        if(second!=WeatherType.Clear)
+        {
+            SecondVortex.ShareBounds(Vortex);
+            SecondVortex.Step(this,second,column.PowerOf(second),WindDirection,dt);
+        }
+        else if(SecondVortex.Type!=WeatherType.Clear || SecondVortex.Active)SecondVortex.Clear();
     }
 }
 #endif

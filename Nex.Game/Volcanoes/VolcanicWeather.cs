@@ -97,7 +97,7 @@ public sealed partial class Ra2Game
         for(int site=12;site<_exposedRock.Length;site++)
         {
             if(_exposedRock[site] is not {} field)continue;
-            float refill=_snowfall*dt*_climate.Refill*(RangeZone(site)==0?.72f:1);
+            float refill=_snowfall*dt*_climate.Refill*(RangeZone(site)==0?_world.VolcanoRules.Snow.DesertRateScale:1);
             field.Step(_world.SurfaceClock,dt,_climate.Melt,refill);
             if(field.Count==0)_exposedRock[site]=null;
         }

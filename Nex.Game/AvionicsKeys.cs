@@ -38,23 +38,13 @@ public sealed partial class Ra2Game
         return x>=0&&x<126&&y>=0&&y<27?(int)(x/42):-1;
     }
 
-#if NEX_BETA
-    private string ToolBinding(int i)=>Bindings.Label(i==0?"ToggleRepair":"ToggleSell");
-    private string TabBinding(int i)=>Bindings.Label(TabCommands[i]);
-#else
+#if !NEX_BETA
     private static AlliedConsoleRules DeckRules=>AlliedConsoleRules.Active;
     private int _branch=-1;
     private int ActiveBranch => _branch<0 ? DeckRules.ArmyDefault : _branch;
     private float KeyTravel => DeckRules.DeviceEffects ? DeckRules.TravelPx : 0;
     private int DeckLayers => DeckRules.DeviceEffects ? 1 : 0;
-    private static readonly (byte,byte,byte) AvPale=(181,210,226),AvBlue=(125,210,248);
-    private static string ToolBinding(int i)
-    {
-        int key=i==0?DeckRules.RepairKey:DeckRules.SellKey;
-        return key is >=48 and <=57 or >=65 and <=90 ? ((char)key).ToString() : "";
-    }
-    private static string TabBinding(int i)=>((char)BuildTabCatalog.Hotkeys[i]).ToString();
-
+    private static readonly (byte,byte,byte) AvBlue=(125,210,248);
     // One filtered list for drawing, ordering and refunding. No per-frame allocations.
     private static readonly BuildItem[][] VehiclesByBranch=Enumerable.Range(0,3)
         .Select(i=>BuildTabCatalog.Items(BuildTab.Vehicles).Where(item=>BranchFor(item)==i).ToArray()).ToArray();
@@ -84,7 +74,7 @@ public sealed partial class Ra2Game
     }
 #endif
 
-    // Each 132 x 96 bank is baked at 3x. Lettering comes from the current bindings.
+    // Each 132 x 96 bank is baked at 3x.
     private const int KeyDensity=3, KeyBankHeight=96;
     private Texture? _avKeySheet;
     private bool _avKeySheetChecked;
@@ -111,14 +101,13 @@ public sealed partial class Ra2Game
         g.Box(x+19,bankTop+1,130,SidebarCameoTop/s-bankTop-2,(14,25,36));
         int tool=ToolAt(),tab=TabAt();
         void Cap(int u,int v,float left,float top,int w,int h,bool on,bool hot,
-                 string label,string shortcut="",bool selling=false)
+                 string fallback,bool selling=false)
         {
             if(sheet==null)
             {
-                string text=label.Length==0?shortcut:shortcut.Length==0?label:label+" "+shortcut;
                 g.Box(left,top,w,h,on?(selling?((byte)100,(byte)62,(byte)27):((byte)36,(byte)76,(byte)104)):Steel);
                 if(on||hot)g.Line(left,top,left+w,top,selling?Amber:AvBlue);
-                g.Text(text,left+w/2,top+5,11,Snow,1,.5f,w-2);
+                g.Text(fallback,left+w/2,top+5,11,Snow,1,.5f,w-2);
                 return;
             }
             var accent=selling?Amber:AvBlue;
@@ -129,22 +118,14 @@ public sealed partial class Ra2Game
             Renderer.DrawRegion(sheet,(1+u)*KeyDensity,(1+v+bank*KeyBankHeight)*KeyDensity,
                 w*KeyDensity,h*KeyDensity,left*s,y*s,w*s,h*s);
             if(on&&DeckLayers>0)g.Glow(left+w*.5f,y+h-2.6f,w*.23f,accent,.12f);
-            bool wide=w>50;
-            if(wide)g.Text(label,left+36,y+6,11,hot||on?Snow:AvPale,1,.5f,31);
-            if(shortcut.Length==0)return;
-            // Multi-key chords stay in the normal tooltip when too long for the corner.
-            float font=Math.Max(8,8/s);
-            // Fine text includes two physical pixels of padding on either side.
-            if(shortcut.Length>1 && UiText.Measure(shortcut,font*s,true).Width-4>(wide?12:7)*s)return;
-            g.Text(shortcut,left+(wide?w-2:4.85f),y+.65f,font,on?accent:hot?Snow:AvPale,1,wide?1:.5f);
         }
 
-        Cap(0,0,x+21,ToolY/s,63,29,_repairMode,tool==0,"维修",ToolBinding(0));
-        Cap(66,0,x+85,ToolY/s,63,29,_sellMode,tool==1,"出售",ToolBinding(1),true);
+        Cap(0,0,x+21,ToolY/s,63,29,_repairMode,tool==0,"维修");
+        Cap(66,0,x+85,ToolY/s,63,29,_sellMode,tool==1,"出售",true);
         for(int i=0;i<4;i++)
         {
             float a=TabX(i)/s;
-            Cap(i*33,33,a,TabsY/s,28,26,Tab==i,tab==i,"",TabBinding(i));
+            Cap(i*33,33,a,TabsY/s,28,26,Tab==i,tab==i,i switch {0=>"建筑",1=>"防御",2=>"步兵",_=>"载具"});
 #if NEX_BETA
             bool ready=_flashUntil[i]>_elapsed||i==1&&_choices[1].Any(c=>c.Weapon?.IsSuperWeaponReady==true);
             if(ready)g.Dot(a+23,TabsY/s+5,2,Amber);

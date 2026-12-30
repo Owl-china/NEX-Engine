@@ -1,6 +1,8 @@
 #if NEX_BETA
 using System;
 using System.Globalization;
+using System.Collections.Generic;
+using System.Linq;
 using Nex.Core;
 using Nex.Engine;
 using static Nex.App.OpsCanvas;
@@ -15,10 +17,11 @@ internal sealed class FrontierSetup(FrontierOptions options) : IDisposable
     private sealed record Field(string Key,string Label,string Hint,int Max=1,int Step=1,int Min=0,
         string Suffix="",Kind Type=Kind.Number,string[]? Choices=null);
 
-    private static readonly string[] Tabs=["开局部署","对手与节奏","作战规则","地形与生态","天气与海洋"];
-    private static float TabStep=>(Width+4)/Tabs.Length;
+    private sealed record Tab(string Title,Field[] Fields);
+    private readonly Tab[] tabs=TabsFor(options.Action);
+    private float TabStep=>(Width+4)/tabs.Length;
     private static readonly int[] CreditsList=[0,5000,10000,15000,20000,30000,40000,50000,100000];
-    private static readonly Field[][] Pages=
+    private static readonly Field[][] Standard=
     [
         [
             new(Side,"玩家阵营","决定初始基地、装甲部队、舰队和可用科技树。",Type:Kind.Side),
@@ -67,7 +70,56 @@ internal sealed class FrontierSetup(FrontierOptions options) : IDisposable
         ]
     ];
 
-    private readonly FrontierOverview overview=new();
+    // 每个测试图的界面、存储白名单和键盘导航共同使用这份字段表。
+    private static readonly Dictionary<string,Field> Fields=Standard.SelectMany(p=>p).ToDictionary(f=>f.Key);
+    private static Field F(string key)=>Fields[key];
+    private static readonly Tab[] FrontierTabs=[
+        new("开局部署",Standard[0]),new("对手与节奏",Standard[1]),new("作战规则",Standard[2]),
+        new("地形与生态",Standard[3]),new("天气与海洋",Standard[4])];
+    private static readonly Tab[] LabTabs=[
+        new("开局部署",[
+            F(Side),F("Credits"),F("TechLevel"),F("Tanks"),
+            F("Base") with {Hint="部署观测站基地。盟军同时在沙漠、常温和雪地部署三辆基地车。"},
+            F("Fleet") with {Hint="在中央海湾部署本阵营的五艘测试舰船。"},F("BuildSpeed")]),
+        new("作战规则",[
+            F("GameSpeed"),F("AllowSuperWeapons"),F("AllowMcvRedeploy"),F("AllowStolenTech"),
+            F("AllowNavalCombat") with {Hint="控制船厂和舰船生产，预置舰队单独设置。"},F("MultiEngineer"),F("Blackout")]),
+        new("天气与生态",[
+            F(Sky) with {Hint="按名称选择初始天气。进入地图后仍可使用手动天气面板。"},
+            new("LabHour","初始时间","设置 0～23 时。未锁定时，昼夜循环将从此时开始。",23,Suffix:" 时"),
+            new("LockHour","锁定时间","保持选定时间，仍可在局内面板解锁或调整。",Type:Kind.Flag),
+            new("HideWeatherPanel","开局收起面板","收起天气面板，方便观察大地图。局内仍可展开。",Type:Kind.Flag),
+            F("AnimalLimit") with {Key="LabAnimalLimit"}])];
+    private static readonly Tab[] VolcanoTabs=[
+        new("开局部署",[F(Side) with {Hint="决定哨站和装甲部队的阵营。"},F("Credits"),F("TechLevel"),
+            F("Tanks"),F("Base"),F("Reveal"),F("BuildSpeed")]),
+        new("作战规则",[F("GameSpeed"),F("AllowSuperWeapons"),F("AllowMcvRedeploy"),
+            F("AllowStolenTech"),F("MultiEngineer"),F("ExploreMap"),F("Blackout")]),
+        new("火山与天气",[F(Sky),F("VolcanoScale"),F("LavaRate"),F("AshDensity")])];
+    private static readonly Tab[] PerformanceTabs=[
+        new("性能测试设置",[
+            F(Side) with {Hint="双方使用各自阵营的主战坦克，以一对一的交错队形开战。"},
+            new("StressPerSide","每方坦克","每方 0～20,000 辆。点击数字输入，或用左侧预设。0 为空场。",20000,250,Suffix:" 辆"),
+            F("GameSpeed"),F("Reveal"),F("ExploreMap"),
+            new("PerformanceHud","性能统计","进图时显示帧率、CPU 和 GPU 用时。返回菜单后恢复之前的显示状态。",Type:Kind.Flag),
+            F(Sky)])];
+    private static Tab[] TabsFor(MenuAction action)=>action switch
+    {
+        MenuAction.OpenProvingGround=>LabTabs,
+        MenuAction.OpenPerfTest=>PerformanceTabs,
+        MenuAction.OpenFrontierVolcano=>VolcanoTabs,
+        MenuAction.OpenFrontier=>FrontierTabs,
+        _=>throw new ArgumentOutOfRangeException(nameof(action))
+    };
+    internal static IEnumerable<string> Keys(MenuAction action)
+    {
+        if(action!=MenuAction.OpenPerfTest)yield return View;
+        foreach(var tab in TabsFor(action))
+            foreach(var field in tab.Fields)yield return field.Key;
+    }
+
+    private readonly FrontierOverview? overview=options.Action==MenuAction.OpenFrontier?new():null;
+    private readonly LabOverview? other=options.Action==MenuAction.OpenFrontier?null:new(options);
     internal FrontierOptions Options=>options;
     private int page,row=1;
     private string? digits;
@@ -76,14 +128,58 @@ internal sealed class FrontierSetup(FrontierOptions options) : IDisposable
     private const float Panel=624, Width=656, FieldTop=180, RowH=64, Control=Width-292;
     private static float Left(OpsCanvas g)=>(g.W-1280)/2;
     private static float Top(OpsCanvas g)=>(g.H-810)/2;
-    private Field Current=>Pages[page][row];
-    private static string ViewLabel(int i)=>i<FrontierMap.LandViews.Length
-        ?FrontierMap.LandViews[i].Label:i switch {6=>"浅海",7=>"中海",_=>"深海"};
-    private static int ViewHit(OpsCanvas g,float x,float y)
+    private Field[] Rows=>tabs[page].Fields;
+    private Field Current=>Rows[row];
+    private string ViewLabel(int i)
     {
-        for(int i=0;i<9;i++)
-            if(g.Hit(x+i%3*187,y+528+i/3*49,178,43))return i;
-        return FrontierOverview.Hit(g,x,y+173,552,296);
+        if(options.Volcano is {} volcano)return volcano.Looks[i].Label;
+        if(options.Action==MenuAction.OpenProvingGround)
+            return i==0 && options.Faction==Faction.Allied && options["Base"]!=0?"沙漠基地":WeatherLabMap.Sites[i].Label;
+        return i<FrontierMap.LandViews.Length?FrontierMap.LandViews[i].Label:i switch {6=>"浅海",7=>"中海",_=>"深海"};
+    }
+
+    private static readonly int[] StressSizes=[0,500,1000,2000,4000,8000,12000,20000];
+    private void LeftPanel(OpsCanvas g,float x,float y,bool draw)
+    {
+        bool perf=options.Action==MenuAction.OpenPerfTest;
+        int count=perf?StressSizes.Length:options.ViewCount;
+        int cols=perf?4:count==10?5:3;
+        float step=560f/cols,bw=step-8;
+        int hover=other?.Hit(g,x,y+173,552,296)??FrontierOverview.Hit(g,x,y+173,552,296);
+        if(!draw && !perf && hover>=0){options[View]=hover;reset=false;}
+        for(int i=0;i<count;i++)
+        {
+            float sx=x+i%cols*step,sy=y+528+i/cols*49;
+            bool hit=g.Hit(sx,sy,bw,43);
+            if(!draw)
+            {
+                if(hit){options[perf?"StressPerSide":View]=perf?StressSizes[i]:i;reset=false;}
+                continue;
+            }
+            if(hit)hover=i;
+            bool on=perf?options["StressPerSide"]==StressSizes[i]:options.StartView==i;
+            var c=on?Amber:Ice;
+            g.Box(sx,sy,bw,43,on||hover==i?c:Steel,on?.15f:hover==i?.11f:.8f);
+            if(!perf)g.Text(i.ToString(),sx+(cols==5?8:17),sy+11,15,on||hover==i?c:Mist);
+            string label=perf?(i==0?"空场":StressSizes[i].ToString("N0",CultureInfo.InvariantCulture)):ViewLabel(i);
+            g.Text(label,sx+bw/2+(cols==5?7:0),sy+9,cols==5?16:18,on?Amber:Snow,1,.5f);
+            if(on)g.Box(sx,sy,3,43,Amber);
+        }
+        if(!draw)return;
+        overview?.Draw(g,x,y+173,552,296,options.StartView,hover);
+        other?.Draw(g,x,y+173,552,296,options.StartView,hover);
+        g.Text(perf?"每方规模":"初始视角",x,y+485,19,Snow);
+        g.Text(perf?"上图为阵列示意，数量可在右侧输入":"点击地图标记或下方区域",x+552,y+489,15,Mist,1,1);
+        if(perf)
+        {
+            int n=options["StressPerSide"];
+            var grid=Ra2Game.PerfFormation(n);
+            g.Text($"双方共 {2*n:N0} 辆",x,y+641,17,Ice);
+            g.Text(n==0?"空场基准":$"{grid.Rows} 行    {grid.Columns} 列    间距 {grid.Pitch} 格",
+                x+552,y+641,16,Mist,1,1);
+        }
+        else if(options.Action==MenuAction.OpenProvingGround)
+            g.Text("全图可见    /    进入地图后可切换观测点",x,y+641,16,Mist);
     }
 
     private void EndEdit()
@@ -123,7 +219,7 @@ internal sealed class FrontierSetup(FrontierOptions options) : IDisposable
         reset=false;
     }
 
-    private static string SkyName(int index)=>index==0?"区域自动":Ra2Game.DeckWeather(Weather[index-1]);
+    private string SkyName(int index)=>index==0?(options.Action==MenuAction.OpenProvingGround?"手动天气":"区域自动"):Ra2Game.DeckWeather(Weather[index-1]);
 
     private void WeatherChoices(OpsCanvas g,float x,float y,bool draw)
     {
@@ -193,19 +289,18 @@ internal sealed class FrontierSetup(FrontierOptions options) : IDisposable
             reset=true;
             return Result.Editing;
         }
-        if(keys[9]){page=(page+1)%Tabs.Length;row=0;}
-        if(keys[Key.Up])row=(row+6)%7;
-        if(keys[Key.Down])row=(row+1)%7;
+        if(keys[9]){page=(page+1)%tabs.Length;row=0;}
+        if(keys[Key.Up])row=(row+Rows.Length-1)%Rows.Length;
+        if(keys[Key.Down])row=(row+1)%Rows.Length;
         if(keys[Key.Left])Step(-1);
         if(keys[Key.Right])Step(1);
         if(click)
         {
-            int view=ViewHit(g,x,y);
-            if(view>=0){options[View]=view;reset=false;}
-            for(int i=0;i<Tabs.Length;i++)
+            LeftPanel(g,x,y,false);
+            for(int i=0;i<tabs.Length;i++)
                 if(g.Hit(u+TabStep*i,y+110,TabStep-4,48)){page=i;row=0;}
         }
-        for(int i=0;i<7;i++)
+        for(int i=0;i<Rows.Length;i++)
         {
             float v=y+FieldTop+RowH*i;
             if(!g.Hit(u,v,Width,RowH))continue;
@@ -250,30 +345,24 @@ internal sealed class FrontierSetup(FrontierOptions options) : IDisposable
     internal void Draw(OpsCanvas g)
     {
         float x=Left(g),y=Top(g),u=x+Panel;
-        g.Frame("地图设置","FIELD TEST    /    100 × 100",Ice);
+        int size=options.Action switch
+        {
+            MenuAction.OpenPerfTest=>Ra2Game.PerfFormation(options["StressPerSide"]).Size,
+            MenuAction.OpenProvingGround=>WeatherLabMap.Size,
+            _=>FrontierMap.Size
+        };
+        string dimensions=$"{size} × {size}";
+        g.Frame("地图设置","FIELD TEST    /    "+dimensions,Ice);
         g.Box(x-20,y+94,592,588,Night,.7f);
         g.Box(u-20,y+94,Width+40,588,Night,.85f);
         g.Line(x+597,y+102,x+597,y+673,Mist,.25f);
-        g.Text(FrontierMap.DisplayName,x,y+104,36,Snow);
-        g.Text("100 × 100",x+552,y+120,19,Ice,1,1);
-        int hover=ViewHit(g,x,y);
-        overview.Draw(g,x,y+173,552,296,options.StartView,hover);
-        g.Text("初始视角",x,y+485,19,Snow);
-        g.Text("点击地图标记或下方区域",x+552,y+489,15,Mist,1,1);
-        for(int i=0;i<9;i++)
-        {
-            float sx=x+i%3*187,sy=y+528+i/3*49;
-            bool on=i==options.StartView,hot=hover==i;
-            var c=on?Amber:Ice;
-            g.Box(sx,sy,178,43,on||hot?c:Steel,on?.15f:hot?.11f:.8f);
-            g.Text(i.ToString(),sx+17,sy+11,15,on||hot?c:Mist);
-            g.Text(ViewLabel(i),sx+89,sy+8,18,on?Amber:Snow,1,.5f);
-            if(on)g.Box(sx,sy,3,43,Amber);
-        }
-        for(int i=0;i<Tabs.Length;i++)
-            g.Option(Tabs[i],u+TabStep*i,y+110,TabStep-4,48,page==i,Ice,17);
-        for(int i=0;i<Pages[page].Length;i++)
-            DrawField(g,Pages[page][i],u,y+FieldTop+RowH*i,i==row);
+        g.Text(options.Title,x,y+104,36,Snow);
+        g.Text(dimensions,x+552,y+120,19,Ice,1,1);
+        LeftPanel(g,x,y,true);
+        for(int i=0;i<tabs.Length;i++)
+            g.Option(tabs[i].Title,u+TabStep*i,y+110,TabStep-4,48,page==i,Ice,17);
+        for(int i=0;i<Rows.Length;i++)
+            DrawField(g,Rows[i],u,y+FieldTop+RowH*i,i==row);
         if(weatherOpen)WeatherChoices(g,u,y+249,true);
         if(creditsOpen)CreditChoices(g,u,y+FieldTop+RowH*(row+1),true);
         string hint=creditsOpen?"选择金额，或按 ESC 收起。":weatherOpen?"选择天气，或按 ESC 收起。":digits!=null
@@ -332,6 +421,6 @@ internal sealed class FrontierSetup(FrontierOptions options) : IDisposable
         }
     }
 
-    public void Dispose()=>overview.Dispose();
+    public void Dispose(){overview?.Dispose();other?.Dispose();}
 }
 #endif

@@ -1,5 +1,6 @@
 #if NEX_BETA
 using System;
+using System.Numerics;
 
 namespace Nex.Core;
 
@@ -10,24 +11,48 @@ public sealed class WeatherScheduler
     WeatherTimetable? rules;
     WeatherClimate site;
     bool hasLand,hasWater,running;
-    WeatherType main,companion;
-    float intensity,eventLeft,companionLeft;
-    double gapLeft;
+    WeatherType main;
+    WeatherMembers members;
+    float intensity,eventLeft;
+    Vector3 powers,remaining;
+    readonly double[] ready=new double[Enum.GetValues<WeatherType>().Length];
+    double clock,gapLeft;
+
     public static int WarningSeconds=>WeatherEvents.Schedule.Settings.WarningSeconds;
     public WeatherWarning? Warning {get;private set;}
     public WeatherWarning? Forecast=>rules==null?null:
         running?new(WeatherType.Clear,(int)Math.Ceiling(eventLeft)):
-        main==WeatherType.Clear?null:new(main,(int)Math.Ceiling(gapLeft),companion);
+        main==WeatherType.Clear?null:new(main,(int)Math.Ceiling(gapLeft),members);
+    internal bool ColumnReserved=>WeatherEvents.Find(main)?.Vortex==true ||
+        WeatherEvents.Find(members.A)?.Vortex==true || WeatherEvents.Find(members.B)?.Vortex==true ||
+        WeatherEvents.Find(members.C)?.Vortex==true;
+    bool Warn(WeatherTimetable table)=>table[main].Warn || table[members.A].Warn ||
+        table[members.B].Warn || table[members.C].Warn;
 
-    internal bool ColumnReserved=>WeatherEvents.Find(main)?.Vortex==true || WeatherEvents.Find(companion)?.Vortex==true;
     public WeatherScheduler(int? seed=null)=>random=seed is int n?new Random(n):new Random();
 
+    // Deadlines are region-local simulation seconds. Moving the camera, locking the sun
+    // or reloading an INI cannot remove the cooldown or let the pre-warning start early.
+    void Finish(WeatherType type,float power)
+    {
+        if(type==WeatherType.Clear || rules==null || rules[type].CooldownSeconds<=0)return;
+        ready[(int)type]=clock+rules[type].CooldownSeconds+WeatherState.FadeSeconds(power);
+    }
+    void EndEvent()
+    {
+        if(!running)return;
+        Finish(main,intensity);
+        for(int i=0;i<WeatherMembers.Capacity;i++)Finish(members[i],powers[i]);
+        running=false;
+    }
     public void Reset()
     {
+        EndEvent();
         rules=null;
-        main=companion=WeatherType.Clear;
-        running=false;
-        gapLeft=eventLeft=companionLeft=0;
+        main=WeatherType.Clear;
+        members=default;
+        powers=remaining=default;
+        gapLeft=eventLeft=0;
         Warning=null;
     }
 
@@ -36,16 +61,14 @@ public sealed class WeatherScheduler
     {
         var timetable=rules!;
         Warning=null;
-        running=false;
         gapLeft=Math.Max(gap,timetable.Settings.WarningSeconds);
         float start=WeatherTimetable.Wrap(hour+(float)gapLeft*rate);
-        main=timetable.Pick(random,site,hasLand,hasWater,start,columns,rate);
-        companion=main==WeatherType.Clear ? WeatherType.Clear :
-            timetable.Accompany(main,site,hasLand,hasWater,start,random.Next(100),columns,rate);
+        var future=clock+gapLeft;
+        main=timetable.Pick(random,site,hasLand,hasWater,start,columns,rate,ready,future);
+        members=main==WeatherType.Clear ? default :
+            timetable.Accompany(main,site,hasLand,hasWater,start,random.Next(100),columns,rate,ready,future);
     }
 
-    // The four-argument API remains available to reference tools; callers with a clock
-    // pass both values. A locked hour has rate zero and still permits events to expire.
     public WeatherRequest? Update(float dt,string? theaterExtension,bool land=true,bool water=true,
         float hour=12,float hoursPerSecond=0)=>Update(dt,WeatherClimates.From(theaterExtension),
             land,water,hour,hoursPerSecond,true);
@@ -54,9 +77,9 @@ public sealed class WeatherScheduler
         float hour,float hoursPerSecond,bool columns=true)
     {
         dt=MathF.Max(0,dt);
+        clock+=dt;
         var active=WeatherEvents.Schedule;
         var config=active.Settings;
-        // Reloading unrelated art, unit or audio settings should not restart the weather.
         if(rules!=null && rules!=active && rules.SameSchedule(active))rules=active;
         if(rules!=active || climate!=site || hasLand!=land || hasWater!=water)
         {
@@ -74,32 +97,35 @@ public sealed class WeatherScheduler
             eventLeft-=dt;
             if(eventLeft<=0 || !active[main].InWindow(site,hour))
             {
+                EndEvent();
                 Plan(Sample(config.GapMin,config.GapMax),hour,hoursPerSecond,columns);
                 return new(WeatherType.Clear,0);
             }
-            if(companion!=WeatherType.Clear)
+            bool changed=false;
+            for(int i=0;i<WeatherMembers.Capacity;i++)
             {
-                companionLeft-=dt;
-                if(companionLeft<=0 || !active[companion].InWindow(site,hour))
-                {
-                    companion=WeatherType.Clear;
-                    return new(main,intensity);
-                }
+                var t=members[i];
+                if(t==WeatherType.Clear)continue;
+                remaining[i]-=dt;
+                if(remaining[i]>0 && active[t].InWindow(site,hour))continue;
+                Finish(t,powers[i]);
+                powers[i]=0;
+                members=members.With(i,WeatherType.Clear);
+                changed=true;
             }
-            return null;
+            return changed?new WeatherRequest(main,intensity,members,powers):null;
         }
         gapLeft-=dt;
         int warning=config.WarningSeconds;
-        if(warning>0 && gapLeft<=warning && (active[main].Warn || active[companion].Warn))
+        if(warning>0 && gapLeft<=warning && Warn(active))
         {
             if(Warning==null)gapLeft=warning;
-            Warning=new(main,(int)Math.Ceiling(gapLeft),companion);
+            Warning=new(main,(int)Math.Ceiling(gapLeft),members);
         }
         if(gapLeft>0)return null;
         Warning=null;
-        if(main==WeatherType.Clear || active.Weight(main,site,land,water,hour,columns)==0)
+        if(main==WeatherType.Clear || clock<ready[(int)main] || active.Weight(main,site,land,water,hour,columns)==0)
         {
-            // A clear draw extends the calm interval once. It never disables future draws.
             var clear=active[WeatherType.Clear];
             Plan(Sample(clear.MinSeconds,clear.MaxSeconds),hour,hoursPerSecond,columns);
             return null;
@@ -117,17 +143,23 @@ public sealed class WeatherScheduler
             Plan(Sample(config.GapMin,config.GapMax),hour,hoursPerSecond,columns);
             return null;
         }
-        float second=0;
-        if(companion!=WeatherType.Clear && active.Weight(companion,site,land,water,hour,columns)>0)
+        powers=remaining=default;
+        for(int i=0;i<WeatherMembers.Capacity;i++)
         {
-            var pattern2=active[companion];
-            second=Sample(pattern2.MinIntensity,pattern2.MaxIntensity);
-            companionLeft=Math.Min(eventLeft,Duration(pattern2,second));
-            if(companionLeft<=0)companion=WeatherType.Clear;
+            var child=members[i];
+            if(child==WeatherType.Clear)continue;
+            if(clock>=ready[(int)child] && active.Weight(child,site,land,water,hour,columns)>0)
+            {
+                var t=active[child];
+                powers[i]=Sample(t.MinIntensity,t.MaxIntensity);
+                remaining[i]=Math.Min(eventLeft,Duration(t,powers[i]));
+                if(remaining[i]>0)continue;
+            }
+            powers[i]=0;
+            members=members.With(i,WeatherType.Clear);
         }
-        else companion=WeatherType.Clear;
         running=true;
-        return new(main,intensity,companion,companion==WeatherType.Clear?0:second);
+        return new(main,intensity,members,powers);
     }
 }
 #endif

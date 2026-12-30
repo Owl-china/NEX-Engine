@@ -79,6 +79,15 @@ internal sealed class AlliedRadarSignal
         bool hardwareReady=power.IsMapReady(frames);
         var weatherFeed=weather.IsActive?rules.Weather(weather.Type):RadarFeed.Online;
         Intensity=manualJam?1:weather.Intensity;
+        if(!manualJam && weather.ElectricIntensity>0 && weather.Type!=WeatherType.ElectromagneticStorm)
+        {
+            var interference=rules.Weather(WeatherType.ElectromagneticStorm);
+            if(interference==RadarFeed.Jammed || weatherFeed==RadarFeed.Online && interference!=RadarFeed.Online)
+            {
+                weatherFeed=interference;
+                Intensity=weather.ElectricIntensity;
+            }
+        }
         RadarFeed next;
         if(!grid)next=RadarFeed.Blackout;
         else if(!power.IsPowered)next=HadStation?RadarFeed.Destroyed:RadarFeed.Standby;

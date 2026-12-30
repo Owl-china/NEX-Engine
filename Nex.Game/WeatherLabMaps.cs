@@ -331,7 +331,7 @@ public static class WeatherLabMap
         }
     }
 
-    public static void Populate(GameWorld world, Faction faction)
+    public static void Populate(GameWorld world, Faction faction, bool startBase=true, int tanks=3, bool fleet=true)
     {
         world.PlayerFaction = faction;
         bool soviet = faction == Faction.Soviet;
@@ -340,11 +340,19 @@ public static class WeatherLabMap
             var def = BuildingCatalog.Get(type);
             world.PlaceStructure(type, Scenario.PlayerOwner, Center+x, Center+y, def.Width, def.Height, 0);
         }
-        Building(soviet ? BuildingCatalog.SovietConstructionYard : BuildingCatalog.ConstructionYard, -5, 4);
-        Building(soviet ? BuildingCatalog.SovietPowerPlant : BuildingCatalog.PowerPlant, 0, 5);
-        Building(soviet ? BuildingCatalog.SovietBarracks : BuildingCatalog.Barracks, 4, 5);
-        for (int i = 0; i < 3; i++)
-            world.Spawn(soviet ? "htnk" : "gtnk", Scenario.PlayerOwner, Center-1.5f+i*2, Center+2.5f, 1.8f);
+        if (startBase)
+        {
+            Building(soviet ? BuildingCatalog.SovietConstructionYard : BuildingCatalog.ConstructionYard, -5, 4);
+            Building(soviet ? BuildingCatalog.SovietPowerPlant : BuildingCatalog.PowerPlant, 0, 5);
+            Building(soviet ? BuildingCatalog.SovietBarracks : BuildingCatalog.Barracks, 4, 5);
+        }
+
+        // 保留最初三辆的位置，沿码头向两侧展开，避开后方建筑和前方水域。
+        ReadOnlySpan<int> pads = [-2,0,2,-4,4,-6,6,-8,8,-10];
+        for (int i = 0; i < Min(tanks,pads.Length); i++)
+            world.Spawn(soviet ? "htnk" : "gtnk", Scenario.PlayerOwner, Center+pads[i]+.5f, Center+2.5f, 1.8f);
+
+        if (!fleet) return;
         string[] ships = soviet ? ["sapc", "hyd", "dred", "sqd", "sub"] : ["lcrf", "dest", "carrier", "aegis", "sub"];
         for (int i = 0; i < ships.Length; i++)
         {

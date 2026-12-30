@@ -100,7 +100,18 @@ public sealed class Pathfinder
 
 #if NEX_BETA
     private MarineAccess? _access;
-    internal void UseMover(Unit u) => _access=GameWorld.AccessOf(u);
+    // 局部禁入圆随寻路请求一起设置。A*、折线合并、临时绕障和转弯检查共用同一约束。
+    private float _avoidX, _avoidY, _avoidRadiusSquared;
+    internal void UseMover(Unit u)
+    {
+        _access=GameWorld.AccessOf(u);
+        _avoidRadiusSquared=0;
+        if (u.ApproachObstacle is not { } area) return;
+        (_avoidX,_avoidY,float radius)=area;
+        // 从圈内收到命令时只准向外离开，不能把起点封死。
+        float dx=CellCenter(ToGrid(u.X))-_avoidX, dy=CellCenter(ToGrid(u.Y))-_avoidY;
+        _avoidRadiusSquared=Math.Min(radius*radius,dx*dx+dy*dy);
+    }
     internal float SpeedHere(Unit u) => _world.SurfaceSpeed(u);
     private MarineAccess Profile => _access ?? (_crossWater ? MarineAccess.Hover :
         _waterOnly ? MarineAccess.Ship : _resolution==2 ? MarineAccess.Foot : MarineAccess.Track);
@@ -134,6 +145,13 @@ public sealed class Pathfinder
 
     private bool CheckWalkable(int x, int y)
     {
+#if NEX_BETA
+        if (_avoidRadiusSquared > 0)
+        {
+            float dx=CellCenter(x)-_avoidX, dy=CellCenter(y)-_avoidY;
+            if (dx*dx+dy*dy < _avoidRadiusSquared) return false;
+        }
+#endif
         var bigX = MapCell(x);
         var bigY = MapCell(y);
         if (!OpenCell(bigX,bigY))
@@ -236,6 +254,8 @@ public sealed class Pathfinder
         {
             if (_mover is not { } u || _count < threshold) return;
             finder.UseMover(u);
+            // 连通区供整批请求共享，不能包含单个移动者的局部禁入区。
+            finder._avoidRadiusSquared = 0;
             finder.SetMoveProfile(u.CanCrushDecorations, u.IsHovering, u.IsNaval, u.PathClearance);
             int w = finder._world.Width, h = finder._world.Height, grid = finder._resolution;
             if (_cells.Length != w * h) _cells = new int[w * h];
@@ -266,7 +286,8 @@ public sealed class Pathfinder
     internal List<(int X, int Y)>? FindRoute(Unit unit, int goalX, int goalY,
         IReadOnlyList<(int X, int Y)>? exempt, bool smooth, long batch, RouteRegions? regions = null)
     {
-        if (_routeBatch != batch || batch == 0 || _access != GameWorld.AccessOf(unit) ||
+        if (_routeBatch != batch || batch == 0 || _avoidRadiusSquared > 0 || unit.ApproachObstacle != null ||
+            _access != GameWorld.AccessOf(unit) ||
             _crushDecorations != unit.CanCrushDecorations || _crossWater != unit.IsHovering ||
             _waterOnly != unit.IsNaval || _clearance != unit.PathClearance)
         {

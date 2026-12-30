@@ -5,11 +5,13 @@ using System.Numerics;
 using static System.MathF;
 namespace Nex.Core;
 
-/// <summary>Local reverse integration field at four samples per tile. Each valid cell
+/// <summary>Local reverse integration field at the configured resolution. Each valid cell
 /// points downhill in travel cost. A removed footprint can change the field upstream.</summary>
 public sealed class LavaFlowField
 {
-    private const int Scale=4, Margin=6;
+    public VolcanoTuning.FlowRules Rules {get;}
+    private int Scale=>Rules.SamplesPerTile;
+    private int Margin=>Rules.Margin;
     private readonly int _left,_top,_width,_height,_side;
     private readonly float[] _cost,_weight;
     private readonly int[] _next;
@@ -27,8 +29,10 @@ public sealed class LavaFlowField
     public bool Guided {get;private set;}
     public bool Departed,Finished,Redirecting;
     public int Bends=>Math.Max(0,_ribbon.Count-2);
-    public LavaFlowField(Vector2 start,Vector2 goal,int side,LavaSupply supply,Vector2[]? guide=null)
+    public LavaFlowField(Vector2 start,Vector2 goal,int side,LavaSupply supply,Vector2[]? guide=null,
+        VolcanoTuning.FlowRules? rules=null)
     {
+        Rules=rules??VolcanoTuning.Default.Flow;
         Start=start;Goal=goal;_side=side;Supply=supply;
         _guide=guide;
         _axis=Vector2.Normalize(goal-start);
@@ -108,7 +112,7 @@ public sealed class LavaFlowField
             int x=k%_width,y=k/_width;
             bool near=x==0||x==_width-1||y==0||y==_height-1||
                 _wall[k-1]||_wall[k+1]||_wall[k-_width]||_wall[k+_width];
-            _weight[k]=1+.12f*Abs(offset)+1.75f*Math.Clamp(-offset,0,1)+(near?.65f:0);
+            _weight[k]=1+Rules.LateralCost*Abs(offset)+Rules.OppositeCost*Math.Clamp(-offset,0,1)+(near?Rules.WallCost:0);
         }
         if(_wall[sink])return true;
         _queue.Enqueue(sink,0);_cost[sink]=0;
@@ -165,12 +169,13 @@ public sealed class LavaFlowField
     }
     private bool Clear(Vector2 a,Vector2 b)
     {
+        float radius=Rules.WallClearance;
         int count=(int)Ceiling(Vector2.Distance(a,b)*10);
         for(int i=1;i<=count;i++)
         {
             var p=Vector2.Lerp(a,b,i/(float)count);
-            if(_wall[Key(p)]||_wall[Key(p+new Vector2(.22f,0))]||_wall[Key(p-new Vector2(.22f,0))]||
-               _wall[Key(p+new Vector2(0,.22f))]||_wall[Key(p-new Vector2(0,.22f))])return false;
+            if(_wall[Key(p)]||_wall[Key(p+new Vector2(radius,0))]||_wall[Key(p-new Vector2(radius,0))]||
+               _wall[Key(p+new Vector2(0,radius))]||_wall[Key(p-new Vector2(0,radius))])return false;
         }
         return true;
     }
@@ -196,14 +201,14 @@ public sealed class LavaFlowField
     public void Reconnect(GameWorld world)
     {
         float reached=0;
-        for(float d=.1f;d<=Length;d+=.1f)
+        for(float d=Rules.ReconnectStep;d<=Length;d+=Rules.ReconnectStep)
         {
             var p=At(d);
-            if(!Supply.Laid.Contains((int)p.Y*world.Width+(int)p.X)||!world.MoltenAt(p.X,p.Y,.045f))break;
+            if(!Supply.Laid.Contains((int)p.Y*world.Width+(int)p.X)||!world.MoltenAt(p.X,p.Y,Rules.ReconnectRadius))break;
             reached=d;
         }
-        Distance=Max(0,reached-.08f);
-        Redirecting=reached>0 && reached+.15f<Length && !Supply.Empty;
+        Distance=Max(0,reached-Rules.ReconnectBackoff);
+        Redirecting=reached>0 && reached+Rules.ReconnectGap<Length && !Supply.Empty;
     }
 }
 #endif

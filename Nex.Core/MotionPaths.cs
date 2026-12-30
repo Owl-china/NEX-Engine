@@ -7,7 +7,7 @@ using Table = System.Collections.Generic.Dictionary<string, System.Collections.G
 
 namespace Nex.Core;
 
-internal enum MotionMode { ReachTarget, Speed, MoveTo, Circle, Freeze, Bezier }
+internal enum MotionMode { ReachTarget, Speed, MoveTo, Circle, Freeze, Bezier, Field }
 internal enum MotionOrigin { Target, Source, Self, Launcher }
 internal enum MotionBasis { Target, FromSource, World, Facing, Turret }
 
@@ -18,6 +18,11 @@ public sealed class MotionPlan
     public string Name { get; }
     public int LandingSearch { get; internal init; }
     internal MotionMode Mode { get; init; }
+    internal MotionField? Field { get; init; }
+    internal bool ContainsField => Field != null || Next?.ContainsField == true || Center?.ContainsField == true;
+    // Aircraft keep their navigation. No timed landing, absolute path or teleport segment
+    // can accidentally gain control by following a field in a chain.
+    internal bool SupportsFlight => Field is { AffectAir: true } && (Next?.SupportsFlight ?? true);
     internal MotionOrigin Origin { get; init; }
     internal MotionBasis Basis { get; init; }
     internal MotionPlan? Next { get; init; }
@@ -143,6 +148,14 @@ public static class MotionPaths
         var plan = new MotionPlan(name)
         {
             Mode = mode,
+            Field = mode == MotionMode.Field ? new MotionField(
+                Read("Pull", 0, -256, 256), Read("Swirl", 0, -256, 256), Read("Lift", 0, -256, 256),
+                Read("FieldRadius", 0, 0, 256), Read("FullRadius", 0, 0, 256),
+                Read("CoreRadius", 1, .01f, 256), Read("OrbitRadius", 0, 0, 256),
+                Read("ResponseSeconds", .15f, 0, 60), Read("WeightPower", .5f, 0, 2),
+                Read("ReferenceWeight", 1, .01f, 256), Read("WeightBias", .45f, 0, 128),
+                Read("MaxSpeed", 32, .01f, 256), Read("LiftShear", 0, 0, 1),
+                Read("HeightLimit", 64, 0, 256), Flag("AffectAir", false)) : null,
             LandingSearch = (int)search,
             Next = Reference("Next"),
             Center = valid ? Reference("Origin.UseVector") : null,
@@ -173,7 +186,7 @@ public static class MotionPaths
         };
         visiting.Remove(name);
         if (!valid || !fields.ContainsKey("Mode") || search != plan.LandingSearch || plan.Size > MaxSegments ||
-            plan.Normal.LengthSquared() < 1e-10f ||
+            plan.Normal.LengthSquared() < 1e-10f || plan.Field is { Valid: false } ||
             (mode == MotionMode.Speed && plan.Speed <= 0 && plan.Acceleration <= 0) ||
             (mode == MotionMode.MoveTo && !fields.ContainsKey("MoveTo"))) return null;
         return Plans[name] = plan;

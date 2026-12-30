@@ -459,7 +459,18 @@ public sealed partial class Unit : IDamageable
     public void ClearResumeRequest() => NeedsResume = false;
 
 #if NEX_BETA
-    public UnitState State { get; private set { if (field != value) { SlotChanged(); WakeTraffic(); } field = value; } } = UnitState.Idle;
+    public UnitState State
+    {
+        get;
+        private set
+        {
+            if (field == value) return;
+            SlotChanged();
+            WakeTraffic();
+            field = value;
+            if (IsDead) Wake(UnitWork.Death);
+        }
+    } = UnitState.Idle;
 #else
     public UnitState State { get; private set; } = UnitState.Idle;
 #endif
@@ -616,7 +627,13 @@ public sealed partial class Unit : IDamageable
     /// <summary>能对建筑安放 C4（海豹、谭雅、心灵突击队）：贴到楼边直接炸毁。</summary>
     public bool HasC4 { get; private set; }
 
-    public void ConfigureC4(bool c4) => HasC4 = c4;
+    public void ConfigureC4(bool c4)
+    {
+        HasC4 = c4;
+#if NEX_BETA
+        if (c4) Wake(UnitWork.Demolition);
+#endif
+    }
 
     /// <summary>超时空传送（超时空军团兵 / 突击队）：移动指令改为直接传送到目标小格。</summary>
     public bool IsTeleporter { get; private set; }
@@ -626,12 +643,24 @@ public sealed partial class Unit : IDamageable
     /// <summary>间谍：贴到敌方建筑后窃取资金，而不是开火。</summary>
     public bool IsInfiltrator { get; private set; }
 
-    public void ConfigureInfiltrator(bool value) => IsInfiltrator = value;
+    public void ConfigureInfiltrator(bool value)
+    {
+        IsInfiltrator = value;
+#if NEX_BETA
+        if (value) Wake(UnitWork.Infiltration);
+#endif
+    }
 
     /// <summary>心灵控制（心灵突击队）：把命中的敌方单位转为己方。</summary>
     public bool IsMindController { get; private set; }
 
-    public void ConfigureMindControl(bool value) => IsMindController = value;
+    public void ConfigureMindControl(bool value)
+    {
+        IsMindController = value;
+#if NEX_BETA
+        if (value) Wake(UnitWork.MindControl);
+#endif
+    }
 
     /// <summary>
     /// 一边转弯一边前进（悬浮机器人）：关闭时车体必须转到朝向才开始挪动，
@@ -929,6 +958,7 @@ public sealed partial class Unit : IDamageable
     {
         IsSubmarine = submarine;
 #if NEX_BETA
+        if (submarine) Wake(UnitWork.Submarine);
         DiveRequested = submarine;
         DiveProgress = submarine ? 1f : 0f;
 #endif
@@ -970,7 +1000,13 @@ public sealed partial class Unit : IDamageable
     /// </summary>
     public bool IsSpawned { get; private set; }
 
-    public void ConfigureSpawned(bool spawned) => IsSpawned = spawned;
+    public void ConfigureSpawned(bool spawned)
+    {
+        IsSpawned = spawned;
+#if NEX_BETA
+        if (spawned) Wake(UnitWork.Spawned);
+#endif
+    }
 
     /// <summary>玩家能不能选中这个单位：子机不可选中，避免被玩家拐走。</summary>
     public bool Selectable => !IsSpawned && !IsDead
@@ -1155,6 +1191,9 @@ public sealed partial class Unit : IDamageable
     public void ConfigureAircraft(float flightAltitude, int groundAmmo, int airAmmo)
     {
         IsAircraft = true;
+#if NEX_BETA
+        Wake(UnitWork.Aircraft);
+#endif
         _flightAltitude = MathF.Max(0.5f, flightAltitude);
         GroundAmmoMax = Math.Max(0, groundAmmo);
         GroundAmmo = GroundAmmoMax;
@@ -1277,6 +1316,9 @@ public sealed partial class Unit : IDamageable
     {
         Stop();
 
+#if NEX_BETA
+        ReleaseFlightField();
+#endif
         _manualLanding = true;
         IsManualLanded = false;
         _landingX = X;
@@ -1366,6 +1408,9 @@ public sealed partial class Unit : IDamageable
         if (!IsAircraft)
             return;
 
+#if NEX_BETA
+        ReleaseFlightField();
+#endif
         // 先结束当前指令（攻击/盘旋），再进入降落状态
         Stop();
 
@@ -1651,7 +1696,26 @@ public sealed partial class Unit : IDamageable
     public int CargoCapacity { get; private set; }
 
     /// <summary>船上载着的单位。</summary>
+#if NEX_BETA
+    // 调用方可保留 List 引用并在任意后续步直接 Add。从第一次取出起持续参与装卸查询。
+    private List<Unit>? _cargo;
+    public List<Unit> Cargo
+    {
+        get
+        {
+            if (_cargo == null)
+            {
+                _cargo = new List<Unit>();
+                Wake(UnitWork.Boarding);
+            }
+            return _cargo;
+        }
+    }
+    internal int CargoCount => _cargo?.Count ?? 0;
+#else
     public List<Unit> Cargo { get; } = new();
+    internal int CargoCount => Cargo.Count;
+#endif
 
     /// <summary>已被装进运输船：不参与世界更新、绘制与世界拾取。</summary>
 #if NEX_BETA
@@ -1661,7 +1725,11 @@ public sealed partial class Unit : IDamageable
 #endif
 
     /// <summary>正在走向的运输船（上船排队）；null 表示没有上船任务。</summary>
+#if NEX_BETA
+    public Unit? BoardingTransport { get; set { field = value; if (value != null) Wake(UnitWork.Boarding); } }
+#else
     public Unit? BoardingTransport { get; set; }
+#endif
 
     public void ConfigureTransport(bool naval, int cargoCapacity)
     {
@@ -1683,7 +1751,13 @@ public sealed partial class Unit : IDamageable
     /// <summary>IFV 当前档位：0 导弹 / 1 机枪 / 2 维修臂 / 3 高科技。非 IFV 恒为 0。</summary>
     public int IfvMode { get; private set; }
 
-    public void ConfigureIfv(bool ifv) => IsIfv = ifv;
+    public void ConfigureIfv(bool ifv)
+    {
+        IsIfv = ifv;
+#if NEX_BETA
+        if (ifv) Wake(UnitWork.Ifv);
+#endif
+    }
 
     /// <summary>
     /// 按车里第一名步兵刷新 IFV 的炮塔档位与武器数值。
@@ -1697,7 +1771,7 @@ public sealed partial class Unit : IDamageable
 #if NEX_BETA
         if (ApplyAbilityWeapon()) return;
 #endif
-        var passengerType = Cargo.Count > 0 ? Cargo[0].Type : null;
+        var passengerType = CargoCount > 0 ? Cargo[0].Type : null;
         var stats = IfvModeRules.StatsFor(passengerType);
 
         IfvMode = stats.Turret;
@@ -1719,6 +1793,7 @@ public sealed partial class Unit : IDamageable
         get
         {
             var used = 0;
+            if (CargoCount == 0) return 0;
             foreach (var passenger in Cargo)
                 used += PassengerCargoCost(passenger);
 
@@ -1749,7 +1824,11 @@ public sealed partial class Unit : IDamageable
     /// 正在逐个卸货：世界层每隔一小段时间从船上放出一个乘客，
     /// 最后上船的先下来，放完自动结束。
     /// </summary>
+#if NEX_BETA
+    public bool IsUnloading { get; private set { field = value; if (value) Wake(UnitWork.Boarding); } }
+#else
     public bool IsUnloading { get; private set; }
+#endif
 
     /// <summary>距离下一个乘客下车还有多久（秒）。</summary>
     public float UnloadDelay { get; set; }
@@ -1758,7 +1837,11 @@ public sealed partial class Unit : IDamageable
     /// 上船间隔计时（秒）：同一艘船一次只装一个载具，
     /// 前一个进舱后要等这个计时走完才轮到下一个。
     /// </summary>
+#if NEX_BETA
+    public float BoardDelay { get; set { field = value; if (value > 0f) Wake(UnitWork.Boarding); } }
+#else
     public float BoardDelay { get; set; }
+#endif
 
 #if NEX_BETA
     internal Unit? OnlyPassenger { get; set; }
@@ -1958,7 +2041,19 @@ public sealed partial class Unit : IDamageable
 
     public float AttackCooldown { get; private set; }
 
+#if NEX_BETA
+    public IDamageable? Target
+    {
+        get;
+        private set
+        {
+            field = value;
+            if (value is Structure) Wake(UnitWork.StructureTarget);
+        }
+    }
+#else
     public IDamageable? Target { get; private set; }
+#endif
 
     public float AttackAnimTime { get; private set; }
 
@@ -2476,6 +2571,9 @@ public sealed partial class Unit : IDamageable
     {
         _canDeploy = true;
         _deployInto = structureType;
+#if NEX_BETA
+        Wake(UnitWork.Deploy);
+#endif
         _deploySeconds = 0f;
     }
 
@@ -2692,6 +2790,7 @@ public sealed partial class Unit : IDamageable
 #endif
                 Hp = 0f;
 #if NEX_BETA
+                ReleaseFlightField();
                 CaptureDeath(killer);
 #endif
                 DeathVariant = (int)((Hash(Id, 7) >> 20) & 1);
@@ -2973,7 +3072,9 @@ public sealed partial class Unit : IDamageable
         // 旋翼转速跟着降落/起飞流程走，落地后还要保持慢速再慢慢停转
         UpdateRotor(dt);
 #if NEX_BETA
+        float fieldAltitude = ActiveMotion is { FlightWorld: {} world } field ? world.StepFlightField(field, dt) : 0;
         float terrainPitch = IsAircraft && FlightTerrain != null ? FollowTerrain(altitudeBefore, dt) : 0;
+        if (fieldAltitude > 0 && fieldAltitude > Altitude) Altitude = fieldAltitude;
 #endif
 
         // 坠机时机身姿态由坠机逻辑直接给出，这里不再按转向角速度回正
@@ -3036,22 +3137,7 @@ public sealed partial class Unit : IDamageable
         // 飞机没有步兵/载具那套待机动作：降落进近、空中盘旋、地面停靠三种情况
         if (IsAircraft)
         {
-            if (IsLanding)
-            {
-                UpdateLanding(dt);
-            }
-            else if (IsAirborne)
-            {
-                // 直升机悬停：停在原地等指令；固定翼飞机才绕目标盘旋
-                if (!IsHelicopter)
-                    UpdateOrbit(dt);
-            }
-            else if (!IsHelicopter)
-            {
-                // 固定翼停在机场要统一朝停放方向；直升机保留空中的机头朝向落地
-                _bodyAngle = RotateTowards(_bodyAngle, ParkedFacing,
-                    ParkingTurnRate * (float)Math.PI / 180f * dt);
-            }
+            UpdateAirIdle(dt);
             return;
         }
 
@@ -3081,151 +3167,6 @@ public sealed partial class Unit : IDamageable
                 IdleAnimTime = 0f;
             }
         }
-    }
-
-    /// <summary>
-    /// 盘旋：用“切向 + 径向修正”的引导场飞在目标格周围的圆上。
-    /// 在圆内时稍微朝外拉、在圆外时稍微朝内收，到了圆上就只剩切向，
-    /// 因此从任意方向切入都不会瞬移、急转，也不会一圈圈来回摆。
-    /// </summary>
-    private void UpdateOrbit(float dt)
-    {
-        _orbiting = true;
-
-        var radius = OrbitRadius;
-        var dx = X - GoalX;
-        var dy = Y - GoalY;
-        var distance = MathF.Sqrt(dx * dx + dy * dy);
-
-        float normalX;
-        float normalY;
-        if (distance > 0.001f)
-        {
-            normalX = dx / distance;
-            normalY = dy / distance;
-        }
-        else
-        {
-            normalX = MathF.Cos(_bodyAngle);
-            normalY = MathF.Sin(_bodyAngle);
-        }
-
-        // 选离当前机头更近的那个切线方向；一旦选定就锁定，避免正对圆心时左右反复切换
-        var headingX = MathF.Cos(_bodyAngle);
-        var headingY = MathF.Sin(_bodyAngle);
-        var tangentX = -normalY;
-        var tangentY = normalX;
-        if (_orbitDirection == 0)
-            _orbitDirection = headingX * tangentX + headingY * tangentY >= 0f ? 1 : -1;
-        var direction = _orbitDirection;
-
-        // 径向修正：离圆越远修正越强，贴上圆后归零
-        var radialError = (radius - distance) / radius;
-        var radialGain = Math.Clamp(radialError * _flight.OrbitCorrection, -1.5f, 1.5f);
-
-        var desiredX = direction * tangentX + normalX * radialGain;
-        var desiredY = direction * tangentY + normalY * radialGain;
-        if (MathF.Abs(desiredX) + MathF.Abs(desiredY) > 0.0001f)
-            _bodyAngle = RotateTowards(_bodyAngle, MathF.Atan2(desiredY, desiredX), BodyStepRate * dt);
-
-        var step = Speed * dt;
-        X += MathF.Cos(_bodyAngle) * step;
-        Y += MathF.Sin(_bodyAngle) * step;
-
-        AnimTime += dt;
-        LoiterTime += dt;
-    }
-
-    /// <summary>
-    /// 降落进近：机头对准机场中心，减速直飞；高度按剩余距离线性下降，
-    /// 贴到中心时正好落地。全程沿机头方向移动，不会出现原地旋转或横移。
-    /// </summary>
-    private void UpdateLanding(float dt)
-    {
-        if (IsHelicopter)
-        {
-            UpdateHelicopterLanding(dt);
-            return;
-        }
-
-        var dx = _landingX - X;
-        var dy = _landingY - Y;
-        var distance = MathF.Sqrt(dx * dx + dy * dy);
-
-        if (distance <= LandingCompleteRadius)
-        {
-            X = _landingX;
-            Y = _landingY;
-            Altitude = 0f;
-            IsLanding = false;
-            LoiterTime = 0f;
-            return;
-        }
-
-        var desired = MathF.Atan2(dy, dx);
-        _bodyAngle = RotateTowards(_bodyAngle, desired, LandingTurnRate * (float)Math.PI / 180f * dt);
-
-        var step = MathF.Min(Speed * LandingSpeedFactor * dt, distance);
-        X += MathF.Cos(_bodyAngle) * step;
-        Y += MathF.Sin(_bodyAngle) * step;
-
-        // 高度只在进近过程中按比例下降，避免还没对准机场就先贴地
-        float remaining=Math.Clamp(distance/_landingStartDistance,0f,1f);
-        Altitude=_landingStartAltitude*remaining;
-#if NEX_BETA
-        if(IsStrikeCraft&&HomeCarrierId!=null&&BayHeight>0)Altitude+=BayHeight*(1-remaining);
-#endif
-        AnimTime += dt;
-    }
-
-    /// <summary>
-    /// 直升机降落：可以悬停垂直下降，不必像固定翼那样沿机头方向滑行。
-    /// 先在当前高度平移到机位正上方，再垂直降低高度，落地后把机头转到停放朝向。
-    /// </summary>
-    private void UpdateHelicopterLanding(float dt)
-    {
-        var dx = _landingX - X;
-        var dy = _landingY - Y;
-        var distance = MathF.Sqrt(dx * dx + dy * dy);
-
-        // 水平段：朝机位慢慢平移，机头指向目标；没对准前不下降，避免擦着地面飞
-        if (distance > LandingCompleteRadius)
-        {
-            var desired = MathF.Atan2(dy, dx);
-            _bodyAngle = RotateTowards(_bodyAngle, desired, LandingTurnRate * (float)Math.PI / 180f * dt);
-
-            var step = MathF.Min(Speed * LandingSpeedFactor * dt, distance);
-            X += dx / MathF.Max(distance, 0.0001f) * step;
-            Y += dy / MathF.Max(distance, 0.0001f) * step;
-
-            Altitude = MoveTowards(Altitude, _landingStartAltitude, HelicopterClimbRate * dt);
-            AnimTime += dt;
-            return;
-        }
-
-        // 垂直段：已经对准机位，原地降高；手动降落用更慢的速度，落地时旋翼正好降到慢速
-        X = _landingX;
-        Y = _landingY;
-        var descentRate = _manualLanding ? HelicopterManualLandingRate : HelicopterClimbRate;
-        Altitude = MoveTowards(Altitude, 0f, descentRate * dt);
-
-        if (Altitude <= 0.01f)
-        {
-            Altitude = 0f;
-            IsLanding = false;
-            LoiterTime = 0f;
-            IsManualLanded = _manualLanding;
-            _manualLanding = false;
-#if NEX_BETA
-            if (IsLandedArtillery) ApplyAircraftWeapon();
-#endif
-
-            // 落地后旋翼保持慢速一秒，再慢慢停转
-            _rotorStopDelay = HelicopterRotorStopDelaySeconds;
-            RotorSpeed = MathF.Min(RotorSpeed, _flight.HelicopterRotorSlowSpeed);
-        }
-
-        AnimTime += dt;
     }
 
     /// <summary>
@@ -3332,6 +3273,9 @@ public sealed partial class Unit : IDamageable
         _crashTornWings++;
         _crashWingLoss = Math.Clamp(_crashTornWings / 2f, 0f, 1f);
         _crashWingTearPending++;
+#if NEX_BETA
+        Wake(UnitWork.Aircraft);
+#endif
         _crashLift *= 0.8f;
 
         // 单侧翼面没了会突然掉高度，并向失去升力的一侧滚转，机头也被拽偏
@@ -3353,6 +3297,9 @@ public sealed partial class Unit : IDamageable
         _crashBankImpulse = 0f;
         DeadTime = 0f;
         _crashImpactPending = true;
+#if NEX_BETA
+        Wake(UnitWork.Aircraft);
+#endif
     }
 
     /// <summary>
@@ -3518,110 +3465,7 @@ public sealed partial class Unit : IDamageable
 #endif
             IsChasing = true;
 
-            // 直升机追击：像固定翼一样边前进边用很小的转弯半径修机头，
-            // 轨迹是一段贴得很紧的小圆弧；不受地面单位阻挡
-            if (IsHelicopter)
-            {
-                _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
-
-                var hoverStep = Speed * dt;
-                X += MathF.Cos(_bodyAngle) * hoverStep;
-                Y += MathF.Sin(_bodyAngle) * hoverStep;
-                _hoverTranslating = true;
-                AnimTime += dt;
-                return;
-            }
-
-            // 飞机追击同样只能沿机头方向飞：先转出弧线，再飞向目标
-            if (IsAircraft)
-            {
-                // 刚投完弹的脱离段：就算已经飞出射程也不许立刻掉头，先直着飞出去
-                if (UpdateBombRunEscape(dt))
-                    return;
-
-                _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
-                var flightStep = Speed * dt;
-                X += MathF.Cos(_bodyAngle) * flightStep;
-                Y += MathF.Sin(_bodyAngle) * flightStep;
-                AnimTime += dt;
-                return;
-            }
-
-            float num5 = Speed * dt * (_usesMotionRules ? 1f : 1.2f);
-#if NEX_BETA
-            if (!IsVehicle)
-            {
-                var (goalX, goalY) = HasRemainingPath ? _path[_pathIndex] : (target.CenterX, target.CenterY);
-                if (WalkInfantry(goalX, goalY, num5, dt) && HasRemainingPath)
-                    _pathIndex++;
-                return;
-            }
-#endif
-            if (_pathIndex < _path.Count)
-            {
-                float item = _path[_pathIndex].X;
-                float item2 = _path[_pathIndex].Y;
-                float num6 = item - X;
-                float num7 = item2 - Y;
-                float num8 = MathF.Sqrt(num6 * num6 + num7 * num7);
-                float num9 = MathF.Atan2(num7, num6);
-                _bodyAngle = RotateTowards(_bodyAngle, num9, BodyStepRate * dt);
-                if (!TurnsWhileMoving && !IsAligned(num9))
-                {
-                    return;
-                }
-                float num10 = MathF.Min(num5, num8);
-                if (!(num10 > 0f))
-                {
-                    return;
-                }
-
-                // 追击同样要记账：被友军顶住时不能原地不动，否则一群追兵会永久卡成一列
-                if (ProbeBlocked(num6 / num8 * num10, num7 / num8 * num10, out var pathBlocker))
-                {
-                    RecordBlocked(pathBlocker, dt);
-                    return;
-                }
-
-                RecordFree(dt);
-                AnimTime += dt;
-                if (num8 <= num5)
-                {
-                    X = item;
-                    Y = item2;
-                    _pathIndex++;
-                }
-                else
-                {
-                    X += num6 / num8 * num5;
-                    Y += num7 / num8 * num5;
-                }
-                return;
-            }
-            _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
-            if (!TurnsWhileMoving && !IsAligned(num4))
-            {
-                return;
-            }
-            float num11 = MathF.Min(num5, num3);
-            if (!(num11 > 0f))
-            {
-                return;
-            }
-
-            if (ProbeBlocked(num / num3 * num11, num2 / num3 * num11, out var chaseBlocker))
-            {
-                RecordBlocked(chaseBlocker, dt);
-                return;
-            }
-
-            RecordFree(dt);
-            AnimTime += dt;
-            if (num5 < num3)
-            {
-                X += num / num3 * num5;
-                Y += num2 / num3 * num5;
-            }
+            ChaseTarget(target, num, num2, num3, num4, dt);
         }
         else
         {
@@ -3801,31 +3645,6 @@ public sealed partial class Unit : IDamageable
     }
 
     /// <summary>
-    /// 飞机的投弹航路：一直沿机头方向平飞，不悬停。机头对准目标锥角内才投弹，
-    /// 返回 true 表示这一帧可以走通用开火流程。
-    /// </summary>
-    private bool UpdateAircraftBombingPass(float dt, float targetBearing)
-    {
-        // 脱离段还没飞完：不转向，直着飞
-        if (UpdateBombRunEscape(dt))
-            return false;
-
-        _bodyAngle = RotateTowards(_bodyAngle, targetBearing, BodyStepRate * dt);
-
-        var step = Speed * dt;
-        X += MathF.Cos(_bodyAngle) * step;
-        Y += MathF.Sin(_bodyAngle) * step;
-        AnimTime += dt;
-
-        // 只有目标落在机头前方的锥角里才投弹：读作「掠过目标上方投弹」，
-        // 而不是原地停住、机头随便一歪就把炸弹扔下去
-        return MathF.Abs(NormalizeAngle(targetBearing - _bodyAngle)) <= _aircraftBombReleaseCone;
-    }
-
-    /// <summary>投弹后的脱离段还没飞完：这段里保持直线，不转向、不掉头。</summary>
-    public bool IsBombingEscape => _bombRunRemaining > 0f;
-
-    /// <summary>
     /// 放弃当前攻击目标（弹尽返航时用）：不再追击、不再开火，交给返航逻辑接管。
     /// 只清战斗状态，不动移动状态，避免把正在执行的返航航线一起清掉。
     /// </summary>
@@ -3848,467 +3667,6 @@ public sealed partial class Unit : IDamageable
         State = UnitState.Idle;
     }
 
-    /// <summary>
-    /// 投弹后的脱离平飞：保持机头方向直飞，把剩余脱离距离走完。
-    /// 返回 true 表示这一帧由脱离段接管，调用方不要再转向。
-    /// </summary>
-    private bool UpdateBombRunEscape(float dt)
-    {
-        if (_bombRunRemaining <= 0f)
-            return false;
-
-        var step = _usesMotionRules ? MathF.Min(Speed * dt, _bombRunRemaining) : Speed * dt;
-        X += MathF.Cos(_bodyAngle) * step;
-        Y += MathF.Sin(_bodyAngle) * step;
-        AnimTime += dt;
-        _bombRunRemaining -= step;
-        return true;
-    }
-
-    /// <summary>飞机当前速度下的最小转弯半径（格）。</summary>
-    public float TurnRadius =>
-        BodyStepRate > 0f && BodyStepRate < float.MaxValue ? Speed / BodyStepRate : 0f;
-
-    /// <summary>
-    /// 固定翼飞机的飞行：机身始终沿当前机头方向前进，只能按转向速度慢慢调整机头，
-    /// 因此想掉头就必须先划出一个转弯半径，不会原地旋转或横着平移。
-    /// </summary>
-    private void UpdateFlight(float dt)
-    {
-        var dx = TargetX - X;
-        var dy = TargetY - Y;
-        var distance = MathF.Sqrt(dx * dx + dy * dy);
-
-        // 到达判定要明显大于最小转弯半径：飞机提前开始拐弯切入盘旋，
-        // 否则目标点太近时只能在最后一刻急转，会向外甩出很大一圈
-        var arriveRadius = MathF.Max(_aircraftArriveRadius, TurnRadius * _flight.ArrivalFactor);
-
-        // 到达目标格附近就转入盘旋；同一帧直接接着盘旋，避免停顿一帧
-        if (distance <= arriveRadius)
-        {
-            AdvanceWaypoint();
-            if (State == UnitState.Idle)
-                UpdateOrbit(dt);
-            return;
-        }
-
-        var desired = MathF.Atan2(dy, dx);
-        _bodyAngle = RotateTowards(_bodyAngle, desired, BodyStepRate * dt);
-
-        var step = Speed * dt;
-        X += MathF.Cos(_bodyAngle) * step;
-        Y += MathF.Sin(_bodyAngle) * step;
-        AnimTime += dt;
-    }
-
-    /// <summary>
-    /// 直升机悬停移动：像固定翼一样始终沿机头方向前进，但转弯半径很小，
-    /// 因此会绕着一个小圆把机头切到目标方向，再直线飞过去；抵达后停在原地悬停。
-    /// </summary>
-    private void UpdateHoverFlight(float dt)
-    {
-        var dx = TargetX - X;
-        var dy = TargetY - Y;
-        var distance = MathF.Sqrt(dx * dx + dy * dy);
-
-        if (distance <= HelicopterArriveRadius)
-        {
-            X = TargetX;
-            Y = TargetY;
-            AdvanceWaypoint();
-            return;
-        }
-
-        var desired = MathF.Atan2(dy, dx);
-
-        // 进入末段收敛圈：不再绕圆弧，直接对准落点缓慢平移，避免绕着目标点打转
-        var captureRadius = MathF.Max(HelicopterArriveRadius, TurnRadius * _flight.CaptureFactor);
-        if (distance <= captureRadius)
-        {
-            _bodyAngle = RotateTowards(_bodyAngle, desired, BodyStepRate * dt);
-
-            var finalStep = MathF.Min(Speed * _flight.ApproachFactor * dt, distance);
-            X += dx / distance * finalStep;
-            Y += dy / distance * finalStep;
-            _hoverTranslating = finalStep > 0.001f;
-            AnimTime += dt;
-
-            if (distance - finalStep <= HelicopterArriveRadius)
-            {
-                X = TargetX;
-                Y = TargetY;
-                AdvanceWaypoint();
-            }
-
-            return;
-        }
-
-        // 远处：一边前进一边按小转弯半径修正机头，轨迹会自然形成一段小圆弧
-        _bodyAngle = RotateTowards(_bodyAngle, desired, BodyStepRate * dt);
-
-        var step = Speed * dt;
-        X += MathF.Cos(_bodyAngle) * step;
-        Y += MathF.Sin(_bodyAngle) * step;
-        _hoverTranslating = true;
-        AnimTime += dt;
-    }
-
-    /// <summary>直升机到达目标点的判定半径（格）：进圈就直接停在原地。</summary>
-    private float HelicopterArriveRadius => _flight.HelicopterArriveRadius;
-
-    private void CheckMoveProgress(float dt)
-    {
-        // 净位移检查：体积分离可能把刚迈出去的步子又推回原处，单看「有没有撞到人」
-        // 发现不了这种原地打转，只能比较这一帧之前实际挪了多远
-        var progressed = MathF.Abs(X - _progressX) + MathF.Abs(Y - _progressY);
-        _progressX = X;
-        _progressY = Y;
-        // 高刷新率下单帧位移可能小于 0.02 格，按预期步长缩小阈值。
-        if (progressed < (_usesMotionRules ? MathF.Min(0.02f, Speed * dt * 0.5f) : 0.02f))
-        {
-            _noProgressTime += dt;
-            if (_noProgressTime >= NoProgressDetourDelay)
-            {
-                NeedsDetour = true;
-
-                // 侧移的目标格被后来的单位占住了，侧移永远走不到：先退出侧移状态停住，
-                // 让世界层按当前站位重新规划绕行路线，否则会一直顶着对方原地踏步
-                _sidestepping = false;
-            }
-        }
-        else
-        {
-            _noProgressTime = 0f;
-        }
-    }
-
-#if NEX_BETA
-    // 地图 +X 投影到右下（SHP 第 5 面），世界角每增加 45°，SHP 面号减一。
-    public int InfantryWalkFacing => (5 - FacingOf(_bodyAngle, 8)) & 7;
-
-    // 中途改令、让路和追击可能从非格心出发。先沿对角线消去较短轴，
-    // 再沿剩余轴走到精确落点。每次更新最多走一段，拐角不插值成斜切。
-    internal static (float X, float Y) InfantryLegEnd(float x, float y, float goalX, float goalY)
-    {
-        float dx = goalX - x, dy = goalY - y;
-        float ax = MathF.Abs(dx), ay = MathF.Abs(dy);
-        if (dx == 0 || dy == 0 || ax == ay) return (goalX, goalY);
-        return ax < ay ? (goalX, y + MathF.CopySign(ax, dy))
-                       : (x + MathF.CopySign(ay, dx), goalY);
-    }
-
-    private bool WalkInfantry(float goalX, float goalY, float budget, float dt)
-    {
-        if (X == goalX && Y == goalY) return true;
-        if (budget <= 0f) return false;
-
-        var end = InfantryLegEnd(X, Y, goalX, goalY);
-        float dx = end.X - X, dy = end.Y - Y;
-        int sx = Math.Sign(dx), sy = Math.Sign(dy);
-        _bodyAngle = MathF.Atan2(sy, sx);
-        if (!IsChasing) AimOnMove(dt);
-
-        // 斜走每轴分摊步长，保持横、竖、斜向的实际速度相同。
-        float step = sx != 0 && sy != 0 ? budget / MathF.Sqrt(2f) : budget;
-        float nextX = MathF.Abs(dx) <= step ? end.X : X + sx * step;
-        float nextY = MathF.Abs(dy) <= step ? end.Y : Y + sy * step;
-        if (TerrainProbe != null && !TerrainProbe.ClearFrom(this, X, Y, nextX, nextY))
-        {
-            RecordBlocked(null, dt);
-            return false;
-        }
-        if (ProbeBlocked(nextX - X, nextY - Y, out var blocker))
-        {
-            if (!IsChasing && blocker is { IsTrafficMoving: false } && _pathIndex + 1 >= _path.Count)
-            {
-                float gx = GoalX - X, gy = GoalY - Y;
-                if (gx * gx + gy * gy <= ArriveRadius * ArriveRadius) return true;
-            }
-            RecordBlocked(blocker, dt);
-            return false;
-        }
-        RecordFree(dt);
-        AnimTime += dt;
-        X = nextX;
-        Y = nextY;
-        return X == goalX && Y == goalY;
-    }
-#endif
-
-    /// <summary>
-    /// 沿当前航点移动。被同伴挡住时就停下：对方优先级更高则先让路（停、侧移、再绕行），
-    /// 否则持续被挡后请求世界层绕开障碍重新寻路；绝不硬挤对方。
-    /// </summary>
-    private void UpdateMoving(float dt)
-    {
-        // 飞机按机头方向飞行：转向和位移绑定在一起，不能一边平移一边转；
-        // 直升机悬停移动，可以任意方向平移，机头单独转向目标方向
-        if (IsAircraft)
-        {
-            if (IsHelicopter)
-                UpdateHoverFlight(dt);
-            else
-                UpdateFlight(dt);
-
-            return;
-        }
-
-#if NEX_BETA
-        if (!IsVehicle)
-        {
-            CheckMoveProgress(dt);
-            if (WalkInfantry(TargetX, TargetY, MathF.Min(Speed, ColumnSpeed) * dt, dt))
-                AdvanceWaypoint();
-            return;
-        }
-#endif
-        float num = TargetX - X;
-        float num2 = TargetY - Y;
-        float num3 = MathF.Sqrt(num * num + num2 * num2);
-        if (num3 <= 0.01f)
-        {
-            X = TargetX;
-            Y = TargetY;
-            AdvanceWaypoint();
-            return;
-        }
-#if NEX_BETA
-        float num4 = MathF.Atan2(num2, num);
-        var heading = DriveHeading(num4, num3, dt);
-        AimOnMove(dt);
-        if (float.IsNaN(heading)) return;
-#else
-        float num4 = MathF.Atan2(num2, num);
-        _bodyAngle = RotateTowards(_bodyAngle, num4, BodyStepRate * dt);
-        _turretAngle = RotateTowards(_turretAngle, _bodyAngle, _turretStepRate * dt);
-
-        // 被同伴挡住时也是先转身再起步：让路的侧移同样要车头对准目标格之后才开始挪，
-        // 不允许一边平移一边旋转，看上去才不会像横着滑出去；
-        // 悬浮机器人开了 TurnWhileMoving，转向和移动同时进行，走弧线
-        if (!TurnsWhileMoving && !IsAligned(num4))
-        {
-            return;
-        }
-
-#endif
-        CheckMoveProgress(dt);
-
-#if NEX_BETA
-        float num5 = MathF.Min(MathF.Min(Speed, ColumnSpeed) * dt, num3);
-#else
-        float num5 = MathF.Min(Speed * dt, num3);
-#endif
-        if (num5 <= 0f)
-            return;
-
-        var stepX = num / num3 * num5;
-        var stepY = num2 / num3 * num5;
-#if NEX_BETA
-        // 弧线不能切过地形或使余下直线穿墙。最后一步始终落到精确的航点。
-        if (heading != num4 && num3 > MathF.Max(0.25f, num5 * 2))
-        {
-            var arcX = MathF.Cos(heading) * num5;
-            var arcY = MathF.Sin(heading) * num5;
-            if (SafeArc(X + arcX, Y + arcY))
-                (stepX, stepY) = (arcX, arcY);
-        }
-#endif
-
-        // 侧移（让路）同样要按体积判定：已经贴着挡路者时，朝「把重叠变浅」的方向仍然允许走，
-        // 但侧移落点若被后来的单位占住就不能再压过去，否则又会绕回「顶开别人」的老路
-        Unit? blocker = null;
-        var blocked = ProbeBlocked(stepX, stepY, out blocker);
-
-        if (!blocked)
-        {
-            RecordFree(dt);
-            AnimTime += dt;
-            if (num5 >= num3)
-            {
-                X = TargetX;
-                Y = TargetY;
-                AdvanceWaypoint();
-            }
-            else
-            {
-                X += stepX;
-                Y += stepY;
-            }
-            return;
-        }
-
-        // 已经走到最后一个航点、却被一个不会让路的单位顶住：目的地那一格被人占着，
-        // 停在它旁边就算到位，否则会一直围着这个进不去的格子打转
-        if (blocker is not null && !blocker.IsTrafficMoving && _pathIndex + 1 >= _path.Count)
-        {
-            var goalDx = GoalX - X;
-            var goalDy = GoalY - Y;
-            if (goalDx * goalDx + goalDy * goalDy <= ArriveRadius * ArriveRadius
-#if NEX_BETA
-                && Yielding == null
-#endif
-                )
-            {
-                AdvanceWaypoint();
-                return;
-            }
-        }
-
-        RecordBlocked(blocker, dt);
-    }
-
-    /// <summary>
-    /// 记录一次被同伴挡住：累计被挡时间，按交通优先级请求侧移让路或绕行重算。
-    /// 移动与追击共用同一套计数，保证挤在一起的单位不会因为状态不同而永久僵住。
-    /// </summary>
-    private void RecordBlocked(Unit? blocker, float dt)
-    {
-        _blocker = blocker;
-        if (blocker != null) WakeTraffic();
-        _freeTime = 0f;
-        _blockedTime += dt;
-
-        // 对方也在赶路且资历更老：把通道让出来，自己先停一下再侧移
-        if (blocker is not null && ShouldYieldTo(blocker))
-        {
-            _yieldTime += dt;
-            if (_yieldTime >= YieldDelay && !_sidestepping)
-                NeedsSidestep = true;
-            if (_blockedTime >= DetourDelay * 2f)
-                NeedsDetour = true;
-            return;
-        }
-
-        // 有优先权或对方根本不动：继续挤，但持续被挡就请世界层重算一条绕行路线
-        if (_blockedTime >= DetourDelay)
-            NeedsDetour = true;
-    }
-
-    /// <summary>
-    /// 记录一次畅通前进。只有持续畅通够久才清零被挡计时：
-    /// 两车反复「走一小步又被挡」时，超时让路/绕行才有机会真正触发。
-    /// </summary>
-    private void RecordFree(float dt)
-    {
-        _blocker = null;
-        _freeTime += dt;
-        if (_freeTime < FreeRunResetDelay)
-            return;
-
-        _blockedTime = 0f;
-        _yieldTime = 0f;
-        NeedsSidestep = false;
-
-        // 原地打转时每一帧都算「畅通」，这里不能把停滞检测刚提出的绕行请求清掉，
-        // 否则请求永远走不到世界层，单位会一直顶着对方原地踏步
-        if (_noProgressTime < NoProgressDetourDelay)
-            NeedsDetour = false;
-    }
-
-    /// <summary>是否正在赶路：普通移动，或被追击目标驱动的攻击状态。让路判定只看这类单位。</summary>
-    public bool IsTrafficMoving =>
-        State == UnitState.Moving || (State == UnitState.Attacking && IsChasing);
-
-    /// <summary>
-    /// 是否该给挡路的同伴让路：对方必须也在赶路（站着不动只能绕开），
-    /// 且对方的移动指令更早——同一次群体指令内按单位编号定先后，避免两边互相让来让去。
-    /// </summary>
-    public bool ShouldYieldTo(Unit other)
-    {
-        if (!other.IsTrafficMoving)
-            return false;
-
-        if (other.MovePriority != MovePriority)
-            return MovePriority > other.MovePriority;
-
-        return Id > other.Id;
-    }
-
-    /// <summary>沿这一步采样体积阻挡，输出最先挡路的单位；被挡住但查不到具体单位时 blocker 为 null。</summary>
-    private bool ProbeBlocked(float stepX, float stepY, out Unit? blocker)
-    {
-        blocker = null;
-
-        // 飞机在空中飞，地面单位不挡路
-        if (IsAircraft)
-            return false;
-
-        if (BlockedByUnit == null)
-            return false;
-
-        var length = MathF.Sqrt(stepX * stepX + stepY * stepY);
-        var samples = Math.Max(1, (int)MathF.Ceiling(length / 0.25f));
-        for (var i = 1; i <= samples; i++)
-        {
-            if (BlockedByUnit(X + stepX * i / samples, Y + stepY * i / samples, out blocker))
-                return true;
-        }
-
-        blocker = null;
-        return false;
-    }
-
-    private void AdvanceWaypoint()
-    {
-        if (_path.Count > 0 && _pathIndex + 1 < _path.Count)
-        {
-            _pathIndex++;
-            TargetX = _path[_pathIndex].X;
-            TargetY = _path[_pathIndex].Y;
-            return;
-        }
-
-        // 侧移点走到了：保持移动状态，交给世界层从新位置重新寻路回原目的地
-        if (_sidestepping)
-        {
-            _sidestepping = false;
-            _path.Clear();
-            _pathIndex = 0;
-            NeedsResume = true;
-            NeedsSidestep = false;
-            NeedsDetour = false;
-            _blockedTime = 0f;
-            _yieldTime = 0f;
-            _blocker = null;
-            AnimTime = 0f;
-            return;
-        }
-
-        // 飞机允许在转弯半径之外就转入盘旋：剩下这段距离交给盘旋螺旋收敛，
-        // 不能按地面单位那套“离目的地太远就重新寻路”处理，否则会反复重发指令
-        if (IsAircraft)
-        {
-            _path.Clear();
-            _pathIndex = 0;
-            State = UnitState.Idle;
-            _holdingPosition = true;
-            AnimTime = 0f;
-            return;
-        }
-
-        // 路径走完了，离目的地却还有好几格：这条路线只到中途（侧移点、被截断的绕行路线，
-        // 或者重规划还没来得及执行）。这时不能判定到位并转入待机——否则单位会在离目标
-        // 很远的地方安静地永远停住，看上去就是「卡死」。把它交回世界层重新规划
-        var goalDx = GoalX - X;
-        var goalDy = GoalY - Y;
-        if (goalDx * goalDx + goalDy * goalDy > ArriveRadius * ArriveRadius)
-        {
-            _path.Clear();
-            _pathIndex = 0;
-            TargetX = X;
-            TargetY = Y;
-            NeedsResume = true;
-            AnimTime = 0f;
-            return;
-        }
-
-        _path.Clear();
-        _pathIndex = 0;
-        State = UnitState.Idle;
-        _holdingPosition = true;
-        AnimTime = 0f;
-    }
-
     private static int FacingOf(float angle) => FacingOf(angle, Facings);
 
     private static int FacingOf(float angle, int directions)
@@ -4322,35 +3680,4 @@ public sealed partial class Unit : IDamageable
         return MathF.Abs(NormalizeAngle(targetAngle - _bodyAngle)) <= 0.0015f;
     }
 
-    private static float NormalizeAngle(float angle)
-    {
-        while (angle > (float)Math.PI)
-        {
-            angle -= (float)Math.PI * 2f;
-        }
-        while (angle < -(float)Math.PI)
-        {
-            angle += (float)Math.PI * 2f;
-        }
-        return angle;
-    }
-
-    private static float RotateTowards(float current, float target, float maxStep)
-    {
-        float num = NormalizeAngle(target - current);
-        if (MathF.Abs(num) <= maxStep)
-        {
-            return NormalizeAngle(target);
-        }
-        return NormalizeAngle(current + ((num > 0f) ? maxStep : (0f - maxStep)));
-    }
-
-    /// <summary>朝目标值靠近，每帧最多移动 maxStep。</summary>
-    private static float MoveTowards(float current, float target, float maxStep)
-    {
-        if (MathF.Abs(target - current) <= maxStep)
-            return target;
-
-        return current + MathF.Sign(target - current) * maxStep;
-    }
 }

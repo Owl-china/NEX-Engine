@@ -30,7 +30,7 @@ public sealed partial class Ra2Game
         _iceHulls.Clear();
         foreach(var (ship,v) in _fleet)
         {
-            if(!v.Present || ship.IsDead || ship.IsLoaded || v.Surface<.36f || IsHiddenFromPlayer(ship))continue;
+            if(v.Swimmer!=null || !v.Present || ship.IsDead || ship.IsLoaded || v.Surface<.36f || IsHiddenFromPlayer(ship))continue;
             _iceHulls.Add(new(v.Position+new Vector2(.5f),v.Heading,v.Shape,v.Speed*v.Surface,ship.Id));
         }
         _iceDrift.Advance(dt,_iceHulls,_sea.Wakes);

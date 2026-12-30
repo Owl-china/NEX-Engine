@@ -11,7 +11,7 @@ public sealed partial class Ra2Game
 {
     // Zero is the uncached path, including ships finishing their sinking animation.
     private readonly record struct UnitRow(Unit Actor, (float X, float Y) Feet,
-        (float X, float Y) Position, string Key, int Frame, VoxelUnitArt? Prepared = null);
+        (float X, float Y) Position, string Key, int Frame, VoxelUnitArt? Prepared = null, float DepthOffset = 0);
     private struct FramePoseData
     {
         public Matrix4x4 Model, Projection;
@@ -50,6 +50,7 @@ public sealed partial class Ra2Game
         _unitRows[slot] = new(unit, feet, position, FiringArt(unit, ArtKeyOf(unit)),
             unit.IsVehicle ? VoxelFrameIndex(unit) : 0);
         if (unit.IsVehicle && !unit.IsDead && !unit.IsAircraft && !unit.IsNaval) _poseCandidates++;
+        if (unit.BoardingHost is { } host) _boardingDraw.Track(host);
         return slot;
     }
 

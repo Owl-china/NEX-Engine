@@ -16,6 +16,7 @@ internal partial class Editor
         "layout.json"=>"建筑布局","idle.json"=>"建筑待机动画","species.json"=>"动物种类",
         "Skills.ini"=>"技能","KeyCommands.ini"=>"操作指令","keyboardmd.ini"=>"默认按键",
         "caldera.ini"=>"火山口","cinder-rift.ini"=>"火山裂谷","eruption-climate.ini"=>"火山气候",
+        Nex.Core.VolcanoTuning.FileName=>"火山互动",
         "eruption-pulses.ini"=>"喷发节奏","eruption.ini"=>"火山喷发","frontier-volcano.ini"=>"前哨火山",
         "terrain-activity.ini"=>"地形动态",_=>file};
     static string? Word(string id)=>Words.GetValueOrDefault(id)??Catalog.FieldNames.GetValueOrDefault(id)??Labels.GetValueOrDefault(id);
@@ -30,6 +31,18 @@ internal partial class Editor
     {
         string k=f.Key;
         if(f.Caption!="")return f.Caption;
+        if(f.File.Name=="terrain-activity.ini" && f.Section=="SeaEruptions")
+            return k switch
+            {
+                "Region"=>"分区宽度（像素）","Limit"=>"全图并发上限","Attempts"=>"选点尝试次数",
+                "Clearance"=>"离岸安全距离（像素）","Separation"=>"喷发间距（像素）",
+                "Mirror"=>"水平镜像概率（%）","Veil"=>"双层火幕比例（%）","LeadIn"=>"开局等待（秒）",
+                "SpireMin"=>"喷柱最短间隔（秒）","SpireMax"=>"喷柱最长间隔（秒）",
+                "ArcMin"=>"火拱最短间隔（秒）","ArcMax"=>"火拱最长间隔（秒）",
+                "FanMin"=>"扇形爆发最短间隔（秒）","FanMax"=>"扇形爆发最长间隔（秒）",
+                "ScaleMin"=>"最小尺寸倍率","ScaleMax"=>"最大尺寸倍率","Heat"=>"热折射倍率（%）",
+                _=>Word(k)??k
+            };
         if(f.Weather?.Parts.Length>1)return Book.WeatherName(k)+" · 火山响应";
         if(f.Weather is {} w && w.Parts.Length==1 && Catalog.Chinese(Book.Label(w.Parts[0])))return Book.Label(w.Parts[0]);
         if(f.Section=="HvaUnitsPerVoxel")return Catalog.Named(k)??Word(k)??k;
@@ -174,6 +187,7 @@ internal partial class Editor
     string SectionName(Field f)=>data.Index.Owner(f)?.Display??Catalog.Named(f.Section)??f.Section;
     string Hint(Field f)
     {
+        if(f.File.Name==Nex.Core.VolcanoTuning.FileName && Catalog.Chinese(f.Hint))return f.Hint;
         string range=f.Minimum.HasValue?$"范围 {f.Minimum:0.#####} 至 {f.Maximum:0.#####}。":"";
         string help=f.Key switch{
             "ROT"=>"每个运动帧的转向量，每圈分成 256 份。",

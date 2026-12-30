@@ -36,7 +36,7 @@ public sealed partial class Ra2Game
     private sealed class PerformanceMeter
     {
         private bool _log = Environment.GetEnvironmentVariable("NEX_PERF") == "1";
-        public bool Visible { get; private set; } = Environment.GetEnvironmentVariable("NEX_PERF_HUD") == "1";
+        public bool Visible { get; set; } = Environment.GetEnvironmentVariable("NEX_PERF_HUD") == "1";
         public int Cap { get; private set; } = 160;
         public bool ExplicitCap { get; private set; }
         public bool Profiling => Visible || _log;

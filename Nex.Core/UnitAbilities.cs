@@ -137,7 +137,9 @@ public sealed partial class Unit
     internal void InitializeAbilities()
     {
         Ability = AbilityRules.UnitFor(ProfileType);
+        if (HasErasureWork) Wake(UnitWork.Eraser);
         if (Ability is not {} a) return;
+        if (a.Detect) Wake(UnitWork.Detector);
         if (a.Text("Armor") is {} armor && UnitRules.TryParseArmorTier(armor,out var tier)) ConfigureArmor(tier);
         if (!IsVehicle)
         {
@@ -181,7 +183,7 @@ public sealed partial class Unit
         string key = IsDeployed || IsLandedArtillery ? "Secondary" : "Primary";
         if (IsIfv)
         {
-            int mode = Cargo.Count>0 ? Cargo[0].Ability?.Mode ?? (int)a.Number("Mode."+Cargo[0].Type) : 0;
+            int mode = CargoCount>0 ? Cargo[0].Ability?.Mode ?? (int)a.Number("Mode."+Cargo[0].Type) : 0;
             key = "Weapon"+(mode+1);
             IfvMode = a.Turrets.GetValueOrDefault(mode);
         }
@@ -192,6 +194,7 @@ public sealed partial class Unit
             BindAntiAir(RankedWeapon("Secondary","EliteSecondary"));
         ConfigureWeaponName(name);
         armament = AbilityRules.WeaponFor(name);
+        if (HasErasureWork) Wake(UnitWork.Eraser);
         AttackRange = Math.Max(0,range);
         AttackDamage = Math.Max(0, Elite ? w.EliteDamage ?? damage : damage)*_rankDamageBonus;
         AttackCooldown = Math.Max(.05f,cooldown*_rankCooldownBonus);

@@ -24,7 +24,7 @@ public sealed partial class GameWorld
         if (target.Owner==owner || target.Ability==null || !(target.IsDisguised || target.SpyDisguised))
             return false;
         float range = Abilities.Number("RevealRange");
-        foreach (var u in _units)
+        foreach (var u in ReadCandidates(UnitWork.Detector))
             if (u.Owner==owner && !u.IsDead && !u.IsLoaded && !u.Suspended && u.Ability?.Detect==true
                 && DistanceSquaredTo(u,target.X,target.Y)<=range*range)
                 return false;
@@ -134,8 +134,15 @@ public sealed partial class GameWorld
     private void UpdateErasure(float dt)
     {
         _beams.Clear();
-        foreach (var u in _units)
+        AlignUnitRows();
+        for (int slot = 0; (slot = NextActive(UnitWork.Eraser, slot, _units.Count)) < _units.Count; slot++)
         {
+            var u = _units[slot];
+            if (!u.HasErasureWork)
+            {
+                Retire(UnitWork.Eraser, slot);
+                continue;
+            }
             var previous=u.EraseTarget;
             u.EraseTarget=null;
             if (!u.Erases || u.IsDead || u.IsLoaded || u.Suspended || u.Target is not {IsDead:false} t

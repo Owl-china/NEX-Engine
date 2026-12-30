@@ -81,7 +81,8 @@ public sealed partial class Ra2Game
             var right = new Vector2(-pose.Sin,pose.Cos);
             center += forward * pose.Surge + right * pose.Sway;
             float headwind = -Vector2.Dot(forward,wind);
-            float drive = track.Speed * track.Surface;
+            float drive = track.Drive;
+            float contactScale = track.Surface * track.Foam;
             var hull = track.Shape;
             int budget = GraphicsQuality.Active.WeatherCount(80);
             var front = new WakeField.BowFront(center,forward,hull);
@@ -100,7 +101,7 @@ public sealed partial class Ra2Game
             _tracking=true;
             _entry=entry;
             _rise=float.Lerp(_rise,closing,1-MathF.Exp(-13*dt));
-            float impact=BowPressure(drive,hull.Mass,entry,_rise,headwind,0)*track.Surface*
+            float impact=BowPressure(drive,hull.Mass,entry,_rise,headwind,0)*contactScale*
                 game._waterDepth.WaveFactor(ahead.X,ahead.Y);
             // 艏尖触浪后压力才传到艏肩。相同航速下，宽船的分流建立稍慢。
             float response = 1-MathF.Exp(-dt*(1.75f+drive)/front.Shoulder);
@@ -122,7 +123,7 @@ public sealed partial class Ra2Game
                 side.Ready = true;
                 side.Rise = float.Lerp(side.Rise,rate,1-MathF.Exp(-12*dt));
                 float energy = BowPressure(drive,hull.Mass,level,side.Rise,headwind,-s*track.Turn)
-                    * track.Surface * game._waterDepth.WaveFactor(contact.X,contact.Y);
+                    * contactScale * game._waterDepth.WaveFactor(contact.X,contact.Y);
                 energy = float.Lerp(_shoulderLoad,energy,.56f);
                 if (s<0) port=energy;
                 else starboard=energy;
@@ -139,7 +140,7 @@ public sealed partial class Ra2Game
             field.BreakBow(front,impact*style.BowBreak,port*style.BowBreak,starboard*style.BowBreak);
 
             // 两侧压力均已写入同一片水面后，才从浪顶抛出水滴。
-            if (ship.IsSubmarine || style.BowSpray <= 0) return;
+            if ((ship.IsSubmarine && track.Swimmer==null) || style.BowSpray <= 0) return;
             for (int s = -1; s <= 1; s += 2)
             {
                 ref Shoulder side = ref (s < 0 ? ref _port : ref _starboard);

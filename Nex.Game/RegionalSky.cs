@@ -1,5 +1,6 @@
 #if NEX_BETA
 using System;
+using System.Numerics;
 using Nex.Core;
 using Nex.Engine;
 namespace Nex.App;
@@ -14,7 +15,7 @@ public sealed partial class Ra2Game
         WeatherClimate primary=_volcanic!=null?WeatherClimate.Volcanic:
             frontier?WeatherClimate.Temperate:WeatherClimates.From(_theater.Extension);
         _world.VortexWall=_volcanic is {} terrain ? (x,y)=>terrain.At(x,y)==VolcanicTile.Cliff : null;
-        _world.ConfigureClimates(primary,_mapCells,frontier?FrontierMap.Climate:null);
+        _world.ConfigureClimates(primary,_mapCells,frontier?FrontierMap.WeatherZones(_frontierRules):null);
         if(_weatherOption!=null)ApplyRequestedWeather();
     }
 
@@ -31,26 +32,48 @@ public sealed partial class Ra2Game
     WeatherState LocalWeather=>ViewedRegion?.Sky??_world.Weather;
     readonly WeatherScheduler _uninitializedForecast=new();
     WeatherScheduler _weatherSchedule=>ViewedRegion?.Schedule??_uninitializedForecast;
-    static string SkyLabel(WeatherType main,WeatherType companion)=>companion==WeatherType.Clear?
-        DeckWeather(main):DeckWeather(main)+"＋"+DeckWeather(companion);
-    static string SkyLabel(WeatherState sky)=>SkyLabel(sky.Type,sky.Companion);
-    static string SkyLabel(WeatherWarning forecast)=>SkyLabel(forecast.Type,forecast.Companion);
+    static string SkyLabel(WeatherType main,WeatherMembers members,bool compact=false)
+    {
+        string text=DeckWeather(main);
+        int count=0;
+        for(int i=0;i<WeatherMembers.Capacity;i++)
+        {
+            var t=members[i];
+            if(t==WeatherType.Clear)continue;
+            count++;
+            if(!compact)text+="＋"+DeckWeather(t);
+        }
+        return compact && count>0?text+"＋"+count+"种":text;
+    }
+    static string SkyLabel(WeatherState sky)=>SkyLabel(sky.Type,sky.Members);
+    static string SkyLabel(WeatherWarning forecast)=>SkyLabel(forecast.Type,forecast.Members);
 
     internal static WeatherRequest PreviewWeather(string? name)
     {
-        var keys=(name??"").Split('+',2,StringSplitOptions.TrimEntries);
+        var keys=(name??"").Split('+',StringSplitOptions.TrimEntries);
         var (type,intensity)=ParseWeather(keys[0]);
         var table=WeatherEvents.Schedule;
         if(!table[type].Enabled)return new(WeatherType.Clear,0);
         if(WeatherEvents.Find(type) is {} main)intensity=main.Preview;
-        if(keys.Length==2)
+        WeatherMembers members=default;
+        Vector3 powers=default;
+        // Explicit previews ignore the percentage but can only combine compatible effects.
+        foreach(var group in table.Groups)
         {
-            var (child,amount)=ParseWeather(keys[1]);
-            foreach(var pair in table.Pairs)
-                if(pair.Main==type && pair.Companion==child && table[child].Enabled)
-                    return new(type,intensity,child,WeatherEvents.Find(child)?.Preview??amount);
+            if(group.Main!=type)continue;
+            for(int k=1;k<keys.Length;k++)
+            {
+                var (child,amount)=ParseWeather(keys[k]);
+                if(child==WeatherType.Clear || !table[child].Enabled)continue;
+                for(int i=0;i<WeatherMembers.Capacity;i++)
+                    if(group.Members[i]==child)
+                    {
+                        members=members.With(i,child);
+                        powers[i]=WeatherEvents.Find(child)?.Preview??amount;
+                    }
+            }
         }
-        return new(type,intensity);
+        return new(type,intensity,members,powers);
     }
 
     void UpdateWeatherSchedule(float dt)

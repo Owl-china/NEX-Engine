@@ -39,9 +39,12 @@ public sealed partial class Ra2Game
         if (handle != 0) _localSounds.Add(new(handle, scale * volume, x, y, source));
     }
 
-    private void UpdateBattleAudio()
+    private readonly GyreAudio _gyreAudio=new();
+    private void UpdateBattleAudio(float delta)
     {
         if (_sound is not { IsAudible: true }) return;
+        var naval=NavalRules.Active;
+        _gyreAudio.Step(this,_waterDepth,naval,delta);
         for (int i = _localSounds.Count - 1; i >= 0; --i)
         {
             var sound = _localSounds[i];
@@ -55,6 +58,7 @@ public sealed partial class Ra2Game
         foreach (var engine in _engines.Values) engine.Gain = 0;
         foreach (var unit in _world.Units)
         {
+            if (unit.GyreStrength>0) _gyreAudio.Observe(this,unit,naval.Audio);
             if (!unit.IsAircraft)
             {
                 if (unit.IsTrafficMoving && UnitSounds.MoveLoop(unit.Type) is { } start &&
@@ -83,8 +87,15 @@ public sealed partial class Ra2Game
         }
     }
 
-    private void FadeBattleSources()
+    private void SilenceTerrainSounds(bool reset=false)
     {
+        _gyreAudio.Silence(this,reset);
+        _volcanic?.SeaAudio?.Silence(this);
+    }
+
+    private void FadeBattleSources(bool reset=false)
+    {
+        SilenceTerrainSounds(reset);
         foreach (var sound in _localSounds) _sound?.StopLocal(sound.Handle);
         foreach (var engine in _engines.Values) _sound?.StopLocal(engine.Handle);
         _localSounds.Clear();
@@ -93,7 +104,7 @@ public sealed partial class Ra2Game
 
     private void StopBattleAudio()
     {
-        FadeBattleSources();
+        FadeBattleSources(true);
         _driveStarts.Clear();
         _structureHealth.Clear();
         _hadElectricity = true;

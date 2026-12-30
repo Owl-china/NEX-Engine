@@ -11,26 +11,25 @@ public sealed partial class Ra2Game
 {
     // 风柱经过后留在原坐标上的痕迹。只记走过的距离，风向变化不会重绘以前的轨迹。
     private readonly record struct WindTrace(WeatherType Kind,V Point,float Power,float Spin,
-        float Start,float Life,int Seed);
+        float Start,float Life,int Seed,int Generation);
     private readonly List<WindTrace> _windTraces=new(96);
-    private int _traceGeneration,_traceIndex;
+    private int _traceIndex;
 
     private void MarkWindTrail(VortexField v,float now)
     {
         for(int i=_windTraces.Count-1;i>=0;i--)
             if(now-_windTraces[i].Start>=_windTraces[i].Life)_windTraces.RemoveAt(i);
         if(!v.HasForce || v.Profile is not {Impact.TrailSeconds:>0} p) return;
-        if(_traceGeneration==v.Generation && _windTraces.Count!=0 &&
-            V.DistanceSquared(_windTraces[^1].Point,v.Center)<.33f*.33f)
+        for(int i=_windTraces.Count-1;i>=0;i--)
         {
-            // 原地停留时刷新最后一段，避免叠加大量相同的印记。
-            var last=_windTraces[^1];
-            _windTraces[^1]=last with { Start=now, Power=Max(v.Strength,last.Power) };
+            var last=_windTraces[i];
+            if(last.Kind!=v.Type)continue;
+            if(last.Generation!=v.Generation || V.DistanceSquared(last.Point,v.Center)>=.33f*.33f)break;
+            _windTraces[i]=last with { Start=now, Power=Max(v.Strength,last.Power) };
             return;
         }
-        _traceGeneration=v.Generation;
         if(_windTraces.Count>=96)_windTraces.RemoveAt(0);
-        _windTraces.Add(new(v.Type,v.Center,v.Strength,v.Spin*Tau,now,p.Impact.TrailSeconds,++_traceIndex));
+        _windTraces.Add(new(v.Type,v.Center,v.Strength,v.Spin*Tau,now,p.Impact.TrailSeconds,++_traceIndex,v.Generation));
     }
 
     private void DrawWindTrail()

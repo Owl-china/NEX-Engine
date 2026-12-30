@@ -7,6 +7,12 @@ static class Tuning
 {
     public static readonly Dictionary<string,string> Titles=new(Store.Eq)
     {
+        ["LavaDamage"]="岩浆伤害",
+        ["LavaTracks"]="载具拖浆",
+        ["LavaFlow"]="岩浆流场",
+        ["VolcanicRocks"]="飞石物理",
+        ["SummitSnow"]="山顶积雪",
+        ["ImpactShake"]="屏幕震动",
         ["FlightAltitude"]="巡航高度（格）",["JetHeight"]="喷气背包高度（格）",["ROT"]="转向系数",["TurretRot"]="炮塔转向系数",
         ["IdleTurretRot"]="待机炮塔转向系数",["CollisionScale"]="碰撞体缩放",["FootprintWidth"]="占地宽（格）",["FootprintLength"]="占地长（格）",
         ["ArriveRadius"]="到达半径（格）",["BombRunDistance"]="投弹脱离距离（格）",["BombReleaseCone"]="投弹锥角（弧度）",
@@ -33,6 +39,7 @@ static class Tuning
     {
         var beta=files.FirstOrDefault(s=>s.Name=="rulesmd.beta.ini");
         var units=files.FirstOrDefault(s=>s.Name=="OriginalUnits.beta.ini");
+        if(files.FirstOrDefault(s=>Store.Eq.Equals(s.Name,VolcanoTuning.FileName)) is {} volcano)BindVolcano(volcano);
         if(beta!=null)NavalTuning.Bind(beta);
         if(beta==null||units==null)return;
         foreach(var f in files.SelectMany(s=>s.Fields))
@@ -196,8 +203,31 @@ static class Tuning
         }
     }
 
+    static void BindVolcano(Source source)
+    {
+        var rows=source.Fields.ToLookup(f=>f.Section,Store.Eq);
+        foreach(var setting in VolcanoTuning.Settings)
+        {
+            var f=rows[setting.Section].LastOrDefault(f=>Store.Eq.Equals(f.Key,setting.Key));
+            if(f==null)
+            {
+                f=new Field(source,setting.Section,setting.Key,"",-1,0);
+                source.Fields.Add(f);
+            }
+            f.Tunable=true;
+            f.Caption=setting.Label;
+            f.DefaultText=setting.Initial;
+            f.Minimum=setting.Min;f.Maximum=setting.Max;f.Whole=setting.Whole;
+        }
+    }
+
     internal static void Validate(Source source)
     {
+        if(Store.Eq.Equals(source.Name,VolcanoTuning.FileName))
+        {
+            foreach(var f in source.Fields.Where(f=>f.Tunable && f.Changed && f.Included))f.Check(f.Value);
+            return;
+        }
         if(source.Name!="rulesmd.beta.ini")return;
         NavalTuning.Validate(source);
         var all=source.Fields.Where(f=>f.Included).ToArray();

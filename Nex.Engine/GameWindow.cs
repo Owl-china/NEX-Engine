@@ -119,6 +119,8 @@ public sealed class GameWindow : IDisposable
             style = Win32.CS_OWNDC | Win32.CS_HREDRAW | Win32.CS_VREDRAW,
             lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
             hInstance = instance,
+            hIcon = Win32.ApplicationIcon(instance, small: false),
+            hIconSm = Win32.ApplicationIcon(instance, small: true),
             hCursor = Win32.LoadCursorW(IntPtr.Zero, Win32.IDC_ARROW),
             lpszClassName = ClassName,
         };

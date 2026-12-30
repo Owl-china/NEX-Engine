@@ -7,7 +7,7 @@ namespace Nex.Tools;
 static class NavalTuning
 {
     public const string Category="海洋与舰船";
-    static readonly string[] Sections=[GyreSpawnRules.Section,GyreDriftRules.Section,"SeaGyre",
+    static readonly string[] Sections=[GyreSpawnRules.Section,GyreDriftRules.Section,"SeaGyre",GyreAudioRules.Section,
         "ShipWeights","ShipSinking","ShipBreakup","NavalAudio"];
     public static int Order(string section)=>Array.FindIndex(Sections,s=>Store.Eq.Equals(section,s));
     public static bool Owns(string section)=>Order(section)>=0;
@@ -26,6 +26,13 @@ static class NavalTuning
             "Enabled" or "Chance" or "HoldMin" or "HoldMax"=>"起漂与停留",
             "SpeedMin" or "SpeedMax" or "DistanceMin" or "DistanceMax"=>"速度与距离",
             _=>"路线与边界"
+        },
+        GyreAudioRules.Section=>key switch
+        {
+            "Enabled" or "Master" or "Surface" or "Undertow" or "MovingBoost"=>"旋流水声",
+            "Open" or "Surge" or "Settle" or "Close"=>"形成、漂移和消退",
+            "Contact" or "StrainSeconds" or "RepeatSeconds" or "MaxShots" or "FadeSeconds"=>"触发与混音限制",
+            _=>"舰船受力与脱困"
         },
         "SeaGyre" when key is "Enabled" or "AffectHover" or "AffectSubmerged" or "AffectDisabled"=>"吸力与适用对象",
         "SeaGyre" when key is "MediumAt" or "LargeAt"=>"舰船分级",
@@ -61,6 +68,7 @@ static class NavalTuning
         }
         Schema(GyreSpawnRules.Section,GyreSpawnRules.Settings);
         Schema(GyreDriftRules.Section,GyreDriftRules.Settings);
+        Schema(GyreAudioRules.Section,GyreAudioRules.Settings);
         foreach(var f in rows["ShipWeights"])
         {
             f.Naval=new("相对排水量","只影响海流受力和沉船分级。0 排除水生生物，不改变载重、碰撞和寻路。");
@@ -107,6 +115,7 @@ static class NavalTuning
     {
         string hint=f.Minimum is {} min?$"范围 {min} 至 {f.Maximum}"+(f.Whole?"，只填整数。":"。"):"";
         if(f.DefaultText!="")hint+="默认"+(f.Switch?(f.DefaultText=="yes"?"开启":"关闭"):" "+f.DefaultText)+"。";
+        if(f.Section==GyreAudioRules.Section)return hint+"支持实时调音，保留涡眼、航迹和剩余时间。";
         if(f.Section==GyreDriftRules.Section)return hint+"实时调试时从当前位置重新计时。";
         if(f.Section==GyreSpawnRules.Section || f.Section=="SeaGyre"&&f.Key=="Radius")
             return hint+"实时调试时会重新选址。";

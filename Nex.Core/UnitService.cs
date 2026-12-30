@@ -115,7 +115,7 @@ public sealed partial class GameWorld
     // The IFV uses the same gun (and cadence) for directed and opportunistic repairs.
     private void ServiceVehicles(BattleRules rules)
     {
-        foreach(var medic in _units)
+        foreach(var medic in Candidates(UnitWork.Ifv))
         {
             if(!medic.RepairsVehicles || medic.IsDead || medic.IsLoaded || medic.Suspended ||
                 medic.HeadingForService(medic.Target) || WeaponRules.Get(medic.WeaponName)?.Damage is not <0)continue;

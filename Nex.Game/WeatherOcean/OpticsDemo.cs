@@ -43,11 +43,10 @@ public sealed partial class Ra2Game
             AddHull(track.Position,craft.BodyAngle,track.Shape,track.Speed,1-craft.DisguiseBlend);
         }
 
-        // SHP 水生单位没有体素舰体。仅登记水线，不触发沉船、尾流或潜艇姿态模拟。
+        // 未启用排水的 SHP 仍登记海床投影。已接入舰船波场的只在上面登记一次。
         foreach(var ship in _activeVehicles)
         {
-            if(SpriteWaterShadow(ship) is not { Z: >0 } water || IsHiddenFromPlayer(ship) ||
-                ship.DisguiseBlend>=.999f || ship.ExternallyLifted || _fleet.ContainsKey(ship))continue;
+            if(_fleet.ContainsKey(ship) || SpriteWaterShadow(ship) is not { Z: >0 } water || !VisibleSwimmer(ship))continue;
             var (x,y)=ship.RenderPosition(_battleClock.Fraction);
             var center=new Vector2(x,y)+new Vector2(ship.RenderFootOffset(_battleClock.Fraction));
             AddHull(center,ship.BodyAngle,HullProfile.FromDimensions(water.X,water.Y,ship.Weight),0,1-ship.DisguiseBlend);

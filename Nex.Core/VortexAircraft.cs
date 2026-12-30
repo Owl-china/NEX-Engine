@@ -64,9 +64,9 @@ public sealed partial class VortexFlight
         return field.Center+VortexField.Tiles(field.Path().At(Math.Clamp(height/column,0,1))*column);
     }
 
-    internal static VortexFlight? CatchPlane(GameWorld world,Unit unit,float cell,float dt)
+    internal static VortexFlight? CatchPlane(GameWorld world,Unit unit,float cell,float dt,VortexField? candidate=null)
     {
-        var field=world.Vortex;
+        var field=candidate??world.Vortex;
         var profile=field.Profile!;
         var rule=profile.Impact;
         Vector2 p=new(unit.X,unit.Y);
@@ -161,7 +161,7 @@ public sealed partial class VortexFlight
         var (outward,along)=SinCos(_rule.AircraftEjectAngle*PI/180);
         Vector2 jet=tangent*along+radial*outward;
         float impart=_throwScale*air.Strength;
-        air.Departure=Limited(body.Velocity+jet*(_rule.AircraftEjectSpeed*impart),_rule.AirSpeedLimit);
+        air.Departure=MotionKinematics.Limit(body.Velocity+jet*(_rule.AircraftEjectSpeed*impart),_rule.AirSpeedLimit);
         // 侧向来风使外翼翻起，迎头来风使机头下沉。角动量沿用坠毁系统的滚转、俯仰、偏航顺序。
         float side=c*jet.Y-s*jet.X, nose=c*jet.X+s*jet.Y;
         air.Torque=new Vector3(-side,-Abs(nose),sign*Abs(side))*(_rule.AircraftEjectSpin*impart);
@@ -192,7 +192,7 @@ public sealed partial class VortexFlight
     {
         var air=_air!;
         var body=_body!;
-        var field=world.Vortex;
+        var field=world.VortexFor(Source);
         if(!Falling && (!InColumn(field) || _age>=_rule.CarrySeconds))
             BeginAirExit(air,body);
         if(!Falling)
@@ -232,22 +232,30 @@ public sealed partial class VortexFlight
 
 public sealed partial class GameWorld
 {
-    private void StepWindAircraft(Unit u,VortexTuning? rule,float dt,ref int held)
+    private void StepWindAircraft(Unit u,float dt,ref int firstHeld,ref int secondHeld)
     {
         if(dt<=0)return;
         if(u.CarriedByWind is not {} flight)
         {
-            if(rule is not {Aircraft:true,AircraftRadius:>0,AircraftWeightLimit:>0} ||
-               held>=rule.MaxLifted || !u.IsAirborne || u.IsDockedOnCarrier || u.IsMissileBody ||
+            if(!u.IsAirborne || u.IsDockedOnCarrier || u.IsMissileBody ||
                u.IsManualLanded || u.InMotion || u.IsDeployTransactional || u.IsDeployed ||
-               u.BeingErased || u.PhaseDelay>0 || (u.Disabled && !rule.MoveDisabled) ||
-               MatchSeconds<u.WindRecovery)return;
-            if(VortexFlight.CatchPlane(this,u,Media.CellPixels,dt) is not {} caught)return;
-            u.CarriedByWind=caught;
-            u.LastLift=caught.Height;
-            held++;
-            _vortexImpacts.Add(new(VortexContact.Lift,caught.Source,caught.Position,Vortex.Strength,caught.Height,u.Id));
-            // 捕获发生在常规飞行更新之后，当步位移已经完成。下一步才由风场接管积分。
+               u.BeingErased || u.PhaseDelay>0 || MatchSeconds<u.WindRecovery)return;
+            var preferred=VortexAt(new(u.X,u.Y));
+            for(int attempt=0;attempt<(SecondVortex.HasForce?2:1);attempt++)
+            {
+                var field=attempt==0?preferred:preferred==Vortex?SecondVortex:Vortex;
+                ref int held=ref (field==SecondVortex?ref secondHeld:ref firstHeld);
+                if(!field.HasForce || field.Profile?.Impact is not {Aircraft:true,AircraftRadius:>0,AircraftWeightLimit:>0} rule ||
+                   held>=rule.MaxLifted || (u.Disabled && !rule.MoveDisabled))continue;
+                if(VortexFlight.CatchPlane(this,u,Media.CellPixels,dt,field) is not {} caught)continue;
+                u.ReleaseFlightField();
+                u.CarriedByWind=caught;
+                u.LastLift=caught.Height;
+                held++;
+                _vortexImpacts.Add(new(VortexContact.Lift,caught.Source,caught.Position,field.Strength,caught.Height,u.Id));
+                break;
+            }
+            // The plane already advanced this tick. Integrate its captor next tick.
             return;
         }
         u.LastLift=u.VortexHeight;

@@ -21,14 +21,22 @@ public sealed class MotionPath
     private readonly float _budget, _lane;
     private readonly int _index, _count;
     private MotionPlan _plan;
+    private readonly float _weight;
+    private float _mobility;
+    private Vector3 _fieldVelocity;
+    internal bool InsideField => _plan.Field == null || _plan.Field.Contains(Position, Goal(_snapshot, Forward(_snapshot)));
+
+    // Only the aircraft adapter uses this. Navigation supplies the new base each tick.
+    internal void RebaseField(Vector3 position) => Position = position;
     private MotionPath? _center;
     private MotionFrame _snapshot;
     private Vector3 _start, _guide, _heading;
     private float _elapsed, _spent, _duration, _traveled;
 
-    public MotionPath(MotionPlan plan, Vector3 start, MotionFrame frame, float duration, int index = 0, int count = 1)
+    public MotionPath(MotionPlan plan, Vector3 start, MotionFrame frame, float duration, int index = 0, int count = 1, float weight = 1)
     {
         _plan = plan;
+        _weight = float.IsFinite(weight) ? Math.Clamp(weight, .01f, 10000f) : 1;
         _launcher = Position = start;
         _budget = float.IsFinite(duration) && duration > 0 ? duration : float.PositiveInfinity;
         _count = Math.Max(1, count);
@@ -51,11 +59,15 @@ public sealed class MotionPath
             Finished = true;
             return;
         }
-        _center = _plan.Center is { } center ? new(center, Position, frame, _duration, _index, _count) : null;
+        _center = _plan.Center is { } center ? new(center, Position, frame, _duration, _index, _count, _weight) : null;
         var forward = Forward(frame);
         Vector3 goal = Goal(frame, forward);
         switch (_plan.Mode)
         {
+            case MotionMode.Field:
+                _mobility = _plan.Field!.Mobility(_weight);
+                _fieldVelocity = default;
+                break;
             case MotionMode.MoveTo:
                 Direction = Unit(Local(_plan.MoveTo, forward), Direction);
                 break;
@@ -109,6 +121,11 @@ public sealed class MotionPath
         float t = Math.Min(1, time / _duration);
         switch (_plan.Mode)
         {
+            case MotionMode.Field:
+                var previous = Position;
+                Position = _plan.Field!.Advance(Position, goal, _mobility, ref _fieldVelocity, dt);
+                Direction = Unit(Position - previous, Direction);
+                return;
             case MotionMode.Freeze:
                 return;
             case MotionMode.MoveTo:

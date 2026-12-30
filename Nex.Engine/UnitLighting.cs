@@ -75,7 +75,7 @@ public sealed partial class SpriteRenderer
     public void DrawLitUnit(Texture sheet, float sx, float sy, float sw, float sh,
         float x, float y, float w, float h, in UnitLight light
 #if NEX_BETA
-        ,float radians=0,float pivotX=0,float pivotY=0
+        ,float radians=0,float pivotX=0,float pivotY=0,float waterCover=0
 #endif
         )
     {
@@ -84,15 +84,32 @@ public sealed partial class SpriteRenderer
         float direct = light.Direct;
         float side = Math.Clamp((light.LocalDirection.X - light.LocalDirection.Y) * .5f, -.5f, .5f);
         var fire = light.Radiance;
-        uint Shade(float right, float bottom)
+        uint Shade(float right, float bottom, float alpha=1)
         {
             float d = direct * (.10f * right + .20f * bottom);
             var glow = fire * (.24f + .28f * side * (right * 2 - 1));
             float exposure = .97f - .08f * direct;
             return Color((1 - d) * exposure + glow.X, (.99f - .88f * d) * exposure + glow.Y,
-                (.99f - .65f * d) * exposure + glow.Z, 1);
+                (.99f - .65f * d) * exposure + glow.Z, alpha);
         }
 #if NEX_BETA
+        // Only full-frame water sprites use this. Keep the same image coordinates and lighting
+        // across the waterline. Transparent padding below the fins must not dilute the fade.
+        if(waterCover>0 && radians==0)
+        {
+            var bounds=sheet.OpaqueBounds;
+            float end=(bounds.Bottom-sy)/sh;
+            float line=end-waterCover*(bounds.Bottom-bounds.Top)/sh;
+            float midV=float.Lerp(v,t,line), midY=y+h*line;
+            uint l=Shade(0,line),r=Shade(1,line);
+            DrawList.Quad(sheet.Id,new(x,y,0,u,v,Shade(0,0)),new(x+w,y,0,s,v,Shade(1,0)),
+                new(x+w,midY,0,s,midV,r),new(x,midY,0,u,midV,l));
+            float lowerV=float.Lerp(v,t,end), lowerY=y+h*end;
+            DrawList.Quad(sheet.Id,new(x,midY,0,u,midV,l),new(x+w,midY,0,s,midV,r),
+                new(x+w,lowerY,0,s,lowerV,Shade(1,end,1-waterCover)),
+                new(x,lowerY,0,u,lowerV,Shade(0,end,1-waterCover)));
+            return;
+        }
         if(radians!=0)
         {
             TurnedQuad(sheet,x,y,w,h,pivotX,pivotY,radians,u,v,s,t,

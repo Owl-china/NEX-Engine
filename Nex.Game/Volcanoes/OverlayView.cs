@@ -495,6 +495,7 @@ public sealed partial class Ra2Game
             float phase,float stride,float foot,Runoff? run)
         {
             float reach=radius*1.56f;
+            float speed=(run?.Field.Rules??VolcanoTuning.Default.Flow).PioneerSpeed;
             int left=Math.Max(0,(int)(x+Min(0,dx)-reach)),right=Math.Min(127,(int)(x+Max(0,dx)+reach));
             int top=Math.Max(0,(int)(y+(Min(0,dy)-reach)*aspect)),bottom=Math.Min(127,(int)(y+(Max(0,dy)+reach)*aspect));
             if(left>right || top>bottom)return;
@@ -525,7 +526,7 @@ public sealed partial class Ra2Game
                 float blend=wt/sample.Strength;
                 float side=(ox*dy-oy*dx)/(radius*Sqrt(len));
                 sample.Side=float.Lerp(sample.Side,side,blend);
-                sample.Phase=float.Lerp(sample.Phase,phase-stride*(1-s)/3.6f,blend);
+                sample.Phase=float.Lerp(sample.Phase,phase-stride*(1-s)/speed,blend);
                 sample.Foot=float.Lerp(sample.Foot,foot,blend);
                 sample.Light=float.Lerp(sample.Light,Math.Clamp(-oy*.035f,-.12f,.12f),blend);
             }
