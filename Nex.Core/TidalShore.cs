@@ -23,7 +23,8 @@ public sealed partial class SeaWaves
             Math.Max(TideAt(_elapsed - 12) - .14f, TideAt(_elapsed - 18) - .30f)));
     }
 
-    public readonly record struct Swash(float Reach, float Pulse, float Wetness, float Coverage)
+    public readonly record struct Swash(float Reach, float Pulse, float Wetness, float Coverage,
+        float Distance=0, float TideRange=0)
     {
         public float Immersion => Math.Clamp((Reach + .04f) * 2.35f, 0f, 1f);
     }
@@ -32,11 +33,12 @@ public sealed partial class SeaWaves
     private static float Runup(float level) => level * (.99f - .23f * level);
 
     // 拍岸浪单独计时，不改变潮汐、外海波速和舰船运动。
-    private const float SwashPeriod = 5.6f;
+    public const float SwashPeriod = 5.6f;
+    public SurfProfile Surf { get; set; } = SurfProfile.Default;
 
     public Swash ShoreAt(float x, float y, float distance, float weight, float exposure, float wave)
     {
-        float pulse = MathF.Sin((MathF.Tau / SwashPeriod) * Time + 1.024f * x + .688f * y);
+        float pulse = MathF.Sin((MathF.Tau / Surf.Period) * Time + 1.024f * x + .688f * y);
         // 潮滩起伏固定在世界坐标，沙嘴、凹滩错开出水。低潮处差异更明显。
         float slope = 1f + .16f * MathF.Sin(1.26f*x - .85f*y)
             + .08f * MathF.Sin(.79f*x + 2.25f*y);
@@ -47,7 +49,7 @@ public sealed partial class SeaWaves
         float wet = Math.Clamp((damp + .34f) * 2.55f, 0f, 1f);
         // 相邻地块共用端点。接近固定陆地或开阔水域时，平滑交还给原来的表面。
         float cover = Math.Clamp(weight * (1f + 2.2f * MathF.Abs(tide)), 0f, 1f);
-        return new Swash(reach, pulse, wet, cover);
+        return new Swash(reach, pulse, wet, cover, distance, range);
     }
 }
 #endif

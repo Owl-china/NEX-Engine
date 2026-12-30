@@ -11,6 +11,7 @@ internal sealed partial class OceanMesh
     private readonly record struct Bottom(Vector4 A,Vector4 B,Vector4 C,Vector4 D)
     {
         public bool Active => A!=default || B!=default || C!=default || D!=default;
+        public Vector4 At(float u,float v)=>Vector4.Lerp(Vector4.Lerp(A,B,u),Vector4.Lerp(C,D,u),v);
         public float Shelf(float u,float v) => Saturate(-float.Lerp(
             float.Lerp(A.W,B.W,u),float.Lerp(C.W,D.W,u),v));
     }
@@ -70,7 +71,7 @@ internal sealed partial class OceanMesh
         }
         if(active)
         {
-            var f=Vector4.Lerp(Vector4.Lerp(bed.A,bed.B,u),Vector4.Lerp(bed.C,bed.D,u),v);
+            var f=bed.At(u,v);
             float weight=Math.Clamp((g+48f)/165f,.32f,1.1f);
             float brightness=weight*(f.W<0?.86f:1f)*Math.Clamp(1f+.58f*grain+.13f*ripple,.46f,1.45f);
             float sparkle=0;

@@ -7,7 +7,8 @@ using Nex.Engine;
 
 namespace Nex.App;
 
-internal sealed record UnitPickRules(int EdgePixels = 0, int FootShadowIndex = 12)
+internal sealed record UnitPickRules(int EdgePixels = 0, int FootShadowIndex = 12,
+    int WildlifeAlphaThreshold = 96, int WildlifeBlackThreshold = 8, bool WildlifeBoxSelect = true)
 {
     internal static UnitPickRules Active { get; set; } = new();
 
@@ -17,7 +18,15 @@ internal sealed record UnitPickRules(int EdgePixels = 0, int FootShadowIndex = 1
         int Read(string key, int current, int min, int max) =>
             int.TryParse(section.GetValueOrDefault(key), out int v) ? Math.Clamp(v, min, max) : current;
         return new(Read(nameof(EdgePixels), EdgePixels, 0, 4),
-            Read(nameof(FootShadowIndex), FootShadowIndex, -1, 255));
+            Read(nameof(FootShadowIndex), FootShadowIndex, -1, 255),
+            Read(nameof(WildlifeAlphaThreshold), WildlifeAlphaThreshold, 0, 254),
+            Read(nameof(WildlifeBlackThreshold), WildlifeBlackThreshold, 0, 254),
+            section.GetValueOrDefault(nameof(WildlifeBoxSelect))?.ToLowerInvariant() switch
+            {
+                "yes" or "1" or "true" => true,
+                "no" or "0" or "false" => false,
+                _ => WildlifeBoxSelect
+            });
     }
 }
 
@@ -192,6 +201,17 @@ internal sealed partial class UnitPickFrame
             }
         }
         return near;
+    }
+
+    // A mixed drag keeps friendly command groups free of neutral bystanders.
+    internal IReadOnlyList<Unit> CollectBox(GameWorld world, int viewer, HashSet<Unit> hits,
+        float left, float top, float right, float bottom)
+    {
+        hits.Clear();
+        Collect(world, viewer, viewer, hits, left, top, right, bottom);
+        if (hits.Count > 0 || !UnitPickRules.Active.WildlifeBoxSelect) return world.Units;
+        Collect(world, viewer, GameWorld.NeutralOwner, hits, left, top, right, bottom);
+        return world.NeutralInfantry;
     }
 
     internal void Collect(GameWorld world, int viewer, int owner, HashSet<Unit> result,

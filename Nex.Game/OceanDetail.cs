@@ -20,7 +20,7 @@ internal sealed partial class OceanMesh
         return t * t * (3f - 2f * t);
     }
 
-    private static byte[] BuildFoam(byte[]? combined = null, byte[]? detail = null)
+    private static byte[] BuildFoam(float filaments,byte[]? combined = null, byte[]? detail = null)
     {
         var random = new Random(1889);
         var field = new float[FoamSize * FoamSize];
@@ -36,6 +36,23 @@ internal sealed partial class OceanMesh
                 float.Lerp(At(ix, iy + sy), At(ix + sx, iy + sy), fx), fy);
         }
 
+        // Bake the seams of adjacent air pockets once into the existing alpha
+        // channel. Seed addresses wrap along with the texture at either edge.
+        float CellRim(float x,float y)
+        {
+            int ix=(int)MathF.Floor(x),iy=(int)MathF.Floor(y);
+            float first=8,second=8;
+            for(int j=iy-1;j<=iy+1;j++)
+            for(int i=ix-1;i<=ix+1;i++)
+            {
+                float dx=i+.5f+.35f*At(i*16,j*8)-x;
+                float dy=j+.5f+.35f*At(i*16+3,j*8+1)-y;
+                float d=dx*dx+dy*dy;
+                second=MathF.Min(second,MathF.Max(first,d));
+                first=MathF.Min(first,d);
+            }
+            return Smooth(1-(MathF.Sqrt(second)-MathF.Sqrt(first))*6f);
+        }
         var foam = new byte[field.Length * 4];
         for (var y = 0; y < FoamSize; y++)
         for (var x = 0; x < FoamSize; x++)
@@ -49,7 +66,13 @@ internal sealed partial class OceanMesh
             var lace = Smooth(1f - MathF.Abs(pockets) * 4.8f);
             var bubbles = Smooth((pockets - .09f) * 2.8f);
             foam[k] = foam[k + 1] = foam[k + 2] = 255;
-            foam[k + 3] = (byte)Channel(16f + 188f * bubbles + 201f * lace + 29f * At(x, y));
+            float density=16f + 188f*bubbles + 201f*lace + 29f*At(x,y);
+            if(filaments>0)
+            {
+                float rim=CellRim(a/16f,b/8f);
+                density=float.Lerp(density,18+215*rim+120*bubbles+44*lace,.48f*filaments);
+            }
+            foam[k + 3] = (byte)Channel(density);
             if (combined != null)
             {
                 // Reuse the seamless displacements and original alpha. Two flow bands

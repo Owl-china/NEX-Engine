@@ -103,18 +103,25 @@ internal sealed partial class OceanMesh
     private Texture? _surfaceMap;
     private System.Threading.Tasks.Task<(byte[] Detail, byte[] Foam, byte[]? Combined)>? _patterns;
 
-    private (byte[],byte[],byte[]?) BuildPatterns(bool lab)
+    private (byte[],byte[],byte[]?) BuildPatterns(bool lab,float lace)
     {
         var detail = BuildShortWaves();
         var combined = lab ? new byte[FoamSize*FoamSize*4] : null;
-        return (detail,BuildFoam(combined,detail),combined);
+        return (detail,BuildFoam(lace,combined,detail),combined);
     }
 
     public void PreparePatterns(bool lab = false)
     {
         PrepareSeabed();
         if (_shortWaves == null && _patterns == null)
-            _patterns = System.Threading.Tasks.Task.Run(() => BuildPatterns(lab));
+        {
+            var material=SurfMaterial.Select(OceanOptics.Config,GraphicsQuality.Active);
+            _patterns = System.Threading.Tasks.Task.Run(() =>
+            {
+                if(material.Light>0)_=WaterLens.FilmPattern;
+                return BuildPatterns(lab,material.Lace);
+            });
+        }
     }
 
     private void UploadPatterns()
@@ -123,10 +130,10 @@ internal sealed partial class OceanMesh
         bool combined = Laboratory is {Style.Stage: > 0} || Laboratory==null && Fresh!=null;
         if (_shortWaves != null && _spindrift != null && (!combined || _surfaceMap != null)) return;
         var (detail, foam, optics) = _patterns != null
-            ? _patterns.GetAwaiter().GetResult() : BuildPatterns(combined);
+            ? _patterns.GetAwaiter().GetResult() : BuildPatterns(combined,_surf.Lace);
         if (combined)
         {
-            if (optics == null) (_,_,optics) = BuildPatterns(true);
+            if (optics == null) (_,_,optics) = BuildPatterns(true,_surf.Lace);
             _surfaceMap ??= Texture.FromTiledPixels(FoamSize, FoamSize, optics!);
         }
         _shortWaves ??= Texture.FromTiledPixels(DetailSize, DetailSize, detail);
@@ -172,9 +179,12 @@ internal sealed partial class OceanMesh
         _shoreSpray.Clear();
         _onlyInland=onlyInland;
         _center = height * .5f;
-        UploadPatterns();
         _drift = sea.Time * 2.4f % DetailSize;
         var style = OceanOptics.Config;
+        sea.Surf=style.Surf;
+        _surf=SurfMaterial.Select(style,GraphicsQuality.Active);
+        UploadPatterns();
+        _filmPattern=_surf.Light>0 && SunStrength>0 ? WaterLens.FilmPattern : null;
         _foamDrift = sea.Time * (2.1f * style.FoamDrift) % FoamSize;
         _edgeOpacity = originalMap ? 24f : 174f;
         var n = Laboratory != null ? LabSteps(zoom, visible, _resolution, Laboratory.Moving)
@@ -617,6 +627,9 @@ internal sealed partial class OceanMesh
                         var dist = edge.Distance;
                         var pulse = swash.Pulse;
                         var reach = swash.Reach;
+                        float surf=breaker.Influence*(1-edge.Wall);
+                        float filmLight=surf>0 ? FilmLight(breaker,edge,reach,x,y,sea.Time,sea.Strength,
+                            _bed[p],ref u,ref v,ref foamU,ref foamV) : 0;
                         // 最浅处透出砂砾。退潮时只留一层水膜，向海逐渐遮住海床。
                         var film = Saturate((reach + 0.10f) * 5.3f) * (0.49f + 0.51f * Saturate(reach * 1.6f));
                         if(DetailedBanks)
@@ -624,6 +637,14 @@ internal sealed partial class OceanMesh
                             // 暴雨扩大冲刷带，积雪压低碎浪。浅处透出与岸边连续的砂砾。
                             film*=1-.30f*Saturate(1-reach*1.44f);
                             film+=Saturate((reach+.17f)*4f)*Saturate(.37f-reach)*ShoreRain*.34f;
+                        }
+                        if(surf>0)
+                        {
+                            film=ThinFilm(film,reach,breaker,_surf.Film*(1-edge.Wall));
+                            float returnFlow=breaker.Drain*Smooth((reach+.05f)*5)*(1-Smooth(reach*2.45f));
+                            r+=filmLight*17+returnFlow*4;
+                            g+=filmLight*23+returnFlow*5;
+                            b+=filmLight*19+returnFlow*5;
                         }
                         if(tile.OnBank || tile.Kind==WaterKind.None) opacity*=edge.WetBase;
                         opacity = float.Lerp(opacity, film * 255f, weight);
@@ -642,6 +663,10 @@ internal sealed partial class OceanMesh
                             backwash*=.75f+.55f*foamBreak;
                         }
                         float ebb = Saturate(-sea.TideRate * 21f);
+                        // A lip belongs to the approaching front. A thin receding
+                        // sheet cannot start a new continuous line of white foam.
+                        lip*=float.Lerp(1,.21f+.79f*breaker.WhiteLip,surf);
+                        backwash*=1-.63f*breaker.Drain;
                         wash = float.Lerp(wash, lace * (lip + (0.32f + .24f * ebb) * backwash), weight);
                         opacity = MathF.Max(opacity, 235f * weight * lip * lace);
                         var shallows = weight * Saturate(1 - depth * 1.4f) * Saturate(reach * 1.9f);
@@ -659,7 +684,10 @@ internal sealed partial class OceanMesh
                         if(breaker.Foam>0)
                         {
                             float fragments=Saturate(.72f+.28f*sample.Surf+.68f*_bed[p]+.15f*pulse);
-                            float foamFront=breaker.Foam*(.41f+.59f*fragments);
+                            float foamFront=Fragment(breaker.Foam,breaker.WhiteLip,
+                                _bed[p]+.20f*sample.Surf,_surf.Lace)*(.36f+.64f*fragments);
+                            foamFront=MathF.Max(foamFront,.94f*breaker.WhiteLip*(.61f+.39f*fragments));
+                            foamFront=Saturate(foamFront);
                             wash=Saturate(wash+(1-wash)*foamFront);
                             opacity=MathF.Max(opacity,238*foamFront);
                             r-=24*breaker.Return;g-=12*breaker.Return;
@@ -703,6 +731,10 @@ internal sealed partial class OceanMesh
                 }
                 if (churn > .001f)
                 {
+                    // Shared by the hull, hover skirt and the last arcs of a wreck.
+                    // Dissolve only the visible froth, never the displacement field.
+                    float pressure=churn+.65f*air+MathF.Abs(wake.Bow.Z)*2;
+                    churn=Fragment(churn,pressure,_bed[p]+.24f*sample.Surf,_surf.Lace);
                     churn *= Saturate(.82f + sample.Surf * .16f + .18f * _bed[p]);
                     cap = MathF.Max(cap, churn);
                 }
@@ -768,12 +800,25 @@ internal sealed partial class OceanMesh
                     // 原版水格下方仍有蓝色底图。露出的浅滩用固定的砂砾纹理覆盖，
                     // 陆侧保留原地貌，只叠一层会慢慢干掉的湿痕。
                     float bed = Smooth((edge.Distance + .52f + .13f * _bed[p]) * 1.9f);
-                    float wet = Saturate(swash.Wetness + .32f * _bed[p]);
+                    float wet = Saturate(MathF.Max(swash.Wetness,breaker.WetMark) + .32f * _bed[p]);
                     float beach = exposed * float.Lerp(.36f * wet, 1f, bed);
                     float grain = 18f * _bed[p] + 22f * _bed[SeaWaves.Index(7*x, 7*y)];
                     float r = dryShore.X - dampShore.X * wet + grain;
                     float g = dryShore.Y - dampShore.Y * wet + grain;
                     float b = dryShore.Z - dampShore.Z * wet + grain;
+                    if(breaker.WetMark>0)
+                    {
+                        // The shared floor tint already describes coarse rock, fine
+                        // sand and silt. Keep the mark continuous across material IDs.
+                        var tint=floor.At(fracX,fracY);
+                        float porous=Saturate(-tint.W);
+                        float dark=breaker.WetMark*(.43f+.57f*porous);
+                        float frost=MathF.Max(optics.Cold,ShoreSnow);
+                        r-=dark*(12+.09f*tint.X);
+                        g-=dark*(10+.08f*tint.Y);
+                        b-=dark*(7-4*frost);
+                        beach=float.Lerp(beach,exposed,.31f*dark);
+                    }
                     float water = opacity * (1f - exposed);
                     float sand = 255f * beach;
                     opacity = Math.Min(255f, water + sand);

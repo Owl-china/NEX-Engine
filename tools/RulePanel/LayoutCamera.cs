@@ -154,19 +154,19 @@ internal partial class Editor
         {
             Camera=new(angle,plan);Hits=plan.Voxel?new int[800*540]:[];
             var content=new DockPanel();
-            var header=new DockPanel{Background=ColorOf("#18252F"),LastChildFill=false};
-            Caption=Note("",Orbit?Pale:Ink,14);
+            var header=new DockPanel{Background=ColorOf("#1D2631"),LastChildFill=false};
+            Caption=Note("",Orbit?Pale:Ink,14);Caption.VerticalAlignment=VerticalAlignment.Center;
             Caption.FontWeight=FontWeights.SemiBold;Caption.Margin=new Thickness(10,5,0,5);
-            Info=Note("",Blue,12);Info.Margin=new Thickness(0,6,10,4);
+            Info=Note("",Grey,13);Info.Margin=new Thickness(0,6,11,5);Info.VerticalAlignment=VerticalAlignment.Center;
             DockPanel.SetDock(Info,Dock.Right);
             header.Children.Add(Info);header.Children.Add(Caption);
             if(plan.Voxel){DockPanel.SetDock(header,Dock.Top);content.Children.Add(header);}
-            Frame=new Grid{Width=800,Height=540,ClipToBounds=true,Background=ColorOf("#101A22")};
+            Frame=new Grid{Width=800,Height=540,ClipToBounds=true,Background=ColorOf("#101720")};
             Overlay.Cursor=Orbit?Cursors.Hand:Cursors.Cross;
             Frame.Children.Add(GridLines);Frame.Children.Add(Art);Frame.Children.Add(Overlay);
             content.Children.Add(new Viewbox{Child=Frame});
             Tile=new Border{Child=content,BorderThickness=new Thickness(1),BorderBrush=Line,
-                Margin=new Thickness(3),CornerRadius=new CornerRadius(4),Background=Frame.Background};
+                Margin=new Thickness(3),CornerRadius=new CornerRadius(5),Background=Frame.Background};
             RedrawGrid();
         }
         internal void RedrawGrid()

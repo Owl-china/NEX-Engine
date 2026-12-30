@@ -16,6 +16,7 @@ internal partial class Editor
         internal const int Move=0,Rotate=1,Grip=2,Axis=3,Mount=4,Mass=5;
         internal static readonly string[] Titles=["移动","旋转","参考中心","旋转轴心","装配挂点","物理质心"];
         internal readonly StackPanel Panel=new();
+        internal readonly UniformGrid Actions=new(){Columns=2,Margin=new Thickness(0,5,0,0)};
         internal readonly ComboBox Menu=new(){MinHeight=34,Margin=new Thickness(0,6,0,5)};
         readonly Button[] modes=new Button[6];
         readonly Button solo=Tool("单独显示"),focus=Tool("定位部件");
@@ -133,7 +134,7 @@ internal partial class Editor
         {
             Menu.ItemsSource=plan.Labels;
             Panel.Children.Add(Menu);
-            var grid=new UniformGrid{Columns=2};
+            var grid=new UniformGrid{Columns=3,Margin=new Thickness(0,0,0,8)};
             for(int i=0;i<Titles.Length;i++)
             {
                 int index=i;
@@ -141,15 +142,15 @@ internal partial class Editor
                     if(index==Property||!commit())return;
                     Property=index;refresh();
                 });
-                b.Margin=new Thickness(1,2,1,2);grid.Children.Add(b);
+                b.Height=32;b.FontSize=13;b.Padding=new Thickness(1,3,1,3);
+                b.BorderThickness=new Thickness(0);b.Margin=new Thickness(2);grid.Children.Add(b);
             }
             Panel.Children.Add(grid);
-            var buttons=new UniformGrid{Columns=2};
             foreach(var b in new[]{solo,focus,Align,Reset})
             {
-                b.Padding=new Thickness(2,4,2,4);b.Margin=new Thickness(1,2,1,2);buttons.Children.Add(b);
+                b.Padding=new Thickness(2,4,2,4);b.Margin=new Thickness(2);b.Height=32;
+                b.FontSize=13;Actions.Children.Add(b);
             }
-            Panel.Children.Add(buttons);
             Menu.SelectionChanged+=(_,_)=>{
                 if(!Ready||Menu.SelectedIndex<0||Menu.SelectedIndex==Index)return;
                 int next=Menu.SelectedIndex;
@@ -167,13 +168,13 @@ internal partial class Editor
             Ready=false;Menu.SelectedIndex=Index;Ready=true;
             Menu.ToolTip=Node.Name;
             solo.Content=Isolated?"显示全部":"单独显示";
-            solo.Background=Isolated?ColorOf("#153B38"):Deep;
+            solo.Background=Isolated?ColorOf("#245049"):Deep;solo.Foreground=Isolated?Pale:Ink;
             focus.IsEnabled=!Empty;
             Align.IsEnabled=!Empty&&Property>=Grip;
             Reset.IsEnabled=Modified(model);
             for(int i=0;i<modes.Length;i++)
             {
-                modes[i].Background=i==Property?ColorOf("#175449"):Deep;
+                modes[i].Background=i==Property?ColorOf("#214941"):Deep;
                 modes[i].Foreground=i==Property?Pale:Ink;
             }
             heading.Text="部件   /   "+Title;

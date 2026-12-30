@@ -165,6 +165,11 @@ internal static class GraphicsQualityTests
         {
             var quality=GraphicsQuality.Resolve((QualityLevel)i,0,1920,1080);
             var stage=optics.Select(quality,null,true);
+            var surf=OceanMesh.SurfMaterial.Select(optics,quality);
+            t.Check(surf.Film>0 && surf.Lace>0 && (surf.Lace==1)==(i>=4) &&
+                (surf.Light>0)==(i>=3) && (surf.Refraction>0)==(i>=3) &&
+                OceanMesh.SurfMaterial.Select(optics with {ShoreBreak=0},quality).Light==0,
+                "冲滩薄膜常驻，中档起启用光纹，高档保留完整泡沫孔隙 "+i);
             t.Check(stage.Stage==2 && stage.Swell>0 && stage.Clarity>0,
                 "近海与外海基础层在每档都可读 "+i);
             t.Check((stage.Reflection>0)==(i>=2) && (stage.Caustics>0)==(i>=3) &&
@@ -180,6 +185,11 @@ internal static class GraphicsQualityTests
         t.Check(optics.Next(2)==0 && optics.Next(0)==1 && optics.Next(1)==2 &&
             (optics with {Stage=1}).Next(1)==0,"同一镜头循环切换时不越过启用的阶段");
         var rules=optics.Read(UnitRules.ParseSections("[OceanOptics]\nStage=1\nSwell=.42\nClarity=0\nReflection=1.8"));
+        var surfRules=optics.Read(UnitRules.ParseSections("[OceanOptics]\nShorePeriod=1\nShoreVariation=-2\nShoreOverlap=.4\n"+
+            "ShoreReach=4\nShoreWetSeconds=37\nShoreLight=0\nShoreFilm=.5\nFoamLace=NaN"));
+        t.Check(surfRules.Surf==new SurfProfile(3,0,.4f,1.5f,9) && surfRules.ShoreLight==0 &&
+            surfRules.ShoreFilm==.5f && surfRules.FoamLace==1,
+            "拍岸时序、湿痕、薄膜、光纹按海洋配置覆盖、限幅并拒绝非有限值");
         var local=rules.Read(UnitRules.ParseSections("[oceanoptics]\nStage=2\nMotes=-2\nSHAFTS=.35 ; 覆盖\nCaustics=NaN"));
         t.Check(rules.Stage==1 && local.Stage==2 && local.Swell==.42f && local.Reflection==1.5f &&
             local.Clarity==0 && local.Shafts==.35f && local.Motes==0 && local.Caustics==1,

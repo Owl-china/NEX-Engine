@@ -31,6 +31,7 @@
     <Content Include="Assets\LabMountains\*.dds;Assets\LabMountains\*.coverage;Assets\LabMountains\*.txt;Assets\LabMountains\*.dem;Assets\LabMountains\*.mask" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Volcanic\*" Link="Volcanic\%(Filename)%(Extension)" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets\Interface\AlliedCommandKeys.png" LogicalName="AlliedCommandKeys.png" Condition="Exists('Assets\Interface\AlliedCommandKeys.png')" />
+    <Content Include="Assets\Interface\Orbit\*" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Interface\CommandCoast.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Wildlife\*.nxa;Assets\Wildlife\species.json" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AlliedV1\**\*.png;Assets\AlliedV1\layout.json;Assets\AlliedV1\idle.json" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
@@ -59,6 +60,7 @@
                       Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\SkirmishAi.beta.ini" Link="rules\SkirmishAi.beta.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\assets\YR\MixFiles\langmd\keyboardmd.ini" Link="rules\keyboardmd.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\CommandInterface.ini" Link="rules\CommandInterface.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\KeyCommands.ini" Link="rules\KeyCommands.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\Skills.ini" Link="rules\Skills.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\FlightCrash.json" Link="rules\FlightCrash.json" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />

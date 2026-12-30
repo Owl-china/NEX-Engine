@@ -75,6 +75,7 @@ internal static class Program
 #endif
         RunSuite(runner, "场景遮挡", SceneOrderTests.Run);
 #if NEX_BETA
+        RunSuite(runner, "轨道指挥台和战役选区", CommandInterfaceTests.Run);
         RunSuite(runner, "原版快捷键与客户端改键", HotkeyTests.Run);
         RunSuite(runner, "盟军指挥台", AlliedConsoleTests.Run);
         RunSuite(runner, "盟军航电版", AvionicsTests.Run);

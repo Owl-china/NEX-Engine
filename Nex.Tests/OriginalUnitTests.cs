@@ -271,13 +271,15 @@ internal static class OriginalUnitTests
             Path.Combine(AppContext.BaseDirectory,"Assets","Wildlife","species.json")));
         var world=new GameWorld(32,32);
         var gi=world.Spawn("gi",0,10,10,1);
+        world.Fog.FullVisibility=true;
+        world.Fog.Recompute(world,gi.Owner);
         int actions=0;
         foreach(var a in animals)
         {
             var u=world.SpawnProfile(a.Type,GameWorld.NeutralOwner,11,10,1);
             t.Check(a.Family=="InfantryTypes" && UnitCatalog.IsInfantry(a.Type) && !u.IsVehicle &&
-                u.Owner==-1 && u.IsWildlife && !u.Selectable && u.AttackDamage==0 && u.WeaponName==null &&
-                !gi.CanTargetUnit(u) && !u.CanTargetUnit(gi) && ProductCatalog.Get(a.Type)==null,a.Id+" 中立且不可生产");
+                u.Owner==-1 && u.IsWildlife && u.Selectable && u.AttackDamage==0 && u.WeaponName==null &&
+                gi.CanTargetUnit(u) && !u.CanTargetUnit(gi) && ProductCatalog.Get(a.Type)==null,a.Id+" 中立且不可生产");
             t.EqualFloat(float.Parse(a.Effective["Strength"],CultureInfo.InvariantCulture),u.MaxHp,a.Id+" 生命值");
             t.EqualFloat(InfantryRules.Get(a.Type)!.Speed,u.Speed,a.Id+" 行进速度");
             var image=InfantryArtRules.ImageFor(a.Type);
@@ -289,6 +291,7 @@ internal static class OriginalUnitTests
                 InfantryArtRules.TryAction(a.Type,image is "Mallard" or "FishSchool" ? "Swim" : "Walk",out var gait)
                 && standard.Walk==gait,a.Id+" 通用步兵序列引用动物动作");
             int offset=0,frames=clips.Sum(c=>c.GetProperty("Count").GetInt32());
+            WildlifeInteraction(t,world,u,gi,image,frames);
             foreach(var c in clips)
             {
                 var name=c.GetProperty("Tag").GetString()!;
@@ -304,12 +307,14 @@ internal static class OriginalUnitTests
         t.Check(world.AllUnits.Count()==24 && world.NeutralInfantry.Count==23 && world.Units.Count==1 &&
             gi.Target==null && !world.HasUnitAt(11,10),"动物不触发警戒攻击，不占用作战位置");
         foreach(var u in world.NeutralInfantry.ToArray())world.RemoveNeutralInfantry(u);
-        t.Equal(0,world.NeutralInfantry.Count,"清理中立动物无残留");
+        t.Check(world.NeutralInfantry.Count==0 && world.SelectedUnits.Count==0,"清理中立动物及选择无残留");
         var fox=db.FindCode("NXREDFOX")!;
         try
         {
-            InfantryRules.LoadFromIni("[NXREDFOX]\nStrength=1000");
+            InfantryRules.LoadFromIni("[NXREDFOX]\nStrength=1000\nTargetable=no");
+
             var body=world.SpawnProfile(fox.Type,GameWorld.NeutralOwner,17,16,1);
+            t.Check(!gi.CanTargetUnit(body) && body.Selectable,"关闭点名后仍能选中动物");
             t.EqualFloat(1000,body.Hp,"修改动物 INI 后按新生命值生成");
             var bomb=world.Spawn("terror",0,16,16,1);
             world.DamageUnit(bomb,bomb.MaxHp);
@@ -326,6 +331,46 @@ internal static class OriginalUnitTests
             InfantryRules.LoadFromSections(db.Sections);
             InfantryArtRules.LoadFromIni(art);
         }
+    }
+
+    private static void WildlifeInteraction(TestRunner t,GameWorld world,Unit animal,Unit gi,string image,int frames)
+    {
+        t.Check(world.GetUnit(animal.Id)==animal && world.GetUnit(-1)==null,image+" 实体编号");
+        var frame=new UnitPickFrame();
+        var hits=new System.Collections.Generic.HashSet<Unit>();
+        foreach(var sheet in new[]{"far","near0"})
+        {
+            var file=Path.Combine(AppContext.BaseDirectory,"Assets","Wildlife",image+"."+sheet+".nxa");
+            using var atlas=new WildlifeAtlas(file,frames,UnitPickRules.Active);
+            var pose=atlas.Project(0,100,100,sheet=="far"?1:2);
+            frame.Begin(world);
+            atlas.Register(frame,animal,pose);
+            var found=false;
+            for(int y=(int)pose.Y;y<=pose.Y+pose.H&&!found;y++)
+            for(int x=(int)pose.X;x<=pose.X+pose.W;x++)
+                if(frame.Pick(world,gi.Owner,x,y,0)==animal){found=true;break;}
+            t.Check(found && frame.Pick(world,gi.Owner,1,1,0)==null,image+" "+sheet+" 点击实体帧");
+            frame.CollectBox(world,gi.Owner,hits,5,5,195,195);
+            t.Check(hits.SetEquals(new[]{animal}),image+" 可框选");
+            world.SelectMany(hits);
+            t.Check(world.IsSelected(animal),image+" 进入选择队列");
+            frame.Sprite(gi,new Nex.Engine.PixelCoverage(1,1,new byte[]{255,255,255,255}),15,15,5,5);
+            frame.CollectBox(world,gi.Owner,hits,5,5,195,195);
+            t.Check(hits.SetEquals(new[]{gi}),image+" 混合框选优先己方");
+        }
+        // Exercise the actual order and projectile chain in isolation, including neutral negative IDs.
+        var battle=new GameWorld(32,32);
+        battle.Fog.FullVisibility=true;
+        var shooter=battle.Spawn("gi",0,12,12,1);
+        var victim=battle.SpawnProfile(animal.ProfileType,GameWorld.NeutralOwner,14,12,1);
+        battle.Select(victim);
+        battle.OrderAttack(new[]{shooter},victim);
+        t.Check(shooter.Target==victim && battle.AttackFlashOf(victim)>0,image+" 接受步兵攻击指令及闪光反馈");
+        for(int i=0;i<1800 && !victim.IsDead;i++)battle.Update(1f/30);
+        t.Check(victim.IsDead && !victim.Selectable && !battle.IsSelected(victim) && shooter.Kills==0,
+            image+$" 实弹击杀后自动取消选中，无刷击杀 HP={victim.Hp} kills={shooter.Kills}");
+        battle.RemoveNeutralInfantry(victim);
+        t.Check(battle.GetUnit(victim.Id)==null,image+" 清除死亡编号");
     }
 
     private static void Detonation(TestRunner t)

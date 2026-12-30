@@ -142,7 +142,8 @@ public sealed partial class Ra2Game
         int x=Input.MouseX,y=Input.MouseY;
         if(Input.LeftPressed)
         {
-            _subject=(object?)PickUnitAtScreen(x,y)??_wildlife?.Pick(x,y)??PickStructureAtScreen(x,y);
+            var hit=PickUnitAtScreen(x,y);
+            _subject=_wildlife?.Pick(x,y,hit)??(object?)hit??PickStructureAtScreen(x,y);
             _filter=0;
         }
         float dx=0,dy=0,speed=delta*(Input.IsKeyDown(Key.Shift)?1700:730);

@@ -34,6 +34,8 @@ public sealed partial class GameWorld
     private void StartAbilityStep(float dt)
     {
         _support.Clear();
+        foreach (var animal in _neutralInfantry)
+            if (float.IsFinite(animal.SecondsSinceHit)) animal.BeginHealthStep(dt);
         foreach (var u in _units)
         {
             u.BeginHealthStep(dt);

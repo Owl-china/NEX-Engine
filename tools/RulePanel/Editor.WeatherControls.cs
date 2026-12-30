@@ -52,18 +52,16 @@ internal partial class Editor
 
     void AddWeatherRow(Field field,WeatherField d)
     {
-        var row=new Grid{Margin=new Thickness(19,8,10,8)};
-        row.ColumnDefinitions.Add(new());
-        row.ColumnDefinitions.Add(new(){Width=new GridLength(d.Key.StartsWith("MixMembers.")?220:187)});
-        row.ColumnDefinitions.Add(new(){Width=new GridLength(36)});
-        var line=new Border{Child=row,BorderBrush=Line,BorderThickness=new Thickness(0,0,0,1)};
+        var row=new Grid{Margin=new Thickness(20,6,9,6),MinHeight=36};
+        SetFieldColumns(row,d.Key.StartsWith("MixMembers.")?212:188);
+        var line=new Border{Child=row,BorderBrush=RowLine,BorderThickness=new Thickness(0,0,0,1)};
         Fields.Children.Add(line);
         var caption=new StackPanel{Margin=new Thickness(0,0,9,0),VerticalAlignment=VerticalAlignment.Center};
         // A climate line can have six separate descriptions, one per control.
         var help=new Field(field.File,field.Section,field.Key,field.Value,field.Offset,field.Size){Caption=Book.Label(d)};
         weatherHelp.Add(help,d);RegisterGuide(help,line);
         caption.Cursor=Cursors.Hand;caption.Background=Brushes.Transparent;
-        var title=new TextBlock{Text=Book.Label(d),FontSize=14,TextTrimming=TextTrimming.CharacterEllipsis};
+        var title=new TextBlock{Text=Book.Label(d),FontSize=15,TextTrimming=TextTrimming.CharacterEllipsis};
         var sub=new TextBlock{FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,3,0,0)};
         caption.Children.Add(title);caption.Children.Add(sub);row.Children.Add(caption);
         if(trialMode&&d.Writable&&!SupportsTrial(field))caption.Children.Add(Note("仅编辑 · 未实时发送",Gold,11));
@@ -71,8 +69,7 @@ internal partial class Editor
         string fallback=d.Reset=="required"?"":DescribeWeatherValue(d,d.Default);
         string info=(d.Reserved??d.Description)+"    原值 "+original+(fallback.Length>0?"    默认 "+fallback:"");
         if(preview)caption.Children.Add(new TextBlock{Text="原值   "+original,Foreground=Gold,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis});
-        var reset=new Button{Content="↶",Foreground=Grey,BorderBrush=Brushes.Transparent,Background=Brushes.Transparent,FontSize=19,
-            Padding=new Thickness(2,0,2,0),ToolTip="撤销本项改动，恢复至 "+original,Height=32,Margin=new Thickness(6,0,0,0)};
+        var reset=ResetButton("撤销本项改动，恢复至 "+original);
         Grid.SetColumn(reset,2);row.Children.Add(reset);
         var controls=new DockPanel{VerticalAlignment=VerticalAlignment.Center};
         Grid.SetColumn(controls,1);row.Children.Add(controls);
@@ -99,7 +96,7 @@ internal partial class Editor
             var host=new Grid();
             host.Children.Add(box);
             var label=new TextBlock{Foreground=Ink,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=13};
-            var cover=new Border{Background=ColorOf("#161D24"),Margin=new Thickness(3,4,3,4),Padding=new Thickness(7,0,7,0),Child=label,IsHitTestVisible=false};
+            var cover=new Border{Background=Deep,Margin=new Thickness(3,4,3,4),Padding=new Thickness(7,0,7,0),Child=label,IsHitTestVisible=false};
             host.Children.Add(cover);
             void Localize()
             {
@@ -112,6 +109,13 @@ internal partial class Editor
             controls.Children.Add(host);
         }
         else controls.Children.Add(input);
+        System.Windows.Automation.AutomationProperties.SetName(input,Book.Label(d));
+        System.Windows.Controls.Primitives.ToggleButton? toggle=null;
+        if(!rawView&&d.Editor=="switch"&&input is ComboBox switchBox)
+        {
+            toggle=SwitchInput(switchBox,Book.Label(d),d.Codec=="bit"?"1":"yes",d.Codec=="bit"?"0":"no");
+            controls.Children.Add(toggle);
+        }
         bool syncing=false;
         bool Active()=>!syncing && !loading && weatherInputs.TryGetValue(d.Id,out var live) && live.Input==input;
         void Explain()
@@ -141,7 +145,8 @@ internal partial class Editor
             input.IsEnabled=c.Available||bad;
             input.BorderBrush=bad?WeatherRed:changed?Gold:WeatherEdge;
             reset.IsEnabled=bad || changed || (field.Changed && field.RestorePresence!=null);
-            reset.Foreground=reset.IsEnabled?Gold:Grey;
+            SetResetState(reset,reset.IsEnabled);
+            sub.Visibility=ShowIf(!string.IsNullOrWhiteSpace(sub.Text));
             input.Opacity=c.Available||bad?1:.55;
             if(pick!=null)pick.IsEnabled=input.IsEnabled;
             if(slider==null)return;
@@ -199,7 +204,7 @@ internal partial class Editor
             ShowValue();RefreshRow();Summary();Explain();
         }
         row.GotKeyboardFocus+=(_,_)=>Explain();
-        caption.MouseLeftButtonDown+=(_,_)=>{ToggleGuide(help);if(input.IsEnabled)input.Focus();Explain();};
+        caption.MouseLeftButtonDown+=(_,_)=>{ToggleGuide(help);if(input.IsEnabled)(toggle as Control??input).Focus();Explain();};
         reset.Click+=(_,_)=>Edit(WeatherBook.Encode(d,Book.Initial[d.Id].Value),true);
         input.PreviewKeyDown+=(_,e)=>{
             if(e.Key==Key.Escape && Active())
@@ -246,6 +251,7 @@ internal partial class Editor
                 menu.Items.Add(new Separator());menu.Items.Add(jump);
             }
             input.ContextMenu=caption.ContextMenu=menu;
+            if(toggle!=null)toggle.ContextMenu=menu;
         }
         weatherInputs.Add(d.Id,new(input,slider,reset,pick,RefreshRow));
         RefreshRow();

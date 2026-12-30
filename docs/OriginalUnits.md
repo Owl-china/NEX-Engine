@@ -23,7 +23,9 @@ Beta 载入时先过滤基础资源包中会重复绑定的单位和被排除单
 - 单位段 Wildlife=yes 启用中立群体控制，未指定时默认关闭。Strength 为生命值，Speed 按 [NexMotion] 换算逃跑速度，WalkSpeed 为格/秒。每种动物的默认值见对应单位段。Crushable 控制碾压，抗风重量按 [Weather.Weight.Infantry] 配置。
 - WildArea 可设 Forest、Meadow、Desert、Snow、Fresh、Bank。WildLimit 为每图自动刷新上限，0 关闭自动投放。WildMin 和 WildMax 设定每群期望最小只数和上限。WildDelay 是补位等待秒数，之后仍检查视野和空位。
 - [artmd.ini](../rules/artmd.ini) 同名段 Image 对应 NXA 图集，Sequence 指向动作段。每行依次为起帧、每方向帧数和方向步长。方向步长应与图集每方向的总帧数一致。species.json 保留烘焙信息、步幅、时长及比例。缺失或越界的动作会报告对应型号并跳过该物种。
-- GameWorld.AllUnits 包含所有单位，NeutralInfantry 仅含中立动物，Units 保留原作战队列。动物由生态控制器移动和绘制，承受范围伤害，无武器，不生产、不占作战位置，不参与自动索敌。
+- GameWorld.AllUnits 包含所有单位，NeutralInfantry 仅含中立动物，Units 保留原作战队列。动物由生态控制器移动和绘制，承受直接和范围伤害，无武器，不生产、不占作战位置，不参与自动索敌。
+- 动物单位段 Selectable=yes 允许点选查看血量，Targetable=yes 允许武器点名。双击同种动物可选中视野内同型号个体。先选己方部队再左击动物，按武器的步兵目标规则开火。Insignificant=yes 的动物不给予击杀经验。
+- [UnitPicking] 的 WildlifeBoxSelect 默认 yes，拖框优先选己方，无己方时选框中动物。WildlifeAlphaThreshold 默认 96，WildlifeBlackThreshold 默认 8，范围均为 0–254。透明度通道不高于前者或三个颜色通道均不高于后者的像素不参与拾取。血条复用 [UnitHealthBar] 的 Height.型号，单位为 1 倍缩放像素。
 
 ## 选中与移出
 

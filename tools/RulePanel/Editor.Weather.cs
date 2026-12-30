@@ -16,8 +16,7 @@ internal partial class Editor
     Page? scopePage;
     bool showWeatherInfo;
     WeatherBook Book=>data.Weather??throw new InvalidDataException(data.WeatherError);
-    void WeatherProblem()=>MessageBox.Show(this,"无法加载天气参数。\n"+data.WeatherError+"\n检查目录与工程规则后，使用「重新载入」。",
-        "NEX 调试台 · 天气",MessageBoxButton.OK,MessageBoxImage.Warning);
+    void WeatherProblem()=>Question("无法加载天气参数",data.WeatherError+"\n请检查目录与工程规则，然后选择「重新载入」。",warning:true);
     void SetUpWeather()
     {
         WeatherNav.Click+=(_,_)=>{
@@ -41,46 +40,6 @@ internal partial class Editor
         WeatherNav.ToolTip=data.WeatherError??"天气、抗风重量与环境联动";
     }
 
-    void RevealSelection()
-    {
-        if(Objects.SelectedItem==null)return;
-        Objects.ScrollIntoView(Objects.SelectedItem);
-        if(module!=WeatherBook.Module)
-        {
-            if(FindScroll(Objects) is {ViewportHeight:>0} list)
-            {
-                double index=Objects.SelectedIndex;
-                if(index<list.VerticalOffset||index>=list.VerticalOffset+list.ViewportHeight)
-                    list.ScrollToVerticalOffset(Math.Max(0,index-3));
-            }
-            return;
-        }
-        static ScrollViewer? FindScroll(DependencyObject root)
-        {
-            if(root is ScrollViewer viewer)return viewer;
-            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
-                if(FindScroll(VisualTreeHelper.GetChild(root,i)) is {} found)return found;
-            return null;
-        }
-        // Keep the initial tornado selection and cross-module jumps visible in the virtualized list.
-        if(FindScroll(Objects) is not {ViewportHeight:>0,ExtentHeight:>0} scroll)return;
-        double unit=scroll.ExtentHeight/Objects.Items.Count,top=unit*Objects.SelectedIndex;
-        if(top<scroll.VerticalOffset || top+unit>scroll.VerticalOffset+scroll.ViewportHeight)
-            scroll.ScrollToVerticalOffset(Math.Max(0,top-.4*scroll.ViewportHeight));
-    }
-
-    void FitNavigation(double width)
-    {
-        bool small=width<1120;
-        UndoEdit.Visibility=RedoEdit.Visibility=width<1030?Visibility.Collapsed:Visibility.Visible;
-        Multi.Visibility=width<1040?Visibility.Collapsed:Visibility.Visible;
-        Pins.Visibility=width<990?Visibility.Collapsed:Visibility.Visible;
-        Rules.Content=small?"规则":"⚙  规则";Art.Content=small?"图像":"▧  图像";
-        Brand.Margin=new Thickness(0,0,small?12:28,0);
-        foreach(var b in new[]{Rules,Art,AI,WeatherNav})b.Margin=new Thickness(0,2,small?12:17,0);
-        WeatherNav.Content=small?"天气":"☁  天气";
-        AI.Content=width<1000?"行为":small?"电脑行为":"◎  电脑行为";
-    }
     Page[] BrowseWeather(string q)
     {
         if(data.Weather==null)return [];

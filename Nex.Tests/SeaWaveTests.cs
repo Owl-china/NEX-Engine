@@ -467,6 +467,7 @@ internal static class SeaWaveTests
         CheckSubmarineMotion(t);
         CheckStormDepth(t);
         CheckBreakers(t);
+        SurfTests.Run(t);
         WakeRows(t);
         t.Check(System.Runtime.InteropServices.Marshal.SizeOf<WaterOverlayVertex>() == 24 &&
             BitConverter.ToUInt32(System.Runtime.InteropServices.MemoryMarshal.AsBytes(

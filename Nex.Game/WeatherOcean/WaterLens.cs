@@ -11,6 +11,29 @@ internal static class WaterLens
     internal const int Side = 256, Pitch = 257, StripHeight = 65;
     private const int Count = 56;
     private static readonly Lazy<byte[]> _field = new(Bake);
+    // Use the same curvature strip as DxWeatherSeabed. A single prefiltered
+    // fold is enough for a thin film and also works on the two-pass path.
+    private static readonly Lazy<float[]> _fold = new(() =>
+    {
+        var src=_field.Value;
+        var dst=new float[Side*Side];
+        for(int i=0;i<dst.Length;i++)
+        {
+            const float k=2.28f/255f;
+            float x=(src[4*i]-128)*k,y=(src[4*i+1]-128)*k,z=(src[4*i+2]-128)*k;
+            float light=Math.Clamp(1-MathF.Abs((1-x)*(1-y)-z*z)*2.15f,0,1);
+            dst[i]=light*light;
+        }
+        return dst;
+    });
+    internal static float[] FilmPattern => _fold.Value;
+    internal static float Trace(float[] pattern,float x,float y)
+    {
+        int i=(int)MathF.Floor(x),j=(int)MathF.Floor(y);
+        int a=i&255,b=(i+1)&255,c=(j&255)*Side,d=((j+1)&255)*Side;
+        return float.Lerp(float.Lerp(pattern[c+a],pattern[c+b],x-i),
+            float.Lerp(pattern[d+a],pattern[d+b],x-i),y-j);
+    }
     private static byte[] Bake()
     {
         var random = new Random(0x4c7e);

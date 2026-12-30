@@ -20,7 +20,7 @@ internal partial class Editor
         && (f.Key!="Strength"||f.Section!="WildlifeShadows");
     void TrialMessage(string msg,bool warning=false)
     {
-        TrialStatus.Text=msg;TrialStatus.ToolTip=new TextBlock{Text=msg,MaxWidth=540,TextWrapping=TextWrapping.Wrap};TrialStatus.Foreground=warning?Gold:Pale;
+        TrialLed.Fill=warning?Gold:ready?Pale:Grey;TrialStatus.Text=msg;TrialStatus.ToolTip=new TextBlock{Text=msg,MaxWidth=540,TextWrapping=TextWrapping.Wrap};TrialStatus.Foreground=warning?Gold:Pale;
     }
     void SetUpTrial()
     {
@@ -38,8 +38,8 @@ internal partial class Editor
                 x.Original.ToLowerInvariant() is "1" or "yes" or "true")))
             {TrialMessage("正式配置未开启五境前哨实时调试。",true);return;}
             if(data.Files.Any(f=>f.Restore!=null)){TrialMessage("请先完成备份恢复，或重新载入。",true);return;}
-            if(data.Changes.Any()&&!trialMode&&MessageBox.Show(this,"将把当前未输出的改动用于五境前哨测试。正式文件保持不变。继续？",
-                "临时调试",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            if(data.Changes.Any()&&!trialMode&&!Question("临时调试",
+                "把当前草稿用于本次五境前哨测试。正式文件保持原样，退出测试后仍可继续编辑。","启动测试"))return;
             await RunTrial();
         };
         SyncTrial.Click+=(_,_)=>{
@@ -50,8 +50,8 @@ internal partial class Editor
         };
         ResetTrial.Click+=(_,_)=>RunAction(()=>{
             if(!trialMode)return;
-            if(data.Changes.Any()&&MessageBox.Show(this,"放弃全部未输出改动并恢复正式参数？已发生的战斗不会倒退。",
-                "重置测试数据",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            if(data.Changes.Any()&&!Question("重置测试数据",
+                "将放弃所有未输出的改动并恢复正式参数。本局已发生的战斗不会倒退。","确认重置",true))return;
             Refresh(false);
             if(ready){trialSync=true;SyncTrial.Content="暂停同步";QueueTrial();}
             else{trialMode=trialCancel!=null;TrialControls();TrialMessage(trialMode?"准备试验局 · 已还原参数":"未连接 · 已还原参数");}
@@ -62,8 +62,11 @@ internal partial class Editor
     void TrialControls()
     {
         bool active=trialCancel!=null;
-        LaunchTrial.Content=active?"结束测试":"▷  启动五境前哨";
-        Output.Content=trialMode?"应用到正式版":"输出到 NEX   ↗";
+        LaunchTrial.Content=active?"结束测试":"启动五境前哨";
+        SetSymbol(LaunchTrial,active?"Stop":"Play");
+        TrialLed.Fill=ready?Pale:active?Gold:Grey;
+        UpdateFooterLayout();
+        Output.Content=trialMode?"应用到正式版":"输出到 NEX";
         TrialAi.IsEnabled=!active;
         ResetTrial.IsEnabled=trialMode;
         SyncTrial.IsEnabled=ready;
@@ -198,26 +201,14 @@ internal partial class Editor
         var edits=data.Changes.ToList();
         if(edits.Count==0){TrialMessage("没有待应用的改动");return;}
         var dock=new DockPanel();
-        var dialog=Dialog("选择应用到正式版的参数",dock,610,570);
-        var prompt=Note("仅勾选要写入正式工程的行。保存后会断开测试局，其他改动继续留在面板中。",Gold,15);
-        DockPanel.SetDock(prompt,Dock.Top);dock.Children.Add(prompt);
-        var accept=Tool("核对已选参数",()=>dialog.DialogResult=true);
-        DockPanel.SetDock(accept,Dock.Bottom);dock.Children.Add(accept);
-        var list=new StackPanel();
-        dock.Children.Add(new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
-        var boxes=new Dictionary<CheckBox,Field>();
-        foreach(var f in edits)
-        {
-            var text=SectionName(f)+"  /  "+Caption(f)+"     "+Show(f,f.Original)+"  →  "+Show(f,f.Value);
-            var check=new CheckBox{Content=Note(text),ToolTip=f.Address,Margin=new Thickness(0,5,0,3),VerticalContentAlignment=VerticalAlignment.Center};
-            boxes.Add(check,f);list.Children.Add(check);
-        }
+        var dialog=Dialog("选择要正式输出的参数",dock,650,628,"Changes");
+        var prompt=Note("只勾选准备写入的改动，其他值会保留在草稿中。",Blue,14);
+        prompt.Margin=new Thickness(0,0,0,9);DockAt(dock,prompt,Dock.Top);
+        var picker=new TargetPicker(this,dock,dialog,"核对改动");
+        picker.Set(edits.Select(f=>new PickRow(f,SectionName(f)+"  /  "+Caption(f),"原值    "+BeforeValue(f),AfterValue(f))));
         if(dialog.ShowDialog()!=true)return;
-        var selected=boxes.Where(k=>k.Key.IsChecked==true).Select(k=>k.Value).ToHashSet();
-        if(selected.Count==0)return;
-        string warnings=string.Join("\n",StudioWarnings(selected).Take(5));
-        if(MessageBox.Show(this,$"确认写入 {selected.Count} 项正式配置？重新构建后的遭遇战也会使用这些值。\n"+warnings,
-            "正式输出并备份",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        var selected=picker.Selection.ToHashSet();
+        if(selected.Count==0||!ConfirmChanges(selected,true))return;
         var copy=new Store(data.Root);
         ApplyToStore(copy,selected,true);
         copy.Save(backups);

@@ -23,10 +23,25 @@ internal partial class Editor
     [DllImport("user32.dll")]
     static extern bool SetWindowPos(nint window,nint after,int left,int top,int width,int height,uint flags);
 
-    // Keep the display aspect ratio. Halving both dimensions would use only a quarter of the area.
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(nint hwnd,uint attribute,ref int value,int bytes);
+
+    // Preserve Windows caption controls, snapping and the user's high-contrast mode.
+    static void UseStudioCaption(Window window)
+    {
+        window.SourceInitialized+=(_,_)=>{
+            if(SystemParameters.HighContrast||!OperatingSystem.IsWindowsVersionAtLeast(10,0,19041))return;
+            const uint immersiveDarkMode=20;
+            int enabled=1;
+            // Older DWM builds may decline this hint. The native frame stays usable.
+            _=DwmSetWindowAttribute(new WindowInteropHelper(window).Handle,immersiveDarkMode,ref enabled,sizeof(int));
+        };
+    }
+
+    // Occupy three quarters of the work area while preserving the display aspect ratio.
     internal static Int32Rect StartupBounds(int left,int top,int width,int height)
     {
-        double scale=Math.Sqrt(.5);
+        double scale=Math.Sqrt(.75);
         int w=(int)Math.Round(width*scale),h=(int)Math.Round(height*scale);
         return new(left+(width-w)/2,top+(height-h)/2,w,h);
     }
@@ -47,14 +62,24 @@ internal partial class Editor
         Width=fallback.Width;Height=fallback.Height;Left=fallback.X;Top=fallback.Y;
     }
 
+    Size WorkSize()
+    {
+        var hwnd=new WindowInteropHelper(this).Handle;
+        var info=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
+        if(hwnd!=0 && GetMonitorInfo(MonitorFromWindow(hwnd,2),ref info))
+        {
+            var dpi=VisualTreeHelper.GetDpi(this);
+            return new Size((info.WorkRight-info.WorkLeft)/dpi.DpiScaleX,(info.WorkBottom-info.WorkTop)/dpi.DpiScaleY);
+        }
+        return SystemParameters.WorkArea.Size;
+    }
+
     void FitWorkspace(Size available)
     {
         if(available.Width<=0||available.Height<=0)return;
-        // Preserve the three-column layout at lower resolutions and high DPI.
-        double scale=Math.Min(1,Math.Min(available.Width/940,available.Height/600));
+        // Reflow first. Only scale when even one auxiliary pane and the editor cannot fit.
+        double scale=Math.Min(1,Math.Min(available.Width/MinimumCanvasWidth,available.Height/MinimumCanvasHeight));
         CanvasRoot.LayoutTransform=scale<1?new ScaleTransform(scale,scale):Transform.Identity;
-        double width=available.Width/scale;
-        Side.Width=new(width<1140?202:240);
-        FitNavigation(width);
+        ArrangeWorkspace(available.Width/scale,available.Height/scale);
     }
 }

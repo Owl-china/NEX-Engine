@@ -149,9 +149,10 @@ public sealed partial class Ra2Game
             s.Art=null;
         }
         // Only the render thread creates D3D resources. Bound both background reads and uploads.
-        private static WildlifeAtlas? ReadAtlas(string path,int frames)
+        private readonly UnitPickRules _pickRules=UnitPickRules.Active;
+        private WildlifeAtlas? ReadAtlas(string path,int frames)
         {
-            try { return new WildlifeAtlas(path,frames); }
+            try { return new WildlifeAtlas(path,frames,_pickRules); }
             catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException)
             { Console.WriteLine($"Wildlife: {ex.Message}"); return null; }
         }
@@ -287,8 +288,13 @@ public sealed partial class Ra2Game
                 foreach(var a in g.Members)
                     if(Locate(a,out _,out _))items.Add(a);
         }
-        internal object? Pick(int x,int y)
+        internal object? Pick(int x,int y,Unit? hit)
         {
+            if(hit!=null)
+            {
+                if(!hit.IsWildlife)return hit;
+                foreach(var member in _draw)if(member.Body==hit)return member;
+            }
             object? best=null;
             float limit=MathF.Max(10,13*_game.Zoom);
             foreach(var a in _draw)
@@ -832,11 +838,23 @@ public sealed partial class Ra2Game
             var a=_draw[-2-code];
             float z=_game.Zoom*a.Kind.Scale;
             if (a.Carried is {} flight)
-            {
                 _game.Renderer.FillGlow(a.Screen.X,a.Screen.Y+flight.Height*_game.Zoom,12*z,4*z,.04f,.03f,.02f,.24f*_game._wildlifeShadowStrength);
-                a.Image!.DrawTurned(_game.Renderer,a.Frame,a.Screen.X,a.Screen.Y,z,flight.Tumble);
+            var image=a.Image!;
+            var pose=image.Project(a.Frame,a.Screen.X,a.Screen.Y,z,a.Carried?.Tumble??0);
+            image.Draw(_game.Renderer,pose,a.Opacity);
+            if(!a.Body.IsDead)
+            {
+                image.Register(_game._unitPicks,a.Body,pose);
+                float flash=_world.AttackFlashOf(a.Body);
+                if(flash>0)
+                {
+                    _game.Renderer.BeginAdditive();
+                    image.Draw(_game.Renderer,pose,flash);
+                    _game.Renderer.EndAdditive();
+                }
+                if(!_game._observing && _world.IsSelected(a.Body))
+                    _game._unitLabels.Add((a.Body,a.Screen.X,a.Screen.Y,true));
             }
-            else a.Image!.Draw(_game.Renderer,a.Frame,a.Screen.X,a.Screen.Y,z,a.Opacity);
             float fire=a.Heat.Level;
             if(a.Action==WildAct.Fall)fire*=MathF.Max(0,1-(_clock-a.Started)*.72f);
             if(fire>0)_game.DrawWindFire(a.Screen.X,a.Screen.Y-3*z,z*.52f,fire,(int)(a.Phase*119));

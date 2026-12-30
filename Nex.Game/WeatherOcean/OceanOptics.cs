@@ -15,22 +15,33 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
     float BowSpray=1, float Whitecaps=1, float FoamDrift=1, float ShoreIce=1, float ShoreBreak=1)
 {
     internal static OceanOptics Default => new(2,1,1,1,1,1,1,1);
+    internal SurfProfile Surf { get; init; } = SurfProfile.Default;
+    internal float ShoreFilm { get; init; } = 1;
+    internal float ShoreLight { get; init; } = 1;
+    internal float FoamLace { get; init; } = 1;
     internal static OceanOptics Config { get; set; } = Default;
     internal OceanOptics Read(Dictionary<string, Dictionary<string,string>> sections)
     {
         if (!sections.TryGetValue("OceanOptics", out var row)) return this;
-        float Amount(string name, float previous) =>
+        float Amount(string name, float previous, float min=0, float max=1.5f) =>
             row.TryGetValue(name, out var text) &&
             float.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out float value) &&
-            float.IsFinite(value) ? Math.Clamp(value,0,1.5f) : previous;
+            float.IsFinite(value) ? Math.Clamp(value,min,max) : previous;
         int stage = row.TryGetValue("Stage",out var raw) && int.TryParse(raw,out int s)
             ? Math.Clamp(s,0,2) : Stage;
+        float period=Amount("ShorePeriod",Surf.Period,3,12);
         return new(stage,Amount("Swell",Swell),Amount("Reflection",Reflection),Amount("Clarity",Clarity),
             Amount("Caustics",Caustics),Amount("Refraction",Refraction),Amount("Shafts",Shafts),Amount("Motes",Motes),
             Amount("ReefCover",ReefCover),Amount("MidShelfCover",MidShelfCover),
             Amount("BowBreak",BowBreak),Amount("WakeFoam",WakeFoam),Amount("BowSpray",BowSpray),
             Amount("Whitecaps",Whitecaps),Amount("FoamDrift",FoamDrift),Amount("ShoreIce",ShoreIce),
-            Amount("ShoreBreak",ShoreBreak));
+            Amount("ShoreBreak",ShoreBreak))
+        {
+            Surf=new(period,Amount("ShoreVariation",Surf.Variation,0,1),Amount("ShoreOverlap",Surf.Overlap,0,1),
+                Amount("ShoreReach",Surf.Reach),MathF.Min(period*3,Amount("ShoreWetSeconds",Surf.WetSeconds,0,36))),
+            ShoreFilm=Amount("ShoreFilm",ShoreFilm,0,1), ShoreLight=Amount("ShoreLight",ShoreLight),
+            FoamLace=Amount("FoamLace",FoamLace,0,1)
+        };
     }
 
     internal OceanOptics Select(GraphicsQuality q, string? trial, bool surfaceReady)

@@ -37,20 +37,14 @@ internal partial class Editor
         {
             if(f.Boolean&&f.Choices().Contains(f.Value,Store.Eq)&&!rawView&&combo.Items.Cast<Choice>().All(c=>f.Choices().Contains(c.Code,Store.Eq)))
             {
-                combo.Visibility=Visibility.Collapsed;
-                var toggle=Tool("",()=>{combo.SelectedValue=f.Choices()[Store.Eq.Equals(f.Value,f.Choices()[0])?1:0];});
-                toggle.Height=33;Grid.SetColumn(toggle,1);row.Children.Add(toggle);
-                void Refresh()
-                {
-                    bool on=Store.Eq.Equals(f.Value,f.Choices()[0]);
-                    toggle.Foreground=on?Pale:Grey;toggle.BorderBrush=f.Changed?Gold:Line;
-                    toggle.Background=on?ColorOf("#193934"):Deep;toggle.Content=on?"●   已开启":"○   已关闭";
-                }
-                combo.SelectionChanged+=(_,_)=>Refresh();toggle.GotKeyboardFocus+=(_,_)=>Inspect(f);Refresh();
+                var toggle=SwitchInput(combo,Caption(f),f.Choices()[0],f.Choices()[1]);
+                Grid.SetColumn(toggle,1);row.Children.Add(toggle);
+                toggle.GotKeyboardFocus+=(_,_)=>Inspect(f);
             }
             else if(combo.Items.Count>12)
             {
-                var b=Tool("⌕",()=>Choose(f,combo));b.ToolTip="按中文、代号或使用者查找";b.FontSize=21;Extra(b);
+                var b=Tool("",()=>Choose(f,combo));b.Content=null;SetSymbol(b,"Search");
+                b.ToolTip="按中文、代号或使用者查找";Extra(b);
             }
             return;
         }
@@ -110,55 +104,101 @@ internal partial class Editor
     static bool ColorTriplet(Field f)=>Contains(f.Key,"Color")&&f.Original.Split(',') is {Length:3} parts&&parts.All(s=>byte.TryParse(s,out _));
     void Choose(Field f,ComboBox combo)
     {
-        var panel=new DockPanel();var window=Dialog("查找 · "+Caption(f),panel,485,536);
-        var query=new TextBox{Height=36,Tag="中文、代号、使用对象"};
-        DockPanel.SetDock(query,Dock.Top);panel.Children.Add(query);
-        var list=new ListBox{Background=Deep,BorderThickness=new Thickness(0),Foreground=Ink};
-        void Accept(){if(list.SelectedItem is Choice c){combo.SelectedValue=c.Code;window.Close();}}
-        var accept=Tool("使用所选项",Accept);DockPanel.SetDock(accept,Dock.Bottom);panel.Children.Add(accept);
-        panel.Children.Add(list);
+        var panel=new DockPanel();var window=Dialog("查找  /  "+Caption(f),panel,552,605,"Search");
+        var query=new TextBox{Height=36,Tag="搜索中文、代号或使用对象",Margin=new Thickness(0,0,0,11)};
+        DockAt(panel,query,Dock.Top);
+        var list=new ListBox{Background=Brushes.Transparent,BorderThickness=new Thickness(0),Foreground=Ink,
+            ItemTemplate=(DataTemplate)FindResource("ChoiceItem")};
+        ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
+        VirtualizingPanel.SetVirtualizationMode(list,VirtualizationMode.Recycling);
+        var count=Note("",Grey);
         var choices=combo.Items.Cast<Choice>().Select(c=>{
             var target=Store.Link(f.Key) is {} g?data.Index.Get(g,c.Code):null;
             var names=target==null?"":string.Join("、",data.Index.In(target).Select(e=>e.From.Display).Distinct());
-            return new Choice(c.Code,c.Label+(names==""?"":"\n使用者   "+names));
+            return new {c.Code,Title=c.Label,Detail=names==""?"":"使用者   "+names};
         }).ToArray();
-        void FilterChoices(){list.ItemsSource=choices.Where(c=>Contains(c.Label+" "+c.Code,query.Text.Trim())).ToList();list.SelectedIndex=0;}
-        query.TextChanged+=(_,_)=>FilterChoices();list.MouseDoubleClick+=(_,_)=>Accept();
-        window.KeyDown+=(_,e)=>{if(e.Key==Key.Enter)Accept();};
+        var matches=choices;
+        void Accept()
+        {
+            if(list.SelectedIndex<0)return;
+            combo.SelectedValue=matches[list.SelectedIndex].Code;
+            window.Close();
+        }
+        var accept=DialogActions(window,panel,"使用所选项",Accept,note:count);
+        panel.Children.Add(list);
+        void FilterChoices()
+        {
+            string keyword=query.Text.Trim();
+            matches=choices.Where(c=>Contains(c.Title+" "+c.Detail+" "+c.Code,keyword)).ToArray();
+            list.ItemsSource=matches;
+            int i=Array.FindIndex(matches,c=>Store.Eq.Equals(c.Code,f.Value));
+            list.SelectedIndex=matches.Length==0?-1:Math.Max(i,0);
+            if(list.SelectedItem!=null)list.ScrollIntoView(list.SelectedItem);
+            count.Text=matches.Length==0?"没有找到匹配项":$"共 {matches.Length} 项";
+            accept.IsEnabled=matches.Length>0;
+        }
+        query.TextChanged+=(_,_)=>FilterChoices();
+        query.PreviewKeyDown+=(_,e)=>{
+            if(e.Key is not (Key.Down or Key.Up)||matches.Length==0)return;
+            list.SelectedIndex=Math.Clamp(list.SelectedIndex+(e.Key==Key.Down?1:-1),0,matches.Length-1);
+            list.ScrollIntoView(list.SelectedItem);e.Handled=true;
+        };
+        list.MouseDoubleClick+=(_,e)=>{if(ItemsControl.ContainerFromElement(list,e.OriginalSource as DependencyObject) is ListBoxItem)Accept();};
+        window.KeyDown+=(_,e)=>{if(e.Key==Key.Enter&&e.OriginalSource is not Button){e.Handled=true;Accept();}};
         window.Loaded+=(_,_)=>query.Focus();FilterChoices();window.ShowDialog();
     }
     void Components(Field f,TextBox box,bool rgb)
     {
-        var panel=new StackPanel();var w=Dialog(Caption(f),panel,420,345);
-        var chip=new Border{Height=34,CornerRadius=new CornerRadius(4),Margin=new Thickness(0,0,0,6)};panel.Children.Add(chip);
+        var body=new DockPanel();
+        var w=Dialog(Caption(f),body,482,424,rgb?"Art":"Cube");
+        var panel=new StackPanel();
+        var chip=new Border{Height=52,CornerRadius=new CornerRadius(6),Margin=new Thickness(0,0,0,10),Background=ThemeBrush("Raised")};
+        panel.Children.Add(chip);
         var values=f.Value.Split(',');var inputs=new List<TextBox>();
-        var error=Note("",Gold);
-        void Paint()
+        var error=Note("",ThemeBrush("Error"));
+        var swatch=new TextBlock{FontFamily=new FontFamily("Consolas"),FontSize=16,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+        if(rgb)chip.Child=swatch;
+        else chip.Child=new TextBlock{Text="局部坐标    ·    前、左、高",Foreground=Blue,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(14,0,0,0)};
+        void PaintChip()
         {
-            if(rgb&&inputs.Count==3&&inputs.All(x=>byte.TryParse(x.Text,out _)))
-                chip.Background=new SolidColorBrush(Color.FromRgb(byte.Parse(inputs[0].Text),byte.Parse(inputs[1].Text),byte.Parse(inputs[2].Text)));
-            if(!rgb)chip.Child=Note("局部坐标    ·    前、左、高",Pale);
+            if(!rgb || inputs.Count!=3)return;
+            if(!inputs.All(x=>byte.TryParse(x.Text,out _))){swatch.Text="";return;}
+            byte r=byte.Parse(inputs[0].Text),g=byte.Parse(inputs[1].Text),b=byte.Parse(inputs[2].Text);
+            chip.Background=new SolidColorBrush(Color.FromRgb(r,g,b));
+            swatch.Text=$"#{r:X2}{g:X2}{b:X2}";
+            swatch.Foreground=r*.299+g*.587+b*.114>147?Brushes.Black:Brushes.White;
         }
         for(int i=0;i<3;i++)
         {
-            var row=new DockPanel{Margin=new Thickness(0,4,0,4)};
-            row.Children.Add(Note((rgb?"红绿蓝":"前左高")[i]+"    ",Blue,15));
-            var t=new TextBox{Text=i<values.Length?values[i]:"0",Height=34,Width=rgb?89:280};
-            inputs.Add(t);row.Children.Add(t);
+            var row=new DockPanel{Margin=new Thickness(0,5,0,5)};
+            string label=(rgb?"红绿蓝":"前左高")[i].ToString();
+            var title=Note(label,Ink,15);title.Width=40;title.VerticalAlignment=VerticalAlignment.Center;
+            row.Children.Add(title);
+            var t=new TextBox{Text=i<values.Length?values[i]:"0",Height=35};
+            System.Windows.Automation.AutomationProperties.SetName(t,label);
+            inputs.Add(t);
             if(rgb)
             {
+                t.Width=78;DockAt(row,t,Dock.Right);
                 var s=new Slider{Minimum=0,Maximum=255,Value=byte.TryParse(t.Text,out var n)?n:0,IsSnapToTickEnabled=true,
-                    Margin=new Thickness(13,0,4,0),Style=(Style)FindResource("WeatherSlider")};
+                    Margin=new Thickness(4,0,16,0),Style=(Style)FindResource("WeatherSlider")};
                 row.Children.Add(s);s.ValueChanged+=(_,_)=>t.Text=FormatNumber(s.Value);
-                t.TextChanged+=(_,_)=>{if(byte.TryParse(t.Text,out var v))s.Value=v;Paint();};
+                t.TextChanged+=(_,_)=>{if(byte.TryParse(t.Text,out var v))s.Value=v;PaintChip();};
             }
+            else row.Children.Add(t);
             panel.Children.Add(row);
         }
-        Paint();
-        panel.Children.Add(Tool("应用到当前参数",()=>{
-            try{box.Text=f.Check(string.Join(",",inputs.Select(t=>t.Text.Trim())));w.Close();}
+        PaintChip();
+        var accept=DialogActions(w,body,"应用到当前参数",()=>{
+            try
+            {
+                if(rgb&&inputs.Any(b=>!byte.TryParse(b.Text,out _)))throw new ArgumentException("颜色分量需要填写 0 到 255 的整数。");
+                box.Text=f.Check(string.Join(",",inputs.Select(t=>t.Text.Trim())));w.Close();
+            }
             catch(ArgumentException ex){error.Text=ex.Message;}
-        }));
-        panel.Children.Add(error);w.ShowDialog();
+        });
+        accept.IsDefault=true;
+        panel.Children.Add(error);
+        body.Children.Add(ScrollBody(panel));w.ShowDialog();
     }
 }

@@ -57,30 +57,43 @@ internal partial class Editor
         Rows.ScrollToVerticalOffset(offset);
         Status.Text=(forward?"已重做  ":"已撤销  ")+e.Title;
     }
-    Window Dialog(string title,UIElement body,double width=470,double height=460)
-    {
-        var window=new Window{Owner=this,Title="NEX  /  "+title,WindowStartupLocation=WindowStartupLocation.CenterOwner,
-            Background=Deep,Foreground=Ink,Width=width,Height=height,MinWidth=340,MinHeight=225,
-            FontFamily=FontFamily,FontSize=14,Content=new Border{Padding=new Thickness(18),Child=body},Resources=Resources};
-        window.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape)window.Close();};
-        return window;
-    }
     void ShowHistory()
     {
-        var panel=new StackPanel();
-        var w=Dialog("操作记录",new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
-        panel.Children.Add(Note("本次载入以来   ·   最近 150 步   ·   输出后清空",Gold));
-        var actions=new UniformGrid{Rows=1};
-        actions.Children.Add(Tool("↶  撤销",()=>{w.Close();Travel(false);}));
-        actions.Children.Add(Tool("↷  重做",()=>{w.Close();Travel(true);}));
-        panel.Children.Add(actions);
-        foreach(var e in redo.AsEnumerable().Reverse())panel.Children.Add(Note("可重做   "+e.Title,Grey));
-        foreach(var e in undo.AsEnumerable().Reverse())
+        var body=new DockPanel();
+        var window=Dialog("操作记录",body,548,566,"History");
+        var actions=new DockPanel{Margin=new Thickness(0,0,0,12)};
+        DockAt(body,actions,Dock.Top);
+        var count=Note("",Grey);count.VerticalAlignment=VerticalAlignment.Center;
+        var forward=CommandButton("重做",()=>Travel(true));
+        var back=CommandButton("撤销",()=>Travel(false));
+        SetSymbol(forward,"Redo");SetSymbol(back,"Undo");
+        DockAt(actions,forward,Dock.Right);DockAt(actions,back,Dock.Right);actions.Children.Add(count);
+        var note=Note("保留最近 150 步，正式输出或重新载入后清空。",Grey);
+        note.Margin=new Thickness(0,14,0,0);DockAt(body,note,Dock.Bottom);
+        var list=new StackPanel();
+        body.Children.Add(ScrollBody(list));
+        void RefreshList()
         {
-            panel.Children.Add(Note(e.Title,Blue,15));
-            if(e.Target!=null)panel.Children.Add(Note(Show(e.Target,e.From)+"   →   "+Show(e.Target,e.To)));
+            back.IsEnabled=undo.Count>0;forward.IsEnabled=redo.Count>0;
+            count.Text=$"已执行 {undo.Count} 步  ·  已撤销 {redo.Count} 步";
+            list.Children.Clear();
+            void Section(List<Edit> source,string title,Brush color)
+            {
+                if(source.Count==0)return;
+                list.Children.Add(Note(title,color,14));
+                foreach(var e in source.AsEnumerable().Reverse())
+                {
+                    var info=new StackPanel();
+                    info.Children.Add(Note(e.Title,Ink,15));
+                    if(e.Target!=null)info.Children.Add(Note(Show(e.Target,e.From)+"    →    "+Show(e.Target,e.To),Grey));
+                    list.Children.Add(new Border{BorderThickness=new Thickness(0,0,0,1),BorderBrush=Line,Child=info,Padding=new Thickness(0,5,8,5)});
+                }
+            }
+            Section(undo,"最近操作",Pale);Section(redo,"可重做",Blue);
+            if(undo.Count+redo.Count==0)list.Children.Add(Note("本次还没有编辑记录。",Grey,15));
         }
-        w.ShowDialog();
+        forward.Click+=(_,_)=>RefreshList();back.Click+=(_,_)=>RefreshList();
+        RefreshList();window.ShowDialog();
     }
     void ApplyBatch(string name,IEnumerable<(Field Field,string Value)> updates)
     {
@@ -112,51 +125,43 @@ internal partial class Editor
         var fields=p.Fields.Where(f=>f.Weather==null).GroupBy(f=>f.Key).Where(g=>g.Count()==1).Select(g=>g.Single()).ToList();
         if(fields.Count==0)return;
         var root=new DockPanel();
-        var w=Dialog("批量修改 · "+GroupName(p.Group),root,520,600);
-        var controls=new StackPanel();
-        DockPanel.SetDock(controls,Dock.Top);root.Children.Add(controls);
-        controls.Children.Add(Note("勾选目标后统一赋值。可在改动预览中整批撤销。",Pale));
-        var choice=new ComboBox{Height=35,ItemsSource=fields.Select(f=>new Choice(f.Key,Caption(f))).ToList()};
-        controls.Children.Add(choice);
-        var value=new TextBox{Height=36,Margin=new Thickness(0,7,0,7)};
-        var opts=new ComboBox{Height=36,SelectedValuePath="Code",Margin=value.Margin};
-        controls.Children.Add(value);controls.Children.Add(opts);
-        var query=new TextBox{Height=35,Tag="筛选单位或代号"};
-        controls.Children.Add(query);
-        var list=new StackPanel();
-        var targets=new Dictionary<CheckBox,Field>();
-        var apply=Tool("预览这批改动",()=>{w.DialogResult=true;});
-        DockPanel.SetDock(apply,Dock.Bottom);root.Children.Add(apply);
-        root.Children.Add(new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+        var w=Dialog("批量修改  /  "+GroupName(p.Group),root,588,660,"Grid");
+        var controls=new UniformGrid{Rows=1,Margin=new Thickness(0,0,0,8)};
+        DockAt(root,controls,Dock.Top);
+        var first=new StackPanel{Margin=new Thickness(0,0,6,0)};
+        var second=new StackPanel{Margin=new Thickness(6,0,0,0)};
+        first.Children.Add(DialogLabel("修改属性"));second.Children.Add(DialogLabel("统一设为"));
+        var choice=new ComboBox{Height=36,ItemsSource=fields.Select(f=>new Choice(f.Key,Caption(f))).ToList()};
+        var value=new TextBox{Height=36};
+        var opts=new ComboBox{Height=36,SelectedValuePath="Code"};
+        first.Children.Add(choice);second.Children.Add(value);second.Children.Add(opts);
+        controls.Children.Add(first);controls.Children.Add(second);
+        var selection=new TargetPicker(this,root,w,"预览改动");
         void Build()
         {
+            if(choice.SelectedIndex<0)return;
             var f=fields[choice.SelectedIndex];
             var options=data.Options(f);
             opts.ItemsSource=options.Append(f.Value).Distinct().Select(s=>new Choice(s,Show(f,s))).ToList();
             opts.SelectedValue=f.Value;value.Text=f.Value;
-            opts.Visibility=options.Length>0?Visibility.Visible:Visibility.Collapsed;
-            value.Visibility=options.Length==0?Visibility.Visible:Visibility.Collapsed;
-            targets.Clear();list.Children.Clear();
+            opts.Visibility=ShowIf(options.Length>0);
+            value.Visibility=ShowIf(options.Length==0);
+            var targets=new List<PickRow>();
             foreach(var peer in Peers(p))
             {
                 var found=peer.Fields.Where(x=>x.Key==f.Key&&x.Weather==null&&x.File.Name==f.File.Name).ToArray();
                 if(found.Length!=1)continue;
                 var target=found[0];
-                var cb=new CheckBox{Tag=peer.Detail,IsChecked=peer==p,Foreground=Ink,Padding=new Thickness(6,2,4,4),Margin=new Thickness(2,5,0,1),
-                    Content=peer.Display+"     ·     "+Show(target,target.Value)};
-                targets[cb]=target;list.Children.Add(cb);
+                targets.Add(new(target,peer.Display,rawView?peer.Code:"",Show(target,target.Value),peer==p)
+                    {Searchable=peer.Detail+" "+peer.Display+" "+peer.Code});
             }
-            SearchTargets();
+            selection.Set(targets);
         }
-        void SearchTargets()
-        {
-            foreach(var cb in targets.Keys)cb.Visibility=Contains((string)cb.Tag,query.Text.Trim())?Visibility.Visible:Visibility.Collapsed;
-        }
-        choice.SelectionChanged+=(_,_)=>Build();query.TextChanged+=(_,_)=>SearchTargets();
+        choice.SelectionChanged+=(_,_)=>Build();
         choice.SelectedIndex=Math.Max(0,fields.IndexOf(activeHelp!));
         if(w.ShowDialog()!=true)return;
         string v=opts.Visibility==Visibility.Visible?(string)opts.SelectedValue:value.Text;
-        ApplyBatch("批量修改",targets.Where(t=>t.Key.IsChecked==true).Select(t=>(t.Value,v)));
+        ApplyBatch("批量修改",selection.Selection.Select(f=>(f,v)));
     }
     Dictionary<string,string> Patch()
     {

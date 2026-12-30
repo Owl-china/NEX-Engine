@@ -8,7 +8,11 @@ namespace Nex.App;
 
 internal sealed class MainMenuScene
 {
-    private enum Page { Home, Labs, Preferences, About, Exit }
+    private enum Page { Home, Labs, Preferences, About, Exit, Keys }
+    private readonly OrbitalConsole orbit=new(ConsoleProfile.Active);
+    private bool relief=ConsoleProfile.Active.StartInRelief;
+    private float reveal;
+    private bool Orbital=>!LabPage && !relief && setup==null;
     private Page page;
     private readonly OpsKeys keys=new();
     // 图钉和文字共用一套入口。首页保留实验室原来的北部山口图钉。
@@ -18,6 +22,8 @@ internal sealed class MainMenuScene
         new("战役行动","CAMPAIGN ARCHIVE",1,MenuAction.OpenCampaign),
         new("实验室","LABORATORY",2)
     ];
+    private static readonly string[] Labels=Array.ConvertAll(Home,e=>e.Label);
+    private static readonly string[] Codes=Array.ConvertAll(Home,e=>e.Subtitle);
     private static readonly Entry[] Lab=[
         new(WeatherLabMap.DisplayName,"PROVING GROUND",0,MenuAction.OpenProvingGround,'4'),
         new("性能测试","STRESS TEST",1,MenuAction.OpenPerfTest),
@@ -72,6 +78,8 @@ internal sealed class MainMenuScene
     private void Open(Page p)
     {
         if(p==Page.Preferences) Ra2Game.RefreshGraphicsSettings();
+        if(p==Page.Keys) CommandSettings.Editor=new KeyboardEditor(KeyBindings.Current);
+        if(page==Page.Labs && p==Page.Home) reveal=0;
         page=p;selected=0;highlight=0;Status=null;
     }
     public MenuAction Update(InputState input,float delta,int width,int height)
@@ -89,7 +97,17 @@ internal sealed class MainMenuScene
             ReadyFrontier=draft;
             return draft.Action;
         }
-        camera.Update(g,input,delta,clock,page is Page.Home or Page.Labs,true);
+        if(reveal>0)reveal=Math.Max(0,reveal-delta);
+        if(!Orbital)camera.Update(g,input,delta,clock,page is Page.Home or Page.Labs,true);
+        if(page==Page.Keys)
+        {
+            if(CommandSettings.Editor==null||CommandSettings.Editor.Update(g,input))
+            {
+                CommandSettings.Editor=null;
+                Open(Page.Home);
+            }
+            return MenuAction.None;
+        }
         bool click=input.LeftPressed,esc=keys[Key.Escape],enter=keys[13];
         if(page==Page.Preferences)
         {
@@ -102,7 +120,41 @@ internal sealed class MainMenuScene
             if(esc||enter||click&&g.Hit(g.W/2-247,g.H/2+57,235,54))Open(Page.Home);
             return MenuAction.None;
         }
-        if(esc){Open(LabPage?Page.Home:Page.Exit);return MenuAction.None;}
+        if(!orbit.Transferring)
+        {
+            if(keys['1'])return MenuAction.OpenSkirmish;
+            if(keys['2'])return MenuAction.OpenCampaign;
+            foreach(var entry in Lab)
+                if(entry.Shortcut!=0 && keys[entry.Shortcut])return entry.Action;
+        }
+        if(Orbital)
+        {
+            int target=orbit.Update(g,input,keys,delta,CommandSettings.Motion);
+            if(target<0)return MenuAction.None;
+            if(target<Home.Length)
+            {
+                var destination=Home[target].Action;
+                if(destination!=MenuAction.None)return destination;
+                Open(Page.Labs);
+                reveal=ConsoleProfile.Active.Transfer*.52f;
+            }
+            else switch(target)
+            {
+                case OrbitalConsole.Table:relief=true;Open(Page.Home);reveal=ConsoleProfile.Active.Transfer*.52f;break;
+                case OrbitalConsole.Settings:Open(Page.Preferences);break;
+                case OrbitalConsole.Keyboard:Open(Page.Keys);break;
+                case OrbitalConsole.About:Open(Page.About);break;
+                case OrbitalConsole.Exit:Open(Page.Exit);break;
+            }
+            return MenuAction.None;
+        }
+        if(esc || click && g.Hit(g.W-239,94,181,44))
+        {
+            if(!LabPage || !esc)relief=false;
+            Open(Page.Home);
+            orbit.Reset();
+            return MenuAction.None;
+        }
         int hit=Hit(g);
         if(hit>=0&&(click||lastX!=-1&&(input.MouseX!=lastX||input.MouseY!=lastY)))selected=hit;
         lastX=input.MouseX;lastY=input.MouseY;
@@ -110,10 +162,6 @@ internal sealed class MainMenuScene
         if(keys[Key.Up]||keys[Key.Left])selected=(selected+count-1)%count;
         if(keys[Key.Down]||keys[Key.Right])selected=(selected+1)%count;
         if(selected<Entries.Length)highlight+= (selected-highlight)*(CommandSettings.Motion?1-MathF.Exp(-delta*17):1);
-        if(keys['1'])return MenuAction.OpenSkirmish;
-        if(keys['2'])return MenuAction.OpenCampaign;
-        foreach(var entry in Lab)
-            if(entry.Shortcut!=0 && keys[entry.Shortcut])return entry.Action;
         if(!enter&&!(click&&hit>=0))return MenuAction.None;
         CommandSettings.Signal();
         if(selected>=Entries.Length)
@@ -128,6 +176,21 @@ internal sealed class MainMenuScene
     public void Draw(SpriteRenderer renderer,InputState input,int width,int height)
     {
         var g=new OpsCanvas(input,width,height,renderer);
+        if(Orbital)orbit.Draw(g,clock,Labels,Codes);
+        else DrawTable(g);
+        if(setup!=null)return;
+        if(page==Page.Keys){CommandSettings.Editor?.Draw(g);return;}
+        if(!string.IsNullOrEmpty(Status))
+        {
+            g.Box(68,g.H-138,g.W-136,37,Night,.96f);
+            g.Text(Status,74,g.H-133,17,Red,max:g.W-150);
+        }
+        DrawPopup(g);
+        if(reveal>0 && CommandSettings.Motion)
+            OrbitalArt.Transfer(g,1-reveal/(ConsoleProfile.Active.Transfer*.52f),true);
+    }
+    private void DrawTable(OpsCanvas g)
+    {
         OperationsArt.Background(g,camera,clock,setup!=null);
         if(setup!=null){setup.Draw(g);return;}
         var c=LabPage?Ice:CommandSettings.Accent;
@@ -181,7 +244,11 @@ internal sealed class MainMenuScene
         if(CommandSettings.Motion)
             g.Text("右键拖动   转动沙盘       滚轮   缩放       T   地形扫描",g.W-60,g.H-96,13,Mist,1,1);
         g.Text("4   "+WeatherLabMap.DisplayName+"     6   "+FrontierMap.DisplayName+"     7   "+FrontierVolcano.Name+"     ↑ ↓   选择     ENTER   确认     ESC   返回",g.W-60,g.H-69,14,Mist,1,1);
-        if(!string.IsNullOrEmpty(Status))g.Text(Status,74,g.H-126,17,Red,max:g.W-150);
+        g.Option("返回指挥部",g.W-239,94,181,44,false,Ice,16);
+    }
+    private void DrawPopup(OpsCanvas g)
+    {
+        var c=CommandSettings.Accent;
         if(page==Page.Preferences)CommandSettings.Draw(g);
         if(page is Page.Exit or Page.About)
         {

@@ -207,10 +207,12 @@ public sealed partial class Ra2Game
         foreach (var label in _unitLabels)
         {
             var unit = label.Unit;
-            bool ownSelection = label.Selected && unit.Owner == PlayerOwner;
-            if (!ownSelection && unit.Rank == 0) continue;
-            var bar = LayoutUnitBar(unit);
-            if (ownSelection) DrawSelectedUnitLabels(unit, bar);
+            bool showHealth = label.Selected && (unit.Owner == PlayerOwner || unit.IsWildlife);
+            if (!showHealth && unit.Rank == 0) continue;
+            var bar = unit.IsWildlife
+                ? UnitBarStyle.Active.Place(unit, (label.X,label.Y), Zoom, 0, TileHeight)
+                : LayoutUnitBar(unit);
+            if (showHealth) DrawSelectedUnitLabels(unit, bar);
             if (unit.Rank > 0)
             {
                 var (x, y) = RankPosition(unit, bar);

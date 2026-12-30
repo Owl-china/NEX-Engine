@@ -12,11 +12,14 @@ internal sealed class Shoreline
 {
     internal const int N = SeaWaves.Steps;
     internal readonly record struct Point(float Distance, float Weight, float Exposure = 0,
-        byte WallMask = 0, byte WaterMask = 0, byte BaseWater = 0)
+        byte WallMask = 0, byte WaterMask = 0, byte BaseWater = 0, byte Direction = 0)
     {
         public float Wall => WallMask / 255f;
         public float Water => WaterMask / 255f;
         public float WetBase => BaseWater / 255f;
+        // Two signed slopes in the last padding byte. Zero denotes a flat bed.
+        public System.Numerics.Vector2 Offshore => Direction==0 ? default :
+            new(((Direction&15)-8)/7f,((Direction>>4)-8)/7f);
     }
     private readonly int _size;
     private readonly float[] _cover;
@@ -388,6 +391,9 @@ internal sealed class Shoreline
         for (var j = 0; j < 4; j++)
         for (var i = 0; i < 4; i++)
             controls[j*4+i] = Corner(x+i-1, y+j-1, level).Distance;
+        // Central differences at the four shared corners, before erosion noise.
+        // No per-tile normal and no clamped samples along the edge of a patch.
+        static int Slope(float d) => 8+(int)MathF.Round(Math.Clamp(d*4.5f,-7,7));
         bool wallCell = _walls.Contains(y*_size+x);
         var patch = new Point[(N+1)*(N+1)];
         for (var i = 0; i <= N; i++)
@@ -455,8 +461,13 @@ internal sealed class Shoreline
                 // Where the tidal mask fades out, both sides must fall back to
                 // the same still water coverage, including a diagonal wet corner.
                 byte wetBase=(byte)(Bilinear(a.BaseWater,b.BaseWater,c.BaseWater,d.BaseWater,u,v)+.5f);
+                int nx=Slope(Bilinear(controls[6]-controls[4],controls[7]-controls[5],
+                    controls[10]-controls[8],controls[11]-controls[9],u,v));
+                int ny=Slope(Bilinear(controls[9]-controls[1],controls[10]-controls[2],
+                    controls[13]-controls[5],controls[14]-controls[6],u,v));
                 patch[j*(N+1)+i] = new Point(dist, weight, exposure,
-                    (byte)(wall*255+.5f),wall>0 ? (byte)(Channel(tx,ty,level)*255+.5f) : (byte)0,wetBase);
+                    (byte)(wall*255+.5f),wall>0 ? (byte)(Channel(tx,ty,level)*255+.5f) : (byte)0,wetBase,
+                    (byte)(nx|(ny<<4)));
             }
         }
         return patch;

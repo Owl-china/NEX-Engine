@@ -11,6 +11,7 @@ public sealed class InfantryRule
     public float MaxHp;
 #if NEX_BETA
     public bool Wildlife { get; internal set; }
+    public bool Targetable { get; internal set; } = true;
 #endif
 
     /// <summary>移动速度（格/秒），由原版 Speed 换算而来。</summary>
@@ -192,6 +193,8 @@ public static class InfantryRules
 #if NEX_BETA
         if (UnitRules.TryParseFlag(section, "Wildlife", out var wildlife))
             rule.Wildlife = wildlife;
+        if (UnitRules.TryParseFlag(section, "Targetable", out var targetable))
+            rule.Targetable = targetable;
 #endif
         if (TryFloat(section, "Strength", out var strength))
             rule.MaxHp = strength;

@@ -762,7 +762,9 @@ public sealed partial class GameWorld
     // They share the world damage pass, including its spatial index for large battles.
     public const int NeutralOwner = -1;
     private readonly List<Unit> _neutralInfantry = new();
-    private int _nextNeutralId = -1;
+    // -1 is reserved for UI selections without a target. Swap removal keeps the list dense.
+    private readonly Dictionary<int,Unit> _neutralById = new();
+    private int _nextNeutralId = -2;
     public IReadOnlyList<Unit> NeutralInfantry => _neutralInfantry;
     public IEnumerable<Unit> AllUnits => _units.Concat(_neutralInfantry);
     private int BlastTargetCount => _units.Count + _neutralInfantry.Count;
@@ -776,6 +778,8 @@ public sealed partial class GameWorld
         _neutralInfantry[index] = tail;
         tail.NeutralIndex = index;
         _neutralInfantry.RemoveAt(_neutralInfantry.Count - 1);
+        _neutralById.Remove(unit.Id);
+        _selection.Remove(unit);
         unit.NeutralIndex = -1;
     }
 #else
@@ -1355,12 +1359,14 @@ public sealed partial class GameWorld
 #if NEX_BETA
         // 音效层按武器段名挑开火声；步兵与载具的主武器名字来源不同，这里统一记账
         unit.ConfigureWeaponName(vehicleRule?.PrimaryWeapon ?? infantryRule?.PrimaryWeapon);
+        unit.Targetable = infantryRule?.Targetable ?? true;
         if (wildlife)
         {
             unit.IsWildlife = true;
             unit.InitializeAbilities();
             unit.NeutralIndex = _neutralInfantry.Count;
             _neutralInfantry.Add(unit);
+            _neutralById.Add(unit.Id,unit);
             return unit;
         }
 #endif
@@ -6580,6 +6586,7 @@ public sealed partial class GameWorld
         if (shooter is null || shooter.IsDead || !target.IsDead || shooter.Owner == target.Owner)
             return;
 #if NEX_BETA
+        if (target is Unit { IsWildlife:true } animal && animal.Ability?.Flag("Insignificant")==true) return;
         if(CreditKill(shooter,target)) return;
 #endif
         if(target is Unit)shooter.RegisterKill();
@@ -10631,7 +10638,10 @@ public sealed partial class GameWorld
 
     private Unit? FindUnit(int id)
     {
-        // IDs start at zero. Spawns append and removals preserve order.
+#if NEX_BETA
+        if (id < 0) return _neutralById.GetValueOrDefault(id);
+#endif
+        // Army IDs start at zero. Spawns append and removals preserve order.
         if ((uint)id < (uint)_units.Count && _units[id].Id == id) return _units[id];
         int lo = 0, hi = _units.Count - 1;
         while (lo <= hi)

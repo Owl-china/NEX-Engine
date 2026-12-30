@@ -110,6 +110,10 @@ internal partial class Editor
     readonly Dictionary<string,List<Field>> groupFields=[];
     readonly Dictionary<string,Button> groupButtons=[];
     bool IsFolded(string name)=>Filter.Text.Length==0&&!pinsOnly&&folded.Contains(name);
+    static readonly Dictionary<string,string> AiGroups=Catalog.ReadNames("AiGroups");
+    // Order the AI categories by first appearance in the same metadata table.
+    static readonly Dictionary<string,int> AiGroupOrder=AiGroups.Values.Distinct()
+        .Select((name,index)=>(name,index)).ToDictionary(x=>"§"+x.name,x=>x.index);
     string GroupFor(Field f)
     {
         if(f.Layout)return "常用属性";
@@ -117,6 +121,11 @@ internal partial class Editor
         if(f.Naval is {} naval)return naval.Group;
         if(f.File.Name==Nex.Core.VolcanoTuning.FileName)return VolcanoPanel.Group(f);
         string k=f.Key;
+        if(f.Module=="AI")
+        {
+            int dot=k.IndexOf('.');
+            return AiGroups.GetValueOrDefault(dot<0?k:k[..dot],"其他指挥参数");
+        }
         if(k is "BuildTimeSeconds" or "DeploySeconds" or "Strength" or "Cost" or "Speed" or "Armor" or "Primary" or "Secondary" or "Sight" or "Power" or "TechLevel" or "Damage" or "Range" or "ROF" or "BuildTimeMultiplier" or "Prerequisite")return "常用属性";
         if(k.Contains("Rotor"))return "旋翼";
         if(k.StartsWith("Flight.")||k is "FlightAltitude" or "JetHeight")return "飞行运动";
@@ -153,7 +162,13 @@ internal partial class Editor
         if(!normal)return entries;
         string Group(EditorEntry e)=>"§"+(e.Tag==p!.Code?GroupFor(e.F):rawView?e.Tag:
             (e.Tag.StartsWith("共享")?"共享 · ":"关联 · ")+SectionName(e.F));
-        var groups=entries.GroupBy(Group).OrderBy(g=>g.First().Tag!=p!.Code?3:g.Key=="§高级参数"?2:g.Key=="§常用属性"&&!movement?0:1);
+        int Priority(IGrouping<string,EditorEntry> group)
+        {
+            if(group.First().Tag!=p!.Code)return 100;
+            if(p.Module=="AI")return AiGroupOrder.GetValueOrDefault(group.Key,AiGroupOrder.Count);
+            return group.Key=="§高级参数"?2:group.Key=="§常用属性"&&!movement?0:1;
+        }
+        var groups=entries.GroupBy(Group).OrderBy(Priority);
         List<EditorEntry> result=[];
         foreach(var group in groups)
         {
@@ -203,7 +218,8 @@ internal partial class Editor
         foreach(var (group,b) in groupButtons)UpdateGroup(group,b);
         Star.IsEnabled=studioPage!=null&&!preview;
         bool fav=studioPage!=null&&library.Stars.Contains(PageId(studioPage));
-        Star.Content=fav?"★ 已藏":"☆ 收藏";Star.Foreground=fav?Gold:Ink;
+        Star.ToolTip=fav?"取消收藏当前对象":"收藏当前对象";
+        Star.Foreground=fav?Gold:Grey;Star.Background=fav?ThemeBrush("Selected"):Brushes.Transparent;
         UndoEdit.IsEnabled=undo.Count>0;RedoEdit.IsEnabled=redo.Count>0;
     }
     IEnumerable<string> StudioWarnings(IEnumerable<Field> changed)

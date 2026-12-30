@@ -12,8 +12,9 @@ namespace Nex.Tools;
 public sealed class CardConverter:System.Windows.Data.IValueConverter
 {
     internal Func<Page,bool,object?>? Get;
+    internal Func<Page,Geometry?>? Glyph;
     public object? Convert(object value,Type targetType,object parameter,System.Globalization.CultureInfo culture)=>
-        value is Page p?(parameter as string=="type"?p.Group:Get?.Invoke(p,parameter!=null)):null;
+        value is Page p?(parameter as string=="glyph"?Glyph?.Invoke(p):Get?.Invoke(p,parameter!=null)):null;
     public object ConvertBack(object value,Type targetType,object parameter,System.Globalization.CultureInfo culture)=>throw new NotSupportedException();
 }
 internal partial class Editor
@@ -31,6 +32,8 @@ internal partial class Editor
         string code=Value(art,"Cameo");
         return assets.Icon(code)??assets.Icon(p.Code+"icon")??assets.Icon(ArtId(p)+"icon");
     }
+    Geometry? TypeMark(Page p)=>Actor(p)?Symbol(p.Group switch{
+        "载具"=>"Vehicle","步兵"=>"Infantry","海军"=>"Fleet","飞机"=>"Air",_=>"Station"}):null;
     object? Card(Page p,bool label)
     {
         if(!Actor(p))return label?"":null;
@@ -66,7 +69,8 @@ internal partial class Editor
         {
             bool active=b==(diff?DiffTab:view?VisualTab:links?LinkTab:ScriptTab);
             b.Foreground=active?Gold:Grey;
-            b.Background=active?ColorOf("#362B20"):Brushes.Transparent;
+            b.BorderBrush=active?Gold:Brushes.Transparent;
+            b.Visibility=ShowIf(b.IsEnabled);
         }
         InspectorBody.Children.Clear();
         Inspector.Visibility=diff||view?Visibility.Visible:Visibility.Collapsed;
@@ -87,7 +91,9 @@ internal partial class Editor
         var pick=new ComboBox{ItemsSource=candidates.Select(x=>new Choice(x.Code,x.Display)).ToList(),SelectedIndex=candidates.IndexOf(compare),Height=34};
         pick.SelectionChanged+=(_,_)=>{if(pick.SelectedIndex>=0){compare=candidates[pick.SelectedIndex];DrawInspector();}};
         InspectorBody.Children.Add(pick);
-        InspectorBody.Children.Add(Note("左  "+p.Display+"     /     右  "+compare.Display,Gold));
+        var headers=new UniformGrid{Rows=1,Margin=new Thickness(0,9,0,0)};
+        headers.Children.Add(Note(p.Display,Blue,14));headers.Children.Add(Note(compare.Display,Pale,14));
+        InspectorBody.Children.Add(headers);
         var fields=compare.Fields.ToLookup(f=>f.Key,Store.Eq);
         var matches=Attributes(p).Where(e=>e.Tag==p.Code&&fields[e.F.Key].Count()==1).Select(e=>(a:e.F,b:fields[e.F.Key].Single())).ToList();
         var differences=matches.Where(x=>x.a.Value!=x.b.Value).ToList();
@@ -95,20 +101,49 @@ internal partial class Editor
         foreach(var (a,b) in differences)
         {
             var line=new StackPanel();
-            line.Children.Add(Note(Caption(a),Blue));
+            line.Children.Add(Note(Caption(a),Ink,14));
             var cells=new UniformGrid{Rows=1};
-            cells.Children.Add(Note(Show(a,a.Value),Ink,14));cells.Children.Add(Note(Show(b,b.Value),Pale,14));
+            cells.Children.Add(Note(Show(a,a.Value),Blue,14));cells.Children.Add(Note(Show(b,b.Value),Pale,14));
             line.Children.Add(cells);
-            var block=new Border{Child=line,BorderThickness=new Thickness(0,0,0,1),BorderBrush=Line,Padding=new Thickness(1,3,1,5)};
+            if(Numeric(a.Value,out double x)&&Numeric(b.Value,out double y)&&x>=0&&y>=0&&Math.Max(x,y)>0&&a.Value.EndsWith('%')==b.Value.EndsWith('%'))
+            {
+                // Scales are local to a row. A longer bar represents a larger number, not necessarily a benefit.
+                var bars=new UniformGrid{Rows=1,Margin=new Thickness(0,2,0,4)};
+                foreach(var (number,colour) in new[]{(x,Blue),(y,Pale)})
+                {
+                    var track=new Grid{Height=3,Background=Line,Margin=new Thickness(0,0,9,0)};
+                    double ratio=number/Math.Max(x,y);
+                    track.ColumnDefinitions.Add(new(){Width=new(ratio,GridUnitType.Star)});
+                    track.ColumnDefinitions.Add(new(){Width=new(1-ratio,GridUnitType.Star)});
+                    track.Children.Add(new Border{Background=colour,CornerRadius=new CornerRadius(1.5)});
+                    bars.Children.Add(track);
+                }
+                line.Children.Add(bars);
+            }
+            var block=new Border{Child=line,BorderThickness=new Thickness(0,0,0,1),BorderBrush=Line,Padding=new Thickness(1,5,1,7)};
             InspectorBody.Children.Add(block);
         }
     }
+    static readonly Brush ChartSurface=CreateChartSurface();
+    static Brush CreateChartSurface()
+    {
+        var drawing=new DrawingGroup();
+        using(var dc=drawing.Open())
+        {
+            var glow=new RadialGradientBrush(Color.FromRgb(27,43,57),Color.FromRgb(13,20,28)){RadiusX=.69,RadiusY=.76};
+            dc.DrawRectangle(glow,null,new Rect(0,0,300,200));
+            var grid=new Pen(ColorOf("#184B728D"),.7);
+            for(int x=10;x<300;x+=20)dc.DrawLine(grid,new Point(x,0),new Point(x,200));
+            for(int y=0;y<=200;y+=20)dc.DrawLine(grid,new Point(0,y),new Point(300,y));
+        }
+        var brush=new DrawingBrush(drawing);brush.Freeze();return brush;
+    }
     Canvas Chart(double height)
     {
-        var c=new Canvas{Width=300,Height=height,ClipToBounds=true,Background=ColorOf("#0B131B")};
-        for(int i=0;i<300;i+=20)Stroke(c,i,0,i,height,Line,.55);
-        for(int i=0;i<height;i+=20)Stroke(c,0,i,300,i,Line,.55);
-        InspectorBody.Children.Add(new Viewbox{Child=c,Stretch=Stretch.Uniform,MaxHeight=height*1.55,Margin=new Thickness(0,4,0,7)});
+        var c=new Canvas{Width=300,Height=height,ClipToBounds=true,Background=ChartSurface};
+        var stage=new Border{Background=Deep,BorderBrush=Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(7),
+            Child=new Viewbox{Child=c,Stretch=Stretch.Uniform,MaxHeight=height*1.65},Margin=new Thickness(0,4,0,7)};
+        InspectorBody.Children.Add(stage);
         return c;
     }
     static void Place(Canvas c,UIElement el,double x,double y){Canvas.SetLeft(el,x);Canvas.SetTop(el,y);c.Children.Add(el);}
@@ -122,18 +157,18 @@ internal partial class Editor
     static void Stamp(Canvas c,string text,double x,double y,Brush color)=>Place(c,new TextBlock{Text=text,FontSize=12,Foreground=color},x,y);
     void ModelView(Page p)
     {
-        if(LayoutField(p) is {} layout)
-        {
-            var launch=Tool("素材操作图   ↗",()=>RunAction(()=>OpenLayout(layout)));
-            launch.Foreground=Pale;launch.Background=ColorOf("#153B38");launch.Height=37;
-            InspectorBody.Children.Add(launch);
-        }
         string id=ArtId(p);
         var c=Chart(213);
         bool flying=p.Fields.Any(f=>f.Key is "FlightAltitude" or "Flight.TurnRadius" or "JetHeight");
         double alt=Number(p,"FlightAltitude",Number(p,"JetHeight"));
         var y=flying?120-Math.Clamp(alt,0,8)*7:105;
-        Ring(c,150,171,96,Line,.25).Fill=ColorOf("#9903080C");
+        Ring(c,150,171,99,ColorOf("#304454"),.24).Fill=ColorOf("#6803080C");
+        foreach(int x in new[]{14,286})foreach(int edge in new[]{14,199})
+        {
+            if(edge==14&&x==14&&flying)continue;
+            Stroke(c,x,edge,x+(x==14?9:-9),edge,ColorOf("#536A7E"));
+            Stroke(c,x,edge,x,edge+(edge==14?9:-9),ColorOf("#536A7E"));
+        }
         if(flying)
         {
             Stroke(c,25,175,25,y,Gold);Stroke(c,19,175,31,175,Gold);Stroke(c,19,y,31,y,Gold);
@@ -176,9 +211,17 @@ internal partial class Editor
             slider.ValueChanged+=(_,_)=>{heading=slider.Value;read.Text="朝向 "+heading.ToString("0")+"°";Paint();};
             dock.Children.Add(slider);InspectorBody.Children.Add(dock);
         }
+        if(LayoutField(p) is {} layout)
+        {
+            var launch=Tool("素材操作图",()=>RunAction(()=>OpenLayout(layout)));
+            SetSymbol(launch,"Cube");launch.Foreground=Pale;launch.Background=ThemeBrush("Tint");
+            launch.BorderBrush=ColorOf("#35534F");launch.Height=37;launch.Margin=new Thickness(0,7,0,3);
+            InspectorBody.Children.Add(launch);
+        }
         var options=new UniformGrid{Rows=1};
         options.Children.Add(Tool(outline?"隐藏边界":"显示边界",()=>{outline=!outline;DrawInspector();}));
         if(flying)options.Children.Add(Tool(banked?"平飞姿态":"极限姿态",()=>{banked=!banked;DrawInspector();}));
+        foreach(Button b in options.Children){b.Style=(Style)FindResource("Tool");b.Foreground=Blue;b.Margin=new Thickness(1,3,1,2);}
         InspectorBody.Children.Add(options);
         if(flying)
         {
@@ -204,7 +247,8 @@ internal partial class Editor
         var min=Math.Clamp(Number(p,"MinimumRange"),0,10000);
         var blast=head==null?0:Math.Clamp(Number(head,"CellSpread"),0,10000);
         double unit=Math.Min(20,87/Math.Max(.1,Math.Max(Math.Max(r,min),blast)));
-        InspectorBody.Children.Add(Note(p.Display,Gold,15));
+        var label=Note(p.Display,Ink,15);label.FontWeight=FontWeights.SemiBold;
+        label.Margin=new Thickness(0,13,0,4);InspectorBody.Children.Add(label);
         var c=Chart(204);
         if(r>0)Ring(c,150,100,r*unit,Pale).Fill=ColorOf("#1183E2CF");
         if(min>0)Ring(c,150,100,min*unit,Blue).StrokeDashArray=new(){3,3};

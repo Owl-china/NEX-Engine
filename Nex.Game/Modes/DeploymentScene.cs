@@ -27,7 +27,7 @@ internal sealed class MapSelectScene
     private static readonly string[] Missions=["月背回声","冻土防线","白夜封锁","沙海之眼","无声街区","钢铁走廊","远城破晓","灼热边界","林海伏击","断电时刻","静默突围","暮色长街","狭路交锋","终局信号"];
     private static readonly string[] Prefix=["苍鹰","雷霆","零点","利刃","风暴","赤焰","极光","晨星","长弓","暗影","铁幕","猎隼","深蓝","烽火","银翼","孤狼"];
     private static readonly string[] Suffix=["前哨","防线","交锋","走廊","封锁","突袭","据点","边境","警戒","哨站","阵地","战线"];
-    private static readonly (float X,float Y)[] Nodes=[(.46f,.55f),(.61f,.34f),(.52f,.78f),(.35f,.30f),(.665f,.675f),(.406f,.812f)];
+    private readonly CampaignOrbit? orbit;
     private static readonly string[] Levels=["简单","中等","困难","噩梦"];
     public Faction SelectedFaction { get;set; }
     public AiDifficulty SelectedDifficulty { get;set; }
@@ -42,6 +42,7 @@ internal sealed class MapSelectScene
         Catalog=catalog;campaign=mode==MapSelectMode.Campaign;
         source=campaign?catalog.CampaignMaps:catalog.SkirmishMaps;
         SelectedFaction=faction;SelectedDifficulty=difficulty;
+        if(campaign)orbit=new CampaignOrbit(source,ConsoleProfile.Active);
         titles=new string[source.Count];codes=new string[source.Count];
         for(int i=0;i<source.Count;i++)
         {
@@ -65,20 +66,22 @@ internal sealed class MapSelectScene
             if(entry.Volcano!=null)visible.Insert(0,i);
             else visible.Add(i);
         }
+        if(visible.Count>0)orbit?.Focus(visible[0]);
     }
     private void Select(int next)
     {
         index=Math.Clamp(next,0,Math.Max(0,visible.Count-1));
         first=index/Rows*Rows;
+        if(visible.Count>0)orbit?.Focus(visible[index]);
     }
     private static float ListY(OpsCanvas g)=>g.H/2-178;
     private readonly ReliefCamera camera=new();
-    private (float x,float y) Point(OpsCanvas g,int i)=>camera.Pin(g,Nodes[i]);
     public MapSelectAction Update(InputState input,float delta,int width,int height)
     {
         keys.Update(input);if(CommandSettings.Motion)clock+=delta;
         var g=new OpsCanvas(input,width,height);
-        camera.Update(g,input,delta,clock,campaign&&!editing,false);
+        if(orbit!=null)orbit.Update(g,input,delta,CommandSettings.Motion,editing);
+        else camera.Update(g,input,delta,clock,false,false);
         float y=ListY(g),x=g.W-374,top=g.H/2-297;
         bool click=input.LeftPressed;
         if(keys[Key.Escape])
@@ -99,8 +102,9 @@ internal sealed class MapSelectScene
             if(keys[13])editing=false;
             return MapSelectAction.None;
         }
-        if(keys[Key.Up]||input.WheelDelta>0)Select(index-1);
-        if(keys[Key.Down]||input.WheelDelta<0)Select(index+1);
+        bool listWheel=!campaign||!CampaignOrbit.Over(g);
+        if(keys[Key.Up]||listWheel&&input.WheelDelta>0)Select(index-1);
+        if(keys[Key.Down]||listWheel&&input.WheelDelta<0)Select(index+1);
         if(keys[33]||click&&g.Hit(56,y+435,88,39))Select(index-Rows);
         if(keys[34]||click&&g.Hit(272,y+435,88,39))Select(index+Rows);
         if(click)
@@ -108,10 +112,10 @@ internal sealed class MapSelectScene
             for(int i=0;i<5;i++)if(g.Hit(56+i*61,y-50,58,33)){filter=i;Refilter();}
             for(int i=0;i<Rows&&first+i<visible.Count;i++)
             {
-                var (px,py)=Point(g,i);
-                if(g.Hit(56,y+i*71,302,71)||campaign&&g.Hit(px-25,py-78,50,101))
+                if(g.Hit(56,y+i*71,302,71))
                 {Select(first+i);CommandSettings.Signal();break;}
             }
+            if(orbit?.Pick(g,visible) is int id && id>=0){Select(id);CommandSettings.Signal();}
             for(int i=0;i<2;i++)
                 if(g.Hit(x+i*160,top+370,156,44)){SelectedFaction=i==0?Faction.Allied:Faction.Soviet;CommandSettings.Signal();}
             for(int i=0;i<Levels.Length;i++)
@@ -127,7 +131,17 @@ internal sealed class MapSelectScene
     public void Draw(SpriteRenderer renderer,InputState input,int width,int height)
     {
         var g=new OpsCanvas(input,width,height,renderer);
-        OperationsArt.Background(g,camera,clock,!campaign);g.Shade(g.W,-g.W*.43f,1);
+        DrawDeployment(g);
+        if(CommandSettings.Motion)OrbitalArt.Transfer(g,clock/(ConsoleProfile.Active.Transfer*.52f),true);
+    }
+    private void DrawDeployment(OpsCanvas g)
+    {
+        if(orbit!=null)
+        {
+            g=g with {FineText=true};
+            orbit.Draw(g,clock,visible,index,codes);
+        }
+        else {OperationsArt.Background(g,camera,clock,true);g.Shade(g.W,-g.W*.43f,1);}
         g.Box(g.W-402,94,371,g.H-186,Night,.78f);
         g.Line(g.W-402,96,g.W-402,g.H-94,Mist,.36f);
         g.Frame(campaign?"战役行动":"直接作战",campaign?"CAMPAIGN   /   ARCHIVE":"SKIRMISH   /   1 VS 1",Accent);
@@ -147,7 +161,7 @@ internal sealed class MapSelectScene
             if(active)g.Box(56,ty,3,71,Accent);
             g.Text(titles[id],70,ty+8,21,active?Snow:Mist);
             g.Text(codes[id],346,ty+13,14,active?Accent:Mist,1,1);
-            g.Text($"{Terrain(m)}     /     {m.Width} × {m.Height}",71,ty+41,14,Mist);
+            g.Text(orbit!=null?$"{orbit.Region(id)}    /    {Terrain(m)}":$"{Terrain(m)}     /     {m.Width} × {m.Height}",71,ty+41,14,Mist,max:274);
             g.Line(56,ty+71,358,ty+71,Mist,.29f);
         }
         if(visible.Count>Rows)
@@ -168,19 +182,6 @@ internal sealed class MapSelectScene
         if(map!=survey){bounds=MapCatalog.Bounds.From(map.Map);survey=map;}
         if(campaign)
         {
-            var (cx,cy)=Point(g,index-first);
-            for(int i=0;i<Rows&&first+i<visible.Count;i++)
-            {
-                var (u,v)=Point(g,i);
-                bool active=first+i==index;
-                if(!active)g.Arc(u,v,cx,cy,60,Accent,clock+i);
-                bool hot=g.Hit(u-25,v-78,50,101);
-                var color=active?Amber:hot?Snow:Accent;
-                g.Beacon(u,v,color,clock+i,active,active?66:43);
-                g.Box(u-31,v-(active?107:82),62,22,Night,.83f);
-                g.Text(codes[visible[first+i]],u,v-(active?105:80),13,color,1,.5f);
-            }
-            g.Ring(cx,cy,79,43,Amber,.6f,100,true);
             Preview(g,map,x,top,317,135,false);
         }
         else
@@ -203,7 +204,7 @@ internal sealed class MapSelectScene
             g.Text("02   /   电脑",x,top+103,17,Accent==Red?Ice:Red);
             g.Text(SelectedFaction==Faction.Allied?"苏军":"盟军",x+315,top+103,17,Snow,1,1);
         }
-        g.Text(codes[selected]+"   /   "+Terrain(map),x,top+151,14,Accent);
+        g.Text(codes[selected]+"   /   "+(orbit==null?"":orbit.Region(selected)+"   /   ")+Terrain(map),x,top+151,14,Accent);
         g.Text(titles[selected],x-2,top+175,32,Snow);
         string start=map.Volcano!=null ? "双方各 1 辆基地车" : $"预设建筑 {map.Map.Structures.Count} 座";
         g.Text($"{map.Width} × {map.Height}     /     {start}",x,top+231,16,Mist);

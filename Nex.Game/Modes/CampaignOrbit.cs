@@ -1,0 +1,165 @@
+#if NEX_BETA
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using Nex.Engine;
+using static Nex.App.OpsCanvas;
+using static Nex.App.OrbitalArt;
+using static System.MathF;
+
+namespace Nex.App;
+
+internal sealed class OrbitCamera(ConsoleProfile profile,float? initialLon=null,float? initialLat=null)
+{
+    private float aimLon=initialLon??profile.Longitude,aimLat=initialLat??profile.Latitude,targetZoom=1,prevX,prevY;
+    private bool dragging;
+    internal float Longitude{get;private set;}=initialLon??profile.Longitude;
+    internal float Latitude{get;private set;}=initialLat??profile.Latitude;
+    internal float Zoom{get;private set;}=1;
+    internal void Aim(float lon,float lat){aimLon=lon;aimLat=lat;}
+    internal void Reframe(bool snap=false)
+    {
+        dragging=false;
+        targetZoom=1;
+        if(snap)Zoom=1;
+    }
+    internal void Update(OpsCanvas g,InputState input,float dt,bool motion,bool over,float maxZoom,bool auto)
+    {
+        bool turn=input.RightDown&&(over||dragging);
+        if(turn&&dragging)
+        {
+            aimLon=Longitude-(g.X-prevX)*profile.Drag/Zoom;
+            aimLat=Math.Clamp(Latitude+(g.Y-prevY)*profile.Drag/Zoom,-85,85);
+        }
+        else if(auto&&motion&&!turn)aimLon=Longitude+profile.Drift*dt;
+        prevX=g.X;prevY=g.Y;dragging=turn;
+        if(over&&input.WheelDelta!=0)
+            targetZoom=Math.Clamp(targetZoom+profile.ZoomStep*input.WheelDelta/120f,.72f,maxZoom);
+        Zoom=motion?Approach(Zoom,targetZoom,dt,.45f):targetZoom;
+        float rate=motion&&!turn&&!auto?1-Exp(-5*dt/profile.Lock):1;
+        Longitude=Wrap(Longitude+Wrap(aimLon-Longitude)*rate);
+        Latitude+=(aimLat-Latitude)*rate;
+    }
+    internal static float Wrap(float angle)=>angle-360*Floor((angle+180)/360);
+}
+
+internal sealed class CampaignOrbit
+{
+    internal readonly record struct Site(string Region,float Longitude,float Latitude,bool Moon=false)
+    {
+        internal static Site? Read(string? row)
+        {
+            if(row==null)return null;
+            var cols=row.Split(',',StringSplitOptions.TrimEntries);
+            if(cols[0].Length==0)return null;
+            if(cols.Length==2&&cols[1].Equals("Moon",StringComparison.OrdinalIgnoreCase))
+                return new(cols[0],0,0,true);
+            if(cols.Length!=3 || !float.TryParse(cols[1],NumberStyles.Float,CultureInfo.InvariantCulture,out float lon) ||
+                !float.TryParse(cols[2],NumberStyles.Float,CultureInfo.InvariantCulture,out float lat) ||
+                !(Abs(lon)<=180&&Abs(lat)<=90))return null;
+            return new(cols[0],lon,lat);
+        }
+    }
+    private readonly Site?[] sites;
+    private readonly ConsoleProfile config;
+    private readonly OrbitCamera view;
+    private readonly (float X,float Y,float S)[] stars=new (float,float,float)[460];
+    private static float Center(OpsCanvas g)=>g.W*.5f-17;
+    private float Radius(OpsCanvas g)=>Min((g.W-846)*.403f,g.H*.300f)*view.Zoom;
+    internal CampaignOrbit(IReadOnlyList<MapEntry> entries,ConsoleProfile config)
+    {
+        this.config=config;
+        view=new(config);
+        sites=new Site?[entries.Count];
+        for(int i=0;i<entries.Count;i++)
+        {
+            var m=entries[i];
+            sites[i]=Site.Read(config.CampaignSites?.ReadString(m.Source+"."+m.Ordinal));
+        }
+        var random=new Random(9284);
+        for(int i=0;i<stars.Length;i++)stars[i]=(random.NextSingle(),random.NextSingle(),random.NextSingle());
+    }
+    internal string Region(int i)=>sites[i]?.Region??"未标注区域";
+    internal void Focus(int i)
+    {
+        if(sites[i] is {} site)
+        {
+            if(site.Moon)view.Aim(config.Longitude,config.Latitude);
+            else view.Aim(site.Longitude,site.Latitude);
+        }
+    }
+    internal static bool Over(OpsCanvas g)=>g.Hit(371,97,g.W-778,g.H-194);
+    internal void Update(OpsCanvas g,InputState input,float dt,bool motion,bool editing)
+    {
+        view.Update(g,input,dt,motion,!editing&&Over(g),1.12f,false);
+    }
+    private const float MoonRadius=47;
+    private static Vector2 MoonCenter(OpsCanvas g)=>new(438,g.H*.5f-235);
+    internal Vector2? Marker(OpsCanvas g,int id)
+    {
+        if(sites[id] is not {} s)return null;
+        if(s.Moon)return MoonCenter(g);
+        Vector3 p=Vector3.TransformNormal(CommandGlobe.Geo(s.Longitude,s.Latitude),
+            CommandGlobe.Basis(view.Longitude,view.Latitude));
+        if(p.Z<=.025f)return null;
+        return new(Center(g)+p.X*Radius(g),g.H*.5f-p.Y*Radius(g));
+    }
+    internal int Pick(OpsCanvas g,IReadOnlyList<int> visible)
+    {
+        if(!Over(g))return -1;
+        int nearest=-1;
+        float best=float.MaxValue;
+        for(int i=0;i<visible.Count;i++)
+        {
+            int id=visible[i];
+            if(Marker(g,id) is not {} p)continue;
+            float d=Vector2.Distance(p,new(g.X,g.Y));
+            if(d<best&&d<(sites[id]!.Value.Moon?MoonRadius:23)){best=d;nearest=i;}
+        }
+        return nearest;
+    }
+    internal void Draw(OpsCanvas g,float time,IReadOnlyList<int> visible,int index,string[] codes)
+    {
+        float x=Center(g),y=g.H*.5f,r=Radius(g);
+        g.Box(0,0,g.W,g.H,Black);
+        foreach(var a in stars)g.Box(g.W*a.X,g.H*a.Y,1+a.S,1+a.S,Pale,.13f+.4f*a.S);
+        var satellite=MoonCenter(g);
+        CommandGlobe.Shared.Draw(g,x,y,r,view.Longitude,view.Latitude,time);
+        CommandGlobe.Shared.Draw(g,satellite.X,satellite.Y,MoonRadius,0,2,time,true);
+        g.Box(30,94,344,g.H-187,Night,.84f);
+        g.Line(376,100,376,g.H-96,Axis,.44f);
+        g.Text("战区定位",x,102,18,Pale,1,.5f);
+        g.Text("右键旋转    /    滚轮缩放    /    点击标记选区",x,g.H-120,14,Mist,1,.5f);
+        int hot=Pick(g,visible);
+        int top=hot>=0?hot:index;
+        for(int j=0;j<=visible.Count&&visible.Count>0;j++)
+        {
+            if(j==top)continue;
+            int i=j==visible.Count?top:j,id=visible[i];
+            if(Marker(g,id) is not {} p)continue;
+            bool moon=sites[id]!.Value.Moon;
+            bool current=i==index;
+            var col=current?Amber:Snow;
+            if(moon)
+            {
+                var ink=i==top?col:Pale;
+                float baseline=p.Y+MoonRadius+8;
+                g.Text(i==top?codes[id]+"  "+Region(id):"月球",p.X,baseline,14,ink,1,.5f,118);
+                if(i==top)g.Line(p.X-42,baseline+23,p.X+42,baseline+23,ink,1,1.5f);
+                continue;
+            }
+            float size=current?10:hot==i?9:5;
+            g.Dot(p.X,p.Y,size+1,Night,.92f);
+            g.Dot(p.X,p.Y,current?4:2.6f,col);
+            g.Ring(p.X,p.Y,size,size,col,.95f,28);
+            if(i!=top)continue;
+            float left=Math.Clamp(p.X+30,394,g.W-571),ty=p.Y<200?p.Y+38:p.Y-62;
+            g.Line(p.X+size,p.Y,left,ty+14,col,.88f);
+            g.Box(left,ty,148,30,Night,.96f);
+            g.Line(left,ty,left+148,ty,col);
+            g.Text(codes[id]+"  "+Region(id),left+6,ty+4,14,col,max:136);
+        }
+    }
+}
+#endif

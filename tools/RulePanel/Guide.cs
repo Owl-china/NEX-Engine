@@ -10,7 +10,7 @@ internal partial class Editor
     readonly Dictionary<Field,Nex.Tools.Weather.WeatherField> weatherHelp=new();
     Field? activeHelp;
     bool pinned,largeHelp;
-    static readonly Brush HoverBackground=ColorOf("#1D292E");
+    static readonly Brush HoverBackground=ColorOf("#21303C");
     Border? highlighted;
     Field? hovered;
     bool helpQueued;
@@ -92,28 +92,43 @@ internal partial class Editor
         PinHelp.Click+=(_,_)=>PinGuide(!pinned);
         FontHelp.Click+=(_,_)=>{
             largeHelp=!largeHelp;
-            FontHelp.Content=largeHelp?"标准":"放大";
+            FontHelp.ToolTip=largeHelp?"恢复标准字号":"放大说明";
+            FontHelp.Foreground=largeHelp?Gold:Ink;FoldGuide(false);
             HelpBody.FontSize=largeHelp?20:16;HelpBody.LineHeight=largeHelp?31:25;
             HelpExample.FontSize=largeHelp?19:15;HelpExample.LineHeight=largeHelp?30:24;
             HelpTitle.FontSize=largeHelp?19:16;SizeGuide();
         };
-        SizeChanged+=(_,_)=>SizeGuide();
+        SizeGuide();
     }
     void SizeGuide()
     {
         // Reserve a steady area so hovering a different field never moves the rows under the pointer.
-        double height=ActualHeight>0?ActualHeight:Height;
-        HelpScroll.Height=largeHelp?(height<720?94:128):(height<720?78:101);
+        double height=workspaceHeight;
+        bool split=editorSpace>=792;
+        ExampleColumn.Width=split?new GridLength(1,GridUnitType.Star):new GridLength(0);
+        Grid.SetRow(HelpExample,split?0:1);
+        Grid.SetColumn(HelpExample,split?1:0);
+        Grid.SetColumnSpan(HelpExample,split?1:2);
+        HelpExample.Margin=split?new Thickness(18,0,0,0):new Thickness(0,3,0,0);
+        HelpScroll.Height=largeHelp?(height<660?92:126):height<580?50:height<720||split||module is "Weather" or "AI"?74:98;
+        AlignHelp();
         HelpScroll.MaxHeight=HelpScroll.Height;
+    }
+    void AlignHelp()
+    {
+        bool split=editorSpace>=792&&HelpExample.Visibility==Visibility.Visible;
+        Grid.SetColumnSpan(HelpBody,split?1:2);
     }
     void PinGuide(bool value)
     {
         pinned=value;
-        PinHelp.Content=value?"解锁":"锁定";
+        PinHelp.ToolTip=value?"解除锁定":"锁定当前说明";
+        if(value&&guideFolded)FoldGuide(false);
         PinHelp.Foreground=value?Gold:Ink;
     }
     void RefreshGuide()
     {
+        SizeGuide();
         Guide.Visibility=guideRows.Count>0?Visibility.Visible:Visibility.Collapsed;
         if(activeHelp==null || !guideRows.ContainsKey(activeHelp)) {PinGuide(false);activeHelp=null;}
         if(guideRows.Count==0)return;
@@ -121,7 +136,7 @@ internal partial class Editor
     }
     void GuideError(Field f,string message)
     {
-        PinGuide(false);ExplainField(f,true);
+        FoldGuide(false);PinGuide(false);ExplainField(f,true);
         HelpBody.Text=message;HelpBody.Foreground=ColorOf("#FFAC97");
         HelpScroll.ScrollToTop();
     }
@@ -132,11 +147,12 @@ internal partial class Editor
         if(!force && activeHelp==f)return;
         activeHelp=f;
         var (body,sample)=Usage(f);
-        HelpTitle.Text="用法   /   "+Caption(f);
+        HelpTitle.Text=Caption(f)+"  ·  用法";
         HelpTitle.ToolTip=HelpTitle.Text;
         HelpBody.Foreground=Brushes.White;
         HelpBody.Text=body;
         HelpExample.Visibility=sample.Length>0?Visibility.Visible:Visibility.Collapsed;
+        AlignHelp();
         bool tip=sample.StartsWith("未") || sample.StartsWith("从下拉") || sample.StartsWith("留空");
         HelpExample.Text=(tip?"提示    ":"例如    ")+sample;
         HelpScroll.ScrollToTop();

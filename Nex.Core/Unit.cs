@@ -1011,7 +1011,7 @@ public sealed partial class Unit : IDamageable
     /// <summary>玩家能不能选中这个单位：子机不可选中，避免被玩家拐走。</summary>
     public bool Selectable => !IsSpawned && !IsDead
 #if NEX_BETA
-        && !IsWildlife && Ability is not { Selectable: false }
+        && Ability is not { Selectable: false }
 #endif
         ;
 
@@ -1025,6 +1025,7 @@ public sealed partial class Unit : IDamageable
 
 #if NEX_BETA
     public bool IsWildlife { get; internal set; }
+    public bool Targetable { get; internal set; } = true;
     public bool Crushable => Ability?.Crushable ?? true;
     internal int NeutralIndex { get; set; } = -1;
 #endif
@@ -1035,7 +1036,7 @@ public sealed partial class Unit : IDamageable
     public bool CanTargetUnit(Unit other)
     {
 #if NEX_BETA
-        if (IsWildlife || other.IsWildlife) return false;
+        if (IsWildlife || !other.Targetable || (other.IsWildlife && other.IsDead)) return false;
         if (other.AttachedBomb)
         {
             if (CanDisarm) return !other.IsDead && !other.IsLoaded;

@@ -28,11 +28,10 @@ internal partial class Editor
     void OpenLayout(Field f)
     {
         var p=data.Index.Owner(f)!;
-        var area=SystemParameters.WorkArea;
         var body=new DockPanel();
-        var w=Dialog("素材操作图  /  "+p.Display,body,Math.Min(1340,area.Width),Math.Min(900,area.Height));
-        w.MinWidth=Math.Min(920,area.Width);
-        w.MinHeight=Math.Min(480,area.Height);
+        var area=WorkSize();
+        var w=Dialog("素材操作图  /  "+p.Display,body,
+            Math.Clamp(area.Width*.86,940,1780),Math.Clamp(area.Height*.89,520,1180),canvas:true);
         var deck=new Dictionary<Field,string>();
         BuildLayout(body,p,f,raw=>{if(raw!=null)SaveLayout(f,raw,deck);w.Close();},deckChanges:deck);
         w.ShowDialog();
@@ -176,15 +175,24 @@ internal partial class Editor
             _=>v
         };
         var polygon=new List<Vector2>();
-        var top=new DockPanel{Margin=new Thickness(0,0,0,12)};
-        var footer=new DockPanel{Margin=new Thickness(0,12,0,0)};
-        var side=new StackPanel();
-        var sidebar=new ScrollViewer{Width=257,Content=side,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(16,0,0,0)};
-        void Attach(FrameworkElement child,Dock edge){DockPanel.SetDock(child,edge);body.Children.Add(child);}
-        Attach(top,Dock.Top);Attach(footer,Dock.Bottom);Attach(sidebar,Dock.Right);
+        var top=new DockPanel{Margin=new Thickness(2,0,2,11)};
+        var footer=new DockPanel{Margin=new Thickness(4,12,0,0)};
+        var side=new StackPanel{Margin=new Thickness(13,11,11,13)};
+        var sidebar=new ScrollViewer{Content=side,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        var sideBox=new Border{Width=288,Margin=new Thickness(12,0,0,0),CornerRadius=new CornerRadius(8),
+            Background=ThemeBrush("Raised"),BorderThickness=new Thickness(1),BorderBrush=Line,Child=sidebar};
+        DockAt(body,top,Dock.Top);DockAt(body,footer,Dock.Bottom);DockAt(body,sideBox,Dock.Right);
         var workspace=new DockPanel();
-        var viewBar=new UniformGrid{Rows=1,Margin=new Thickness(0,0,0,6)};
-        if(plan.Voxel){DockPanel.SetDock(viewBar,Dock.Top);workspace.Children.Add(viewBar);}
+        var viewBar=new DockPanel{Margin=new Thickness(3,0,3,8)};
+        var viewsStrip=new UniformGrid{Rows=1};
+        var viewTools=new StackPanel{Orientation=Orientation.Horizontal};
+        if(plan.Voxel)
+        {
+            DockAt(workspace,viewBar,Dock.Top);
+            DockAt(viewBar,viewTools,Dock.Right);
+            viewBar.Children.Add(new Border{CornerRadius=new CornerRadius(7),Background=Deep,Padding=new Thickness(3),Child=viewsStrip});
+        }
         var panes=Enum.GetValues<LayoutAngle>().Take(plan.Voxel?4:1).Select(a=>new LayoutPane(a,plan)).ToArray();
         void UpdateNodes()
         {
@@ -204,8 +212,36 @@ internal partial class Editor
         bool partitionDirty=true,lastCuts=false;
         var tabs=new UniformGrid{Rows=1};
         var tabButtons=new Dictionary<int,Button>();
+        var actorLabel=Note(p.Display,Ink,17);
+        actorLabel.FontWeight=FontWeights.SemiBold;actorLabel.TextWrapping=TextWrapping.NoWrap;
+        actorLabel.TextTrimming=TextTrimming.CharacterEllipsis;actorLabel.ToolTip=p.Display;
+        actorLabel.VerticalAlignment=VerticalAlignment.Center;
+        var badge=new DockPanel{Width=174,Margin=new Thickness(6,0,14,0)};
+        badge.Children.Add(new System.Windows.Shapes.Path{Data=Symbol(plan.Voxel?"Cube":"Art"),
+            Style=(Style)FindResource("StrokeIcon"),Stroke=Gold,Margin=new Thickness(0,0,10,0)});
+        badge.Children.Add(actorLabel);
+        DockAt(top,badge,Dock.Left);
         top.Children.Add(tabs);
-        var message=Note("",Gold,14);
+        void FitPanel(double width)
+        {
+            sideBox.Width=Math.Clamp(Math.Round(width*.248),282,363);
+            badge.Visibility=ShowIf(width>196+tabs.Children.Count*99);
+        }
+        body.SizeChanged+=(_,e)=>FitPanel(e.NewSize.Width);
+        Button ViewTool(string title,string symbol,Action action)
+        {
+            var button=Tool(title,action);button.Style=(Style)FindResource("Tool");
+            button.Height=32;button.Padding=new Thickness(5,3,5,3);button.Margin=new Thickness(4,0,0,0);
+            button.MinWidth=title.Length>2?85:61;button.ToolTip=title;
+            System.Windows.Automation.AutomationProperties.SetName(button,title);
+            SetSymbol(button,symbol);return button;
+        }
+        void ModeButton(Button b)
+        {
+            b.Style=(Style)FindResource("InspectorTab");b.Margin=new Thickness(0);
+            b.FontSize=14;b.Height=40;b.Padding=new Thickness(3,6,3,6);tabs.Children.Add(b);
+        }
+        var message=Note("",Gold,13);message.VerticalAlignment=VerticalAlignment.Center;
         var spr=plan.Sprite;
         double fit=spr==null?150:
             Math.Min(345/Math.Max(40,Math.Max(-plan.SpriteX,plan.SpriteX+spr.PixelWidth)),
@@ -260,13 +296,14 @@ internal partial class Editor
         int[] counts=new int[5];
         Point ProjectIn(LayoutPane pane,Vector3 v)=>plan.Voxel?pane.Camera.Project(ToScene(v)):Project(plan.SiteTurret==null?v:ToScene(v));
         var apply=Tool(siteMount!=null?"确认部件":"应用到草稿");
-        apply.Foreground=Pale;apply.Background=ColorOf("#153B38");
-        void Footer(Button b){DockPanel.SetDock(b,Dock.Right);b.MinWidth=96;b.Margin=new Thickness(8,0,0,0);footer.Children.Add(b);}
-        Footer(apply);Footer(Tool("取消",()=>finish(null)));
-        var undoStep=Tool("撤销一步");Footer(undoStep);footer.Children.Add(message);
-        var heading=Note("",Pale,19);side.Children.Add(heading);
-        var subtitle=Note("",Blue,13);side.Children.Add(subtitle);
-        var help=Note("",Grey,14);side.Children.Add(help);
+        apply.Style=(Style)FindResource("Primary");SetSymbol(apply,"Check");
+        void Footer(Button b){DockPanel.SetDock(b,Dock.Right);b.Height=36;b.MinWidth=86;b.Margin=new Thickness(8,0,0,0);footer.Children.Add(b);}
+        Footer(apply);var cancel=Tool("取消",()=>finish(null));cancel.Style=(Style)FindResource("Tool");Footer(cancel);
+        var undoStep=Tool("撤销一步");SetSymbol(undoStep,"Undo");Footer(undoStep);footer.Children.Add(message);
+        var heading=Note("",Ink,18);heading.FontWeight=FontWeights.SemiBold;side.Children.Add(heading);
+        var subtitle=Note("",Blue,13);subtitle.Margin=new Thickness(0,0,0,6);side.Children.Add(subtitle);
+        var help=Note("",ThemeBrush("Ink"),14);help.LineHeight=22;
+        help.Margin=new Thickness(0,3,0,8);side.Children.Add(help);
         side.Children.Add(rig.Panel);
         var pointPanel=new StackPanel();side.Children.Add(pointPanel);
         var selector=new ComboBox{Margin=new Thickness(0,9,0,6),MinHeight=34};
@@ -285,22 +322,23 @@ internal partial class Editor
         bool updating=false,dirty=false;
         for(int i=0;i<3;i++)
         {
-            var line=new DockPanel{Margin=new Thickness(0,3,0,3)};
-            var title=axes[i]=Note(names[i]+"  ·  格",Blue,14);title.Width=70;line.Children.Add(title);
+            var line=new DockPanel{Margin=new Thickness(0,3,0,3),Height=34};
+            var title=axes[i]=Note(names[i]+"  ·  格",Grey,13);title.Width=70;title.VerticalAlignment=VerticalAlignment.Center;line.Children.Add(title);
             foreach(int dir in new[]{1,-1})
             {
-                var step=Tool(dir>0?"＋":"−");step.Width=31;step.Padding=new Thickness(1,3,1,3);step.Margin=new Thickness(3,0,0,0);
+                var step=Tool(dir>0?"＋":"−");step.Width=32;step.Padding=new Thickness(1);step.Margin=new Thickness(4,0,0,0);
                 step.ToolTip="单击微调 0.01 格，按住 Shift 调整 0.1 格";
                 steps.Add((step,i,dir*.01f));DockPanel.SetDock(step,Dock.Right);line.Children.Add(step);
             }
-            var box=inputs[i]=new TextBox{FontSize=15,Padding=new Thickness(6,4,6,4)};
+            var box=inputs[i]=new TextBox{FontSize=14,Padding=new Thickness(8,4,6,4)};
             box.TextChanged+=(_,_)=>{if(!updating)dirty=true;};
 
             line.Children.Add(box);pointPanel.Children.Add(line);
         }
-        var set=Tool("更新坐标");pointPanel.Children.Add(set);
-        side.Children.Add(rig.Details);
-        var delete=Tool("移除选中点");pointPanel.Children.Add(delete);
+        var set=Tool("更新坐标");set.Background=ThemeBrush("Tint");set.Foreground=Pale;set.BorderBrush=ColorOf("#35534F");
+        set.Height=35;pointPanel.Children.Add(set);
+        side.Children.Add(rig.Details);side.Children.Add(rig.Actions);
+        var delete=Tool("移除选中点");delete.Style=(Style)FindResource("Tool");delete.Foreground=ThemeBrush("Error");pointPanel.Children.Add(delete);
         var cutPanel=new StackPanel();side.Children.Add(cutPanel);
         var parts=new Button[5];
         for(int i=0;i<5;i++)
@@ -311,7 +349,8 @@ internal partial class Editor
         var complete=Tool("完成切割");cutPanel.Children.Add(complete);
         var hint=Note("",Blue,13);
         var gestures=Note("",Grey);
-        var resetChannel=Tool("恢复本页默认");
+        var resetChannel=Tool("恢复本页默认");resetChannel.Style=(Style)FindResource("Tool");
+        resetChannel.Foreground=Grey;SetSymbol(resetChannel,"Reset");
         int gaugeHandle=0;
         var gauge=new GaugeEditor();
         float widthFallback=groundVehicle?Math.Max(.1f,(float)Number(p,"FootprintWidth",1)):1;
@@ -352,8 +391,18 @@ internal partial class Editor
         };
         cutPanel.Children.Add(Tool("放弃轮廓",()=>{polygon.Clear();Refresh();}));
         resetChannel.Click+=(_,_)=>ResetChannel();side.Children.Add(resetChannel);
-        side.Children.Add(hint);
-        side.Children.Add(gestures);
+        var tips=new StackPanel{Visibility=Visibility.Collapsed};
+        tips.Children.Add(hint);tips.Children.Add(gestures);
+        var toggleTips=Tool("操作提示");toggleTips.Style=(Style)FindResource("Tool");
+        toggleTips.HorizontalContentAlignment=HorizontalAlignment.Left;
+        SetSymbol(toggleTips,"Down");
+        toggleTips.Click+=(_,_)=>{
+            bool expand=tips.Visibility!=Visibility.Visible;
+            tips.Visibility=ShowIf(expand);SetSymbol(toggleTips,expand?"Up":"Down");
+            if(expand)Dispatcher.InvokeAsync(()=>tips.BringIntoView(),System.Windows.Threading.DispatcherPriority.Loaded);
+        };
+        side.Children.Add(new Border{BorderBrush=Line,BorderThickness=new Thickness(0,1,0,0),Child=toggleTips,Margin=new Thickness(0,6,0,0)});
+        side.Children.Add(tips);
         void ResetPart(bool all)
         {
             var old=SnapshotLayout();
@@ -373,10 +422,9 @@ internal partial class Editor
             var button=Tool("部件 · 炮塔",()=>{
                 if(!ApplyCoordinates())return;
                 var host=new DockPanel();
-                var area=SystemParameters.WorkArea;
-                var dialog=Dialog("建筑炮塔   /   "+p.Display,host,Math.Min(1280,area.Width),Math.Min(855,area.Height));
-                dialog.Owner=Window.GetWindow(body);
-                dialog.MinWidth=Math.Min(920,area.Width);dialog.MinHeight=Math.Min(480,area.Height);
+                var owner=Window.GetWindow(body);
+                var dialog=Dialog("建筑炮塔   /   "+p.Display,host,owner?.ActualWidth??1240,owner?.ActualHeight??830,canvas:true);
+                if(owner!=null)dialog.Owner=owner;
                 BuildLayout(host,p,f,result=>{
                     if(result!=null&&result!=model.Encode())
                     {
@@ -388,26 +436,26 @@ internal partial class Editor
                 },siteMount:mounted,currentDraft:model.Encode());
                 dialog.ShowDialog();
             });
-            button.Height=40;button.Margin=new Thickness(2);
             button.ToolTip="单独调整建筑的体素炮塔，保留原始建筑底图";
-            tabs.Children.Add(button);
+            ModeButton(button);button.Foreground=Blue;
             var overlay=Tool("隐藏炮塔");
-            overlay.Margin=new Thickness(2);overlay.Height=40;
             overlay.Click+=(_,_)=>{
                 bool visible=siteImage.Visibility!=Visibility.Visible;
                 siteImage.Visibility=visible?Visibility.Visible:Visibility.Hidden;
                 overlay.Content=visible?"隐藏炮塔":"显示炮塔";
                 Draw();
             };
-            tabs.Children.Add(overlay);
+            ModeButton(overlay);overlay.Foreground=Blue;
         }
         foreach(int i in new[]{Rig,Deck,Hangar,0,1,Turret,Barrel,2,3,Gauge,Cuts})
         {
             if(siteMount!=null&&i!=Rig)continue;
             if(i==Rig&&!plan.Voxel||i==Gauge&&!groundVehicle||i<2&&!carrier||i==Cuts&&(!plan.Voxel||!aircraft)||i==Turret&&!plan.Available[1]||
                 i==Barrel&&!plan.Available[2]||i==Deck&&deckFields.Length==0||i==Hangar&&!hangar)continue;
-            var button=Tool(titles[i],()=>SwitchMode(i));button.Margin=new Thickness(2,2,2,2);button.FontSize=15;button.Height=40;tabs.Children.Add(button);tabButtons[i]=button;
+            var button=Tool(titles[i],()=>SwitchMode(i));ModeButton(button);tabButtons[i]=button;
         }
+        FitPanel(1000);
+        if(tabs.Children.Count==1){tabs.HorizontalAlignment=HorizontalAlignment.Left;tabs.Width=102;}
         void View(int index)
         {
             activeView=index;
@@ -418,8 +466,8 @@ internal partial class Editor
             }
             for(int i=0;i<views.Count;i++)
             {
-                views[i].Foreground=i==index+1?Pale:Blue;
-                views[i].Background=i==index+1?ColorOf("#153B38"):Deep;
+                views[i].Foreground=i==index+1?Ink:Grey;
+                views[i].Background=i==index+1?ThemeBrush("Raised"):Brushes.Transparent;
             }
             Draw();
         }
@@ -446,18 +494,21 @@ internal partial class Editor
             for(int i=0;i<viewNames.Length;i++)
             {
                 int index=i-1;
-                var button=Tool(viewNames[i],()=>View(index));button.Margin=new Thickness(3,0,3,0);
-                views.Add(button);viewBar.Children.Add(button);
+                var button=Tool(viewNames[i],()=>View(index));button.Style=(Style)FindResource("Tool");
+                button.Padding=new Thickness(3,2,3,2);button.Margin=new Thickness(1,0,1,0);button.Height=30;
+                views.Add(button);viewsStrip.Children.Add(button);
             }
-            var fitScene=Tool("适配",FitViews);
+            var fitScene=ViewTool("适配","Focus",FitViews);
             fitScene.ToolTip="将已移动、旋转的部件和当前标记放回画面，保留观察角度";
-            viewBar.Children.Add(fitScene);
-            viewBar.Children.Add(Tool("复位视角",ResetViews));
+            viewTools.Children.Add(fitScene);
+            viewTools.Children.Add(ViewTool("复位视角","Reset",ResetViews));
+            toggleMarkers.Style=(Style)FindResource("Tool");toggleMarkers.Padding=new Thickness(7,4,7,4);
+            toggleMarkers.MinWidth=74;
             toggleMarkers.Click+=(_,_)=>{
                 showMarkers=!showMarkers;toggleMarkers.Content=showMarkers?"隐藏标记":"显示标记";
                 Draw();
             };
-            viewBar.Children.Add(toggleMarkers);
+            viewTools.Children.Add(toggleMarkers);
         }
         void Draw()
         {
@@ -611,11 +662,11 @@ internal partial class Editor
             {
                 bool modified=i==Rig?model.Poses.Count>0:i==Gauge?model.SnowTracks!=null:i==Cuts?model.Cuts.Count>0:i==Deck?deck.Count>0:model.Points[i].Count>0;
                 b.Content=titles[i]+(modified?"  •":"");
-                b.Foreground=i==mode?Pale:modified?Gold:Grey;
-                b.Background=i==mode?ColorOf("#153B38"):Line;
+                b.Foreground=i==mode?Gold:modified?Ink:Grey;
+                b.BorderBrush=i==mode?Gold:Brushes.Transparent;
             }
             bool cuts=mode==Cuts;
-            rig.Panel.Visibility=rig.Details.Visibility=mode==Rig?Visibility.Visible:Visibility.Collapsed;
+            rig.Actions.Visibility=rig.Panel.Visibility=rig.Details.Visibility=mode==Rig?Visibility.Visible:Visibility.Collapsed;
             set.Content=InDegrees()?"更新角度":"更新坐标";
             toggleMarkers.Visibility=cuts?Visibility.Collapsed:Visibility.Visible;
             gestures.Text=cuts?"滚轮缩放 · 右键撤回顶点\n不会修改原始素材":"滚轮缩放 · 左键添加或拖动\n右键移除 · 原素材保持不变";
@@ -727,7 +778,7 @@ internal partial class Editor
             if(polygon.Count>0){message.Text="请先完成切割或放弃当前轮廓。";return;}
             if(target==Rig&&mode is Turret or Barrel)
                 rig.Index=plan.NodeIndex(mode==Turret?ModelLayout.Tower:ModelLayout.Tube);
-            mode=target;selected=-1;
+            mode=target;selected=-1;sidebar.ScrollToTop();
             if(mode==Cuts&&activeView>0||mode==Gauge&&activeView>1)View(-1);
             if(!showMarkers){showMarkers=true;toggleMarkers.Content="隐藏标记";}
             Refresh();

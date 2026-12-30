@@ -5564,8 +5564,10 @@ public sealed partial class Ra2Game : GameHost
         var picked = new List<Unit>();
 #if NEX_BETA
         var visible = UnitsOnTacticalScreen(sample.Owner);
-#endif
+        foreach (var unit in sample.IsWildlife ? _world.NeutralInfantry : _world.Units)
+#else
         foreach (var unit in _world.Units)
+#endif
         {
             // 双击整组同理：甲板上的飞机不算在可框选 / 可成组的范围里
             if (unit.Owner != sample.Owner || unit.Type != sample.Type || unit.IsDead || unit.IsLoaded
@@ -5596,7 +5598,8 @@ public sealed partial class Ra2Game : GameHost
 
 #if NEX_BETA
             // 双击整组选中：只回一句，不按人头叠放
-            PlayUnit(_world.SelectionVoice(sample), sample, 0.85f);
+            if (sample.Owner == PlayerOwner)
+                PlayUnit(_world.SelectionVoice(sample), sample, 0.85f);
 #endif
         }
     }
@@ -5690,10 +5693,9 @@ public sealed partial class Ra2Game : GameHost
 
         var picked = new List<Unit>();
 #if NEX_BETA
-        _unitHits.Clear();
-        _unitPicks.Collect(_world, PlayerOwner, PlayerOwner, _unitHits, left, top, right, bottom);
+        var roster = _unitPicks.CollectBox(_world, PlayerOwner, _unitHits, left, top, right, bottom);
         // 保留世界顺序，避免渲染层次改变编队和语音的首个单位。
-        foreach (var unit in _world.Units)
+        foreach (var unit in roster)
             if (_unitHits.Contains(unit)) picked.Add(unit);
 #else
         foreach (var unit in _world.Units)
@@ -5747,7 +5749,8 @@ public sealed partial class Ra2Game : GameHost
 
 #if NEX_BETA
             // 框选同样只回一句，按框里第一个单位的类型取语音
-            PlayUnit(_world.SelectionVoice(picked[0]), picked[0], 0.85f);
+            if (picked[0].Owner == PlayerOwner)
+                PlayUnit(_world.SelectionVoice(picked[0]), picked[0], 0.85f);
 #endif
         }
         else
