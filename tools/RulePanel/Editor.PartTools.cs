@@ -159,6 +159,7 @@ internal partial class Editor
             };
             solo.Click+=(_,_)=>{if(commit()){Isolated=!Isolated;refresh();}};
             focus.Click+=(_,_)=>{if(commit())focusHandler();};
+            Reset.SetResourceReference(StyleProperty,"Danger");
             Reset.Click+=(_,_)=>reset();
             Align.Click+=(_,_)=>align();
         }
@@ -168,14 +169,14 @@ internal partial class Editor
             Ready=false;Menu.SelectedIndex=Index;Ready=true;
             Menu.ToolTip=Node.Name;
             solo.Content=Isolated?"显示全部":"单独显示";
-            solo.Background=Isolated?ColorOf("#245049"):Deep;solo.Foreground=Isolated?Pale:Ink;
+            solo.Background=Isolated?ColorOf("#1B395A"):Deep;solo.Foreground=Isolated?Blue:Ink;
             focus.IsEnabled=!Empty;
             Align.IsEnabled=!Empty&&Property>=Grip;
             Reset.IsEnabled=Modified(model);
             for(int i=0;i<modes.Length;i++)
             {
-                modes[i].Background=i==Property?ColorOf("#214941"):Deep;
-                modes[i].Foreground=i==Property?Pale:Ink;
+                modes[i].Background=i==Property?ColorOf("#1B395A"):Deep;
+                modes[i].Foreground=i==Property?Blue:Ink;
             }
             heading.Text="部件   /   "+Title;
             subtitle.Text=(plan.Fragment(Index)?"坠毁分件":plan.Format)+"   ·   "+Node.SampleCount.ToString("N0")+" 体素";

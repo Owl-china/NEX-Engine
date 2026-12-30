@@ -2,8 +2,15 @@ from parts import *
 def deck(s,key,cn,atlas='Deck',layer='Detail'):
     return part('Hull',key+(' L' if s==1 else ' R'),('左' if s==1 else '右')+cn,atlas,layer)
 def fans(s):
-    n=deck(s,'Cooling | Twin packs','双联散热器与风扇护罩')
-    for k,x in enumerate([4.50,9.49]):
+    from config import fuel,large
+    y=15+s*10.5
+    if fuel:
+        from aft import fittings
+        fittings(s)
+        n=deck(s,'Walkway | Rear','进气格栅与油箱维护栏')
+    else:
+        n=deck(s,'Cooling | Twin packs','双联散热器与风扇护罩')
+    for k,x in enumerate([] if fuel else [4.50,9.49]):
         y=15+s*10.5
         plate(n,(x,y,10.11),(3.37,6.213,.203),94,.42,.063)
         plate(n,(x,y,10.225),(3.19,6.12,.115),89,.355,.032)
@@ -42,6 +49,19 @@ def fans(s):
             disk(n,c,Z,.197,.267,.228,91,18,.018)
             fastener(n,(x,y0,11.428),Z,.133,100,None)
         # Auxiliary intake and rain gutter in space between packs.
+    if large:
+        from aft import seats
+        x=sum(seats)*.5
+        plate(n,(x,y,10.042),(.924,6.085,.132),94,.136,.024)
+        for j in range(17):
+            box(n,(x,y+.339*(j-8),10.141),(.696,.18,.103),55,.021,(15,0,0))
+        for side in [-1,1]:
+            box(n,(x+.411*side,y,10.138),(.088,5.802,.123),90,.014)
+        for x in seats:
+            handle(n,(x-1.32,15+s*14.316,9.683),(x+1.32,15+s*14.316,9.683),Z,.387,.059,100,91)
+        plate(n,(1.185,15+s*10.074,10.041),(1.322,4.76,.112),91,.172,.03)
+        for j in range(7):box(n,(1.185,15+s*10.074+(j-3)*.55,10.122),(1.042,.091,.087),55,.012)
+        return
     x=6.987
     plate(n,(x,y,10.053),(1.68,5.881,.137),94,.18,.031)
     for i in range(16):box(n,(x,y+.343*(i-7.5),10.156),(1.42,.205,.113),55,.022,(15,0,0))

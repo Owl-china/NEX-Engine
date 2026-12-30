@@ -66,7 +66,12 @@ def cheek(s):
         x=7.814+2.621*i
         for z in (1.151,3.479):fastener(n,(x,y(5.978),z),a,.095,93,23)
         hinge(n,(x-.378,y(5.438),3.994),(x+.378,y(5.438),3.994),.131,23)
-    badge(n,(7.817,y(5.974),2.469),a,1.956,3.987)
+    from config import revised
+    if revised:
+        from insignia import allied_eagle
+        allied_eagle(n,(7.817,y(5.968),2.454),a,4.273)
+    else:
+        badge(n,(7.817,y(5.974),2.469),a,1.956,3.987)
     # Chamfered aft equipment plate, strap, grille and bus.
     n=turret('Bustle | Side'+end,loc+'尾舱检修盒')
     loft(n,[[(x,y(q),z)for q,z in [(d-1.618,.865),(d-.384,.87),(d+.143,1.213),(d+.176,2.409),(d-.286,3.167),(d-1.001,3.624),(d-1.725,3.483)]]for x,d in [(.114,4.732),(2.715,5.38),(4.523,5.541)]],90,.051)

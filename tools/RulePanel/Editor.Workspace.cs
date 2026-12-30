@@ -104,19 +104,20 @@ internal partial class Editor
         };
         PreviewKeyDown+=(_,e)=>{
             if(e.Handled)return;
+            if(MaterialShortcut(e)){e.Handled=true;return;}
             if(Keyboard.Modifiers==ModifierKeys.None && e.Key==Key.F1)
             {
                 e.Handled=true;MenuPop.IsOpen=false;ShowKeys();return;
             }
             if(Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Shift) && e.Key==Key.F)
             {
-                if(Filter.IsEnabled){Filter.Focus();Filter.SelectAll();}e.Handled=true;return;
+                if(!materialOpen&&Filter.IsEnabled){Filter.Focus();Filter.SelectAll();}e.Handled=true;return;
             }
             if(Keyboard.Modifiers!=ModifierKeys.Control)return;
             switch(e.Key)
             {
-                case Key.D1: case Key.D2: case Key.D3: case Key.D4:
-                    var tab=new[]{Rules,Art,AI,WeatherNav}[(int)e.Key-(int)Key.D1];
+                case Key.D1: case Key.D2: case Key.D3: case Key.D4: case Key.D5:
+                    var tab=new[]{Rules,Art,AI,WeatherNav,MaterialNav}[(int)e.Key-(int)Key.D1];
                     tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));break;
                 case Key.B:TogglePane(true);break;
                 case Key.J:TogglePane(false);break;
@@ -211,10 +212,10 @@ internal partial class Editor
     }
     void ArrangeWorkspace(double width,double height,bool? movingLibrary=null)
     {
-        workspaceWidth=width;workspaceHeight=height;
+        workspaceWidth=width;workspaceHeight=height;FitMaterialHeader();
         bool compact=width<1120,shortView=height<660;
         HeaderHeight.Height=new(shortView?50:60);DockHeight.Height=new(shortView?48:56);
-        Rail.Width=new(compact?66:76);
+        Rail.Width=new(compact?72:84);
         bool left=!hideBrowser&&(WideEnough||hideInspector||!preferInspector);
         bool right=!hideInspector&&(WideEnough||hideBrowser||preferInspector);
         double usable=width-Rail.Width.Value-(left?RailGap:0)-(right?RailGap:0);
@@ -271,20 +272,20 @@ internal partial class Editor
         var list=new StackPanel();
         foreach(var (name,keys) in new[]{
             ("切换规则、图像、电脑行为、天气","Ctrl + 1 / 2 / 3 / 4"),
-            ("搜索对象","Ctrl + F"),("筛选当前属性","Ctrl + Shift + F"),
-            ("显示或收起对象栏","Ctrl + B"),("显示或收起检查栏","Ctrl + J"),
+            ("素材操作图","Ctrl + 5"),("搜索对象或素材","Ctrl + F"),("筛选当前属性","Ctrl + Shift + F"),
+            ("显示或收起对象栏","Ctrl + B"),("检查栏或操作图参数","Ctrl + J"),
             ("恢复默认布局","Ctrl + 0"),("返回关联对象","Alt + ←"),
             ("撤销 / 重做","Ctrl + Z / Y"),("微调数值","↑ ↓  或  Ctrl + 滚轮"),
-            ("恢复当前字段","Esc"),("核对改动后输出","Ctrl + S")})
+            ("还原输入或返回上一层","Esc"),("核对改动后输出","Ctrl + S")})
         {
             var row=new DockPanel{Margin=new Thickness(0,6,0,6)};
             var key=new Border{Background=ThemeBrush("Raised"),CornerRadius=new CornerRadius(4),Padding=new Thickness(9,1,9,1),Child=Note(keys,Blue)};
             DockPanel.SetDock(key,Dock.Right);row.Children.Add(key);row.Children.Add(Note(name,Ink,14));
             list.Children.Add(row);
         }
-        list.Children.Add(Note("拖动分隔线可调节栏宽，双击恢复默认宽度。",Grey));
+        list.Children.Add(Note(materialOpen?"操作图中按 Ctrl + B 选素材，按 Ctrl + J 展开或收起右侧参数。":"拖动分隔线可调节栏宽，双击恢复默认宽度。",Grey));
         var body=new DockPanel();
-        var dialog=Dialog("快捷键与布局",body,475,640,"Keyboard");
+        var dialog=Dialog("快捷键与布局",body,485,710,"Keyboard");
         var reset=Tool("恢复默认布局",()=>{ResetWorkspace();dialog.Close();});
         DockPanel.SetDock(reset,Dock.Bottom);body.Children.Add(reset);
         body.Children.Add(new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});

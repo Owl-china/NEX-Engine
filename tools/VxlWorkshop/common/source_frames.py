@@ -3,7 +3,7 @@ from pathlib import Path
 from inspect_vxl import inventory
 from hashlib import sha256
 import numpy as np,json
-def prepare(job,names,output):
+def prepare(job,names,output,registration=None):
     asset=Path(job['asset'])
     palette=asset/'cache/unittem.pal'
     fs=[(asset/'local'/(n+'.vxl'),asset/'local'/(n+'.hva')) for n in names]
@@ -17,6 +17,9 @@ def prepare(job,names,output):
         rest=np.array(s['raw_transform_3x4']).reshape(3,4)
         if len(f['sections'])!=1 or f['pose']['frame_count']!=1 or not np.allclose(pose[:,:3],np.eye(3)):
             raise ValueError(f'New pose or multiple sections in {v.name}. Recheck assembly.')
+        if registration is not None:
+            f['legacy_origin']=registration(f,rest,pose,s)
+            continue
         if not (np.allclose(rest[:,:3],pose[:,:3]) and np.allclose(rest[:,3],pose[:,3]*s['raw_scale'])):
             raise ValueError(f'Changed rest translation in {v.name}. Inspect binding before rebuild.')
         f['legacy_origin']=(np.array(s['bounds'][0])+pose[:,3]*s['raw_scale']).tolist()

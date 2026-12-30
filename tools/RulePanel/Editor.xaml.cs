@@ -103,8 +103,8 @@ internal partial class Editor:Window
     {
         var b=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));b.Freeze();return b;
     }
-    static readonly Brush Gold=ColorOf("#FFC16C"),Grey=ColorOf("#A0ADBE"),Ink=ColorOf("#F0F3F7"),
-        Line=ColorOf("#29303B"),Pale=ColorOf("#7DE1CC"),Blue=ColorOf("#A6CEFD"),Deep=ColorOf("#10151C");
+    static readonly Brush Gold=ColorOf("#EDC88D"),Grey=ColorOf("#9AAEC6"),Ink=ColorOf("#EDF3FC"),
+        Line=ColorOf("#26354A"),Pale=ColorOf("#7EDFC7"),Blue=ColorOf("#9FCBFF"),Deep=ColorOf("#0C1422");
     Store data;
     readonly string backups;
     string module="Rules";
@@ -116,7 +116,7 @@ internal partial class Editor:Window
     public Editor(Store store,string? previewRoot=null)
     {
         data=store;assets=new(previewRoot??data.Root);
-        InitializeComponent();SetupWorkspace();
+        InitializeComponent();SetupWorkspace();SetupMaterials();
         var cards=(CardConverter)Resources["CardData"];
         cards.Get=Card;cards.Glyph=TypeMark;
         SetUpLinks();SetUpGuide();SetUpWeather();SetUpRows();SetUpSearch();SetUpStudio(previewRoot==null);SetUpTrial();
@@ -141,7 +141,7 @@ internal partial class Editor:Window
         Filter.TextChanged+=(_,_)=>Render(filtering:true);
         Objects.SelectionChanged+=(_,_)=>{if(!loading && CanLeave()){movement=false;path.Clear();preview=false;loading=true;Filter.Clear();LinkFilter.Clear();loading=false;Render();}};
         CopyCode.Click+=(_,_)=>RunAction(()=>{Clipboard.SetText(Store.Script(current.Select(pair=>pair.F)));Status.Text="已复制当前配置原文";});
-        Review.Click+=(_,_)=>{if(!CanLeave())return;preview=!preview;loading=true;Filter.Clear();loading=false;Render();};
+        Review.Click+=(_,_)=>ReviewChanges();
         More.Click+=(_,_)=>MenuPop.IsOpen=true;
         Export.Click+=(_,_)=>RunAction(ExportIni);
         Reload.Click+=(_,_)=>RunAction(()=>Refresh(true));
@@ -150,7 +150,7 @@ internal partial class Editor:Window
         Closing+=(_,e)=>{if(!Discard())e.Cancel=true;};
         PreviewKeyDown+=(_,e)=>{
             if(Keyboard.Modifiers!=ModifierKeys.Control)return;
-            if(e.Key==Key.F){if(!BrowserOpen)TogglePane(true);Search.Focus();Search.SelectAll();e.Handled=true;}
+            if(e.Key==Key.F&&!materialOpen){if(!BrowserOpen)TogglePane(true);Search.Focus();Search.SelectAll();e.Handled=true;}
             if(e.Key==Key.S){RunAction(Save);e.Handled=true;}
         };
         LayoutHost.SizeChanged+=(_,e)=>FitWorkspace(e.NewSize);
@@ -170,13 +170,13 @@ internal partial class Editor:Window
     void Switch(string key,Page? target=null)
     {
         if(!CanLeave())return;
-        loading=true;movement=false;kindFilter=0;module=key;preview=false;LinkFilter.Clear();if(target==null)path.Clear();
-        foreach(var btn in new[]{Rules,Art,AI,WeatherNav})
+        if(materialOpen)
         {
-            bool active=(btn==WeatherNav?WeatherBook.Module:btn.Name)==key;
-            btn.BorderBrush=active?Gold:Brushes.Transparent;
-            btn.Foreground=active?Gold:Grey;btn.Background=active?ThemeBrush("Selected"):Brushes.Transparent;
+            LeaveMaterials();
+            if(key==module&&target==null&&!preview)return;
         }
+        loading=true;movement=false;kindFilter=0;module=key;preview=false;LinkFilter.Clear();if(target==null)path.Clear();
+        UpdateNavigation();
         SectionTitle.Text=key switch{"Art"=>"图像资源","AI"=>"指挥策略","Weather"=>"天气与环境",_=>"规则对象"};
         WeatherBar.Visibility=Visibility.Collapsed;
         Filter.Tag="筛选属性";
@@ -220,11 +220,17 @@ internal partial class Editor:Window
         WeatherScope.IsEnabled=WeatherImport.IsEnabled=WeatherExport.IsEnabled=Objects.IsEnabled=Groups.IsEnabled=Search.IsEnabled=Filter.IsEnabled=problemCount==0;
         RefreshStudio();
         int count=data.Changes.Count();
-        Review.Content=preview?"返回编辑":count==0?"查看改动":$"改动   {count}";
+        Review.Content=preview&&!materialOpen?"返回编辑":count==0?"查看改动":$"改动   {count}";
         Review.Foreground=count>0||preview?Gold:Ink;
         Mode.Foreground=rawView?Gold:Ink;
-        Status.Foreground=problemCount>0?ThemeBrush("Error"):count>0?Gold:Grey;
-        Status.Text=problemCount>0?$"{problemCount} 个输入待修正":count==0?"已就绪":$"{count} 项改动尚未输出";
+        UpdateStatus(problemCount,count);
+    }
+    void UpdateStatus(int problemCount,int count)
+    {
+        bool waiting=MaterialDot.Visibility==Visibility.Visible;
+        Status.Foreground=problemCount>0?ThemeBrush("Error"):count>0||waiting?Gold:Grey;
+        Status.Text=problemCount>0?$"{problemCount} 个输入待修正":
+            waiting?(count>0?$"{count} 项草稿   ·   ":"")+"素材修改待应用":count==0?"已就绪":$"{count} 项改动尚未输出";
     }
     void Render(bool filtering=false)
     {
@@ -234,7 +240,7 @@ internal partial class Editor:Window
         Crumb.Text=preview?"调试台   /   待输出":page==null?ModuleName(module):ModuleName(module)+"   /   "+GroupName(page.Group)+(rawView?"   /   "+page.Code:"");
         MoveOnly.Visibility=!preview && page?.Group is ("载具" or "步兵" or "海军" or "飞机" or "共用规则" or "世界与系统") && (page.Code=="NexMotion" || page.Fields.Any(f=>f.Key is "Speed" or "FlightAltitude" or "JetHeight" or "ROT"))?Visibility.Visible:Visibility.Collapsed;
         if(MoveOnly.Visibility!=Visibility.Visible)movement=false;
-        MoveOnly.Content=movement?"仅运动":"运动";MoveOnly.Foreground=movement?Gold:Ink;
+        MoveOnly.Content=movement?"仅运动":"运动";MoveOnly.Foreground=movement?Blue:Ink;
         MoveOnly.Background=movement?ThemeBrush("Selected"):Brushes.Transparent;
         UpdateMotionSummary();
         Heading.ToolTip=page?.Detail;
@@ -243,7 +249,7 @@ internal partial class Editor:Window
         var entries=EditorRows(page,q);
         KindPicker.Visibility=preview?Visibility.Collapsed:Visibility.Visible;
         KindPicker.Content=kindFilter switch{1=>"数值 ▾",2=>"开关 ▾",_=>"全部类型 ▾"};
-        KindPicker.Foreground=kindFilter==0?Ink:Gold;
+        KindPicker.Foreground=kindFilter==0?Ink:Blue;
         if(!preview && kindFilter!=0)entries.RemoveAll(e=>!MatchesKind(e));
         if(movement)entries.RemoveAll(r=>!Tuning.IsMovement(r.F) || !(page!.Fields.Contains(r.F)||r.Tag.StartsWith("绑定")));
         entries=ArrangeEntries(entries,page);
@@ -324,7 +330,8 @@ internal partial class Editor:Window
         {
             var open=Tool(f.Value.Length==0?"打开操作图":"编辑操作图",()=>RunAction(()=>OpenLayout(f)));
             SetSymbol(open,"Cube");
-            open.Foreground=f.Changed?Gold:Pale;
+            open.Style=(Style)FindResource("MaterialAction");
+            if(f.Changed)open.Foreground=Gold;
             open.Height=34;
             Grid.SetColumn(open,1);row.Children.Add(open);
             reset.Click+=(_,_)=>RunAction(()=>SaveLayout(f,f.Original));
@@ -346,7 +353,7 @@ internal partial class Editor:Window
         editors[f]=input;
         void StyleRow()
         {
-            input.BorderBrush=invalid.Contains(f)?ColorOf("#FF796F"):f.Changed?Gold:ColorOf("#323E48");
+            input.BorderBrush=invalid.Contains(f)?ColorOf("#FFA1A6"):f.Changed?Gold:ColorOf("#323E48");
             difference.Text=f.Changed||preview?"原值  "+Show(f,f.Original):"";
             difference.Visibility=f.Changed||preview?Visibility.Visible:Visibility.Collapsed;
             SetResetState(reset,f.Changed||invalid.Contains(f));
@@ -426,8 +433,8 @@ internal partial class Editor:Window
         EnhanceRow(f,input,line,row,label);
         Fields.Children.Add(line);
     }
-    bool Discard()=>!data.Changes.Any() && invalid.Count==0 && weatherInvalid.Count==0 ||
-        Question("放弃草稿","继续会丢失当前未输出的改动。","放弃改动",true);
+    bool Discard()=>!PendingMaterials&&!data.Changes.Any() && invalid.Count==0 && weatherInvalid.Count==0 ||
+        Question("放弃草稿",PendingMaterials?"继续会丢失未应用的素材编辑及所有未输出的草稿。":"继续会丢失当前未输出的改动。","放弃改动",true);
     void Refresh(bool ask)
     {
         if(ask&&!Discard())return;
@@ -438,9 +445,10 @@ internal partial class Editor:Window
     }
     void Save()
     {
+        if(!ResolveMaterials("核对输出",Save))return;
         if(trialMode){PromoteTrial();return;}
         if(!data.Changes.Any()){Status.Text="当前没有待输出的改动";return;}
-        preview=true;loading=true;Filter.Clear();loading=false;Render();
+        if(!materialOpen){preview=true;loading=true;Filter.Clear();loading=false;Render();}
         var changed=data.Changes.ToList();
         if(!ConfirmChanges(changed,false))return;
         data.Save(backups);Refresh(false);Status.Text="已输出并备份   ·   通过 run-beta.cmd 重新构建并开局";
@@ -454,6 +462,7 @@ internal partial class Editor:Window
     }
     void Recover()
     {
+        if(PendingMaterials){Status.Text="请先在素材操作图中应用或放弃当前修改。";return;}
         if(data.Changes.Any())throw new Exception("请先输出改动或重新载入。");
         if(!Directory.Exists(backups))throw new Exception("暂无备份。");
         var dialog=new OpenFolderDialog{InitialDirectory=backups,Title="选择时间戳备份目录"};
@@ -500,6 +509,7 @@ internal partial class Editor:Window
         TestWeatherUi(Shot);
         TestStudio(Shot,folder);
         TestWorkspace(Shot);
+        TestMaterialWorkspace(Shot);
         Shot("rules",1300,820);
         if(!Contents().Contains("生命值 = ")||Contents().Contains("Strength ="))throw new Exception("中文预览失败");
         Mode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

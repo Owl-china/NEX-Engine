@@ -1,4 +1,5 @@
 from parts import *
+from config import revised,mounted
 from trackpath import route,wheel_centers
 def running(name,cn,s):
     return part('Hull',name+(' L' if s==1 else ' R'),('左' if s==1 else '右')+cn,'Running')
@@ -47,7 +48,7 @@ def axle(s,k,x,z,r,drive=False,idler=False):
     disk(n,inner,ax,-.085,1.274,r*.778,59,20,.025)
     disk(n,inner,ax,-.116,.13,r*.62,55,20,.035)
     disk(n,inner,ax,-.154,.14,r*.313,94,16,.034)
-    link(n,inner-.06*ax,inner+[-1.6,0,1.47],.43,.56,59,.052)
+    if not mounted or idler:link(n,inner-.06*ax,inner+[-1.6,0,1.47],.43,.56,59,.052)
 def belt(s):
     # Continuous arclength distribution. Pads turn onto the idler and are not stamped in X.
     y=15+s*10.5
@@ -67,7 +68,7 @@ def belt(s):
         def pad(t,q,r,dims,m,b=.015):
             box(n,pt(t,q,r),dims,m,b,(0,-a,0))
         pad(0,0,.007,(pitch*.906,5.045,.425),60,.039)
-        if p[1]<5.3:
+        if p[1]<5.3 or (revised and p[0]<9.72):
             for o in (-1,1):
                 pad(-.03,1.212*o,.212,(pitch*.73,1.914,.196),102,.036)
                 pad(-.194,2.337*o,.174,(pitch*.28,.43,.234),100,.028)

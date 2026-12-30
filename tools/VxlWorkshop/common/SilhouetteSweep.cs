@@ -44,7 +44,7 @@ public static class SilhouetteSweep{
          throw new ArgumentException("Expected an empty anchor or an XYZ point");
      if (new[]{meshTag,output}.Concat(parts).Any(s=>string.IsNullOrEmpty(s)||s.Any(ch=>!char.IsLetterOrDigit(ch))))
          throw new ArgumentException("Invalid input or output tag");
-     if (pp<4||pp>64||pp%4!=0||step<=0||90%step!=0||jobs<1||jobs>32||parts.Length<2)
+     if (pp<4||pp>64||pp%4!=0||step<=0||90%step!=0||jobs<1||jobs>32||parts.Length<1||(stack&&parts.Length<2))
          throw new ArgumentException("Invalid sweep specification");
      var data=new float[2*parts.Length][];
      int next=0;

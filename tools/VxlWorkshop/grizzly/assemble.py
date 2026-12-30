@@ -19,5 +19,5 @@ def weight(factor,name,d):
 def describe(scene,base):
     scene['paint']='RA2 unittem.pal | 23, 25 Hull | 23 Turret | non-remap Barrel'
     base['guide']='Move Hull. Rotate Turret about local Z and Barrel about local -Y.'
-    scene['revision']='GTNK   /   06'
+    scene['revision']=stem
 build_model(define,binding,weight,describe,(23,25),('Barrel',),'V5')

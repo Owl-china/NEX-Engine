@@ -43,7 +43,8 @@ internal partial class Editor
             }
             Input("总外宽 / 车宽",Gold,WidthInput);
             Input("单道宽 / 总外宽",inner,BandInput);
-            Panel.Children.Add(Tool("更新宽度",()=>Commit?.Invoke()));
+            var update=Tool("更新宽度",()=>Commit?.Invoke());
+            update.SetResourceReference(StyleProperty,"DraftAction");Panel.Children.Add(update);
             readout.Margin=new Thickness(0,14,0,12);
             readout.LineHeight=24;
             Panel.Children.Add(readout);

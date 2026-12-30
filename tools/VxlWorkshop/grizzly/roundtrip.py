@@ -4,7 +4,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import bpy,numpy as np,json
 from config import *
 report={}
-for fname in ('Grizzly_V6.blend','Grizzly_V6.glb','Grizzly_V6_1K.glb'):
+for fname in (stem+'.blend',stem+'.glb',stem+'_1K.glb'):
     f=pkg/fname
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if f.suffix=='.blend':

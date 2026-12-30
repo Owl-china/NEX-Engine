@@ -3,6 +3,21 @@ import bpy,sys,math
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from lighting import *
 import yard
+from config import stem
+shots.update({
+    'spring':((-.777,1,.214),(-17.338,-6.681,4.603),12.511,92),
+    'spring2':((-.823,-1,.228),(-17.419,6.21,4.635),12.24,91),
+    'axle':((-1,.527,.179),(-17.712,-6.176,4.909),18.664,94),
+    'service':((-.838,.815,.38),(-17.258,-6.947,6.003),16.741,93),
+    'eagle':((.14,-1,.116),(-7.966,-6.113,13.309),7.914,114),
+    'eagleL':((.04,1,.078),(-7.966,5.221,13.309),8.091,114),
+    'arch':((-.48,1,.244),(-17.242,11.793,6.121),19.413,102),
+    'archL':((-.34,-1,.252),(-17.962,-11.991,5.831),19.662,99),
+    'bay':((-.496,1,.741),(-17.553,9.657,9.304),19.271,91),
+    'both':((-1,.311,1.044),(-13.998,0,8.412),40.812,89),
+    'quarter':((-.93,.88,.451),(-3.53,.193,8.09),58.593,79),
+    'broadside':((-.095,1,.188),(2.789,0,8.337),64.337,96),
+})
 args=sys.argv[sys.argv.index('--')+2:]
 base=args.pop(0)
 legacy=False
@@ -53,7 +68,7 @@ def pose(yaw=0,elevation=0):
 def save():
     setteam(0);pose()
     s.render.resolution_x=3200;s.render.resolution_y=2000;s.cycles.samples=96
-    s.render.filepath=str(out/'Grizzly_06_ReRender.png')
+    s.render.filepath=str(out/(stem+'_ReRender.png'))
     bpy.context.preferences.filepaths.save_version=0
     bpy.context.preferences.filepaths.file_preview_type='NONE'
     bpy.ops.object.select_all(action='DESELECT')
@@ -66,7 +81,7 @@ def save():
             sp.shading.type='SOLID';sp.shading.color_type='TEXTURE';sp.shading.light='STUDIO'
             for col in bpy.data.collections:
                 if col.name.startswith(('07   Lighting','04  /  PROVING GROUND')):col.hide_viewport=True
-    bpy.ops.wm.save_as_mainfile(filepath=str(pkg/'Grizzly_V6.blend'),compress=True,relative_remap=False)
+    bpy.ops.wm.save_as_mainfile(filepath=str(pkg/(stem+'.blend')),compress=True,relative_remap=False)
 def run():
     style=args.pop(0);rig=lighting(style)
     res=int(args.pop(0));samples=int(args.pop(0))

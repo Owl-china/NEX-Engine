@@ -57,7 +57,7 @@ public sealed partial class SeaWaves
         if(since<0 || since>=3)return 0;
         float age=since*style.Period;
         if(age>=style.WetSeconds)return 0;
-        float tide=Runup(TideAt(_elapsed-age))*water.TideRange;
+        float tide=Runup(TideBefore(age))*water.TideRange;
         float margin=water.Distance+tide+excursion*f.Power;
         float remain=1-Smooth(age/style.WetSeconds);
         return Smooth((margin+.13f)*4.1f)*Smooth(since*12)*remain;

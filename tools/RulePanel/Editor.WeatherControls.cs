@@ -10,7 +10,7 @@ namespace Nex.Tools;
 internal partial class Editor
 {
     sealed record WeatherInput(Control Input,Slider? Slider,Button Reset,Button? Pick,Action Refresh);
-    static readonly Brush WeatherRed=ColorOf("#FF796F"),WeatherEdge=ColorOf("#364049");
+    static readonly Brush WeatherRed=ColorOf("#FFA1A6"),WeatherEdge=ColorOf("#374A63");
     static string WeatherNumber(double n)=>n.ToString("G8",CultureInfo.InvariantCulture);
 
     string WeatherRange(WeatherControl c)

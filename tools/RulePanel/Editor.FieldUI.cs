@@ -9,7 +9,7 @@ namespace Nex.Tools;
 
 internal partial class Editor
 {
-    static readonly Brush RowLine=ColorOf("#242C36");
+    static readonly Brush RowLine=ColorOf("#233044");
     static void SetFieldColumns(Grid row,double minValue=163)
     {
         row.ColumnDefinitions.Add(new(){Width=new GridLength(62,GridUnitType.Star)});

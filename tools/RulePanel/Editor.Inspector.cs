@@ -32,8 +32,8 @@ internal partial class Editor
         string code=Value(art,"Cameo");
         return assets.Icon(code)??assets.Icon(p.Code+"icon")??assets.Icon(ArtId(p)+"icon");
     }
-    Geometry? TypeMark(Page p)=>Actor(p)?Symbol(p.Group switch{
-        "载具"=>"Vehicle","步兵"=>"Infantry","海军"=>"Fleet","飞机"=>"Air",_=>"Station"}):null;
+    Geometry? TypeMark(Page p)=>Actor(p)?Symbol(MaterialClass(p) switch{
+        "载具"=>"Vehicle","步兵"=>"Infantry","海军"=>"Fleet","飞行器"=>"Air",_=>"Station"}):null;
     object? Card(Page p,bool label)
     {
         if(!Actor(p))return label?"":null;
@@ -41,7 +41,7 @@ internal partial class Editor
         var owner=Value(data.Index.Get(p.Group,p.Code)??p,"Owner");
         bool allies=owner.Split(',').Any(x=>x is "Americans" or "Alliance" or "British" or "French" or "Germans");
         bool soviet=owner.Split(',').Any(x=>x is "Russians" or "Arabs" or "Confederation" or "Africans");
-        return (allies&&soviet?"共用 · ":allies?"盟军 · ":soviet?"苏军 · ":"")+GroupName(p.Group);
+        return (allies&&soviet?"共用 · ":allies?"盟军 · ":soviet?"苏军 · ":"")+(materialOpen?MaterialClass(p):GroupName(p.Group));
     }
     void QueueInspector()
     {
@@ -68,8 +68,8 @@ internal partial class Editor
         foreach(var b in new[]{ScriptTab,LinkTab,DiffTab,VisualTab})
         {
             bool active=b==(diff?DiffTab:view?VisualTab:links?LinkTab:ScriptTab);
-            b.Foreground=active?Gold:Grey;
-            b.BorderBrush=active?Gold:Brushes.Transparent;
+            b.Foreground=active?Blue:Grey;
+            b.BorderBrush=active?Blue:Brushes.Transparent;
             b.Visibility=ShowIf(b.IsEnabled);
         }
         InspectorBody.Children.Clear();
@@ -214,8 +214,8 @@ internal partial class Editor
         if(LayoutField(p) is {} layout)
         {
             var launch=Tool("素材操作图",()=>RunAction(()=>OpenLayout(layout)));
-            SetSymbol(launch,"Cube");launch.Foreground=Pale;launch.Background=ThemeBrush("Tint");
-            launch.BorderBrush=ColorOf("#35534F");launch.Height=37;launch.Margin=new Thickness(0,7,0,3);
+            SetSymbol(launch,"Cube");launch.Style=(Style)FindResource("MaterialAction");
+            launch.Height=37;launch.Margin=new Thickness(0,7,0,3);
             InspectorBody.Children.Add(launch);
         }
         var options=new UniformGrid{Rows=1};

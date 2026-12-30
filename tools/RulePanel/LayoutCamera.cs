@@ -140,8 +140,11 @@ internal partial class Editor
         internal readonly LayoutCamera Camera;
         internal readonly Border Tile;
         internal readonly Canvas Overlay=new(){Background=Brushes.Transparent};
+        internal readonly Border Viewport=new(){Background=Brushes.Transparent};
         internal readonly Image Art=new(){Stretch=Stretch.Fill};
         internal readonly TextBlock Caption,Info;
+        internal readonly Button Expand=new(){Width=27,Height=25,Padding=new Thickness(5),Margin=new Thickness(0,2,4,2)};
+        bool compactHeader;
         internal readonly Canvas GridLines=new();
         internal readonly Grid Frame;
         internal readonly List<Point> Labels=[];
@@ -154,19 +157,34 @@ internal partial class Editor
         {
             Camera=new(angle,plan);Hits=plan.Voxel?new int[800*540]:[];
             var content=new DockPanel();
-            var header=new DockPanel{Background=ColorOf("#1D2631"),LastChildFill=false};
+            var header=new DockPanel{Background=ColorOf("#1B2B40"),LastChildFill=false};
             Caption=Note("",Orbit?Pale:Ink,14);Caption.VerticalAlignment=VerticalAlignment.Center;
             Caption.FontWeight=FontWeights.SemiBold;Caption.Margin=new Thickness(10,5,0,5);
             Info=Note("",Grey,13);Info.Margin=new Thickness(0,6,11,5);Info.VerticalAlignment=VerticalAlignment.Center;
+            Caption.TextWrapping=Info.TextWrapping=TextWrapping.NoWrap;
+            Caption.TextTrimming=TextTrimming.CharacterEllipsis;
+            Expand.SetResourceReference(StyleProperty,"ToolIcon");Expand.Foreground=Grey;
+            Info.Margin=new Thickness(0,5,3,5);
+            DockPanel.SetDock(Expand,Dock.Right);header.Children.Add(Expand);
             DockPanel.SetDock(Info,Dock.Right);
+            header.SizeChanged+=(_,e)=>{
+                bool compact=e.NewSize.Width<255;
+                if(compact==compactHeader)return;
+                compactHeader=compact;Describe();
+            };
             header.Children.Add(Info);header.Children.Add(Caption);
             if(plan.Voxel){DockPanel.SetDock(header,Dock.Top);content.Children.Add(header);}
-            Frame=new Grid{Width=800,Height=540,ClipToBounds=true,Background=ColorOf("#101720")};
+            Frame=new Grid{Width=800,Height=540,ClipToBounds=true,Background=Brushes.Transparent};
             Overlay.Cursor=Orbit?Cursors.Hand:Cursors.Cross;
+            // Magnify source pixels accurately when placing points on SHP frames.
+            if(!plan.Voxel)RenderOptions.SetBitmapScalingMode(Art,BitmapScalingMode.NearestNeighbor);
             Frame.Children.Add(GridLines);Frame.Children.Add(Art);Frame.Children.Add(Overlay);
-            content.Children.Add(new Viewbox{Child=Frame});
+            Viewport.Child=new Viewbox{Child=Frame};
+            if(Orbit)Viewport.Cursor=Cursors.Hand;
+            content.Children.Add(Viewport);
             Tile=new Border{Child=content,BorderThickness=new Thickness(1),BorderBrush=Line,
-                Margin=new Thickness(3),CornerRadius=new CornerRadius(5),Background=Frame.Background};
+                Margin=new Thickness(3),CornerRadius=new CornerRadius(7)};
+            Tile.SetResourceReference(Border.BackgroundProperty,Orbit?"ViewGlow":"ViewGrid");
             RedrawGrid();
         }
         internal void RedrawGrid()
@@ -186,7 +204,7 @@ internal partial class Editor
             var origin=Camera.Project(Vector3.Zero);
             for(int x=0;x<800;x+=50)Stroke(GridLines,x,0,x,540,Line);
             for(int y=20;y<540;y+=50)Stroke(GridLines,0,y,800,y,Line);
-            var axis=ColorOf("#526774");
+            var axis=ColorOf("#516983");
             Stroke(GridLines,0,origin.Y,800,origin.Y,axis,1.5);
             Stroke(GridLines,origin.X,0,origin.X,540,axis,1.5);
         }
@@ -196,15 +214,21 @@ internal partial class Editor
             Dirty=false;
             RedrawGrid();
             Art.Source=renderer.Render(plan,Art.Source as WriteableBitmap,Camera,cuts,Hits);
+            Describe();
+            Caption.FontSize=small?13:15;
+        }
+        void Describe()
+        {
             Caption.Text=Camera.Angle switch
             {
                 LayoutAngle.Top=>"俯视   ·   前方 →",
                 LayoutAngle.Front=>"正视   ·   高度 ↑",
                 LayoutAngle.Right=>"右视   ·   前方 →",
-                _=>"透视   ·   拖动旋转"
+                _=>compactHeader?"透视":"透视   ·   拖动旋转"
             };
-            Info.Text=(Orbit?$"{Camera.Yaw:0}° / {Camera.Pitch:0}°    ":"")+Camera.Scale.ToString("0%");
-            Caption.FontSize=small?13:15;
+            Info.Text=(Orbit&&!compactHeader?$"{Camera.Yaw:0}° / {Camera.Pitch:0}°    ":"")+Camera.Scale.ToString("0%");
+            if(Orbit&&compactHeader)Caption.ToolTip=$"拖动旋转   {Camera.Yaw:0}° / {Camera.Pitch:0}°";
+            else Caption.ToolTip=null;
         }
     }
 }

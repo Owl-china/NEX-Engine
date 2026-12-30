@@ -17,6 +17,7 @@ from glb_io import read
 from voxels import readsections
 
 PROJECTS = {
+    'miner': dict(variants=['Chrono_Miner_01']),
     'ifv': dict(variants=['IFV_00_Missile','IFV_01_Gun','IFV_02_Repair','IFV_03_Tech']),
     'grizzly': dict(variants=['Grizzly_V6'])
 }
@@ -56,23 +57,39 @@ def tint_faces(grid,meta,xyz,palette):
 
 def inventory(build,unit):
     config=json.loads((build/'config.json').read_text('utf8'))
-    title='FV_Inventory' if unit=='ifv' else 'GTNK_Inventory'
+    title=sweep.PROFILES[unit]['stem']+'_Inventory'
     origin=json.loads((Path(config['O'])/'History'/(title+'.json')).read_text('utf8'))
     pal=(Path(config['asset'])/'cache/unittem.pal').read_bytes()
     if hashlib.sha256(pal).hexdigest()!=origin['unittem_sha256']:
         raise ValueError('The palette differs from the audited build.')
     return origin['files'], np.frombuffer(pal,dtype='B').reshape(-1,3).astype(float)*255/63
 
+def reference_parts(build,unit):
+    for source in (unit,'raised') if unit=='miner' else (unit,):
+        records,palette=inventory(build,source)
+        parts=sweep.PROFILES[source]['parts']
+        if len(parts)!=len(records):
+            raise ValueError('Unexpected number of source sections for '+source)
+        for (key,part),meta in zip(parts.items(),records):
+            yield 'Raised' if source=='raised' else key,part,meta,palette
+
+def models(unit,config):
+    if unit=='grizzly':
+        from variants import grizzly_id
+        return [grizzly_id(config)]
+    return PROJECTS[unit]['variants']
+
 def project(build, unit):
-    m=PROJECTS[unit]
     config=json.loads((build/'config.json').read_text('utf8'))
     if config['unit']!=unit:
         raise ValueError('Wrong build folder')
     root=Path(config['O'])
     result=dict(meshes={},tex={},mat={},joints={},reference={})
-    records,palette=inventory(build,unit)
-    assert len(records)==len(sweep.PROFILES[unit]['parts'])
-    for (key,part),meta in zip(sweep.PROFILES[unit]['parts'].items(),records):
+    result['edition']=config.get('edition','legacy')
+    if unit=='miner':
+        from miner.design import ANGLE
+        result['tilt']=ANGLE
+    for key,part,meta,palette in reference_parts(build,unit):
         original=Path(meta['vxl'])
         if hashlib.sha256(original.read_bytes()).hexdigest()!=meta['vxl_sha256']:
             raise ValueError('The voxel file differs from the audited build.')
@@ -83,7 +100,7 @@ def project(build, unit):
         a=a[:,[0,2,1]].copy()
         a[:,2]*=-1
         result['reference'][key]=packed(a.tobytes()+colors)
-    for tag in m['variants']:
+    for tag in models(unit,config):
         path=root/(tag+'_1K.glb')
         with path.open('rb') as stream:
             blob,off=read(stream)
@@ -179,6 +196,18 @@ def covered(points, reference):
     return False
 
 
+def lifted_pose(model):
+    """Translate + rotate around the same anchors used in the browser (glTF coordinates)."""
+    h,c,p=[np.array(model['joints'][key]['t'],float) for key in ('Hopper','Cylinder','Piston')]
+    def turn(a):
+        s,c=np.sin(a),np.cos(a)
+        return np.array([[c,-s,0],[s,c,0],[0,0,1]])
+    q=turn(np.radians(model['tilt']))
+    start=h+p-c
+    end=h+q@p-c
+    ram=turn(np.arctan2(end[1],end[0])-np.arctan2(start[1],start[0]))
+    return {'Hopper':(h,q,h),'Cylinder':(c,ram,c),'Piston':(h+p,ram,h+q@p)}
+
 def check_audit(model, build, unit):
     """Match part identity, layer, face counts and rest positions before combining two exports.
 
@@ -186,6 +215,7 @@ def check_audit(model, build, unit):
     and multiplicity of vertices. Check the position sets in both directions.
     """
     spec = sweep.PROFILES[unit]
+    poses=lifted_pose(model) if unit=='raised' else {}
     for layer in sweep.LAYERS:
         folder = build / layer
         inventory = json.loads((folder / 'stats.json').read_text('utf8'))
@@ -207,6 +237,9 @@ def check_audit(model, build, unit):
                     joint = model['joints'][parent]
                     world += joint['t']
                     parent = joint['parent']
+                if row['parent'] in poses:
+                    rest,rotation,pivot=poses[row['parent']]
+                    world=(world-rest)@rotation.T+pivot
                 xyz = world[:, [0, 2, 1]] * [1, -1, 1]
                 audit = source[offset:offset+3*count].astype(float)
                 offset += 3 * count
@@ -241,16 +274,21 @@ def main():
         if not build:
             continue
         sweeps[unit]=sweep.data(build, unit)
+        if unit=='miner':
+            sweeps['raised']=sweep.data(build,'raised')
         path=None
         if args.cache:
             args.cache.mkdir(parents=True,exist_ok=True)
             c=json.loads((build/'config.json').read_text('utf8'))
             code=hashlib.sha256(Path(__file__).read_bytes())
-            origin,pal=inventory(build,unit)
-            code.update(pal.tobytes())
-            for source in origin:
+            code.update((build/'config.json').read_bytes())
+            if unit=='miner':
+                code.update((HERE.parent/'miner/design.py').read_bytes())
+            for _,_,source,pal in reference_parts(build,unit):
+                code.update(pal.tobytes())
+                code.update(json.dumps(source,sort_keys=True).encode())
                 code.update(Path(source['vxl']).read_bytes())
-            for q in sorted(list(build.glob('VXL_*.bin'))+[Path(c['O'])/(n+'_1K.glb') for n in PROJECTS[unit]['variants']]):
+            for q in sorted(list(build.glob('VXL_*.bin'))+[Path(c['O'])/(n+'_1K.glb') for n in models(unit,c)]):
                 code.update(q.read_bytes())
             code.update((build/'model.json').read_bytes())
             path=args.cache/(unit+'_'+code.hexdigest()[:24]+'.json')
@@ -262,6 +300,8 @@ def main():
                 path.write_text(payload,'utf8')
         if sweeps[unit]:
             check_audit(json.loads(payload), build, unit)
+        if unit=='miner' and sweeps['raised']:
+            check_audit(json.loads(payload),build,'raised')
         data[unit]=payload
     html=(HERE/'page.html').read_text('utf8')
     for name in ('review.css','matrix.js','render.js','angles.js','controls.js'):

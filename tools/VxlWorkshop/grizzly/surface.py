@@ -34,7 +34,8 @@ def make_block(N,part,lut,plane,aos,aowide,edg,scr,fine,mid,broad,fleck,vn,color
         anti=I==117
         interior=I==62
         fab=(K==17)|(K==20)|(K==27)
-        fixed=(I>=109)&(I<=111)
+        badge=(I>=122)&(I<=125)
+        fixed=((I>=109)&(I<=111))|badge
         ink0=np.zeros_like(x);ink1=np.zeros_like(x)
         def stencil(target,which,U,V,w,h,ok):
             good=(abs(U)<w/2)&(abs(V)<h/2)&ok
@@ -51,7 +52,7 @@ def make_block(N,part,lut,plane,aos,aowide,edg,scr,fine,mid,broad,fleck,vn,color
             ok=facing&(K==1)&(I==23)&(abs(v-15.)>13.934)
             stencil(ink0,'06',(u-25.664)*sgn,w-7.611,1.897,1.407,ok)
             ink0*=1-smooth((.056-np.abs(w-7.564))*.98*L(4)**-1)
-            stencil(ink1,'24V',(u-8.742)*sgn,w-7.286,.941,.301,facing&(K==2))
+            stencil(ink1,'24V',(u-(9.802 if revised else 8.742))*sgn,w-(8.834 if revised else 7.286),.941,.301,facing&(K==2))
             stencil(ink0,'OIL',(u-13.194)*sgn,w-7.273,.718,.291,facing&(K==2))
             stencil(ink0,'GT-06',(u-30.994)*sgn,w-8.381,1.634,.377,facing&(K==3)&(I==90))
             stencil(ink0,'06-114',15.-v,w-5.953,2.545,.351,(nx>.92)&(I==92))
@@ -68,7 +69,7 @@ def make_block(N,part,lut,plane,aos,aowide,edg,scr,fine,mid,broad,fleck,vn,color
             ink1[ok]=np.maximum(ink1[ok],.43*q0[ok])
         if part=='Turret':
             stencil(ink0,'06 A',(u-12.557)*sgn,3.615-abs(v-7.5),1.138,.394,(nz>.87)&(K==12)&(I==90))
-            stencil(ink0,'06-114',(u-7.94)*sgn,w-1.111,1.562,.207,facing&(K==11)&team)
+            stencil(ink0,'06-114',(u-(7.817 if revised else 7.94))*sgn,w-(1.024 if revised else 1.111),1.562,.207,facing&(K==11)&team)
             stencil(ink1,'LIFT',(u-17.518)*sgn,w-3.153,.82,.268,(K==10)&facing&(I==91))
         if part=='Systems':
             stencil(ink0,'GT-06',(x-22.693)*sgn,z-12.968,1.182,.238,(K==16)&facing&(I==93))
@@ -97,6 +98,7 @@ def make_block(N,part,lut,plane,aos,aowide,edg,scr,fine,mid,broad,fleck,vn,color
         chips=sat(chips+polished*.399+scratches*.27+spot*.319+machine*.186)
         chips*=~(textile|rubber|clear|wood|interior)
         chips[fixed|team]*=.598
+        chips[badge]*=.19
         chips[(I==59)|(I==61)]*=.226
         primer=sat((e+.043*micro+.236*macro+.227*med+.167*rn+.211*wb-.284)*1.32)*paint*(1-.696*chips)
         rust=sat(.74*corrosion+.291*crust+.234*med-.34)*(.269+.424*e+.426*cavity)*(.322+.538*tread+.171*steel)
@@ -136,7 +138,7 @@ def make_block(N,part,lut,plane,aos,aowide,edg,scr,fine,mid,broad,fleck,vn,color
         rough[wood]=.674;rough[fixed]=.535;rough[anti]=.73
         raw=np.full_like(x,.082)
         raw[steel]=.865;raw[rubber|textile|wood]=.006;raw[I==101]=.94
-        raw[lens]=.518;raw[lamp]=.178;raw[fixed]=.074;raw[interior]=.037
+        raw[lens]=.518;raw[lamp]=.178;raw[fixed]=.074;rough[badge]=.38;raw[badge]=.475;raw[interior]=.037
         raw[I==117]=.022;raw[I==104]=.882;raw[I==111]=.333
         rough=sat(rough+.038*wm+.047*macro+.03*med+.026*micro+.081*run+.136*rust-.238*chips+.192*dust-.105*polished)
         rough=sat(rough-.291*grease-.096*machine+.093*corrosion-.117*runoff-.154*touch*paint+.049*salts+.072*weave*textile+.061*primer+.117*burn+.097*grip*anti)

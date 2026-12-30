@@ -20,7 +20,7 @@ internal partial class Editor
     {
         var b=Tool(text,action);
         b.Height=36;b.MinWidth=88;b.Margin=new Thickness(8,0,0,0);
-        if(primary)b.Style=(Style)FindResource("Primary");
+        if(primary)b.Style=(Style)FindResource("Draft");
         return b;
     }
     Button DialogActions(Window window,DockPanel body,string action,Action accept,bool cancel=true,UIElement? note=null)
@@ -33,24 +33,21 @@ internal partial class Editor
         if(note!=null)commands.Children.Add(note);
         return done;
     }
-    Window Dialog(string title,UIElement body,double width=470,double height=460,string icon="Tools",bool canvas=false)
+    Window Dialog(string title,UIElement body,double width=470,double height=460,string icon="Tools")
     {
         var work=WorkSize();
         var chrome=new DockPanel{Background=ThemeBrush("Surface"),LastChildFill=true};
-        if(!canvas)
-        {
-            var heading=new DockPanel{Margin=new Thickness(20,0,20,0)};
-            var mark=new System.Windows.Shapes.Path{Style=(Style)FindResource("StrokeIcon"),Width=19,Height=19,
-                Data=Symbol(icon),Stroke=Gold,Margin=new Thickness(0,0,11,0)};
-            heading.Children.Add(mark);
-            heading.Children.Add(new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,FontSize=18,Foreground=Ink,
-                VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=title});
-            DockAt(chrome,new Border{Background=Deep,BorderBrush=Line,BorderThickness=new Thickness(0,0,0,1),Child=heading,Height=57},Dock.Top);
-        }
-        chrome.Children.Add(new Border{Child=body,Padding=canvas?new Thickness(12):new Thickness(20,16,20,18)});
+        var heading=new DockPanel{Margin=new Thickness(20,0,20,0)};
+        var mark=new System.Windows.Shapes.Path{Style=(Style)FindResource("StrokeIcon"),Width=19,Height=19,
+            Data=Symbol(icon),Stroke=Gold,Margin=new Thickness(0,0,11,0)};
+        heading.Children.Add(mark);
+        heading.Children.Add(new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,FontSize=18,Foreground=Ink,
+            VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=title});
+        DockAt(chrome,new Border{Background=Deep,BorderBrush=Line,BorderThickness=new Thickness(0,0,0,1),Child=heading,Height=57},Dock.Top);
+        chrome.Children.Add(new Border{Child=body,Padding=new Thickness(20,16,20,18)});
         var window=new Window{Title="NEX 调试台    /    "+title,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Background=Deep,Foreground=Ink,Width=Math.Min(width,work.Width),Height=Math.Min(height,work.Height),
-            MinWidth=Math.Min(canvas?850:Math.Min(416,width),work.Width),MinHeight=Math.Min(canvas?470:Math.Min(375,height),work.Height),
+            MinWidth=Math.Min(Math.Min(416,width),work.Width),MinHeight=Math.Min(Math.Min(375,height),work.Height),
             FontFamily=FontFamily,FontSize=14,Content=chrome,UseLayoutRounding=true,SnapsToDevicePixels=true,ShowInTaskbar=false};
         UseStudioCaption(window);
         if(IsLoaded)window.Owner=this;
@@ -70,7 +67,7 @@ internal partial class Editor
         var done=DialogActions(window,body,accept??"知道了",()=>window.DialogResult=true,accept!=null);
         if(warning&&accept!=null)
         {
-            done.Background=ThemeBrush("Error");done.BorderBrush=done.Background;
+            done.Style=(Style)FindResource("Danger");
         }
         var message=Note(text,Ink,15);message.LineHeight=25;
         body.Children.Add(ScrollBody(message));
@@ -184,7 +181,7 @@ internal partial class Editor
             var scroll=ScrollBody(alerts);scroll.MaxHeight=84;scroll.Margin=new Thickness(0,0,0,10);
             DockAt(body,scroll,Dock.Top);
         }
-        DialogActions(dialog,body,"确认输出",()=>dialog.DialogResult=true);
+        DialogActions(dialog,body,"确认输出",()=>dialog.DialogResult=true).Style=(Style)FindResource("Primary");
         var list=Entries("ReviewItem");
         list.ItemsSource=fields.Select(ChangedRow).ToList();
         body.Children.Add(list);

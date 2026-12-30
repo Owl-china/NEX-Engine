@@ -33,7 +33,7 @@ internal partial class Editor
         };
         LaunchTrial.Click+=async (_,_)=>{
             if(trialCancel!=null){EndTrial();return;}
-            if(!CanLeave())return;
+            if(!CanLeave()||!ResolveMaterials("启动测试",()=>LaunchTrial.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))))return;
             if(!data.Files.Any(f=>f.Name=="rulesmd.beta.ini"&&f.Fields.Any(x=>x.Section=="Frontier"&&x.Key=="StudioLive"&&
                 x.Original.ToLowerInvariant() is "1" or "yes" or "true")))
             {TrialMessage("正式配置未开启五境前哨实时调试。",true);return;}
@@ -50,6 +50,7 @@ internal partial class Editor
         };
         ResetTrial.Click+=(_,_)=>RunAction(()=>{
             if(!trialMode)return;
+            if(PendingMaterials){ShowMaterial(material!);MaterialPrompt("有未应用的素材编辑。应用或放弃后，再重置测试数据。","应用到草稿",()=>CommitMaterialChain(),"放弃修改",()=>BuildMaterial(material!.Actor));return;}
             if(data.Changes.Any()&&!Question("重置测试数据",
                 "将放弃所有未输出的改动并恢复正式参数。本局已发生的战斗不会倒退。","确认重置",true))return;
             Refresh(false);
@@ -63,6 +64,7 @@ internal partial class Editor
     {
         bool active=trialCancel!=null;
         LaunchTrial.Content=active?"结束测试":"启动五境前哨";
+        LaunchTrial.Style=(Style)FindResource(active?"Danger":"Trial");
         SetSymbol(LaunchTrial,active?"Stop":"Play");
         TrialLed.Fill=ready?Pale:active?Gold:Grey;
         UpdateFooterLayout();

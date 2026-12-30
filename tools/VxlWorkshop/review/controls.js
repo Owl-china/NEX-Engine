@@ -1,4 +1,6 @@
 const modelTable=[
+  {id:'Miner',unit:'miner',button:'行驶',code:'01',name:'超时空矿车 · 行驶',note:'采集滚筒和料斗分别转动。原件对比固定在 CMIN 的行驶姿态，保留蓝黑前舱和黄褐料斗。'},
+  {id:'Unload',unit:'miner',profile:'raised',button:'卸矿',code:'02',name:'超时空矿车 · 卸矿',note:'料斗绕横轴举升，两侧活塞杆随之伸出。原件对比固定在 CMON 的卸矿姿态，按履带接地线配准。'},
   {id:'Missile',unit:'ifv',button:'导弹',code:'00',name:'多功能步兵车 · 导弹',module:'发射架',elevation:[-8,10],note:'两组方舱共用一根俯仰轴。转到正面观察八个圆筒口，切换上装查看耳轴和回转底座。'},
   {id:'Cannon',unit:'ifv',button:'机枪',code:'01',name:'多功能步兵车 · 机枪',module:'机枪塔',elevation:[0,7],note:'圆形枪管、开孔护筒和防尘罩一起俯仰。切换到侧面，检查枪盾与塔壳的留空。'},
   {id:'Recovery',unit:'ifv',button:'维修',code:'02',name:'多功能步兵车 · 维修',module:'维修臂',note:'夹爪绕各自的轴销合拢。切到独立维修臂，再看侧面的原件差异，排除车体轮廓遮挡。'},
@@ -49,13 +51,47 @@ function invalidate(changes=false,refit=false){
   requestedScan=true
   if(!queued&&app.loaded){queued=true;requestAnimationFrame(frame)}
 }
+function defaultPose(){
+  return app.model.id==='Unload'?{lift:app.data.tilt}:{}
+}
+const closeViews={
+  grizzly:[
+    ['右后悬挂',136,16,[-17.2,4.68,6.85],12.9,39],
+    ['左后悬挂',224,16,[-17.2,4.68,-6.46],12.9,39]
+  ],
+  miner:[
+    ['滚筒与托臂',41,13,[22.15,8.18,-2.04],25.22,67],
+    ['后斗举升缸',247,12,[-15.4,15.6,12.3],21.72,57],
+    ['时空环',65,21,[7.81,20.33,-7.3],24.5,66],
+    ['负重轮组',278,8,[-6.14,5.51,10.46],23.02,74]
+  ]
+}
+function closeView(i){
+  const [,az,el,target,height,dist]=app.presets[i]
+  if(!app.loaded)return
+  turnAuto(false);clearPick()
+  app.detail=$('details').checked=true
+  app.focus=0;mark('focus',0);sliders()
+  tracking=fit=false;app.ortho=false
+  app.az=az;app.el=el;app.zoom=1;delta=[0,0,0]
+  bounds=target.slice()
+  baseHeight=height*Math.max(1,1.36*canvas.clientHeight/canvas.clientWidth)
+  eyeDistance=dist
+  mark('cameras',-1);invalidate(true)
+}
+const minerFilters=[null,['Track','Wheel','Axle','Chassis'],['Arm','Roll'],['Carrier','Skip','Lift','Rod'],['Cab','Halo','Pack']]
 function assemble(){
   const data=app.data,tag=app.model.id
-  const all=app.unit==='grizzly'?['Hull','Turret','Barrel']:tag==='Hull'?['Hull']:['Hull',tag]
+  const all=app.unit==='grizzly'?['Hull','Turret','Barrel']:tag==='Hull'||app.unit==='miner'?['Hull']:['Hull',tag]
   const options=[all,['Hull'],...all.slice(1).map(key=>[key])]
   app.roles=options[app.focus]||all
-  const matrices=poseMatrices(data.joints,tag,app.mode===3?{}:app.pose)
+  app.refRoles=app.model.profile==='raised'?['Raised']:app.roles
+  const matrices=poseMatrices(data.joints,tag,app.mode===3?defaultPose():app.pose)
   selectedParts=Object.values(data.meshes).filter(p=>app.roles.includes(p.role)&&(app.detail||!p.detail))
+  if(app.unit==='miner'&&app.focus&&app.mode!==3){
+    const allow=minerFilters[app.focus]
+    selectedParts=selectedParts.filter(p=>allow.includes(p.key.split(' | ')[1]))
+  }
   for(const p of selectedParts)p.world=matrices[p.parent]
   selectedParts.sort((a,b)=>a.atlas.localeCompare(b.atlas))
   $('stats').textContent=selectedParts.length+' 件 · '+(selectedParts.reduce((n,p)=>n+p.ix,0)/3).toLocaleString('en-US')+' △'
@@ -140,7 +176,11 @@ function sliders(){
   const cont=$('sliders')
   cont.replaceChildren()
   const items=[]
-  const isUpper=app.model.id!=='Hull'&&app.focus!==1
+  const isUpper=app.unit!=='miner'&&app.model.id!=='Hull'&&app.focus!==1
+  if(app.unit==='miner'){
+    if(app.focus===0||app.focus===3)items.push(['lift','料斗举升',0,app.data.tilt])
+    if(app.focus===0||app.focus===2)items.push(['roll','滚筒转动',0,360])
+  }
   if(isUpper)items.push(['yaw','上装回转',-180,180])
   if(isUpper&&app.model.elevation&&!(app.unit==='grizzly'&&app.focus===2))items.push(['elev','俯仰偏移',...app.model.elevation])
   if(isUpper&&app.model.id==='Recovery')items.push(['jaw','夹爪合拢',0,9])
@@ -181,6 +221,11 @@ function showDiff(split) {
 function setMode(i) {
   const old=app.mode
   app.mode=i
+  $('closeups').hidden=i===3||!app.presets.length
+  if(app.unit==='miner'){
+    $('focus').hidden=i===3
+    if(i===3){app.focus=0;mark('focus',0)}
+  }else $('focus').hidden=false
   mark('modes',i)
   $('swatches').hidden=i!==0
   $('difference').hidden=i!==3
@@ -201,16 +246,21 @@ async function choose(i,reset=false){
   const ticket=++token
   const old=app.model,m=sceneList[i]
   app.loaded=false
-  app.index=i;app.model=m;app.unit=m.unit;app.data=assets[m.unit];app.pose={};app.focus=0
+  app.index=i;app.model=m;app.unit=m.unit;app.data=assets[m.unit];app.pose=defaultPose();app.focus=0
   app.selected=null;selectedParts=[]
   $('busy').hidden=!!app.data.ready
   $('progress').textContent='读取 '+m.name+' 的模型和贴图'
   $('name').textContent=m.name
-  $('code').textContent=(m.unit==='ifv'?'FV  /  ORIGINAL IFV':'GTNK  /  GRIZZLY')+'   +   '+m.code
+  $('code').textContent=(m.unit==='miner'?(m.profile?'CMON':'CMIN')+'  /  CHRONO MINER':m.unit==='ifv'?'FV  /  ORIGINAL IFV':'GTNK  /  GRIZZLY')+'   +   '+m.code
   $('remark').textContent=m.note
   mark('models',i)
-  const labels=m.unit==='grizzly'?['整车','车体','炮塔','炮管']:m.id==='Hull'?['六轮底盘']:['整车','底盘',m.module]
+  const labels=m.unit==='miner'?['整车','底盘','滚筒','料斗','前舱']:m.unit==='grizzly'?['整车','车体','炮塔','炮管']:m.id==='Hull'?['六轮底盘']:['整车','底盘',m.module]
   group('focus',labels,0,focusOn)
+  app.presets=closeViews[m.unit]||[]
+  if(m.unit==='grizzly'&&!['mounted','air'].includes(app.data.edition))app.presets=[]
+  group('closeups',app.presets.map(p=>p[0]),-1,closeView)
+  for(const b of $('closeups').children)b.removeAttribute('aria-pressed')
+  $('zero').textContent=m.unit==='miner'?'复原姿态':'关节归零'
   if(reset){app.detail=true;$('details').checked=true;app.blue=0;app.mode=0;app.split=0;app.cut=50;app.sourcePaint=0;mark('sourcePaint',0)}
   if(!app.data.task)app.data.task=renderer.loadModel(app.data)
   await app.data.task
@@ -305,6 +355,12 @@ source.remove()
 async function init(){
   if(typeof DecompressionStream!=='function')throw Error('请用支持 gzip 流的新版浏览器查看此文件。')
   sceneList=modelTable.filter(m=>assets[m.unit])
+  const v=assets.grizzly?.edition,gt=sceneList.find(m=>m.unit==='grizzly')
+  if(gt&&['mounted','air','fans','fuel','drums'].includes(v)){
+    gt.code=['air','mounted'].includes(v)?'08':'07'
+    gt.name+=' · '+({mounted:'大油桶版',air:'风扇版',fans:'风扇版',fuel:'油桶版',drums:'大油桶版'})[v]
+    if(gt.code==='08')gt.note='点选左、右后悬挂，观察轮毂、摆臂和减振器的连接。双击画面回到全景。这里只展示静态悬挂。'
+  }
   renderer=createRenderer(canvas)
   group('models',sceneList.map(m=>[m.code,m.button]),0,i=>choose(i))
   group('diffModes',['轮廓差异','滑动对照'],0,showDiff)
@@ -324,7 +380,7 @@ async function init(){
   group('paints',['炭黑','盟军蓝'],0,setPaint)
   group('cameras',[...views.map(v=>v[1]),'环绕'],0,view)
   $('details').onchange=e=>{app.detail=e.target.checked;clearPick();invalidate(true,app.mode===3)}
-  $('zero').onclick=()=>{app.pose={};sliders();clearPick();invalidate(true)}
+  $('zero').onclick=()=>{app.pose=defaultPose();sliders();clearPick();invalidate(true)}
   $('reset').onclick=()=>choose(app.index,true)
   initSweep()
   await choose(0,true)

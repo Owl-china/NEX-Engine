@@ -19,3 +19,11 @@ def world(role,v):
 def local(role,v):
     a,s=frames[role]
     return (v-a)/s
+
+from variants import grizzly_id
+edition=cfg.get('edition','legacy')
+revised=edition!='legacy'
+mounted=edition in ('mounted','air')
+large=edition in ('drums','mounted')
+fuel=large or edition=='fuel'
+stem=grizzly_id(cfg)

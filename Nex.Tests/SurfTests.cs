@@ -42,6 +42,12 @@ internal static class SurfTests
         t.Check(opposite>intervals*.38 && opposite<intervals*.62,"相邻浪头的长短间隔不再机械交替");
 
         var sea=new SeaWaves();
+        var tide=new SeaWaves();
+        var earlier=new SeaWaves();
+        tide.Update(182.875f,WeatherType.Clear,1);
+        earlier.Update(146.875f,WeatherType.Clear,1);
+        t.Check(MathF.Abs(tide.TideBefore(36)-earlier.Tide)<.0004f &&
+            MathF.Abs(tide.TideBefore(0)-tide.Tide)<.0004f,"跳过多个潮位缓存周期，湿痕仍按实际峰值时刻重建");
         var low=new SeaWaves{Surf=style with {Variation=0,Overlap=0,Reach=0,WetSeconds=0}};
         var w=new SeaWaves.Swash(.08f,0,0,1);
         bool same=true,wet=false,overlap=false,drain=false,wall=true;

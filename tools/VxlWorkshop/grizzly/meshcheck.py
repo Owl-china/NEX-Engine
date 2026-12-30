@@ -1,2 +1,3 @@
 from mesh_audit import check
-check("Grizzly_V6.blend")
+from config import stem
+check(stem+'.blend')

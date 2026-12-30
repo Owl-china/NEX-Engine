@@ -10,7 +10,7 @@ internal partial class Editor
     readonly Dictionary<Field,Nex.Tools.Weather.WeatherField> weatherHelp=new();
     Field? activeHelp;
     bool pinned,largeHelp;
-    static readonly Brush HoverBackground=ColorOf("#21303C");
+    static readonly Brush HoverBackground=ColorOf("#1F3450");
     Border? highlighted;
     Field? hovered;
     bool helpQueued;
@@ -160,6 +160,8 @@ internal partial class Editor
 
     (string,string) Usage(Field f)
     {
+        if(f.File.Name=="CommandInterface.ini"&&f.Section=="CampaignSites")
+            return ("设置战役在指挥界面中的名称和显示位置。依次填地点名、经度、纬度，使用英文逗号分隔。","白令海峡,-168,65。月球任务可填写 月球轨道,Moon。");
         if(f.Naval is {} naval)return (naval.Help,NavalTuning.Range(f));
         var owner=data.Index.Owner(f);
         var label=Caption(f);

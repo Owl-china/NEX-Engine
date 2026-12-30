@@ -1,4 +1,5 @@
 from parts import *
+from config import revised,mounted
 def hull(key,cn,at='Chassis',layer='Detail'):
     return part('Hull',key,cn,at,layer)
 def wing(s):
@@ -9,7 +10,11 @@ def wing(s):
     def side(n,a,b,c,d,th,t,m,r=.143,be=.036,ang=0):
         plate(n,((a+b)*.5,y(t),(c+d)*.5),(b-a,th,d-c),m,r,be,ang,axis='y')
     n=hull('Shield | Lockboxes'+ext,zt+'主裙板与铰链')
+    if revised:
+        from aft import lip
+        lip(n,s)
     for i,x in enumerate((4.31,8.746,13.174,17.611)):
+        if revised and i<2:continue
         side(n,x-2.205,x+2.205,4.9,9.793,.163,15.043,94,.175)
         side(n,x-2.151,x+2.151,5.065,9.726,.282,15.182,90 if i!=1 else 91,.201,.057)
         side(n,x-2.023,x+2.023,4.78,5.409,.161,15.212,58,.116)
@@ -74,7 +79,7 @@ def wing(s):
         hinge(n,(x-.55,y(13.932),9.368),(x+.55,y(13.932),9.368),.144,91)
     # Resin mud curtain, two retaining bars and fasteners.
     n=hull('Curtains'+ext,zt+'挡泥帘')
-    for x,sign,wide in [(38.082,1,4.896),(.979,-1,4.519)]:
+    for x,sign,wide in [(38.082,1,4.896),(.164 if revised else .979,-1,4.519)]:
         yy=y(10.47);sh=sign*.256
         plate(n,(x,yy,5.232),(.223,wide,2.234),58,.136,.03,axis='x')
         box(n,(x+sign*.119,yy,5.807),(.151,wide-.142,.43),92,.046)
@@ -134,6 +139,11 @@ def ends():
                 disk(n,c,(-1,0,0),.119,.185,.185,113 if k==-1 else 116,16,.018)
             box(n,(-.277,yy,8.385),(.574,1.421,.104),90,.027)
         for j in range(3):box(n,(-.174,y,7.486+j*.433),(.214,2.146,.217),55,.03)
+        if revised:
+            plate(n,(.179,y,6.799),(.29,4.689,1.361),92,.129,.041,axis='x')
+            hinge(n,(.011,y-2.343,6.243),(.011,y+2.343,6.243),.119,94,7)
+            for j in range(7):box(n,(-.011,y+(j-3)*.555,6.793),(.127,.25,.548),94,.033,(16*s,0,0))
+            continue
         plate(n,(.905,y,6.084),(.324,4.652,1.92),92,.228,.039,axis='x')
         for j in range(7):box(n,(.711,y+(j-3)*.555,6.382),(.159,.278,.845),94,.036,(16*s,0,0))
 def suspension_ring():
@@ -162,8 +172,13 @@ def carriage(s):
             cyl(n,(x-.193,y(12.101),3.677),(x+.185,y(12.101),3.677),.113,100,.016,10)
     # Continue the aft wheel faces back into the visible notch between the engine and the sponsons.
     n=hull('Aft | Inner plate '+str(s),'后舱内侧护板和回油管','Deck')
+    from trackpath import wheel_centers
+    if mounted:
+        from running_mounts import build
+        build(s)
     for i,x in enumerate([3.355,7.797]):
         z=4.26 if not i else 2.79
+        if mounted:x,z,_=wheel_centers[i]
         r=1.782 if not i else 1.94
         c=(x,y(7.62),z);d=(0,-s,0)
         disk(n,c,d,-.647,.125,r,60,28,.047)

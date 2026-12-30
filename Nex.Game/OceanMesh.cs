@@ -101,6 +101,17 @@ internal sealed partial class OceanMesh
 
     // 只在有水的地图上提前生成噪声。工作线程只读静态海床，纹理仍在窗口线程创建。
     private Texture? _surfaceMap;
+    private float _patternLace=-1;
+    private void SelectFoamPattern(float lace)
+    {
+        if(lace==_patternLace)return;
+        _patternLace=lace;
+        _patterns=null;
+        _spindrift?.Dispose();
+        _spindrift=null;
+        _surfaceMap?.Dispose();
+        _surfaceMap=null;
+    }
     private System.Threading.Tasks.Task<(byte[] Detail, byte[] Foam, byte[]? Combined)>? _patterns;
 
     private (byte[],byte[],byte[]?) BuildPatterns(bool lab,float lace)
@@ -113,9 +124,10 @@ internal sealed partial class OceanMesh
     public void PreparePatterns(bool lab = false)
     {
         PrepareSeabed();
-        if (_shortWaves == null && _patterns == null)
+        var material=SurfMaterial.Select(OceanOptics.Config,GraphicsQuality.Active);
+        SelectFoamPattern(material.Lace);
+        if (_spindrift == null && _patterns == null)
         {
-            var material=SurfMaterial.Select(OceanOptics.Config,GraphicsQuality.Active);
             _patterns = System.Threading.Tasks.Task.Run(() =>
             {
                 if(material.Light>0)_=WaterLens.FilmPattern;
@@ -127,6 +139,7 @@ internal sealed partial class OceanMesh
     private void UploadPatterns()
     {
         UploadSeabed();
+        SelectFoamPattern(_surf.Lace);
         bool combined = Laboratory is {Style.Stage: > 0} || Laboratory==null && Fresh!=null;
         if (_shortWaves != null && _spindrift != null && (!combined || _surfaceMap != null)) return;
         var (detail, foam, optics) = _patterns != null

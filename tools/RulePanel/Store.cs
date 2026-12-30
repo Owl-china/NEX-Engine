@@ -318,7 +318,7 @@ sealed class Store
                 beta when NavalTuning.Owns(section)=>NavalTuning.Category,
                 beta when section.StartsWith("Motion.") || set.Any(f=>f.Key.StartsWith("Motion."))=>"向量轨迹",
                 beta when Local("NexUnitVariants").Any(f=>Eq.Equals(f.Key,section)) && set.Any(f=>f.Key.StartsWith("Flight."))=>"飞机",
-                "SkirmishAi.beta.ini"=>"AI 指挥","Skills.ini"=>"技能","KeyCommands.ini" or "keyboardmd.ini"=>"操作与键位",
+                "SkirmishAi.beta.ini"=>"AI 指挥","Skills.ini"=>"技能","KeyCommands.ini" or "keyboardmd.ini" or "CommandInterface.ini"=>"操作与键位",
                 "DeathTypes.ini" or "DeathTypes.json" or "DeathEvents.ini" or "DeathConditions.ini" or "CrashSurfaces.ini" or "FlightCrash.json"=>"坠毁与死亡",
                 "species.json"=>"生态","layout.json" or "idle.json" or "artmd.ini"=>"美术与动画",
                 "rulesmd.ini"=>"共用规则",beta=>"世界与系统",sites or units=>"基础索引",_=>"地形与火山"};

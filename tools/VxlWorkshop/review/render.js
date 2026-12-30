@@ -363,7 +363,7 @@ function createRenderer(canvas) {
     const {view,eye,dir,ortho}=camera
     if((s.mode!==3||s.split)&&shadowChanged)cast(parts)
     g.viewport(0,0,hw,hh)
-    if(s.mode===3&&!s.split){silhouette(a,view,s.roles,parts,scan);return}
+    if(s.mode===3&&!s.split){silhouette(a,view,s.refRoles,parts,scan);return}
     clear()
     g.enable(g.DEPTH_TEST)
     texture(5,depth)
@@ -403,7 +403,7 @@ function createRenderer(canvas) {
       original.use()
       original.mat('view',view)
       original.int('paint',s.sourcePaint)
-      for(const p of a.vox)if(s.roles.includes(p.role)){
+      for(const p of a.vox)if(s.refRoles.includes(p.role)){
         g.bindVertexArray(p.vao)
         g.drawArrays(g.TRIANGLES,0,p.n)
       }

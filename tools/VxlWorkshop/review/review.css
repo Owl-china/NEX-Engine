@@ -47,6 +47,8 @@ aside{display:flex;flex-direction:column;overflow:auto;border-left:1px solid var
 .section{border-top:1px solid var(--line);padding:18px 0}
 h2{font-size:14px;font-weight:600;margin:0 0 11px;letter-spacing:.7px}
 .grid{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:7px}
+#closeups{margin-top:7px}
+#closeups button{font-size:13px}
 .grid.two{grid-template-columns:1fr 1fr;grid-auto-flow:row}
 #swatches h2{margin-top:17px}
 #paints button:before{content:"";display:inline-block;background:#454d53;border:1px solid #a4afb8;width:12px;height:12px;vertical-align:-2px;margin-right:9px;border-radius:3px}

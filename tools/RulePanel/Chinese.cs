@@ -14,7 +14,7 @@ internal partial class Editor
         "DeathTypes.ini"=>"死亡类型","DeathTypes.json"=>"死亡类型备用数据","CrashSurfaces.ini"=>"坠毁接触面",
         "FlightCrash.json"=>"飞行器坠毁","DeathConditions.ini"=>"死亡条件","DeathEvents.ini"=>"死亡事件",
         "layout.json"=>"建筑布局","idle.json"=>"建筑待机动画","species.json"=>"动物种类",
-        "Skills.ini"=>"技能","KeyCommands.ini"=>"操作指令","keyboardmd.ini"=>"默认按键",
+        "CommandInterface.ini"=>"指挥界面","Skills.ini"=>"技能","KeyCommands.ini"=>"操作指令","keyboardmd.ini"=>"默认按键",
         "caldera.ini"=>"火山口","cinder-rift.ini"=>"火山裂谷","eruption-climate.ini"=>"火山气候",
         Nex.Core.VolcanoTuning.FileName=>"火山互动",
         "eruption-pulses.ini"=>"喷发节奏","eruption.ini"=>"火山喷发","frontier-volcano.ini"=>"前哨火山",
@@ -31,6 +31,12 @@ internal partial class Editor
     {
         string k=f.Key;
         if(f.Caption!="")return f.Caption;
+        if(f.File.Name=="CommandInterface.ini")
+        {
+            if(f.Section=="CampaignSites"&&k.LastIndexOf('.') is int split && split>=0)
+                return "战役地点 "+k[(split+1)..];
+            if(Word(f.File.Name+"|"+k) is {} command)return command;
+        }
         if(f.File.Name=="terrain-activity.ini" && f.Section=="SeaEruptions")
             return k switch
             {
@@ -45,6 +51,8 @@ internal partial class Editor
             };
         if(f.Weather?.Parts.Length>1)return Book.WeatherName(k)+" · 火山响应";
         if(f.Weather is {} w && w.Parts.Length==1 && Catalog.Chinese(Book.Label(w.Parts[0])))return Book.Label(w.Parts[0]);
+        if(f.Section=="UnitHealthBar"&&k.StartsWith("Height.",StringComparison.OrdinalIgnoreCase)&&
+           Catalog.Named(k[7..]) is {} species)return species+"血条高度（像素）";
         if(f.Section=="HvaUnitsPerVoxel")return Catalog.Named(k)??Word(k)??k;
         if(f.File.Name=="Skills.ini" && k.Contains('.'))return string.Join(" · ",k.Split('.').Select(Piece));
         if(f.Section.StartsWith("Motion."))
@@ -114,6 +122,8 @@ internal partial class Editor
         }
         if(!rawView && f.AutoTime!=null && raw.Length==0)return "自动 · "+f.DefaultText+" 秒";
         if(rawView)return f.Pending && raw==""?"（未设置）":raw;
+        if(f.File.Name=="CommandInterface.ini"&&f.Section=="CampaignSites"&&raw.EndsWith(",Moon",StringComparison.OrdinalIgnoreCase))
+            return raw[..^5]+" · 月球";
         if(f.Weather is {} wx && raw.Length>0 && wx.Parts.Length==1 && raw==f.Value && wx.Parts[0] is {} descriptor && (descriptor.Kind is "list" or "choice" || descriptor.Codec=="weight") && raw.Any(char.IsAsciiLetter))
         {
             var label=DescribeWeatherValue(descriptor,Book.Current[descriptor.Id].Value);

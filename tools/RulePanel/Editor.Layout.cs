@@ -25,17 +25,6 @@ internal partial class Editor
         else Push(new("素材操作图 · "+data.Index.Owner(f)?.Display,()=>RestoreAll(before),()=>RestoreAll(after),Environment.TickCount64));
         Render();Status.Text="素材设置已应用到草稿，可整体撤销。";
     }
-    void OpenLayout(Field f)
-    {
-        var p=data.Index.Owner(f)!;
-        var body=new DockPanel();
-        var area=WorkSize();
-        var w=Dialog("素材操作图  /  "+p.Display,body,
-            Math.Clamp(area.Width*.86,940,1780),Math.Clamp(area.Height*.89,520,1180),canvas:true);
-        var deck=new Dictionary<Field,string>();
-        BuildLayout(body,p,f,raw=>{if(raw!=null)SaveLayout(f,raw,deck);w.Close();},deckChanges:deck);
-        w.ShowDialog();
-    }
     string LayoutSetting(string file,string section,string key)=>
         data.Files.FirstOrDefault(s=>s.Name==file)?.Fields.LastOrDefault(x=>Store.Eq.Equals(x.Section,section)&&Store.Eq.Equals(x.Key,key))?.Value??"";
     static float LayoutNumber(string s,float fallback)=>
@@ -118,10 +107,11 @@ internal partial class Editor
     static Vector3 RoundVector(Vector3 v)=>new(MathF.Round(v.X,5),MathF.Round(v.Y,5),MathF.Round(v.Z,5));
 
     void BuildLayout(DockPanel body,Page p,Field f,Action<string?> finish,Action<string>? checkView=null,Dictionary<Field,string>? deckChanges=null,
-        StudioAssets.Plan? siteMount=null,string? currentDraft=null)
+        StudioAssets.Plan? siteMount=null,string? currentDraft=null,MaterialDocument? hosted=null)
     {
         var plan=siteMount??LayoutAsset(p,f);
         var model=ModelLayout.Parse(currentDraft??f.Value);
+        string accepted=model.Encode();
         bool carrier=(Number(p,"Passengers")>0&&p.Group!="建筑")||model.Points.Take(2).Any(x=>x.Count>0);
         bool aircraft=Airframe(p);
         const int Turret=ModelLayout.Turret,Barrel=ModelLayout.Barrel,Hangar=ModelLayout.Hangar,Deck=7,Cuts=8,Rig=9,Gauge=10;
@@ -175,12 +165,12 @@ internal partial class Editor
             _=>v
         };
         var polygon=new List<Vector2>();
-        var top=new DockPanel{Margin=new Thickness(2,0,2,11)};
-        var footer=new DockPanel{Margin=new Thickness(4,12,0,0)};
+        var top=new DockPanel{Margin=new Thickness(2,0,2,9)};
+        var footer=new DockPanel{Margin=new Thickness(4,9,0,0)};
         var side=new StackPanel{Margin=new Thickness(13,11,11,13)};
         var sidebar=new ScrollViewer{Content=side,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-        var sideBox=new Border{Width=288,Margin=new Thickness(12,0,0,0),CornerRadius=new CornerRadius(8),
+        var sideBox=new Border{Name="MaterialSidebar",Width=288,Margin=new Thickness(12,0,0,0),CornerRadius=new CornerRadius(8),
             Background=ThemeBrush("Raised"),BorderThickness=new Thickness(1),BorderBrush=Line,Child=sidebar};
         DockAt(body,top,Dock.Top);DockAt(body,footer,Dock.Bottom);DockAt(body,sideBox,Dock.Right);
         var workspace=new DockPanel();
@@ -200,7 +190,7 @@ internal partial class Editor
             if(plan.Voxel&&plan.Sync(model,mode==Cuts,current,mode==Rig&&rig.Isolated))
                 foreach(var pane in panes)pane.Dirty=true;
         }
-        var gallery=new UniformGrid{Rows=plan.Voxel?2:1,Columns=plan.Voxel?2:1};
+        var gallery=new UniformGrid{Name="MaterialViews",Rows=plan.Voxel?2:1,Columns=plan.Voxel?2:1};
         foreach(var pane in panes)gallery.Children.Add(pane.Tile);
         workspace.Children.Add(gallery);body.Children.Add(workspace);
         var views=new List<Button>();
@@ -224,15 +214,38 @@ internal partial class Editor
         top.Children.Add(tabs);
         void FitPanel(double width)
         {
-            sideBox.Width=Math.Clamp(Math.Round(width*.248),282,363);
-            badge.Visibility=ShowIf(width>196+tabs.Children.Count*99);
+            sideBox.Width=Math.Clamp(Math.Round(width*.24),width<820?267:282,374);
+            badge.Visibility=ShowIf(hosted==null&&width>196+tabs.Children.Count*99);
+            if(hosted==null)return;
+            bool oneLine=plan.Voxel&&width>=Math.Max(1120,565+tabs.Children.Count*97);
+            if(plan.Voxel&&oneLine!=(viewBar.Parent==top))
+            {
+                (viewBar.Parent as Panel)?.Children.Remove(viewBar);
+                DockPanel.SetDock(viewBar,oneLine?Dock.Right:Dock.Top);
+                var parent=oneLine?top:workspace;
+                parent.Children.Insert(0,viewBar);
+            }
+            viewBar.Width=oneLine?Math.Clamp(width*.41,522,615):double.NaN;
+            viewBar.Margin=oneLine?new Thickness(12,0,1,0):new Thickness(3,0,3,8);
+            double tabSpace=width-(oneLine?viewBar.Width+20:12);
+            tabs.HorizontalAlignment=HorizontalAlignment.Left;
+            tabs.Width=Math.Min(tabSpace,tabs.Children.Count*116);
+            if(!plan.Voxel)return;
+            bool tight=!oneLine&&width<825&&sideBox.Visibility==Visibility.Visible;
+            foreach(var tool in viewTools.Children.OfType<Button>().Take(2))
+            {
+                if(tool.Tag is not string title)continue;
+                tool.Content=tight?null:title;tool.Width=tight?32:double.NaN;
+                tool.MinWidth=tight?32:title.Length>2?85:61;
+            }
+            foreach(var b in views)b.FontSize=tight?12:13;
         }
         body.SizeChanged+=(_,e)=>FitPanel(e.NewSize.Width);
         Button ViewTool(string title,string symbol,Action action)
         {
             var button=Tool(title,action);button.Style=(Style)FindResource("Tool");
             button.Height=32;button.Padding=new Thickness(5,3,5,3);button.Margin=new Thickness(4,0,0,0);
-            button.MinWidth=title.Length>2?85:61;button.ToolTip=title;
+            button.MinWidth=title.Length>2?85:61;button.ToolTip=button.Tag=title;
             System.Windows.Automation.AutomationProperties.SetName(button,title);
             SetSymbol(button,symbol);return button;
         }
@@ -241,7 +254,9 @@ internal partial class Editor
             b.Style=(Style)FindResource("InspectorTab");b.Margin=new Thickness(0);
             b.FontSize=14;b.Height=40;b.Padding=new Thickness(3,6,3,6);tabs.Children.Add(b);
         }
-        var message=Note("",Gold,13);message.VerticalAlignment=VerticalAlignment.Center;
+        var message=Note("",Blue,13);message.VerticalAlignment=VerticalAlignment.Center;
+        message.TextTrimming=TextTrimming.CharacterEllipsis;message.MaxHeight=43;
+        message.SetBinding(ToolTipProperty,new System.Windows.Data.Binding("Text"){Source=message});
         var spr=plan.Sprite;
         double fit=spr==null?150:
             Math.Min(345/Math.Max(40,Math.Max(-plan.SpriteX,plan.SpriteX+spr.PixelWidth)),
@@ -296,10 +311,17 @@ internal partial class Editor
         int[] counts=new int[5];
         Point ProjectIn(LayoutPane pane,Vector3 v)=>plan.Voxel?pane.Camera.Project(ToScene(v)):Project(plan.SiteTurret==null?v:ToScene(v));
         var apply=Tool(siteMount!=null?"确认部件":"应用到草稿");
-        apply.Style=(Style)FindResource("Primary");SetSymbol(apply,"Check");
+        apply.Name="MaterialCommit";apply.Style=(Style)FindResource("Draft");SetSymbol(apply,"Check");
         void Footer(Button b){DockPanel.SetDock(b,Dock.Right);b.Height=36;b.MinWidth=86;b.Margin=new Thickness(8,0,0,0);footer.Children.Add(b);}
-        Footer(apply);var cancel=Tool("取消",()=>finish(null));cancel.Style=(Style)FindResource("Tool");Footer(cancel);
-        var undoStep=Tool("撤销一步");SetSymbol(undoStep,"Undo");Footer(undoStep);footer.Children.Add(message);
+        Footer(apply);
+        var cancel=Tool(siteMount!=null?"返回底图":"放弃修改",()=>{
+            if(hosted?.Parent!=null)LeaveSiteLayer(hosted);
+            else finish(null);
+        });
+        cancel.Name="MaterialCancel";cancel.Style=(Style)FindResource(siteMount!=null?"Tool":"Danger");
+        if(siteMount!=null)SetSymbol(cancel,"Back");
+        Footer(cancel);
+        var undoStep=Tool("撤销一步");undoStep.Name="MaterialUndo";SetSymbol(undoStep,"Undo");Footer(undoStep);footer.Children.Add(message);
         var heading=Note("",Ink,18);heading.FontWeight=FontWeights.SemiBold;side.Children.Add(heading);
         var subtitle=Note("",Blue,13);subtitle.Margin=new Thickness(0,0,0,6);side.Children.Add(subtitle);
         var help=Note("",ThemeBrush("Ink"),14);help.LineHeight=22;
@@ -330,12 +352,11 @@ internal partial class Editor
                 step.ToolTip="单击微调 0.01 格，按住 Shift 调整 0.1 格";
                 steps.Add((step,i,dir*.01f));DockPanel.SetDock(step,Dock.Right);line.Children.Add(step);
             }
-            var box=inputs[i]=new TextBox{FontSize=14,Padding=new Thickness(8,4,6,4)};
-            box.TextChanged+=(_,_)=>{if(!updating)dirty=true;};
+            var box=inputs[i]=new TextBox{Name="MaterialAxis"+i,FontSize=14,Padding=new Thickness(8,4,6,4)};
 
             line.Children.Add(box);pointPanel.Children.Add(line);
         }
-        var set=Tool("更新坐标");set.Background=ThemeBrush("Tint");set.Foreground=Pale;set.BorderBrush=ColorOf("#35534F");
+        var set=Tool("更新坐标");set.Name="MaterialSet";set.Style=(Style)FindResource("DraftAction");
         set.Height=35;pointPanel.Children.Add(set);
         side.Children.Add(rig.Details);side.Children.Add(rig.Actions);
         var delete=Tool("移除选中点");delete.Style=(Style)FindResource("Tool");delete.Foreground=ThemeBrush("Error");pointPanel.Children.Add(delete);
@@ -346,26 +367,76 @@ internal partial class Editor
             var button=parts[i]=Tool("");
             button.Foreground=colors[i];cutPanel.Children.Add(button);
         }
-        var complete=Tool("完成切割");cutPanel.Children.Add(complete);
+        var complete=Tool("完成切割");complete.Style=(Style)FindResource("DraftAction");cutPanel.Children.Add(complete);
         var hint=Note("",Blue,13);
         var gestures=Note("",Grey);
         var resetChannel=Tool("恢复本页默认");resetChannel.Style=(Style)FindResource("Tool");
-        resetChannel.Foreground=Grey;SetSymbol(resetChannel,"Reset");
+        resetChannel.Foreground=ThemeBrush("Error");SetSymbol(resetChannel,"Reset");
         int gaugeHandle=0;
         var gauge=new GaugeEditor();
         float widthFallback=groundVehicle?Math.Max(.1f,(float)Number(p,"FootprintWidth",1)):1;
         gauge.Commit+=()=>ApplyCoordinates();
         side.Children.Add(gauge.Panel);
-        apply.Click+=(_,_)=>{
-            if(!ApplyCoordinates())return;
+        var sources=deckFields.Prepend(f).ToArray();
+        string[] Backing()=>sources.Select(field=>field.Value).ToArray();
+        var backing=Backing();
+        bool HasEdits()=>dirty || (mode==Gauge&&gauge.Dirty) || polygon.Count>0 ||
+            !String.Equals(model.Encode(),accepted,StringComparison.Ordinal) || deck.Count!=0&&!deck.SequenceEqual(deckBase);
+        void NotifyEdit()
+        {
+            if(hosted==null)return;
+            bool pending=HasEdits();
+            apply.IsEnabled=polygon.Count==0&&(pending||siteMount!=null);
+            cancel.IsEnabled=siteMount!=null||pending;
+            if(material==hosted)MarkMaterial(pending||hosted.Parent?.Pending()==true);
+        }
+        bool Submit()
+        {
+            if(polygon.Count>0){message.Text="请先完成切割或放弃轮廓。";return false;}
+            if(!ApplyCoordinates())
+            {
+                if(hosted!=null)ShowMaterialControls(true);
+                return false;
+            }
+            if(hosted!=null&&!AllowMaterialSave(hosted))return false;
             if(deckChanges!=null)
             {
                 deckChanges.Clear();
                 for(int i=0;i<deck.Count;i++)
                     if(deck[i]!=deckBase[i])deckChanges[deckFields[i]]=FormattableString.Invariant($"{deck[i].X:R},{deck[i].Y:R},{deck[i].Z:R}");
             }
-            finish(model.Encode());
-        };
+            var raw=model.Encode();
+            finish(raw);
+            if(hosted!=null&&siteMount==null)
+            {
+                accepted=raw;backing=Backing();
+                if(deck.Count!=0){deckBase.Clear();deckBase.AddRange(deck);deck.Clear();}
+                history.Clear();Refresh();
+                message.Text="草稿已更新，可继续编辑。正式输出前可查看改动。";
+            }
+            return true;
+        }
+        if(hosted!=null)
+        {
+            hosted.Pending=HasEdits;
+            hosted.Commit=Submit;
+            hosted.Conflict=()=>!Backing().SequenceEqual(backing);
+            hosted.Applied=()=>sources.Any(field=>field.Changed);
+            // Base art and unit changes can affect the view independently of
+            // the fields this editor writes. Refresh a clean view on re-entry.
+            var inputsAtOpen=p.Fields.Concat(ArtOf(p).Fields).Except(sources)
+                .Select(field=>(Field:field,field.Value)).ToArray();
+            hosted.Stale=()=>inputsAtOpen.Any(item=>item.Field.Value!=item.Value);
+            hosted.Undo=()=>{if(undoStep.IsEnabled)UndoStep();};
+            hosted.ShowControls=visible=>{
+                sideBox.Visibility=ShowIf(visible);
+                if(body.ActualWidth>0)FitPanel(body.ActualWidth);
+            };
+            gauge.WidthInput.TextChanged+=(_,_)=>{if(gauge.Dirty)NotifyEdit();};
+            gauge.BandInput.TextChanged+=(_,_)=>{if(gauge.Dirty)NotifyEdit();};
+        }
+        foreach(var box in inputs)box.TextChanged+=(_,_)=>{if(!updating){dirty=true;NotifyEdit();}};
+        apply.Click+=(_,_)=>RunAction(()=>{ClearMaterialNotice();Submit();});
         craftMenu.SelectionChanged+=(_,_)=>{
             if(updating||craftMenu.SelectedIndex<0)return;
             if(mode==Deck)deckCraft=craftMenu.SelectedIndex;else bayCraft=craftMenu.SelectedIndex;
@@ -389,7 +460,8 @@ internal partial class Editor
             selected=next;
             Refresh();
         };
-        cutPanel.Children.Add(Tool("放弃轮廓",()=>{polygon.Clear();Refresh();}));
+        var dropOutline=Tool("放弃轮廓",()=>{polygon.Clear();Refresh();});
+        dropOutline.Style=(Style)FindResource("Danger");cutPanel.Children.Add(dropOutline);
         resetChannel.Click+=(_,_)=>ResetChannel();side.Children.Add(resetChannel);
         var tips=new StackPanel{Visibility=Visibility.Collapsed};
         tips.Children.Add(hint);tips.Children.Add(gestures);
@@ -421,22 +493,15 @@ internal partial class Editor
         {
             var button=Tool("部件 · 炮塔",()=>{
                 if(!ApplyCoordinates())return;
-                var host=new DockPanel();
-                var owner=Window.GetWindow(body);
-                var dialog=Dialog("建筑炮塔   /   "+p.Display,host,owner?.ActualWidth??1240,owner?.ActualHeight??830,canvas:true);
-                if(owner!=null)dialog.Owner=owner;
-                BuildLayout(host,p,f,result=>{
-                    if(result!=null&&result!=model.Encode())
-                    {
-                        history.Push(SnapshotLayout());
-                        model=ModelLayout.Parse(result);
-                        Refresh();
-                    }
-                    dialog.Close();
-                },siteMount:mounted,currentDraft:model.Encode());
-                dialog.ShowDialog();
+                if(hosted==null)return;
+                EnterSiteMount(hosted,mounted,model.Encode(),result=>{
+                    if(result==model.Encode())return;
+                    history.Push(SnapshotLayout());
+                    model=ModelLayout.Parse(result);
+                    Refresh();
+                });
             });
-            button.ToolTip="单独调整建筑的体素炮塔，保留原始建筑底图";
+            button.Name="SiteMount";button.ToolTip="单独调整建筑的体素炮塔，保留原始建筑底图";
             ModeButton(button);button.Foreground=Blue;
             var overlay=Tool("隐藏炮塔");
             overlay.Click+=(_,_)=>{
@@ -452,7 +517,7 @@ internal partial class Editor
             if(siteMount!=null&&i!=Rig)continue;
             if(i==Rig&&!plan.Voxel||i==Gauge&&!groundVehicle||i<2&&!carrier||i==Cuts&&(!plan.Voxel||!aircraft)||i==Turret&&!plan.Available[1]||
                 i==Barrel&&!plan.Available[2]||i==Deck&&deckFields.Length==0||i==Hangar&&!hangar)continue;
-            var button=Tool(titles[i],()=>SwitchMode(i));ModeButton(button);tabButtons[i]=button;
+            var button=Tool(titles[i],()=>SwitchMode(i));button.Name="MaterialTab"+i;ModeButton(button);tabButtons[i]=button;
         }
         FitPanel(1000);
         if(tabs.Children.Count==1){tabs.HorizontalAlignment=HorizontalAlignment.Left;tabs.Width=102;}
@@ -463,11 +528,15 @@ internal partial class Editor
             for(int i=0;i<panes.Length;i++)
             {
                 panes[i].Tile.Visibility=index<0||i==index?Visibility.Visible:Visibility.Collapsed;
+                SetSymbol(panes[i].Expand,index<0?"Maximize":"Restore");
+                string hint=index<0?"放大此视图":"返回四视图";
+                panes[i].Expand.ToolTip=hint;
+                System.Windows.Automation.AutomationProperties.SetName(panes[i].Expand,hint);
             }
             for(int i=0;i<views.Count;i++)
             {
-                views[i].Foreground=i==index+1?Ink:Grey;
-                views[i].Background=i==index+1?ThemeBrush("Raised"):Brushes.Transparent;
+                views[i].Foreground=i==index+1?Blue:Grey;
+                views[i].Background=i==index+1?ThemeBrush("Selected"):Brushes.Transparent;
             }
             Draw();
         }
@@ -490,11 +559,17 @@ internal partial class Editor
         }
         if(plan.Voxel)
         {
+            foreach(var pane in panes)
+            {
+                int paneIndex=Array.IndexOf(panes,pane);
+                pane.Expand.Name="ExpandPane"+paneIndex;
+                pane.Expand.Click+=(_,_)=>View(activeView<0?paneIndex:-1);
+            }
             string[] viewNames=["四视图","俯视","正视","右视","立体"];
             for(int i=0;i<viewNames.Length;i++)
             {
                 int index=i-1;
-                var button=Tool(viewNames[i],()=>View(index));button.Style=(Style)FindResource("Tool");
+                var button=Tool(viewNames[i],()=>View(index));button.Name="ViewPane"+i;button.Style=(Style)FindResource("Tool");
                 button.Padding=new Thickness(3,2,3,2);button.Margin=new Thickness(1,0,1,0);button.Height=30;
                 views.Add(button);viewsStrip.Children.Add(button);
             }
@@ -509,9 +584,11 @@ internal partial class Editor
                 Draw();
             };
             viewTools.Children.Add(toggleMarkers);
+            if(hosted!=null)FitPanel(1000);
         }
         void Draw()
         {
+            NotifyEdit();
             StudioAssets.Plan? plane=null;
             if((mode is Deck or Hangar)&&craftMenu.SelectedIndex>0&&plan.Voxel)
             {
@@ -639,6 +716,7 @@ internal partial class Editor
             Vector3 v=selected>=0?Shown()[selected]:default;
             for(int i=0;i<3;i++)
             {
+                System.Windows.Automation.AutomationProperties.SetName(inputs[i],InDegrees()?angles[i]+"角度":names[i]+"位置");
                 axes[i].Text=InDegrees()?angles[i]+"  ·  °":names[i]+"  ·  格";
                 inputs[i].Text=v[i].ToString("0.######",Invariant);
                 inputs[i].IsEnabled=selected>=0&&(mode>=2||i!=2)&&(mode!=Rig||!rig.Empty);
@@ -662,8 +740,8 @@ internal partial class Editor
             {
                 bool modified=i==Rig?model.Poses.Count>0:i==Gauge?model.SnowTracks!=null:i==Cuts?model.Cuts.Count>0:i==Deck?deck.Count>0:model.Points[i].Count>0;
                 b.Content=titles[i]+(modified?"  •":"");
-                b.Foreground=i==mode?Gold:modified?Ink:Grey;
-                b.BorderBrush=i==mode?Gold:Brushes.Transparent;
+                b.Foreground=i==mode?Blue:modified?Gold:Grey;
+                b.BorderBrush=i==mode?Blue:Brushes.Transparent;
             }
             bool cuts=mode==Cuts;
             rig.Actions.Visibility=rig.Panel.Visibility=rig.Details.Visibility=mode==Rig?Visibility.Visible:Visibility.Collapsed;
@@ -865,6 +943,7 @@ internal partial class Editor
             for(int i=0;i<3;i++)
                 if(inputs[i].Text!=coords[i].ToString("0.######",Invariant))
                     coords[i]=LayoutNumber(inputs[i].Text,float.NaN);
+            if(coords==Shown()[selected]){LoadInputs();NotifyEdit();return true;}
             return Put(coords,false);
         }
         int Hit(LayoutPane pane,Point q)
@@ -1007,23 +1086,28 @@ internal partial class Editor
         foreach(var pane in panes)
         {
             var layer=pane.Overlay;
-            layer.MouseLeftButtonDown+=(_,e)=>{
-                Left(pane,e.GetPosition(layer),Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
-                if(orbitDrag||dragStart!=null)layer.CaptureMouse();
+            // The perspective drag and wheel cover the full tile. Orthographic
+            // coordinates still refer to the unscaled 800 × 540 model frame.
+            var surface=pane.Viewport;
+            surface.MouseLeftButtonDown+=(_,e)=>{
+                var q=e.GetPosition(layer);
+                if(!pane.Orbit&&(q.X<0||q.X>=800||q.Y<0||q.Y>=540))return;
+                Left(pane,q,Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+                if(orbitDrag||dragStart!=null)surface.CaptureMouse();
             };
-            layer.MouseMove+=(_,e)=>{
-                if(layer.IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed)Drag(pane,e.GetPosition(layer));
+            surface.MouseMove+=(_,e)=>{
+                if(surface.IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed)Drag(pane,e.GetPosition(layer));
             };
-            layer.MouseLeftButtonUp+=(_,_)=>layer.ReleaseMouseCapture();
-            layer.LostMouseCapture+=(_,_)=>EndDrag();
-            layer.MouseRightButtonDown+=(_,e)=>{
+            surface.MouseLeftButtonUp+=(_,_)=>surface.ReleaseMouseCapture();
+            surface.LostMouseCapture+=(_,_)=>EndDrag();
+            surface.MouseRightButtonDown+=(_,e)=>{
                 if(dragStart!=null||pane.Orbit||FixedSlots()||!showMarkers&&mode!=Cuts)return;
                 if(mode==Cuts){if(pane.Top)Remove();return;}
                 int index=Hit(pane,e.GetPosition(layer));
                 if(index>=0){selected=index;Remove();}
             };
-            layer.MouseWheel+=(_,e)=>{
-                if(layer.IsMouseCaptured)return;
+            surface.MouseWheel+=(_,e)=>{
+                if(surface.IsMouseCaptured)return;
                 double factor=Math.Pow(1.12,e.Delta/120.0);
                 if(plan.Voxel)pane.Camera.Wheel(e.GetPosition(layer),factor);
                 else scale=Math.Clamp(scale*factor,.12,4);

@@ -73,7 +73,7 @@ internal partial class Editor
         Multi.Click+=(_,_)=>RunAction(BatchEdit);Batch.Click+=(_,_)=>RunAction(BatchEdit);
         PresetOpen.Click+=(_,_)=>RunAction(LoadPatch);PresetSave.Click+=(_,_)=>RunAction(SavePatch);
         PreviewKeyDown+=(_,e)=>{
-            if(Keyboard.Modifiers!=ModifierKeys.Control || e.Key is not (Key.Z or Key.Y))return;
+            if(materialOpen||Keyboard.Modifiers!=ModifierKeys.Control || e.Key is not (Key.Z or Key.Y))return;
             if(Search.IsKeyboardFocusWithin||Filter.IsKeyboardFocusWithin||LinkFilter.IsKeyboardFocusWithin||!CanLeave())return;
             e.Handled=true;Travel(e.Key==Key.Y);
         };
@@ -186,7 +186,7 @@ internal partial class Editor
             if(!folded.Add(group))folded.Remove(group);
             Render(true);ScrollGroup(group,top);
         });
-        b.Background=ColorOf("#17222C");b.Foreground=Pale;b.BorderThickness=new Thickness(0);
+        b.Background=ColorOf("#192A40");b.Foreground=Pale;b.BorderThickness=new Thickness(0);
         b.Margin=new Thickness(6,3,6,0);b.Padding=new Thickness(10,5,6,5);
         b.HorizontalContentAlignment=HorizontalAlignment.Left;b.FontSize=13;
         groupButtons[group]=b;UpdateGroup(group,b);Fields.Children.Add(b);
@@ -242,7 +242,7 @@ internal partial class Editor
     }
     void ClearStudio()
     {
-        undo.Clear();redo.Clear();studioPage=null;compare=null;assets.Clear();
+        ClearMaterials();undo.Clear();redo.Clear();studioPage=null;compare=null;assets.Clear();
     }
     static readonly CultureInfo Invariant=CultureInfo.InvariantCulture;
     static bool Numeric(string s,out double n)=>double.TryParse(s.TrimEnd('%'),NumberStyles.Float,Invariant,out n)&&double.IsFinite(n);

@@ -47,6 +47,15 @@ function boundsPoints(mesh) {
 function poseMatrices(joints,tag,state) {
   const result={}
   const {yaw=0,elev=0,steer=0,jaw=0}=state
+  const rig={}
+  if(joints.Hopper){
+    const a=state.lift||0,t=radians(a)
+    const [dx,dz]=sub(joints.Hopper.t,joints.Cylinder.t)
+    const [x,z]=joints.Piston.t
+    const heading=Math.atan2(dz+x*Math.sin(t)+z*Math.cos(t),dx+x*Math.cos(t)-z*Math.sin(t))
+    const deflection=(heading-Math.atan2(dz+z,dx+x))*180/Math.PI
+    Object.assign(rig,{Hopper:a,Cylinder:deflection,Piston:deflection-a,Rotor:state.roll||0})
+  }
   for(const [key,j] of Object.entries(joints)) {
     let local=translation(j.t)
     const yawing=key===tag||key==='Turret'
@@ -54,6 +63,7 @@ function poseMatrices(joints,tag,state) {
     if(key.startsWith('Steer.')) local=mul(local,rotation('y',steer))
     if(['Pods.Pitch','Gimbal.Pitch','Barrel'].includes(key)) local=mul(local,rotation('z',elev))
     if(key.startsWith('Jaw.')) local=mul(local,rotation('z',key==='Jaw.Top'?-jaw:jaw))
+    if(rig[key])local=mul(local,rotation('z',rig[key]))
     result[key]=j.parent?mul(result[j.parent],local):local
   }
   return result
