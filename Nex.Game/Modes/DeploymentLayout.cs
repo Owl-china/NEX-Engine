@@ -17,7 +17,7 @@ internal readonly record struct DeploymentLayout(float W,float H,bool Campaign,f
     internal float Radius=>Math.Min((W-684)*.423f,(H-164)*.47f);
     internal Vector2 Center=>new(View.Mid,H*.5f);
     internal Vector2 Moon=>new(View.X+60,View.Y+86);
-    internal const float MoonRadius=42;
+    internal static float MoonRadius=>42*ConsoleProfile.Active.MoonScale;
     internal float SatelliteRadius(float radius)=>Math.Clamp(Vector2.Distance(Center,Moon)-radius-28,0,MoonRadius);
     internal Cell Back=>Campaign?new(Directory.X,Directory.Y+671,119,41):new(49,H-81,166,46);
     internal Cell Lens(int i)=>new(Center.X-74+52*i,H-71,44,40);

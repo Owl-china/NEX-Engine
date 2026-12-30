@@ -182,7 +182,9 @@ internal sealed partial class MapSelectScene
     {
         bool collecting=g.Labels!=null;
         float fade=collecting?1:Slide;
-        orbit!.Draw(g,skyStart+clock,visible,index,codes,fade,hotMission,routes!.Groups,Accent);
+        var profile=ConsoleProfile.Active;
+        var color=SelectedFaction==Faction.Allied?profile.AlliedArrow:profile.SovietArrow;
+        orbit!.Draw(g,skyStart+clock,visible,index,codes,fade,hotMission,routes!.Groups,color);
         if(fade<=0&&!collecting)return;
         var l=new DeploymentLayout(g,true,fade);
         g=g with {Opacity=fade};

@@ -12729,10 +12729,7 @@ public sealed partial class Ra2Game : GameHost
             return false;
 
 #if NEX_BETA
-        var (center,baseY) = StructureAnchor(structure.X,structure.Y,structure.Width,structure.Height,art);
-        float radius = (art.CanvasWidth*.5f + TileWidth)*Zoom;
-        float left = center-radius, right = center+radius;
-        float top = baseY-(art.CanvasHeight+TileHeight)*Zoom, bottom = baseY+TileHeight*Zoom;
+        var (left,top,right,bottom) = StructureViewBounds(structure,art);
 #else
         var bottomCell = TileToScreen(structure.X + structure.Width - 1, structure.Y + structure.Height - 1);
 

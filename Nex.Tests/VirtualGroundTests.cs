@@ -86,6 +86,15 @@ internal static class VirtualGroundTests
                 disk.Read(key,dst,flags,true,64,2) && dst[0].SequenceEqual(src[0]) &&
                 dst[1].SequenceEqual(detail) && flags[1].SequenceEqual(mask[1]),
                 "仅分配批准的崖面页，混合页宽度、掩码及颜色可无损回读");
+            byte[] ledge=new byte[256*256/8],restored=new byte[ledge.Length];
+            CliffPixels.Mark(ledge,256,255,23);
+            dst[1]=new byte[src[1].Length];
+            disk.Write(key,src,mask,true,faces:[null,ledge]);
+            flags[0][17]=0;
+            t.Check(!disk.Read(key,dst,flags,true) &&
+                disk.Read(key,dst,flags,true,faces:[null,restored]) &&
+                ledge.SequenceEqual(restored) && flags[0][17]==103,
+                "命中缓存时岩面优先级与地表一同还原，未带岩面数据的布局不可混用");
             disk.Trim(0);
             t.Check(!disk.Read(key,dst,[],false),"常驻页磁盘预算独立淘汰");
         }

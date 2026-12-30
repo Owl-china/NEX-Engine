@@ -49,7 +49,7 @@ internal sealed partial class CliffSurface
         Vector4.Lerp(Vector4.Lerp(v[p],v[p+1],dx),Vector4.Lerp(v[p+w],v[p+w+1],dx),dy);
     Vector3 Original(int k)=>remap!=null ? Read(remap.RgbaTable,4*src.Pixels[4*k+1]):Read(src.Pixels,4*k);
 
-    internal static void Special(IsoTileSurface mask,byte[] pixels,int x,int y,int factor,int pad,Palette pal,CliffKit kit)
+    internal static void Special(IsoTileSurface mask,byte[] pixels,int x,int y,int factor,int pad,Palette pal,CliffKit kit,byte[]? faces=null)
     {
         int w=mask.Width,h=mask.Height;
         var raw=mask.Pixels;
@@ -79,13 +79,13 @@ internal sealed partial class CliffSurface
                 }
                 labels[k]=t;
             }
-            Paint(mask,labels,pixels,x,y,factor,pad,kit,1,null,null,pal);
+            Paint(mask,labels,pixels,x,y,factor,pad,kit,1,null,null,pal,faces:faces);
         }
         finally { ArrayPool<CliffTag>.Shared.Return(labels); }
     }
 
     internal static void Paint(IsoTileSurface src,CliffTag[] labels,byte[] pixels,int x,int y,int factor,
-        int pad,CliffKit kit,float cast,SkirmishMountains? mountains,WeatherLabSurface? lab,Palette? palette=null,byte[]? levels=null,byte[]? cover=null,bool generated=false)
+        int pad,CliffKit kit,float cast,SkirmishMountains? mountains,WeatherLabSurface? lab,Palette? palette=null,byte[]? levels=null,byte[]? cover=null,bool generated=false,byte[]? faces=null)
     {
         CliffTag found=0;
         bool rock=false,ice=false,wall=false;
@@ -112,7 +112,7 @@ internal sealed partial class CliffSurface
                 kit.Margins>0 && pad>=CliffKit.Border)pass.Terraces();
             pass.Geology();
             pass.Illuminate();
-            pass.Composite(factor==1?cover:null);
+            pass.Composite(factor==1?cover:null,faces);
             if(!kit.Lunar && kit.Debris>0 && (ice||rock))pass.Talus();
         }
         finally

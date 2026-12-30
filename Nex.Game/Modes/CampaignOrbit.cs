@@ -89,13 +89,8 @@ internal sealed class CampaignOrbit
     private readonly ConsoleProfile config;
     private readonly OrbitCamera view;
     private readonly CampaignFlights flights;
-    private float moonLon,moonLat=2;
-    internal void Synchronize(OrbitPose pose)
-    {
-        view.Orient(pose.Lon,pose.Lat);
-        moonLon=pose.MoonLon;moonLat=pose.MoonLat;
-    }
-    internal OrbitPose Pose(float time)=>new(view.Longitude,view.Latitude,moonLon,moonLat,time,view.Zoom);
+    internal void Synchronize(OrbitPose pose)=>view.Orient(pose.Lon,pose.Lat);
+    internal OrbitPose Pose(float time)=>new(view.Longitude,view.Latitude,time,view.Zoom);
     internal void Zoom(int sign)=>view.NudgeZoom(sign);
     internal void CenterOn(int id)
     {
@@ -221,7 +216,8 @@ internal sealed class CampaignOrbit
         {
             CommandGlobe.Shared.Draw(g,x,y,r,view.Longitude,view.Latitude,time,false,OrbitMotion.MapLight,
                 new GlobeWindow(area.View),OrbitCamera.Detail(view.Zoom,config.MaxZoom));
-            if(moonRadius>1)CommandGlobe.Shared.Draw(g,satellite.X,satellite.Y,moonRadius,moonLon,moonLat,time,true);
+            if(moonRadius>1)CommandGlobe.Shared.Draw(g,satellite.X,satellite.Y,moonRadius,0,0,time,true,
+                attitude:OrbitMotion.MapFacing(area));
         }
         g=g with {Opacity=opacity};
         int hot=preview>=0?preview:Pick(g,visible);
@@ -229,7 +225,7 @@ internal sealed class CampaignOrbit
         if(top<0||top>=visible.Count){LensEdge(g,area,r);return;}
         var chapter=CampaignFlights.Chapter(groups,top,visible.Count);
         if(g.Labels==null&&config.ShowFlights)
-            flights.Draw(g,area,r,CommandGlobe.Basis(view.Longitude,view.Latitude),sites,visible,chapter,top);
+            flights.Draw(g,area,r,CommandGlobe.Basis(view.Longitude,view.Latitude),sites,visible,chapter,top,routeInk??config.AlliedArrow);
         LensEdge(g,area,r);
         for(int j=0;j<=visible.Count;j++)
         {
@@ -238,7 +234,7 @@ internal sealed class CampaignOrbit
             if(Marker(g,id) is not {} p)continue;
             bool moon=sites[id]!.Value.Moon;
             bool current=i==index;
-            var col=current?Amber:hot==i?Cyan:Snow;
+            var col=current?(routeInk??config.AlliedArrow):hot==i?Cyan:Snow;
             if(moon)
             {
                 var ink=i==top?col:Pale;
@@ -257,7 +253,7 @@ internal sealed class CampaignOrbit
                 g.Ring(p.X,p.Y,14+3*beat,14+3*beat,col,.69f-.38f*beat,32);
             }
             g.Dot(p.X,p.Y,size+1,Night,.92f);
-            g.Dot(p.X,p.Y,current?4:local?2.6f:1.6f,col,local?1:.66f);
+            g.Dot(p.X,p.Y,current?4:local?2.6f:1.6f,current?Snow:col,local?1:.66f);
             g.Ring(p.X,p.Y,size,size,col,local?.95f:.62f,28);
             if(i!=top)continue;
             const float badge=173;
@@ -267,7 +263,7 @@ internal sealed class CampaignOrbit
             g.Line(p.X+(toLeft?-size:size),p.Y,toLeft?left+badge:left,ty+15,col,.88f);
             g.Box(left,ty,badge,30,Night,.96f);
             g.Line(left,ty,left+badge,ty,col);
-            g.Text(codes[id]+"  "+Region(id),left+6,ty+4,14,col,max:badge-12);
+            g.Text(codes[id]+"  "+Region(id),left+6,ty+4,14,Snow,max:badge-12);
         }
     }
 }

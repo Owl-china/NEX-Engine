@@ -141,7 +141,7 @@ internal sealed partial class CliffSurface
     // Vertical joints are fixed in the isometric grid. V is reconstructed from
     // the source Z-buffer so the courses wrap around a corner without shearing.
     Vector3 BuiltFace(int k,float x,float y,float du,float dv,float heightAbove,float side,float dist,
-        Vector3 floor,CliffTag tag,Vector4 shade,float chips,float grit,float macro)
+        Vector3 floor,CliffTag tag,Vector4 shade,float chips,float grit,float macro,out float opacity)
     {
         float shadow=shade.Z,occlusion=shade.W;
         bool coast=(tag&CliffTag.Bank)!=0;
@@ -154,7 +154,7 @@ internal sealed partial class CliffSurface
         float seal=art.Margins*S(-10,.65f,dist+chips*.62f+macro*.32f);
         // Dirt against a foundation respects the current paving and sidewalk.
         floor*=Max(.45f,1-.35f*shadow-.35f*occlusion-seal*(.09f+.19f*below));
-        if(dist< -1.8f)return floor;
+        if(dist< -1.8f){opacity=0;return floor;}
         float u=x+.6f+chips*.036f,v=z+.055f*chips;
         float shadeSide=.65f+.39f*sun-.18f*shadow-.13f*occlusion;
         float aa=.54f/f+.08f;
@@ -247,8 +247,8 @@ internal sealed partial class CliffSurface
         float patina=wet*Sat(tide*(.56f+.46f*macro+.39f*chips+.33f*grit));
         body=Mix(body,body*new Vector3(.58f,.85f,.57f)+new Vector3(6,10,7),patina);
         body+=new Vector3(4,7,10)*(1-sun);
-        float alpha=S(-.88f,.47f,dist+.04f*grit);
-        return Mix(floor,body,alpha);
+        opacity=S(-.88f,.47f,dist+.04f*grit);
+        return Mix(floor,body,opacity);
     }
 }
 #endif

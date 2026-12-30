@@ -6,7 +6,7 @@ namespace Nex.App;
 
 internal sealed partial class CliffSurface
 {
-    void Composite(byte[]? cover)
+    void Composite(byte[]? cover,byte[]? faces)
     {
         bool detail=art.Quality.FieldDetail;
         for(int j=pad;j<h-pad;j++)
@@ -91,7 +91,8 @@ internal sealed partial class CliffSurface
                 float wetness=bank?S(17,0,dist)*(1-rim):0;
                 if(wall)
                 {
-                    var c=BuiltFace(k,x,y,du,dv,rise,aspect,dist,soil,tag,shading,chip,grit,macro);
+                    var c=BuiltFace(k,x,y,du,dv,rise,aspect,dist,soil,tag,shading,chip,grit,macro,out var opacity);
+                    if(faces!=null && opacity>=.5f)CliffPixels.Mark(faces,width/f,i-pad,j-pad);
                     Put(off,c);
                     continue;
                 }
@@ -307,6 +308,9 @@ internal sealed partial class CliffSurface
                         rock=Mix(rock,ridge,rear*(.11f+.34f*turf)*guide*(climate==0?.30f:1));
                     }
                 }
+                // Use the painted rock edge, excluding the broad material blend, talus and cast shadow.
+                if(faces!=null && alpha>=.5f && !rift && (tag&CliffTag.Cascade)==0)
+                    CliffPixels.Mark(faces,width/f,i-pad,j-pad);
                 var color=Mix(ground,rock,alpha);
                 if(terraces!=null && LandRock(tag))
                     color=Mix(color,TerraceColor(At(terraces,p,s,t),color,soil,rock,dist,edge,sunlit,shadow,fault,mineral,

@@ -100,7 +100,7 @@ internal sealed class CommandGlobe
     }
 
     internal void Draw(OpsCanvas g,float x,float y,float r,float lon,float lat,float time,
-        bool lunar=false,Vector3? sunlight=null,GlobeWindow window=default,float detail=0)
+        bool lunar=false,Vector3? sunlight=null,GlobeWindow window=default,float detail=0,Quaternion? attitude=null)
     {
         float radius=r*g.S;
         if(radius<1||x+r<0||x-r>g.W||y+r<0||y-r>g.H)return;
@@ -109,7 +109,8 @@ internal sealed class CommandGlobe
         var config=ConsoleProfile.Active;
         var viewport=window.Scale(g.S);
         float coverage=config.CloudOpacity+(Min(config.CloudOpacity,config.CloseClouds)-config.CloudOpacity)*Sat(detail);
-        mesh.Project(x*g.S,y*g.S,radius,lon,lat,viewport);
+        var basis=attitude is {} q?Matrix4x4.CreateFromQuaternion(q):Basis(lon,lat);
+        mesh.Project(x*g.S,y*g.S,radius,basis,viewport);
         mesh.Illuminate(lunar,sun,coverage,detail);
         if((lunar?moon.Value:earth.Value) is {} surface)mesh.Submit(g.R,surface);
         if(lunar)return;
@@ -136,7 +137,7 @@ internal sealed class CommandGlobe
         private readonly float[] xy,uv,cap,wind,polarWind,weight;
         private readonly uint[] light,polarLight,air,night,polarNight,vapor,polarVapor;
         private int count,flatCount,capCount,used;
-        private (float X,float Y,float R,float Lon,float Lat,GlobeWindow Box) camera;
+        private (float X,float Y,float R,Matrix4x4 Basis,GlobeWindow Box) camera;
         private (bool Lunar,Vector3 Sun,float Cloud,float Detail)? illumination;
         private float previousWind=float.NaN;
         internal Mesh(int columns)
@@ -165,13 +166,12 @@ internal sealed class CommandGlobe
             }
         }
 
-        internal void Project(float x,float y,float r,float lon,float lat,GlobeWindow box)
+        internal void Project(float x,float y,float r,Matrix4x4 basis,GlobeWindow box)
         {
-            var key=(x,y,r,lon,lat,box);
+            var key=(x,y,r,basis,box);
             if(camera==key)return;
             camera=key;illumination=null;previousWind=float.NaN;
             used=count=flatCount=capCount=0;
-            var basis=Basis(lon,lat);
             bool clip=box!=default && (x-r<box.Left || x+r>box.Right || y-r<box.Top || y+r>box.Bottom);
             for(int i=0;i<world.Length;i++)
             {

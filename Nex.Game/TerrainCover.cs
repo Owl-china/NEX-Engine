@@ -116,6 +116,8 @@ public sealed partial class Ra2Game
     private byte[]? _indexedLevels;
     private float _terrainX,_terrainY;
     private int[] _cliffTop = [];
+    private readonly List<(CliffPixels Page,float X,float Y)> _visibleFaces=new();
+    private bool HasTerrainCover => _rockColumns.Count!=0 || _ridges.Count!=0 || _visibleFaces.Count!=0;
 
     // Only the vertical lips are candidates. A slope's shared corners are
     // already accounted for by GroundLevel; it must never clip its occupants.
@@ -125,6 +127,14 @@ public sealed partial class Ra2Game
         var p = TileToScreen(0,0);
         _terrainX=p.X+30*Zoom;
         _terrainY=p.Y;
+        _visibleFaces.Clear();
+        float oy=p.Y+15*Zoom;
+        if(_map==null || MixedGround)
+        {
+            foreach(var view in _groundViews)
+                view?.VisibleFaces(_visibleFaces,_terrainX,oy,Zoom,Width,Height);
+        }
+        else _temperateView?.VisibleFaces(_visibleFaces,_terrainX,oy,Zoom,Width,Height);
         if (ReferenceEquals(_indexedLevels,_tileLevel)) return;
         _rockColumns.Clear();
         _indexedLevels=_tileLevel;
@@ -198,16 +208,38 @@ public sealed partial class Ra2Game
             if(tops[i]<bottom)Span(left+i,tops[i],1,bottom-tops[i]);
     }
 
+    private (float Left,float Top,float Right,float Bottom) StructureViewBounds(Structure structure,BuildingArt art)
+    {
+        var (center,baseY) = StructureAnchor(structure.X,structure.Y,structure.Width,structure.Height,art);
+        float radius = (art.CanvasWidth*.5f + TileWidth)*Zoom;
+        float left = center-radius, right = center+radius;
+        float top = baseY-(art.CanvasHeight+TileHeight)*Zoom, bottom = baseY+TileHeight*Zoom;
+        return (left,top,right,bottom);
+    }
+
     private bool ClipTerrain(float x,float y,float radius,float above,float below, IDamageable? actor=null)
     {
-        if (_ridges.Count==0 && _rockColumns.Count==0) return false;
+        if (!HasTerrainCover) return false;
         float z=Zoom,ground=actor is Structure s
             ? StructureLevel(s.X,s.Y,s.Width,s.Height) : GroundLevel(x,y);
         float cx=_terrainX+30*z*(x-y),cy=_terrainY+15*z*(x+y-ground);
         int left=Math.Max(0,(int)Floor(cx-radius*z)),right=Math.Min(Width,(int)Ceiling(cx+radius*z));
         int top=Math.Max(0,(int)Floor(cy-above*z)),bottom=Math.Min(Height,(int)Ceiling(cy+below*z));
+        // Use the same padded canvas as view culling, avoiding unrelated rock elsewhere in a large search square.
+        if(actor is Structure site && _buildingArt.TryGetValue(site.Type,out var art))
+        {
+            var box=StructureViewBounds(site,art);
+            left=Math.Max(0,(int)Floor(box.Left));
+            right=Math.Min(Width,(int)Ceiling(box.Right));
+            top=Math.Max(0,(int)Floor(box.Top));
+            bottom=Math.Min(Height,(int)Ceiling(box.Bottom));
+        }
         if (right<=left || bottom<=top)return false;
         _terrainSpans.Clear();
+        // 实际岩面在所有地面物件之上，包含越出格边的崖脚。旧纵深裁切仍负责崖后及山脊。
+        if(actor is not Unit { IsAirborne:true } and not Unit { ExternallyLifted:true })
+            foreach(var face in _visibleFaces)
+                face.Page.Clip(_terrainSpans,face.X,face.Y,z,left,top,right,bottom);
         CliffSpans(x,y,ground,left,right,top,bottom);
         foreach(var ridge in _ridges)
         {
@@ -241,7 +273,7 @@ public sealed partial class Ra2Game
 
     private bool ClipSceneItem(in SceneItem item)
     {
-        if (_ridges.Count==0 && _rockColumns.Count==0) return false;
+        if (!HasTerrainCover) return false;
         float radius = (item.W+item.H+2)*30;
         return ClipTerrain(item.X+item.W*.5f,item.Y+item.H*.5f,radius,
             radius+120,radius,item.Structure);
@@ -273,7 +305,7 @@ public sealed partial class Ra2Game
 
     private bool ClipUnitShadow(Unit unit)
     {
-        if (_ridges.Count==0 && _rockColumns.Count==0) return false;
+        if (!HasTerrainCover) return false;
         var (x,y)=unit.RenderPosition(_battleClock.Fraction);
         float r=unit.IsAircraft?160:unit.IsVehicle?96:FootArtRadius(unit);
         float lift=unit.IsAircraft?AircraftHoverLift(unit)/Zoom:

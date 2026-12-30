@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using static System.MathF;
 using static Nex.App.OpsCanvas;
+using Ink=(byte R,byte G,byte B);
 using Site=Nex.App.CampaignOrbit.Site;
 using Group=Nex.App.CampaignRoutes.Group;
 
@@ -31,8 +32,8 @@ internal sealed class CampaignFlights(ConsoleProfile profile)
         return (to-1,to);
     }
 
-    // Follow the short great circle. A slight bank to the right separates
-    // reversed tracks. The sine envelope returns both ends to the ground.
+    // The arc rises above the ground along the short great circle.
+    // A small lateral offset keeps the shaft legible when viewed head-on.
     internal static Vector3 Arc(Vector3 from,Vector3 to,float t,float height)
     {
         if(t<=0)return from;
@@ -64,7 +65,7 @@ internal sealed class CampaignFlights(ConsoleProfile profile)
     }
 
     internal void Draw(OpsCanvas g,DeploymentLayout layout,float r,Matrix4x4 basis,
-        Site?[] sites,IReadOnlyList<int> visible,Group group,int focus)
+        Site?[] sites,IReadOnlyList<int> visible,Group group,int focus,Ink ink)
     {
         if(Leg(group,focus) is not {} route)return;
         int i=visible[route.From],j=visible[route.To];
@@ -95,44 +96,83 @@ internal sealed class CampaignFlights(ConsoleProfile profile)
                 path[k]=new(layout.Center.X+n.X*r,layout.Center.Y-n.Y*r,n.Z);
             }
         }
-        DrawLeg(g,new GlobeWindow(layout.View),path,route.To==focus?21:12);
+        DrawLeg(g,new GlobeWindow(layout.View),path,route.To==focus?19:9,ink);
     }
 
-    private static void Stroke(OpsCanvas g,Vector2 x,Vector2 y,float fade)
+    private static Vector2 Along(ReadOnlySpan<Vector2> points,float distance)
     {
-        g.Line(x.X,x.Y,y.X,y.Y,Night,fade*.72f,3.3f);
-        g.Line(x.X,x.Y,y.X,y.Y,Amber,fade,1.75f);
+        for(int i=1;i<points.Length;i++)
+        {
+            float length=Vector2.Distance(points[i-1],points[i]);
+            if(distance<=length&&length>.0001f)return Vector2.Lerp(points[i-1],points[i],distance/length);
+            distance-=length;
+        }
+        return points[^1];
     }
 
-    private static void DrawLeg(OpsCanvas g,GlobeWindow window,ReadOnlySpan<Vector3> track,float margin)
+    private static void Arrowhead(OpsCanvas g,Vector2 tip,Vector2 basePoint,Vector2 offset,Ink color)
     {
-        // Walk backwards to put a single open arrow on the line just before the
-        // destination. No moving symbols and no repeated arrows along a leg.
+        var left=basePoint+offset;var right=basePoint-offset;
+        OrbitalArt.Tri(g,tip.X,tip.Y,left.X,left.Y,right.X,right.Y,color,1);
+    }
+
+    private void DrawLeg(OpsCanvas g,GlobeWindow window,ReadOnlySpan<Vector3> track,float margin,Ink ink)
+    {
+        // Start at the destination. Clip in 3D first, then in screen space.
+        // Keep the point of the arrow on screen even when the next stop is beyond the limb.
+        Span<Vector2> points=stackalloc Vector2[Samples+1];
+        int n=0;
         float distance=0;
-        Vector2 tip=default,direction=default;
         for(int k=Samples-1;k>=0;k--)
         {
-            var p=track[k];var q=track[k+1];
-            if(p.Z<=0&&q.Z<=0)continue;
-            if(p.Z<0)p=Vector3.Lerp(p,q,p.Z/(p.Z-q.Z));
-            else if(q.Z<0)q=Vector3.Lerp(p,q,p.Z/(p.Z-q.Z));
-            var x=new Vector2(p.X,p.Y);var y=new Vector2(q.X,q.Y);
-            if(!window.Clip(ref x,ref y))continue;
+            var a=track[k];var b=track[k+1];
+            if(a.Z<=0&&b.Z<=0){if(n>0)break;continue;}
+            if(a.Z<0)a=Vector3.Lerp(a,b,a.Z/(a.Z-b.Z));
+            else if(b.Z<0)b=Vector3.Lerp(a,b,a.Z/(a.Z-b.Z));
+            var x=new Vector2(a.X,a.Y);var y=new Vector2(b.X,b.Y);
+            if(!window.Clip(ref x,ref y)){if(n>0)break;continue;}
             float length=Vector2.Distance(x,y);
             if(length<.001f)continue;
-            Stroke(g,x,y,Math.Clamp((p.Z+q.Z)*5,.12f,1));
-            if(distance<=margin&&distance+length>margin)
+            if(n==0)
             {
-                direction=(y-x)/length;
-                tip=y-direction*(margin-distance);
+                if(k!=Samples-1||!window.Contains(y,8)||b.Z<.025f)margin=12;
+                points[n++]=y;
             }
+            points[n++]=x;
             distance+=length;
         }
-        if(distance<margin+16||!window.Contains(tip,8))return;
-        var tail=tip-6*direction;
-        var side=new Vector2(-direction.Y,direction.X)*3.7f;
-        Stroke(g,tail+side,tip,1);
-        Stroke(g,tail-side,tip,1);
+        if(distance<=margin+8)return;
+        var curve=points[..n];
+        float size=Min(profile.ArrowHead,(distance-margin)*.42f);
+        var tip=Along(curve,margin);
+        var tail=Along(curve,margin+size);
+        var v=tip-tail;
+        if(v.LengthSquared()<.01f)return;
+        var direction=Vector2.Normalize(v);
+        var side=new Vector2(-direction.Y,direction.X);
+        float start=margin+.83f*size;
+        float width=Min(profile.ArrowWidth,size*.41f);
+        // One tapered shaft with a dark keyline for both snow and night terrain.
+        for(int pass=0;pass<2;pass++)
+        {
+            float travelled=0;
+            for(int i=1;i<n;i++)
+            {
+                var a=curve[i-1];var b=curve[i];
+                float length=Vector2.Distance(a,b);
+                travelled+=length;
+                if(travelled<=start)continue;
+                if(travelled-length<start)a=Along(curve,start);
+                var mid=(b-a);
+                if(mid.LengthSquared()<.0001f)continue;
+                var overlap=Vector2.Normalize(mid)*.37f;
+                float thickness=width*(1-.42f*travelled/distance);
+                g.Line(a.X-overlap.X,a.Y-overlap.Y,b.X+overlap.X,b.Y+overlap.Y,
+                    pass==0?Night:ink,1,thickness+(pass==0?1.9f:0));
+            }
+        }
+        Arrowhead(g,tip+direction*1.9f,tail-direction,side*(size*.42f+1.6f),Night);
+        Arrowhead(g,tip,tail,side*(size*.42f),ink);
     }
 }
 #endif

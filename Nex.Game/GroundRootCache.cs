@@ -70,7 +70,7 @@ internal sealed class GroundRootCache(string folder, byte[] stamp)
     internal bool Contains(byte[] key)=>File.Exists(Path.Combine(folder,Convert.ToHexString(key)+".vtr"));
 
     // Decompress only into the exact buffers selected by the engine. A bad batch is fully rebaked.
-    internal bool Read(byte[] key,byte[][] roots,byte[][] masks,bool soil,int side=0,ulong eligible=0)
+    internal bool Read(byte[] key,byte[][] roots,byte[][] masks,bool soil,int side=0,ulong eligible=0,byte[]?[]? faces=null)
     {
         string path=Path.Combine(folder,Convert.ToHexString(key)+".vtr");
         if(!File.Exists(path))return false;
@@ -99,6 +99,7 @@ internal sealed class GroundRootCache(string folder, byte[] stamp)
                 decoder.ReadExactly(roots[i]);
                 hash.AppendData(roots[i]);
                 if(soil){decoder.ReadExactly(masks[i]);hash.AppendData(masks[i]);}
+                if(faces?[i] is {} face){decoder.ReadExactly(face);hash.AppendData(face);}
             }
             if(decoder.ReadByte()!=-1 || !header[32..].SequenceEqual(hash.GetHashAndReset()))return false;
         }
@@ -108,7 +109,7 @@ internal sealed class GroundRootCache(string folder, byte[] stamp)
         return true;
     }
 
-    internal void Write(byte[] key,byte[][] roots,byte[][] masks,bool soil,int side=0)
+    internal void Write(byte[] key,byte[][] roots,byte[][] masks,bool soil,int side=0,byte[]?[]? faces=null)
     {
         if(!writable)return;
         string path=Path.Combine(folder,Convert.ToHexString(key)+".vtr");
@@ -135,6 +136,7 @@ internal sealed class GroundRootCache(string folder, byte[] stamp)
                         encoder.Write(roots[i]);
                         hash.AppendData(roots[i]);
                         if(soil){encoder.Write(masks[i]);hash.AppendData(masks[i]);}
+                        if(faces?[i] is {} face){encoder.Write(face);hash.AppendData(face);}
                     }
                 }
                 file.Position=0;
@@ -193,11 +195,11 @@ internal sealed partial class TemperateView
 {
     // Full-size batches use ~17 MiB each. Limit read-ahead on small machines. A miss allocates
     // scratch only when it reaches the front. Iteration preserves descriptor order.
-    private IEnumerable<((int,int)[] Batch,byte[]? Id,byte[][] Roots,byte[][] Masks,bool Hit)>
+    private IEnumerable<((int,int)[] Batch,byte[]? Id,byte[][] Roots,byte[][] Masks,byte[]?[] Faces,bool Hit)>
         RootBatches(byte[]? stamp,GroundRootCache? disk,int side,bool soil,HashSet<(int,int)>? native)
     {
         var sprites=new Dictionary<byte[],byte[]>();
-        var queue=new Queue<((int,int)[] Batch,byte[]? Id,Task<(byte[][],byte[][],bool)>? Read)>();
+        var queue=new Queue<((int,int)[] Batch,byte[]? Id,Task<(byte[][],byte[][],byte[]?[],bool)>? Read)>();
         using var batches=_tiles.Keys.Chunk(64).GetEnumerator();
         int ahead=Environment.ProcessorCount>=12 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes>=16L*1024*1024*1024 ? 6 : 3;
         bool done=false;
@@ -211,17 +213,19 @@ internal sealed partial class TemperateView
                 if(native!=null)
                     for(int i=0;i<batch.Length;i++)if(native.Contains(batch[i]))eligible|=1UL<<i;
                 var id=stamp==null ? null : BatchKey(stamp,batch,sprites,eligible);
-                var read=id!=null && disk!.Contains(id) ? Task.Run(()=>Allocate(batch.Length,id,eligible)) : null;
+                var read=id!=null && disk!.Contains(id) ? Task.Run(()=>Allocate(batch,id,eligible)) : null;
                 queue.Enqueue((batch,id,read));
             }
             if(queue.Count==0)yield break;
             var item=queue.Dequeue();
-            var (roots,masks,hit)=item.Read==null ? Allocate(item.Batch.Length,null) : item.Read.GetAwaiter().GetResult();
-            yield return (item.Batch,item.Id,roots,masks,hit);
+            var (roots,masks,faces,hit)=item.Read==null ? Allocate(item.Batch,null) : item.Read.GetAwaiter().GetResult();
+            yield return (item.Batch,item.Id,roots,masks,faces,hit);
         }
 
-        (byte[][],byte[][],bool) Allocate(int count,byte[]? id,ulong eligible=0)
+        (byte[][],byte[][],byte[]?[],bool) Allocate((int,int)[] keys,byte[]? id,ulong eligible=0)
         {
+            int count=keys.Length;
+            byte[]?[] faces=new byte[count][];
             var roots=new byte[count][];
             var masks=new byte[count][];
             for(int i=0;i<count;i++)
@@ -229,8 +233,9 @@ internal sealed partial class TemperateView
                 if(side==W)roots[i]=Small.Rent(W*H*4);
                 else if(id!=null)roots[i]=new byte[side*side*4];
                 if(soil)masks[i]=new byte[64*64*4];
+                if(_cliffs!=null && _wideCliffs.Contains(keys[i]))faces[i]=new byte[W*H/8];
             }
-            return (roots,masks,id!=null && disk!.Read(id,roots,masks,soil,side,eligible));
+            return (roots,masks,faces,id!=null && disk!.Read(id,roots,masks,soil,side,eligible,faces));
         }
     }
 
@@ -309,6 +314,8 @@ internal sealed partial class TemperateView
     {
         using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         h.AppendData(stamp);
+        // Only cliff batches carry the extra bit plane. Older colour-only pages cannot supply it.
+        if(_cliffs!=null && Array.Exists(batch,_wideCliffs.Contains))h.AppendData("rock-face-v1"u8);
         h.AppendData(BitConverter.GetBytes(eligible));
         h.AppendData(MemoryMarshal.AsBytes(batch.AsSpan()));
         foreach(var key in batch)

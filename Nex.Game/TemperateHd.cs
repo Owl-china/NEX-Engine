@@ -80,6 +80,7 @@ internal sealed partial class TemperateHd
         readonly byte[] rock;
         internal CliffKit? Cliffs {get;set;}
         internal byte[]? CliffCover {get;set;}
+        internal byte[]? FaceBits {get;set;}
         internal bool GeneratedRelief {get;set;}
         CliffTag[]? cliffTags;
         byte[]? cliffZ;  // 0 outside the template, 1 + height above its own datum inside.
@@ -969,7 +970,7 @@ internal sealed partial class TemperateHd
                     if(!Face(k)) labels[k]=SoilAt(k) && detail[k].Z< -1.4f ? CliffTag.Soil : CliffTag.Skip;
                     if(cliffZ!=null && (labels[k]==CliffTag.Skip || depth[k]!=src.ZBuffer[k]))cliffZ[k]=0;
                 }
-                CliffSurface.Paint(src,labels,rgba,left+Pad,top+Pad,factor,Pad,kit,_castOpacity,Mountains,lab,levels:cliffZ,cover:CliffCover,generated:GeneratedRelief);
+                CliffSurface.Paint(src,labels,rgba,left+Pad,top+Pad,factor,Pad,kit,_castOpacity,Mountains,lab,levels:cliffZ,cover:CliffCover,generated:GeneratedRelief,faces:FaceBits);
             }
             else if(cliffs)
             {

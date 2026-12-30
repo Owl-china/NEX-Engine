@@ -16,7 +16,9 @@ internal sealed class ConsoleProfile
     internal readonly int InspectModifier;
     internal readonly float MaxZoom,InspectZoom,PolarStart,PolarEnd,CloseClouds;
     internal readonly float MoonPeriod,MoonTilt,MoonOrbit,MoonFlatten,MoonPhase,SunPeriod,SunRadius;
-    internal readonly float FlightHeight;
+    internal readonly float FlightHeight,ArrowWidth,ArrowHead;
+    internal readonly Ink AlliedArrow,SovietArrow;
+    internal readonly float SkyExposure,SunGlow,SolarExposure,SunSaturation,MoonScale;
     internal readonly bool ShowFlights;
     internal readonly IniSection? CampaignSides;
     internal readonly float Lock,CloudOpacity;
@@ -45,9 +47,23 @@ internal sealed class ConsoleProfile
         MoonFlatten=Value("Orrery","MoonMinor",36,15,85)/100;
         MoonPhase=Value("Orrery","MoonStart",0,-180,180)*OrbitalArt.Rad;
         SunPeriod=Value("Orrery","YearSeconds",68,25,1200);
-        SunRadius=Value("Orrery","SunSize",36,14,66);
+        SunRadius=Value("Orrery","SunSize",19,14,66);
+        SunSaturation=Value("Orrery","SunSaturation",36,0,100)/100;
+        MoonScale=Value("Orrery","MoonScale",85,60,110)/100;
         ShowFlights=ini.GetSection("FlightRoutes")?.ReadBool("Enabled")??true;
         FlightHeight=Value("FlightRoutes","Altitude",12,0,28)/100;
+        Ink Color(string key,Ink fallback)
+        {
+            string? text=ini.ReadString("FlightRoutes",key);
+            return text is {Length:6} && uint.TryParse(text,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out var rgb)
+                ? ((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb):fallback;
+        }
+        AlliedArrow=Color("AlliedColor",(66,163,255));SovietArrow=Color("SovietColor",(255,72,66));
+        ArrowWidth=Value("FlightRoutes","Width",4,2,8);
+        ArrowHead=Value("FlightRoutes","HeadLength",15,9,26);
+        SkyExposure=Value("Orrery","SkyExposure",85,25,100)/100;
+        SunGlow=Value("Orrery","SunGlow",40,0,100)/100;
+        SolarExposure=Value("Orrery","SolarExposure",82,50,100)/100;
         Lock=Value("Orbit","Lock",720,100,2400)/1000;
         CloudOpacity=Value("Orbit","CloudOpacity",87,0,100)/100;
         Longitude=Value("Orbit","Longitude",110,-180,180);

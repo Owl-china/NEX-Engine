@@ -153,7 +153,7 @@ internal sealed partial class TemperateView
         var stamp=disk==null ? null : GroundStamp(disk.Stamp,side,soil);
         // A single writer can overlap CPU baking. No worker touches the renderer.
         Task pending=Task.CompletedTask;
-        foreach(var (batch,id,roots,masks,hit) in RootBatches(stamp,disk,side,soil,native))
+        foreach(var (batch,id,roots,masks,faces,hit) in RootBatches(stamp,disk,side,soil,native))
         {
             if(disk!=null)
             {
@@ -167,7 +167,8 @@ internal sealed partial class TemperateView
                 {
                     if(soil)Array.Clear(masks[i]); // A failed read may have populated only part of a mask.
                     var cover=native!=null && native.Contains(key)?new byte[W*H]:null;
-                    var rgba=Bake(key.Item1*W,key.Item2*H,1,scratch,soil ? masks[i] : null,cliffCover:cover);
+                    if(faces[i] is {} bits)Array.Clear(bits);
+                    var rgba=Bake(key.Item1*W,key.Item2*H,1,scratch,soil ? masks[i] : null,cliffCover:cover,faces:faces[i]);
                     roots[i]=GroundPageTable.Reduce(rgba,side);
                     if(cover!=null)roots[i]=GroundPageTable.PackCliff(roots[i],side,rgba,cover);
                 }
@@ -180,13 +181,14 @@ internal sealed partial class TemperateView
                 int root=vt.Keep(Texture.FromGround(cliff?W:side,cliff?side+H:side,roots[i]));
                 int mask=soil ? vt.Keep(Texture.FromGround(64,64,masks[i])) : -1;
                 table.Pin(batch[i],root,mask,cliff);
+                if(faces[i] is {} bits)StoreFaces(batch[i],bits);
             }
             if(!hit && id!=null)
             {
                 pending.GetAwaiter().GetResult();
                 pending=Task.Run(() =>
                 {
-                    try { disk!.Write(id,roots,masks,soil,side); }
+                    try { disk!.Write(id,roots,masks,soil,side,faces); }
                     finally { if(side==W)foreach(var root in roots)Small.Return(root); }
                 });
             }

@@ -93,6 +93,55 @@ internal static class CommandInterfaceTests
             console.Update(surface,mouse,new OpsKeys(),.016f,true,time);
             t.Equal(id,console.Hit(surface),"遮挡与点选共用月球深度 "+phase);
         }
+        bool locked=true,unrolled=true,closed=true,smoothMoon=true;
+        foreach(float tilt in new[]{-48,0,38,60})
+        {
+            var props=new ConsoleProfile($"[Orrery]\nMoonTilt={tilt}\nMoonMinor=36");
+            var m0=OrbitalConsole.HomeFrame(centerScreen,0,props);
+            Quaternion prevRotation=m0.Attitude;
+            var homeUp=Vector3.Transform(Vector3.UnitY,prevRotation);
+            float degrees=0;
+            for(int i=1;i<=360;i++)
+            {
+                var f=OrbitalConsole.HomeFrame(centerScreen,i*props.MoonPeriod/360,props);
+                var z=Vector3.Transform(Vector3.UnitZ,f.Attitude);
+                var expected=Vector3.Normalize(new Vector3(f.Earth.X-f.Moon.X,f.Moon.Y-f.Earth.Y,-f.Depth));
+                locked&=Vector3.Distance(z,expected)<.00001f;
+                var north=Vector3.Transform(Vector3.UnitY,f.Attitude);
+                unrolled&=Vector3.Distance(north,homeUp)<.00001f;
+                float step=2*MathF.Acos(Math.Clamp(MathF.Abs(Quaternion.Dot(prevRotation,f.Attitude)),0,1));
+                degrees+=step*180/MathF.PI;
+                prevRotation=f.Attitude;
+                var layout=new DeploymentLayout(centerScreen);
+                var final=f.Travel(layout,1);
+                smoothMoon&=MathF.Abs(Quaternion.Dot(final.Attitude,OrbitMotion.MapFacing(layout)))>.99999f;
+            }
+            closed&=MathF.Abs(Quaternion.Dot(m0.Attitude,prevRotation))>.99999f&&MathF.Abs(degrees-360)<2;
+        }
+        t.Check(locked&&unrolled,"四种轨道倾角全周 1440 个采样，近月面指向地心且极轴不翻转");
+        t.Check(closed&&smoothMoon,"自转一周恰好公转一周，随时切入战役都与月球朝向衔接");
+        var star=OrbitMotion.Sun(1440,810,homeStart.Earth,5,profile);
+        float previousTransmission=1;
+        bool occultation=true;
+        for(int j=0;j<=100;j++)
+        {
+            float distance=homeStart.Radius+star.Radius*(1-j*.02f);
+            float light=CelestialTextures.Transmission(star,star.Center+new Vector2(distance,0),homeStart.Radius);
+            occultation&=light<=previousTransmission+.0001f&&light>=0&&light<=1;
+            previousTransmission=light;
+        }
+        t.Check(occultation&&previousTransmission<.001f,"日面逐渐被遮挡，太阳消失时镜头辉光熄灭");
+        t.Check(profile.AlliedArrow.B>profile.AlliedArrow.R&&profile.SovietArrow.R>profile.SovietArrow.B,
+            "单段箭头按盟军蓝与苏军红区分");
+        var custom=new ConsoleProfile("[FlightRoutes]\nWidth=99\nHeadLength=2\nAlliedColor=0181E0\nSovietColor=no\n[Orrery]\nSunGlow=0\nSkyExposure=78");
+        t.Check(custom.ArrowWidth==8&&custom.ArrowHead==9&&custom.AlliedArrow==(1,129,224)&&
+            custom.SovietArrow==profile.SovietArrow&&custom.SunGlow==0&&MathF.Abs(custom.SkyExposure-.78f)<.001f,
+            "箭头与星空配置生效，错误颜色安全回退");
+        var oldMoon=OrbitalConsole.HomeFrame(centerScreen,0,new ConsoleProfile("[Orrery]\nMoonScale=100"));
+        t.Check(Vector2.Distance(oldMoon.Moon,homeStart.Moon)<.01f&&
+            MathF.Abs(homeStart.LunarRadius/oldMoon.LunarRadius-.85f)<.0001f,"缩小月球不改变轨迹");
+        t.Check(star.Radius is >18 and <21&&profile.SolarExposure<=.83f&&profile.SunGlow<=.4f&&profile.SunSaturation<=.36f,
+            "太阳缩小并降低饱和度、发光强度和日面亮度");
         bool crosses=true;
         float lastX=float.NegativeInfinity;
         for(int i=0;i<=18;i++)
@@ -160,7 +209,7 @@ internal static class CommandInterfaceTests
             t.Check(smooth&&Vector2.Distance(prev.Earth,panel.Center)<.01f&&
                 Vector2.Distance(prev.Moon,panel.Moon)<.01f&&MathF.Abs(prev.Radius-panel.Radius)<.01f,
                 "地月转场连续且末帧与战役端点相同");
-            if(w==1440&&h==810)t.Check(home.Radius>275&&home.LunarRadius>77,"首页双星占用原底栏留白");
+            if(w==1440&&h==810)t.Check(home.Radius>275&&home.LunarRadius is >64 and <69,"首页地球占比不变，月球缩小");
             foreach(var box in new[]{panel.Directory,panel.View,panel.Narrative})
             {
                 var wheel=new InputState{MouseX=(int)(box.Mid*g.S),MouseY=(int)((box.Y+box.H/2)*g.S)};
@@ -254,6 +303,11 @@ internal static class CommandInterfaceTests
         cancel.RecordButton(BattleButton.LeftDown,720,455);
         t.Check(menu.Update(cancel,.016f,1440,810)==MenuAction.None&&!menu.LoadingMaps,"取消地图加载不能穿透到菜单");
         var directory=Path.Combine(AppContext.BaseDirectory,"Assets","Interface","Orbit");
+        foreach(var (asset,w,h) in new[]{("milkyway",4096,2048),("sun-hmi",2048,1024),("corona",1024,1024),("solar-bloom",512,512)})
+        {
+            var raw=new Bc7Dds(File.ReadAllBytes(Path.Combine(directory,asset+".dds")));
+            t.Check(raw.Width==w&&raw.Height==h&&raw.Levels==1+BitOperations.Log2((uint)w),"天文材质 "+asset);
+        }
         foreach(var (file,width) in new[]{("earth8k",8192),("earth-polar",4096),("moon-polar",2048),
             ("clouds-polar",1024),("lights-polar",1024)})
         {

@@ -211,13 +211,17 @@ internal sealed partial class TemperateView : IDisposable
         return new Sprite(rgba,sw,sh,-5,bottom-6);
     }
 
-    private byte[] Bake(int left, int top,int factor,byte[]? output = null,byte[]? control=null,System.Threading.CancellationToken cancel=default,byte[]? cliffCover=null)
+    private byte[] Bake(int left, int top,int factor,byte[]? output = null,byte[]? control=null,System.Threading.CancellationToken cancel=default,byte[]? cliffCover=null,byte[]? faces=null)
     {
         if(volcanicGround!=null)
         {
             if(volcanicGround.ThermalBanks)output??=new byte[8*W*H*factor*factor];
             return volcanicGround.Bake(left,top-volcanicGround.Origin,W,factor,output);
         }
+        // Streamed pages have no pinned root. Capture their native silhouette during normal baking.
+        var key=(left/W,top/H);
+        bool streamed=_virtual==null && _cliffs!=null && _wideCliffs.Contains(key);
+        if(streamed)faces=new byte[W*H/8];
         byte[] pixels;
         if(_city!=null)
         {
@@ -255,15 +259,16 @@ internal sealed partial class TemperateView : IDisposable
                         UrbanSurface.ParkBank(mask,t.X-left+pad,t.Y-top+pad,t.Level,null);
                 }
             }
-            pixels=_city.Render(mask,left,top,factor,_quality,output,pad);
+            pixels=_city.Render(mask,left,top,factor,_quality,output,pad,faces);
         }
-        else pixels=BakeClimate(left,top,factor,output,control,cancel,cliffCover);
+        else pixels=BakeClimate(left,top,factor,output,control,cancel,cliffCover,faces);
         cancel.ThrowIfCancellationRequested();
+        if(streamed)StoreFaces(key,faces!);
         if(curtains.Count!=0)PaintCurtains(pixels,left,top,factor);
         return AddSprites(left,top,factor,pixels);
     }
 
-    private byte[] BakeClimate(int left,int top,int factor,byte[]? output,byte[]? control,System.Threading.CancellationToken cancel,byte[]? cliffCover)
+    private byte[] BakeClimate(int left,int top,int factor,byte[]? output,byte[]? control,System.Threading.CancellationToken cancel,byte[]? cliffCover,byte[]? faces)
     {
         cancel.ThrowIfCancellationRequested();
         bool wide=_wideCliffs.Contains((left/W,top/H));
@@ -276,6 +281,7 @@ internal sealed partial class TemperateView : IDisposable
             chunk.Crown=iceCrown;
             chunk.GeneratedRelief=GeneratedCorners!=null;
             chunk.CliffCover=cliffCover;
+            chunk.FaceBits=faces;
             // 生成地图的崖壁 TMP 只覆盖立面，先按共享角点补上背坡与崖顶底层。
             // 沿用常规剧场的后续材质、坡面光照和模板深度测试。
             if (GeneratedCorners is {} relief)
@@ -326,7 +332,7 @@ internal sealed partial class TemperateView : IDisposable
             }
             return pixels;
         }
-        finally { chunk.CliffCover=null;pool.Add(chunk); }
+        finally { chunk.CliffCover=chunk.FaceBits=null;pool.Add(chunk); }
     }
 
     private byte[] AddSprites(int left,int top,int factor,byte[] pixels)

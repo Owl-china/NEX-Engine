@@ -25,6 +25,19 @@ internal static class SceneOrderTests
             "多重崖沿取最上缘，中心以下的地基、阴影及车体仍需遮挡");
         TerrainCover.AddLip(tops,0,0,90,30,-138*15,145,6,147);
         t.Check(tops[90]==90, "崖前单位的下缘不受后方岩格影响");
+        // 同一岩格之外仍有崖脚。真实岩面优先，岩面间的空隙和页外保留。
+        var rockBits=new byte[256*4/8];
+        foreach(int xx in new[]{0,3,4,7,255})CliffPixels.Mark(rockBits,256,xx,2);
+        var face=new CliffPixels(rockBits,256,4);
+        var clips=new List<System.Numerics.Vector4>();
+        face.Clip(clips,0,0,1,0,0,256,4);
+        t.Check(clips.Count==4 && clips[1]==new System.Numerics.Vector4(3,2,2,1) &&
+            clips[^1]==new System.Numerics.Vector4(255,2,1,1),
+            "真实岩面跨菱形轮廓、页尾和空隙，不能用整格盖住地面");
+        clips.Clear();
+        face.Clip(clips,-1.5f,.25f,1.5f,4,0,8,6);
+        t.Check(clips.Count==1 && clips[0]==new System.Numerics.Vector4(4,3,2,2),
+            "岩面按像素中心随镜头移动和缩放，只在物件范围内生效");
         var dem = new byte[256*256*2];
         for(int i=127;i<=128;++i) dem[(130*256+i)*2+1]=32;
         var ridge = new TerrainCover.Ridge(dem);

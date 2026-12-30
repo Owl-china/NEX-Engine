@@ -23,13 +23,12 @@ internal sealed class OrbitalConsole
     private float returning,arrivalZoom=1,orbitTime;
     private float OutTime=>config.Transfer*(focus==Campaign?1:.48f);
     internal bool InFlight=>focus==Campaign&&(travel>0 || landed || returning>0);
-    internal OrbitPose CurrentPose(float time)=>new(earth.Longitude,earth.Latitude,moon.Longitude,moon.Latitude,time);
+    internal OrbitPose CurrentPose(float time)=>new(earth.Longitude,earth.Latitude,time);
     internal void FlyHome(OrbitPose from)
     {
         Select(Campaign);
         Reset();
         earth.Orient(from.Lon,from.Lat);
-        moon.Orient(from.MoonLon,from.MoonLat);
         arrivalZoom=from.Zoom;orbitTime=from.Time;
         returning=CommandSettings.Motion?1:0;
     }
@@ -224,17 +223,24 @@ internal sealed class OrbitalConsole
         float progress=returning>0?returning:landed?1:Sat(travel/OutTime);
         float fly=InFlight?progress:0;
         float radius=home.Radius*earth.Zoom*(1+(Lunar?0:step*.55f));
+        var attitude=home.Attitude;
+        if(Lunar&&step>0)
+        {
+            var inspection=Quaternion.CreateFromRotationMatrix(CommandGlobe.Basis(moon.Longitude,moon.Latitude));
+            attitude=Quaternion.Slerp(attitude,inspection,step);
+        }
         if(fly>0)
         {
-            var start=new OrbitFrame(new(cx,cy),radius,new(mx,my),mr);
+            var start=home with {Earth=new(cx,cy),Radius=radius,Moon=new(mx,my),LunarRadius=mr};
             var frame=start.Travel(new DeploymentLayout(g),fly,arrivalZoom);
             cx=frame.Earth.X;cy=frame.Earth.Y;radius=frame.Radius;
-            mx=frame.Moon.X;my=frame.Moon.Y;mr=frame.LunarRadius;
+            mx=frame.Moon.X;my=frame.Moon.Y;mr=frame.LunarRadius;attitude=frame.Attitude;
         }
         OrbitSky.Draw(g,new(cx,cy),phase);
         var star=OrbitMotion.Sun(g.W,g.H,home.Earth,phase,config);
         float retreat=Smooth(fly*1.58f);
-        OrbitMotion.DrawSun(g,star,(1-retreat)*(1-step));
+        float sunFade=(1-retreat)*(1-step);
+        OrbitMotion.DrawSun(g,star,sunFade);
         var light=Vector3.Normalize(Vector3.Lerp(star.Light,OrbitMotion.MapLight,Smooth(fly)));
         var window=fly>0?new GlobeWindow(new DeploymentLayout(g).View):default;
         if(fly>0)
@@ -246,10 +252,11 @@ internal sealed class OrbitalConsole
         float detail=Smooth((earth.Zoom-1)/(Max(1.01f,config.InspectZoom)-1));
         detail+=(OrbitCamera.Detail(arrivalZoom,config.MaxZoom)-detail)*Smooth(fly);
         bool rear=home.Depth<0 && !Lunar;
-        if(rear&&mx-mr<g.W)globe.Draw(g,mx,my,mr,moon.Longitude,moon.Latitude,phase,true,light);
+        if(rear&&mx-mr<g.W)globe.Draw(g,mx,my,mr,0,0,phase,true,light,attitude:attitude);
         if(cx+radius>0)globe.Draw(g,cx,cy,radius,earth.Longitude,earth.Latitude,phase,false,light,
             window,detail);
-        if(!rear&&mx-mr<g.W)globe.Draw(g,mx,my,mr,moon.Longitude,moon.Latitude,phase,true,light);
+        if(!rear&&mx-mr<g.W)globe.Draw(g,mx,my,mr,0,0,phase,true,light,attitude:attitude);
+        CelestialTextures.DrawScatter(g,star,sunFade,new(cx,cy),radius,new(mx,my),mr);
         if(retreat>=1)return;
         if(retreat>0)g=g with {Opacity=1-retreat,Passive=true};
         if(engage<.998f)

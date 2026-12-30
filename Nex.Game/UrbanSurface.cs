@@ -382,14 +382,14 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
         }
     }
 
-    public byte[] Render(IsoTileSurface mask,int left,int top,int factor,GraphicsQuality quality,byte[]? output=null,int pad=Pad)
+    public byte[] Render(IsoTileSurface mask,int left,int top,int factor,GraphicsQuality quality,byte[]? output=null,int pad=Pad,byte[]? faces=null)
     {
         int w=mask.Width,h=mask.Height,width=w-2*pad,height=h-2*pad;
         var pixels=output??new byte[width*height*factor*factor*4];
         if(cliffs?.Lunar==true)
         {
             Array.Clear(pixels);
-            CliffSurface.Special(mask,pixels,left,top,factor,pad,source,cliffs);
+            CliffSurface.Special(mask,pixels,left,top,factor,pad,source,cliffs,faces);
             return pixels;
         }
         if(pad==CliffKit.Border && cliffs?.City==true)CliffSurface.RestoreWalls(mask,top-pad);
@@ -568,7 +568,7 @@ internal sealed partial class UrbanSurface(Palette source, bool modern,Temperate
         }
         if(pad==CliffKit.Border && cliffs!=null)
         {
-            CliffSurface.Special(mask,pixels,left,top,factor,pad,source,cliffs);
+            CliffSurface.Special(mask,pixels,left,top,factor,pad,source,cliffs,faces);
             CliffSurface.Coping(mask,pixels,left,factor,pad,cliffs);
         }
         return pixels;
