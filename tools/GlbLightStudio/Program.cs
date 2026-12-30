@@ -46,7 +46,7 @@ public partial class MainWindow:Window
     readonly Library lib;
     readonly string? testDir;
     readonly List<ModelItem> items=[];
-    const string Caption="NEX    /    GLB 调光器";
+    const string Caption="NEX    /    GLB 调光器    /    等距 30°";
     Rig? rig;
     Profile current=Profile.Legacy;
     Profile Saved=>rig?.Config.Original??Profile.Legacy;
@@ -110,8 +110,14 @@ public partial class MainWindow:Window
         };
     }
     static bool CanDrop(DragEventArgs e)=>e.Data.GetDataPresent(DataFormats.FileDrop);
+    void FitStageTools(object sender, SizeChangedEventArgs e){
+        Actual.Visibility=Show(e.NewSize.Width>=475);
+        CameraPanel.Visibility=Show(e.NewSize.Width>=380);
+    }
     void Resize(){
         bool narrow=ActualWidth<1230;
+        StageTools.SizeChanged-=FitStageTools;
+        StageTools.SizeChanged+=FitStageTools;
         if(narrow!=compact){compact=narrow;hideSide=compact;}
         SideCol.Width=new GridLength(hideSide?0:(compact?209:238));
         Side.Visibility=Show(!hideSide);
@@ -185,6 +191,7 @@ public partial class MainWindow:Window
             int i=turret?pose.Aim:pose.Hull;
             Angle.TickFrequency=1;Angle.SmallChange=1;Angle.Maximum=count-1;Angle.LargeChange=count/8;Angle.Value=i;
             TurnDegrees.Text=(360d*i/count).ToString("0.#")+"°";
+            TurnDegrees.ToolTip="同一前轴在 NEX Studio 参数预览中的方位约为 "+((360d*i/count+45)%360).ToString("0.##")+"°。";
             Recoil.Maximum=current.RecoilSteps;Recoil.Value=pose.Phase;
             Tank.Turret=turret;
         }finally{ignore=false;}
@@ -231,7 +238,11 @@ public partial class MainWindow:Window
     void Compare(bool down){if(rig==null||hold==down||busy)return;hold=down;UpdateControls();Queue();}
     void PartClick(object sender,RoutedEventArgs e){turret=sender==HeadOnly;Tank.EndDrag();UpdateControls();PrepareTurns();}
     void ZeroClick(object sender,RoutedEventArgs e){Tank.EndDrag();SetPose(new(Enemy:pose.Enemy));}
-    void ZoomClick(object sender,RoutedEventArgs e){Tank.Close=sender==Near;Tank.Magnification=1;Tank.InvalidateVisual();UpdateControls();}
+    void ZoomClick(object sender,RoutedEventArgs e){
+        Tank.Close=sender==Near;
+        if(!Tank.Close)Tank.GameZoom=sender==NativeSize?1:sender==CompareSize?3.25:1.37;
+        Tank.Magnification=1;Tank.InvalidateVisual();UpdateControls();
+    }
     void GridClick(object sender,RoutedEventArgs e){Tank.ShowGrid=!Tank.ShowGrid;Tank.InvalidateVisual();UpdateControls();}
     void AxesClick(object sender,RoutedEventArgs e){Tank.ShowAxes=!Tank.ShowAxes;Tank.InvalidateVisual();UpdateControls();}
     void FloorClick(object sender,RoutedEventArgs e){Tank.Ground=Tank.Ground=="石板"?"草地":"石板";Floor.Content=Tank.Ground;Tank.InvalidateVisual();}

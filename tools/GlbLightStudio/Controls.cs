@@ -24,6 +24,9 @@ public partial class MainWindow
         Switch("使用模型光照",p=>p.BuildingLight,(p,v)=>p with{BuildingLight=v},"关闭时使用旧版通用光照。拖动调光面板将重新开启。");
         Switch("法线采样",p=>p.NormalStrength>0,(p,v)=>p with{NormalStrength=v?(Saved.NormalStrength>0?Saved.NormalStrength:1):0},"使用可采样的切线空间法线。",r=>r.NormalCount>0);
         Switch("ORM 材质",p=>p.SurfaceMap,(p,v)=>p with{SurfaceMap=v},"使用同名 .orm.png 的遮蔽、粗糙度和金属度。",r=>r.Surface!=null&&r.NormalCount>0);
+        Switch("自然材质",p=>p.NaturalLight,(p,v)=>p with{NaturalLight=v, BuildingLight=v||p.BuildingLight,
+            SurfaceMap=v||p.SurfaceMap, NormalStrength=v&&p.NormalStrength<=0?1:p.NormalStrength},
+            "开启后使用法线和 ORM 区分车漆、金属和橡胶的反光。关闭后沿用旧版材质算法。",r=>r.Surface.HasValue&&r.NormalCount>0);
         Switch("地面投影",p=>p.GroundShadow,(p,v)=>p with{GroundShadow=v},"面板模拟地面接触投影，游戏按单位类型决定是否绘制。");
         Switch("阵营色蒙版",p=>p.TeamMask,(p,v)=>p with{TeamMask=v},"读取同名 .mask.png 红通道。",r=>r.Mask!=null);
         Switch("免光蒙版",p=>p.UnlitMask,(p,v)=>p with{UnlitMask=v},"读取同名 .mask.png 绿通道。",r=>r.Mask!=null);
@@ -79,7 +82,10 @@ public partial class MainWindow
         Sun.Direction=p.LightDirection;Sun.InvalidateVisual();
         Linked.Text=!p.BuildingLight?"旧版光照":p.LightDirection.HasValue?"独立光向":"跟随建筑";
         Linked.Foreground=Ink.Make(!p.BuildingLight||p.LightDirection.HasValue?"#FFD18B":"#98E1C8");
-        Mark(GridButton,Tank.ShowGrid);Mark(Axes,Tank.ShowAxes);Mark(Near,Tank.Close);Mark(Actual,!Tank.Close);
+        Mark(GridButton,Tank.ShowGrid);Mark(Axes,Tank.ShowAxes);Mark(Near,Tank.Close);Mark(Actual,!Tank.Close&&Tank.GameZoom==1.37);
+        Mark(NativeSize,!Tank.Close&&Tank.GameZoom==1);
+        Mark(CompareSize,!Tank.Close&&Tank.GameZoom==3.25);
+        CameraValue.Text=Tank.Close?"等距 30°   ·   2∶1":$"等距 30°   ·   {60*Tank.GameZoom:0.##} × {30*Tank.GameZoom:0.##}";
         Tank.HasHead=rig.HasHead&&rig.HasBody;
         Mark(Center,p.CenterBody);
         Center.IsEnabled=rig.HasBody;
@@ -101,7 +107,7 @@ public partial class MainWindow
         Notes.Text=rig.Notes;Notes.Visibility=Show(Notes.Text.Length>0);
         Explanation.Text=!p.BuildingLight?"拖动太阳或滑块可启用模型光照。":rig.NormalCount==0?"此模型使用几何法线，缺少贴图的选项已停用。":
             rig.Surface==null?"未找到匹配的 ORM，材质相关选项已停用。":!p.SurfaceMap||p.NormalStrength<=0?"在“模型与贴图”开启法线和 ORM 后可使用材质滑块。":
-            "双击滑块名称，恢复该项的自然光设置。";
+            p.NaturalLight?"自然材质已开启。双击滑块名称可复位。":"当前沿用旧材质。点“自然光”试用新打光。";
         Undo.IsEnabled=Dirty;SaveBtn.IsEnabled=Dirty||!rig.Config.Exists;
         Title=Caption+"    /    "+rig.ID+(Dirty?"    ·    未保存":"");
     }

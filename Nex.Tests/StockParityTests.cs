@@ -153,6 +153,9 @@ internal static partial class StockParityTests
                 t.Equal(BuildingCatalog.FactoryKind(p.FactoryType!),product.FactoryType,note+" 菜单和生产厂一致");
                 t.Check(ProductCatalog.ForFactory(p.FactoryType!).Contains(product),note+" 工厂有对应入口");
                 if(product.CarrierDeck)continue;
+                if(type==ProductCatalog.RaptorType)
+                    t.Check(actor.Variant && actor.Cost==1800 && product.Cost==actor.Cost,note+" 独立造价");
+                else
                 t.Equal(int.TryParse(actor.Original.GetValueOrDefault("Cost"),out int price)?price:product.Cost,actor.Cost??product.Cost,note+" 原始造价");
                 bool stolen=type is "ccomand" or "civan";
                 t.Equal(!stolen,w.IsProductUnlocked(0,type),note+" 科技树齐全时的解锁");
@@ -186,6 +189,15 @@ internal static partial class StockParityTests
                 }
             }
         }
+        var table=rules.Row("NexBuildTimes");
+        t.EqualFloat(.24f,table.Value("Scale"),"默认工期换算倍率");
+        var checkedIds=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        float Expected(string code,float fallback)
+        {
+            if (table[code]==null) return fallback;
+            checkedIds.Add(code);
+            return (float)(table.Number(code,0)*.24);
+        }
         // Default purchase times are game seconds, before any factory or power modifier.
         foreach(var side in new[]{Faction.Allied,Faction.Soviet})
         {
@@ -197,35 +209,41 @@ internal static partial class StockParityTests
                 {
                     var b=BuildingCatalog.Get(id);
                     var site=rules.Site(id);
-                    float expected=rules.Seconds(site?.Cost??b.Cost,site?.BuildMultiplier??1,site?.Wall??false);
+                    float expected=Expected(site?.Id??id,
+                        rules.Seconds(site?.Cost??b.Cost,site?.BuildMultiplier??1,site?.Wall??false));
                     t.EqualFloat(expected,stock.NewSiteSeconds(b),side+" "+id+" 自动施工工期");
                 }
                 else if(entry.ProductType is {} type)
                 {
                     var p=ProductCatalog.Get(type)!;
                     var actor=stock.ProductionProfile(0,type)!;
-                    float expected=rules.Seconds(actor.Cost??p.Cost,actor.BuildTimeMultiplier,infantry:tab==BuildTab.Infantry);
+                    float expected=Expected(actor.Id,
+                        rules.Seconds(actor.Cost??p.Cost,actor.BuildTimeMultiplier,infantry:tab==BuildTab.Infantry));
                     t.EqualFloat(expected,stock.ProductionSecondsFor(0,p),side+" "+type+" 自动生产工期");
                     t.EqualFloat(expected,stock.PreviewProduct(type).Work,side+" "+type+" 侧栏基础工期");
                 }
             }
         }
+        t.Equal(80,checkedIds.Count,"两阵营 80 项时间表均有实际建造入口");
         foreach(string id in new[]{"refinery","narefn","warfactory","naweap"})
-            t.EqualFloat(27.6f,BuildingCatalog.Get(id).BuildSeconds,id+" 原版施工取整后除以三");
-        t.EqualFloat(3.6f,ProductCatalog.Gi.Time,"美国大兵按原版基础工期减半");
-        t.EqualFloat(1.8f,ProductCatalog.Conscript.Time,"最低生产阶段的动员兵也能减半");
-        t.EqualFloat(15.6f,ProductCatalog.Get("htnk")!.Time,"犀牛按原版工期除以三");
-        t.EqualFloat(16.8f,ProductCatalog.CarrierIntruder.Time,"舰载机沿用非步兵除数");
-        t.EqualFloat(3.6f,BuildingCatalog.ConcreteWallDef.BuildSeconds,"围墙先取整再除以三");
+            t.EqualFloat(19.2f,BuildingCatalog.Get(id).BuildSeconds,id+" 按 80 秒换算");
+        t.EqualFloat(1.92f,ProductCatalog.Gi.Time,"美国大兵按 8 秒换算");
+        t.EqualFloat(.96f,ProductCatalog.Conscript.Time,"动员兵不受旧最低生产阶段限制");
+        t.EqualFloat(10.8f,ProductCatalog.Get("htnk")!.Time,"犀牛按 45 秒换算");
+        t.EqualFloat(57.6f,ProductCatalog.SpyPlane.Time,"侦察机按 240 秒换算");
+        t.EqualFloat(11.52f,ProductCatalog.Intruder.Time,"陆基入侵者按 48 秒换算");
+        t.EqualFloat(16.8f,ProductCatalog.CarrierIntruder.Time,"表外舰载机独立计时");
+        t.EqualFloat(.96f,BuildingCatalog.ConcreteWallDef.BuildSeconds,"围墙不重复乘围墙系数");
+        t.EqualFloat(0,ProductionClock.TableSeconds("32","0"),"关闭表定倍率恢复自动工期");
         var economy=World();
         Put(economy,BuildingCatalog.WarFactory,3,5);
         var tank=ProductCatalog.Grizzly;
         t.EqualFloat(.5f,economy.SpeedFactorFor(0),"空电时按原版下限");
-        t.EqualFloat(28.8f,economy.ProductionSecondsFor(0,tank),"断电灰熊完整工期");
+        t.EqualFloat(13.44f,economy.ProductionSecondsFor(0,tank),"断电灰熊完整工期");
         Put(economy,"power",10,5);
-        t.EqualFloat(14.4f,economy.ProductionSecondsFor(0,tank),"满电灰熊完整工期");
+        t.EqualFloat(6.72f,economy.ProductionSecondsFor(0,tank),"满电灰熊完整工期");
         Put(economy,BuildingCatalog.WarFactory,15,5);
-        t.EqualFloat(10.8f,economy.ProductionSecondsFor(0,tank),"多厂加速后按阶段取整");
+        t.EqualFloat(5.376f,economy.ProductionSecondsFor(0,tank),"表定秒数仍享受多厂加速");
         Put(economy,"naindp",24,7);
         t.Equal(525,economy.ProductionCostFor(0,tank),"工业工厂按车辆分类打折");
         t.Equal(375,economy.ProductionCostFor(0,ProductCatalog.Dolphin),"工业工厂同样影响海军单位");
@@ -359,7 +377,7 @@ internal static partial class StockParityTests
         try
         {
             var data=OriginalUnits.Compose(original,Read("rulesmd")+
-                "\n[GAPOWR]\nCost=777\nStrength=456\nPower=333\nSight=12\nPrerequisite=GAPILE\nArmor=steel\n"+
+                "\n[NexBuildTimes]\nScale=0.5\n[GAPOWR]\nCost=777\nStrength=456\nPower=333\nSight=12\nPrerequisite=GAPILE\nArmor=steel\n"+
                 "[Vulcan2]\nDamage=77\nRange=9\n[Riparius]\nValue=83\n[General]\nRepairStep=25\nURepairRate=.002\nReloadRate=.1\nChronoTrigger=no\nBuildSpeed=.3\nVeteranRatio=1\nVeteranSpeed=1.5\nVeteranSight=1.5\nVeteranCap=1\n[NexVeterancy]\nCostExperience=yes\nHealPerPulse=5\n[NexSpecialWeapons]\nAirstrikes=no\n[CombatDamage]\nIvanTimedDelay=30\nIvanDamage=125\n"+
                 "[NAINDP]\nUnitsCostBonus=0.6\n[GAAIRC]\nNumberOfDocks=2\n[GTNK]\nOpportunityFire=no\nCanRetaliate=no\n[NexCombat]\nGuardMinimumRatio=.1\nNavalOpportunityFire=no\n[V3BODY]\nStrength=125\n[V3]\nSpawnRegenRate=180\n[General]\nV3RocketTiltFrames=20\nV3RocketDamage=231\n[CARRIER]\nSpawnsNumber=2\n[HORNET]\nStrength=111\nPrimary=HornetBombE\n[CLEG]\nPrerequisiteOverride=GAPOWR\n[NexIntel]\nRadar=no\nSonar=no\nBaseNormal=no\nAreaMultiplier=3\n[ChronoSphereSpecial]\nRange=2.4\n[SUB]\nNavalTargeting=6\nLandTargeting=0\n[DEST]\nNavalTargeting=0\n");
             data.Install();
@@ -392,7 +410,7 @@ internal static partial class StockParityTests
             Put(w,"barracks",10,12);
             t.Check(w.IsUnlocked(0,"power"),"重载后的前置可以满足");
             t.Check(w.OreValuePerUnit(0)==83 && BattleRules.Active!.RepairStep==25,"矿物和维修参数热加载");
-            t.Check(Math.Abs(ProductCatalog.Grizzly.Time-6f)<.001f && GameWorld.DefenseRadius("gapill")==9,"修改工期和防御范围");
+            t.Check(Math.Abs(ProductCatalog.Grizzly.Time-14f)<.001f && GameWorld.DefenseRadius("gapill")==9,"修改工期和防御范围");
             Put(w,"gapill",20,20);
             var u=w.Spawn("gi",1,28,20,1,2000);
             Advance(w,.1f);

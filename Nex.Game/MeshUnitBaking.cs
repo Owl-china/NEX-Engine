@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Linq;
 using Nex.Core;
 using Nex.Engine;
 using Nex.Engine.Formats;
@@ -24,8 +25,9 @@ public sealed partial class Ra2Game
 #endif
 
     private MeshUnitProjection BakeMeshUnit(string type, string path, MeshUnitProfile profile,
-        MeshScene scene, Palette palette, float cellWidth)
+        IReadOnlyDictionary<int,MeshScene> scenes, Palette palette, float cellWidth)
     {
+        var scene = scenes[0];
 #if NEX_BETA
         DecodedImage? Map(string suffix)
         {
@@ -56,8 +58,34 @@ public sealed partial class Ra2Game
 #endif
         BakeMeshFrames(type, unit, cellWidth, profile);
 #if NEX_BETA
+        string? unloading = profile.UnloadScene > 0 && OriginalUnits.Active is { } data
+            ? UnloadModel(data, type) : null;
+        if (unloading == type) unloading = null;
+        void Variants(string key, MeshUnitProjection basis, string? empty)
+        {
+            foreach (var (index, extra) in scenes)
+            {
+                if (index == 0) continue;
+                var model = profile.VariantModel(basis, extra.Parts, MeshTargetCells);
+                if (index <= profile.TurretScenes && unit.HasTurret && extra.Parts.Any(MeshUnitProfile.IsMount))
+                {
+                    var frames = model.Bake(MeshUnitProfile.IsMount, cellWidth, Unit.TurretFacings);
+                    _ifvModeTurrets[(key,index)] = frames;
+                    WriteMeshInfo($"{key} turretScene={index} facings={frames.Length}");
+                }
+                if (empty != null && index == profile.UnloadScene && extra.Parts.Any(MeshUnitProfile.IsBody))
+                {
+                    _voxelSprites[empty] = model.Bake(MeshUnitProfile.IsBody, cellWidth, Unit.Facings);
+                    _wreckSprites[empty] = MeshWreck(model, MeshUnitProfile.IsBody, cellWidth, Unit.Facings);
+                    if (_meshGroundShadows.TryGetValue(key, out var floor)) _meshGroundShadows[empty] = floor;
+                    _meshTypes.Add(empty);
+                    if (key == type) _meshUnloadModels[type] = empty;
+                    WriteMeshInfo($"{key} unloadScene={index} model={empty} facings={Unit.Facings}");
+                }
+            }
+        }
         var offset = unit.Model.Placement.Offset;
-        WriteMeshInfo(FormattableString.Invariant($"{type} centerBody={profile.CenterBody} pivotOffset=({offset.X:F6},{offset.Y:F6}) aligned=True"));
+        WriteMeshInfo(FormattableString.Invariant($"{type} centerBody={profile.CenterBody} pivotOffset=({offset.X:F6},{offset.Y:F6}) aligned=True vertical={VoxelSprite.VerticalScale:F4}"));
 #endif
 #if NEX_BETA
         VoxelSprite[]? shadows = null;
@@ -71,12 +99,14 @@ public sealed partial class Ra2Game
             }
             _meshGroundShadows[type] = shadows;
         }
+        if (scenes.Count > 1) Variants(type, unit, unloading);
         if (shading.TeamRamp != null)
         {
             string enemy = EnemyArtKey(type);
             var red = profile.Prepare(scene.Parts, MeshTargetCells, SelectPalette(_enemyVoxelColors));
             BakeMeshFrames(enemy, red, cellWidth, profile);
             if (shadows != null) _meshGroundShadows[enemy] = shadows;
+            if (scenes.Count > 1) Variants(enemy, red, unloading == null ? null : EnemyArtKey(unloading));
         }
         if (profile.DepthMount || profile.SurfaceMap)
         {
@@ -84,7 +114,7 @@ public sealed partial class Ra2Game
             WriteMeshInfo(FormattableString.Invariant($"{type} depthMount={poses != null} phases={poses?.Length ?? 0} facings={poses?[0].Length ?? 0} orm={shading.Surface.HasValue} ao={profile.OcclusionStrength:F3} sky={profile.SkyContrast:F3} self={profile.SelfShadow:F3}"));
         }
         if (profile.DetailTexture || profile.BuildingLight || profile.GroundShadow || profile.TeamMask || profile.UnlitMask)
-            WriteMeshInfo(FormattableString.Invariant($"{type} light=({shading.Sun.X:F4},{shading.Sun.Y:F4},{shading.Sun.Z:F4}) fill={shading.FillLight:F3} key={shading.KeyLight:F3} gloss={shading.Gloss:F3} detail={_voxelSprites[type][0].DisplayTexture.Width / _voxelSprites[type][0].Texture.Width}x samples={(profile.DetailTexture ? profile.DetailSamples : 1)} workers={(profile.DetailTexture ? unit.Model.DirectionWorkers : 1)} ground={shadows?.Length ?? 0} cast=({shading.ShadowShift.X:F3},{shading.ShadowShift.Y:F3}) mask={mask.HasValue} teams={(shading.TeamRamp is null ? 1 : 2)} unlit={shading.UnlitMask && mask.HasValue}"));
+            WriteMeshInfo(FormattableString.Invariant($"{type} light=({shading.Sun.X:F4},{shading.Sun.Y:F4},{shading.Sun.Z:F4}) fill={shading.FillLight:F3} key={shading.KeyLight:F3} gloss={shading.Gloss:F3} natural={shading.NaturalLight && shading.Surface.HasValue} detail={_voxelSprites[type][0].DisplayTexture.Width / _voxelSprites[type][0].Texture.Width}x samples={(profile.DetailTexture ? profile.DetailSamples : 1)} workers={(profile.DetailTexture ? unit.Model.DirectionWorkers : 1)} ground={shadows?.Length ?? 0} cast=({shading.ShadowShift.X:F3},{shading.ShadowShift.Y:F3}) mask={mask.HasValue} teams={(shading.TeamRamp is null ? 1 : 2)} unlit={shading.UnlitMask && mask.HasValue}"));
 #endif
         return unit;
     }

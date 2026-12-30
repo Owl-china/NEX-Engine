@@ -34,6 +34,7 @@ internal partial class Editor
         if(f.Section=="NexParity"&&k=="CatalogCostTiming")return "扩展项目按目录造价计算工期";
         if(f.File.Name=="CampaignPlay.ini")
         {
+            if(Word(f.File.Name+"|"+k) is {} campaign)return campaign;
             if(k.StartsWith("Unit."))return "单位映射 · "+k[5..];
             if(k.StartsWith("Site."))return "建筑映射 · "+k[5..];
             if(k.StartsWith("Landmark."))return "地标映射 · "+k[9..];

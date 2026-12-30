@@ -452,6 +452,7 @@ public static class UnitArtRules
             Rules[type] = rule;
         }
 
+        Map("f22", "F22", new UnitArtRule { Image = "f22" });
         Map("v3", "V3", new UnitArtRule { Image = "v3" });
         Map("dron", "DRON", new UnitArtRule { Image = "dron" });
         Map("htk", "HTK", new UnitArtRule { Image = "htk", HasTurret = true });

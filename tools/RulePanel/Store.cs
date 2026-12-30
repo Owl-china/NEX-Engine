@@ -258,6 +258,7 @@ sealed class Store
         ["CampaignPlay"]="战役运行",["CampaignEffects"]="战役效果",["CampaignOpening"]="战役开局",
         ["CampaignSupplies"]="战役补给",
         ["CampaignLayout"]="战役页面布局",["CampaignSides"]="战役所属阵营",
+        ["CampaignParticles"]="战役粒子效果",["CampaignMissions"]="战役任务指令",["Orrery"]="日月轨道",["FlightRoutes"]="战役航线",
         ["CampaignTeams"]="战役小队",["CampaignTeamActions"]="小队动作",["CampaignScripts"]="战役脚本",
         ["CampaignTargetClasses"]="战役目标类别",["CampaignTriggers"]="战役触发器",["CampaignPresentation"]="战役演出",
         ["NexAbilities"]="特殊能力",["NexBuildingRepair"]="建筑维修",["BattlePointer"]="战场指令",

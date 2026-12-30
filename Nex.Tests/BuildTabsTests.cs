@@ -102,7 +102,7 @@ internal static class BuildTabsTests
 
         var vehicles = BuildTabCatalog.Items(BuildTab.Vehicles);
 #if NEX_BETA
-        t.Equal(19, vehicles.Length, "盟军载具页签有 19 个产品");
+        t.Equal(20, vehicles.Length, "盟军载具页签有 20 个产品");
 #else
         t.Equal(18, vehicles.Length, "盟军载具页签有 18 个产品");
 #endif
@@ -144,6 +144,9 @@ internal static class BuildTabsTests
             ("orca", 1200),
             ("beag", 1200),
             ("shad", 1000),
+#if NEX_BETA
+            ("f22", 1800),
+#endif
             ("orca_cv", 1600),
             ("beag_cv", 1600),
         };

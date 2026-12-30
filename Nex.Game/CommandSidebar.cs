@@ -674,6 +674,7 @@ public sealed partial class Ra2Game
         "bfort" => "战斗要塞", "amcv" => "盟军基地车", "lcrf" or "sapc" => "两栖运输艇",
         "dest" => "驱逐舰", "aegis" => "神盾巡洋舰", "carrier" => "航空母舰", "sub" => "台风攻击潜艇",
         "orca" => "入侵者战机", "beag" => "黑鹰战机", "shad" => "夜鹰直升机", "orca_cv" => "舰载入侵者",
+        "f22" => "F-22 猛禽",
         "beag_cv" => "舰载黑鹰", "cons" => "动员兵", "flakt" => "防空步兵", "shk" => "磁爆步兵",
         "ivan" => "疯狂伊文", "deso" => "辐射工兵", "terror" => "恐怖分子", "boris" => "鲍里斯",
         "lunr" => "登月火箭员", "htnk" => "犀牛坦克", "mtnk" => "天启坦克", "ttnk" => "磁能坦克",

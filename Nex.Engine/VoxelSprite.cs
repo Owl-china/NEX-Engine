@@ -26,7 +26,7 @@ public sealed partial class VoxelSprite
     /// 两者之比 cos30°/cos45° ≈ 1.2247。之前竖直方向按 1 倍步长画，
     /// 模型纵向被压掉约两成，载具看起来扁平、贴在地上，影子也跟着显得不协调。
     /// </summary>
-    private const float VerticalScale = 1.2247f;
+    public const float VerticalScale = 1.2247f;
 
     /// <summary>RA2 里一格地形的对角线约等于 43 个体素。游戏层也按这个值把模型尺寸折算成碰撞半径。</summary>
     public const float VoxelsPerCell = 43f;

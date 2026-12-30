@@ -110,6 +110,30 @@ public sealed class MeshScene
     public static MeshScene Parse(byte[] data, string baseDirectory, bool readNormalMaps)
         => new GltfReader(baseDirectory, readNormalMaps).Read(data);
 
+    /// <summary>0 为默认场景。仅按配置读取附加场景，复用同一份二进制缓冲和解码材质。</summary>
+    public static Dictionary<int,MeshScene> ParseVariants(byte[] data, string baseDirectory,
+        bool readNormalMaps, int last, Action<string>? warn = null)
+    {
+        var reader = new GltfReader(baseDirectory, readNormalMaps);
+        var result = new Dictionary<int,MeshScene> { [0] = reader.Read(data) };
+        for (int index = 1; index <= Math.Clamp(last, 0, 16); index++)
+        {
+            try
+            {
+                var scene = reader.ReadScene(index);
+                if (scene.Parts.Count > 0) result.Add(index, scene);
+                else warn?.Invoke($"场景 {index} 缺失或为空，沿用默认外观");
+            }
+            catch (Exception error) when (error is InvalidDataException or ArgumentException or
+                IndexOutOfRangeException or InvalidOperationException or KeyNotFoundException or
+                FormatException or OverflowException or IOException)
+            {
+                warn?.Invoke($"场景 {index} 不可用，沿用默认外观。{error.Message}");
+            }
+        }
+        return result;
+    }
+
     /// <summary>追加一块网格。OBJ 转换器也用它逐块拼场景。</summary>
     public void Add(MeshPart part) => _parts.Add(part);
 
@@ -413,8 +437,13 @@ public sealed class MeshScene
                 _root = document.RootElement.Clone();
             }
 
+            return ReadScene(null);
+        }
+
+        public MeshScene ReadScene(int? explicitIndex)
+        {
             _scene = new MeshScene();
-            TraverseNodes();
+            TraverseNodes(explicitIndex);
             return _scene;
         }
 
@@ -459,7 +488,7 @@ public sealed class MeshScene
         }
 
         /// <summary>按 scene 根节点递归；没有 scenes 时把所有没被引用的节点当作根。</summary>
-        private void TraverseNodes()
+        private void TraverseNodes(int? explicitIndex)
         {
             if (!_root.TryGetProperty("nodes", out var nodes))
                 return;
@@ -467,14 +496,16 @@ public sealed class MeshScene
             var roots = new List<int>();
             if (_root.TryGetProperty("scenes", out var scenes) && scenes.GetArrayLength() > 0)
             {
-                var index = _root.TryGetProperty("scene", out var scene) ? scene.GetInt32() : 0;
-                var entry = scenes[index < scenes.GetArrayLength() ? index : 0];
+                var index = explicitIndex ?? (_root.TryGetProperty("scene", out var scene) ? scene.GetInt32() : 0);
+                if (explicitIndex.HasValue && (uint)index >= (uint)scenes.GetArrayLength()) return;
+                var entry = scenes[(uint)index < (uint)scenes.GetArrayLength() ? index : 0];
                 if (entry.TryGetProperty("nodes", out var sceneNodes))
                     foreach (var child in sceneNodes.EnumerateArray())
                         roots.Add(child.GetInt32());
             }
             else
             {
+                if (explicitIndex.HasValue) return;
                 var isChild = new bool[nodes.GetArrayLength()];
                 foreach (var node in nodes.EnumerateArray())
                 {

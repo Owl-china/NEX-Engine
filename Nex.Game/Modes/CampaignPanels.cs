@@ -40,17 +40,6 @@ internal sealed partial class MapSelectScene
 
     private float Slide=>Smooth(panels);
     private int ActiveGroup=>routes!.GroupAt(index);
-    private int HitMission(OpsCanvas g,DeploymentLayout l)
-    {
-        var groups=routes!.Groups;
-        for(int gi=0;gi<groups.Count;gi++)
-        {
-            var group=groups[gi];
-            for(int i=0;i<group.Count;i++)
-                if(l.Slot(gi,i).Hit(g))return group.Start+i;
-        }
-        return -1;
-    }
     private void MoveChapter(int step)
     {
         var groups=routes!.Groups;
@@ -113,7 +102,8 @@ internal sealed partial class MapSelectScene
         if(keys[33])MoveChapter(-1);
         if(keys[34])MoveChapter(1);
         if(keys[9])SelectedDifficulty=(AiDifficulty)(((int)SelectedDifficulty+1)%Levels.Length);
-        hotMission=HitMission(g,l);
+        var lanes=l.Routes(routes!.Groups);
+        hotMission=lanes.Hit(g);
         if(click)
         {
             for(int i=0;i<3;i++)
@@ -133,7 +123,7 @@ internal sealed partial class MapSelectScene
                 }
             var chapters=routes!.Groups;
             for(int i=0;i<chapters.Count;i++)
-                if(l.Chapter(i).Hit(g))
+                if(lanes.Chapter(i).Hit(g))
                 {
                     Select(chapters[i].Start);
                     return MapSelectAction.None;
@@ -278,42 +268,103 @@ internal sealed partial class MapSelectScene
         }
     }
 
+    // Six vertices per station. Adjacent stations share a chevron profile
+    // with a narrow gutter. The first and last faces finish flush at the rail.
+    private readonly float[] stationXY=new float[12];
+    private readonly uint[] stationTint=new uint[6];
+    private static readonly int[] stationFaces=[5,0,1,5,1,2,5,2,3,5,3,4];
+    private static readonly string[] stationNumbers=BuildNumbers();
+    private static string[] BuildNumbers()
+    {
+        var labels=new string[99];
+        for(int i=0;i<labels.Length;i++)labels[i]=(i+1).ToString("D2");
+        return labels;
+    }
+    private void DrawStation(OpsCanvas g,OrbitalConsole.Cell cell,bool first,bool last,
+        bool on,bool hot,bool active,int j)
+    {
+        float x=cell.X+(first?0:2),right=cell.X+cell.W-(last?0:2);
+        float y=cell.Y,bottom=cell.Y+cell.H,mid=(y+bottom)*.5f;
+        float tip=DeploymentLayout.CampaignLanes.Tip(cell);
+        float start=first?x:x-tip*.5f,end=last?right:right-tip*.5f;
+        float notch=first?x:x+tip*.5f,nose=last?right:right+tip*.5f;
+        var accent=Accent;
+        if(g.Labels==null)
+        {
+            void Vertex(int i,float u,float v,(byte R,byte G,byte B) c,float a)
+            {
+                stationXY[i*2]=u*g.S;stationXY[i*2+1]=v*g.S;
+                stationTint[i]=(uint)(c.R|(c.G<<8)|(c.B<<16))|((uint)(255*g.Opacity*a)<<24);
+            }
+            var top=on?Mix(accent,Snow,.22f):hot?Mix(Steel,accent,.3f):active?Mix(Steel,accent,.068f):Steel;
+            var bottomColor=on?accent:hot?Mix(Steel,accent,.14f):active?Steel:Mix(Steel,Night,.43f);
+            var middle=Mix(top,bottomColor,.5f);
+            float strength=on||hot?1:active?.95f:.82f;
+            Vertex(0,start,y,top,strength);Vertex(1,end,y,top,strength);
+            Vertex(2,nose,mid,middle,strength);Vertex(3,end,bottom,bottomColor,strength);
+            Vertex(4,start,bottom,bottomColor,strength);Vertex(5,notch,mid,middle,strength);
+            g.R.DrawColoredMesh(stationXY,stationTint,stationFaces,stationFaces.Length);
+            if(!on)
+            {
+                var rim=hot||active?accent:Pale;
+                g.Line(start,y,end,y,rim,hot?.98f:active?.32f:.16f);
+                if(!last)
+                {
+                    g.Line(end,y,nose,mid,rim,hot?.95f:active?.55f:.25f,1.25f);
+                    g.Line(nose,mid,end,bottom,rim,hot?.95f:active?.55f:.25f,1.25f);
+                }
+                if(hot)g.Line(start,bottom,end,bottom,accent,.95f,1.5f);
+            }
+            else
+            {
+                g.Line(start+2,y+1,end-3,y+1,Snow,.7f,1.5f);
+                g.Line(start+2,bottom-1,end-3,bottom-1,accent,.98f,1.5f);
+            }
+        }
+        float size=MathF.Min(17,MathF.Min(15+(cell.H-35)*.13f,cell.H*.58f));
+        string text=j<stationNumbers.Length?stationNumbers[j]:(j+1).ToString("D2");
+        g.Text(text,cell.Mid,mid-.68f*size,size,on?Night:hot?Snow:active?Pale:Mist,1,.5f);
+    }
+
+    private void DrawChapters(OpsCanvas g,DeploymentLayout l)
+    {
+        var groups=routes!.Groups;
+        var lanes=l.Routes(groups);
+        int current=ActiveGroup;
+        for(int k=0;k<groups.Count;k++)
+        {
+            var group=groups[k];
+            var b=lanes.Chapter(k);
+            bool active=k==current;
+            bool hover=b.Hit(g)||group.Contains(hotMission);
+            var color=active||hover?Accent:Mist;
+            float y=b.Y+b.H*.44f;
+            if(b.Hit(g))g.Box(b.X,b.Y,b.W,b.H-3,Accent,.085f);
+            g.Box(b.X,y-7,3,14,color,active?1:.6f);
+            g.Text(group.Title,b.X+12,y-11.5f,17,active?Snow:color,max:b.W-75);
+            float ruleX=b.X+(group.Kind==CampaignRoutes.Chapter.Training?94:113);
+            g.Line(ruleX,y,b.X+b.W-20,y,color,active?.63f:.28f);
+            for(int n=0;n<2;n++)
+            {
+                float q=b.X+b.W-14+n*7;
+                g.Line(q,y+4,q+5,y-4,color,active?.93f:.54f,1.65f);
+            }
+            for(int j=0;j<group.Count;j++)
+            {
+                int pos=group.Start+j;
+                DrawStation(g,lanes.Slot(k,j),DeploymentLayout.CampaignLanes.First(j),
+                    DeploymentLayout.CampaignLanes.Last(j,group.Count),pos==index,pos==hotMission,active,j);
+            }
+        }
+    }
+
     private void DrawRoutes(OpsCanvas g,DeploymentLayout l)
     {
         var left=l.Directory;
         g.Box(left.X-9,left.Y-9,left.W+18,left.H+18,Night,.72f);
         DrawSides(g,l);
         if(visible.Count==0)return;
-        var groups=routes!.Groups;
-        int activeGroup=ActiveGroup;
-        for(int k=0;k<groups.Count;k++)
-        {
-            var group=groups[k];
-            var b=l.Chapter(k);
-            bool active=k==activeGroup;
-            var color=active||b.Hit(g)?Accent:Mist;
-            g.Text(group.Title,b.X,b.Y,16,color);
-            g.Line(b.X+106,b.Y+12,b.X+b.W-7,b.Y+12,color,.38f);
-            g.Dot(b.X+b.W-6,b.Y+12,2.2f,color);
-            for(int j=0;j<group.Count;j++)
-            {
-                int n=group.Start+j;
-                bool on=n==index,hot=n==hotMission;
-                var cell=l.Slot(k,j);
-                float x=cell.Mid,y=cell.Y+cell.H*.5f;
-                var ink=on?Accent:hot?Snow:Mist;
-                if(j>0)
-                {
-                    var last=l.Slot(k,j-1);
-                    g.Line(last.Mid,last.Y+last.H*.5f,x,y,color,.54f);
-                }
-                g.Dot(x,y,16,Steel);
-                if(on||hot)g.Glow(x,y,22,ink,.28f);
-                g.Ring(x,y,on||hot?17:15,on||hot?17:15,ink,on||hot?1:.54f,32,false);
-                if(on)g.Dot(x,y,14,Accent,.94f);
-                g.Text($"{j+1:D2}",x,y-9,13,on?Night:hot?Snow:Pale,1,.5f);
-            }
-        }
+        DrawChapters(g,l);
         int item=hotMission>=0?hotMission:index;
         int id=visible[item];
         for(int i=0;i<2;i++)

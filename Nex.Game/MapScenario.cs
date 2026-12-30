@@ -104,6 +104,9 @@ internal static class MapScenario
         ["LCRF"] = "lcrf",
         ["ORCA"] = "orca",
         ["BEAG"] = "beag",
+#if NEX_BETA
+        ["F22"] = ProductCatalog.RaptorType,
+#endif
         ["SHAD"] = "shad",
         ["CARRIER"] = "carrier",
         ["DEST"] = "dest",

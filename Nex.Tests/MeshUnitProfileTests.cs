@@ -9,8 +9,91 @@ namespace Nex.Tests;
 
 internal static class MeshUnitProfileTests
 {
+    private static void CheckVariants(TestRunner t)
+    {
+        var options = MeshUnitProfile.Parse(IniFile.ParseText(
+            "[Mesh]\nBetaOnly=yes\nVoxelFootprint=yes\nTurretScenes=3\nUnloadScene=1\nFitBody=yes\nCenterBody=yes"));
+        t.Check(options.BetaOnly && options.VoxelFootprint && options.TurretScenes == 3 &&
+            options.UnloadScene == 1, "读取可选网格场景与原占地配置");
+        var invalid = MeshUnitProfile.Parse(IniFile.ParseText("[Mesh]\nTurretScenes=17\nUnloadScene=-1"));
+        t.Check(invalid.TurretScenes == 0 && invalid.UnloadScene == 0 && !invalid.BetaOnly &&
+            !invalid.VoxelFootprint, "越界场景回退且旧配置保持不变");
+        var model = MeshScene.CreateDemoTank().ToGlb();
+        int len = BitConverter.ToInt32(model,12);
+        var doc = System.Text.Json.Nodes.JsonNode.Parse(Encoding.UTF8.GetString(model,20,len))!;
+        int bytes = doc["buffers"]![0]!["byteLength"]!.GetValue<int>();
+        doc["buffers"]![0]!["uri"] = "data:application/octet-stream;base64,"+Convert.ToBase64String(model,28+len,bytes);
+        doc["scenes"]!.AsArray().Add(System.Text.Json.Nodes.JsonNode.Parse("{\"nodes\":[1]}"));
+        doc["scenes"]!.AsArray().Add(System.Text.Json.Nodes.JsonNode.Parse("{\"nodes\":[999]}"));
+        byte[] text = Encoding.UTF8.GetBytes(doc.ToJsonString());
+        int warnings = 0;
+        var scenes = MeshScene.ParseVariants(text,"",true,3, _ => warnings++);
+        t.Check(scenes.Count == 2 && scenes[0].Parts.Count == 3 && scenes[1].Parts.Count == 1 &&
+            warnings == 2, "附加场景独立读取，损坏和缺失的节点不影响默认场景");
+        t.Check(MeshScene.ParseVariants(text,"",false,0).Count == 1, "没有声明时仅读取默认外观");
+        var basis = options.Prepare(scenes[0].Parts);
+        var extra = options.VariantModel(basis,scenes[1].Parts);
+        var a = basis.Model.Render(p=>p.Name==scenes[1].Parts[0].Name,.31f,36);
+        var b = extra.Render(_=>true,.31f,36);
+        t.Check(a.Pixels.SequenceEqual(b.Pixels) && a.AnchorX == b.AnchorX && a.AnchorY == b.AnchorY &&
+            basis.Model.Placement == extra.Placement, "附加上装复用车身落点与比例");
+    }
+
+    private static void CheckCamera(TestRunner t)
+    {
+        const float up = VoxelSprite.VerticalScale;
+        t.EqualFloat(1.2247f, up, "与原版体素 30 度俯角一致");
+#if NEX_BETA
+        t.EqualFloat(Nex.Core.ModelLayout.Vertical, up, "素材操作图与游戏共用高度投影");
+        t.EqualFloat(VoxelSurface.Vertical, up, "实时体素和烘焙方向帧高度一致");
+#endif
+        var z = MeshModel.ToView(0, 0, 1);
+        var x = MeshModel.ToView(1, 0, 0);
+        var y = MeshModel.ToView(0, 1, 0);
+        t.Check(x.X == 1 && y.X == -1 && x.Y == .5f && y.Y == .5f && z.X == 0 && z.Y == -up,
+            "正交相机保留 2:1 地面和完整竖直分量");
+        bool same = true, inverse = true, parallel = true;
+        for (int i = 0; i < 128; i++)
+        {
+            var (s,c) = MathF.SinCos(MathF.Tau * i / 128);
+            var p = new Vector3(1.25f*c-.73f*s, 1.25f*s+.73f*c, .62f);
+            var q = MeshModel.ToView(p.X,p.Y,p.Z);
+            // NEX Studio Model 的正交相机，方位需加地图的 45°。
+            double a = Math.PI * (i / 64d + .25d);
+            double r = Math.Sqrt(2);
+            double u = r*(1.25*Math.Cos(a)-.73*Math.Sin(a));
+            double v = r*((1.25*Math.Sin(a)+.73*Math.Cos(a))*.5-.62*.866);
+            same &= Math.Abs(q.X-u) < .0001 && Math.Abs(q.Y-v) < .0001;
+            inverse &= Vector3.Distance(MeshModel.FromView(q.X,q.Y,q.Z),p) < 2e-6f;
+            var q2 = MeshModel.ToView(p.X+1,p.Y+1,p.Z+1/up);
+            parallel &= MathF.Abs(q2.X-q.X)+MathF.Abs(q2.Y-q.Y) < 2e-6f && q2.Z>q.Z;
+        }
+        t.Check(same, "128 个方向均等价于 NEX Studio 的 30 度正交相机");
+        t.Check(inverse, "所有方向的自阴影反投影回到相同表面点");
+        t.Check(parallel, "视线平行且沿视线的遮挡次序正确");
+        var column = MeshScene.Box("body", -.5f,-.5f,0,.5f,.5f,1,MeshMaterial.Default);
+        var model = MeshUnitProfile.Legacy.Prepare(new[]{column}).Model;
+        static (int Width,int Height) Span(VoxelRaster frame)
+        {
+            int l=frame.Width,r=-1,u=frame.Height,b=-1;
+            for(int y=0;y<frame.Height;y++)for(int x=0;x<frame.Width;x++)
+                if(frame.Pixels[(y*frame.Width+x)*4+3]>0)
+                {
+                    l=Math.Min(l,x);r=Math.Max(r,x);u=Math.Min(u,y);b=Math.Max(b,y);
+                }
+            return (r-l+1,b-u+1);
+        }
+        var cube = Span(model.Render(_=>true,0,100));
+        var floor = Span(model.RenderFootprint(_=>true,0,100));
+        t.Check(cube.Width == floor.Width && Math.Abs(floor.Width-200)<=1 &&
+            Math.Abs(floor.Height-100)<=1 && Math.Abs(cube.Height-floor.Height-100*up)<=1,
+            "实际像素中单位立方体的底面为 2:1，竖边按 1.2247 投影");
+    }
+
     public static void Run(TestRunner t)
     {
+        CheckVariants(t);
+        CheckCamera(t);
         CheckSurface(t);
         CheckMount(t);
         var lamp = Vector3.UnitZ;
@@ -81,7 +164,7 @@ internal static class MeshUnitProfileTests
         var tip = current.ProjectTip(36, 30)!.Value;
         t.EqualFloat(2.125f, tip.X, "前伸按实测尖端与非零轴心换算");
         t.EqualFloat(-.05f, tip.Y, "侧移按轴心换算");
-        t.EqualFloat(11.25f, tip.Z, "炮口高度为缩放前像素");
+        t.EqualFloat(11.25f * VoxelSprite.VerticalScale, tip.Z, "炮口高度与体素共用缩放前的竖直步长");
         t.EqualFloat(.75f, current.Model.NormalStrength, "从 INI 读取法线系数");
         var bad = MeshUnitProfile.Parse(IniFile.ParseText("[Mesh]\nVisualScale=NaN\nNormalStrength=99\nFitBody=bad"));
         t.Equal(legacy, bad, "无效数值回退");
@@ -134,6 +217,10 @@ internal static class MeshUnitProfileTests
             && x.AnchorX==y.AnchorX && x.AnchorY==y.AnchorY;
         var b=Mount(outer,1,1).RenderSlidingDirections(MeshUnitProfile.IsTurret,MeshUnitProfile.IsBarrel,30,128,3,4);
         var c=Mount(outer,2,3).RenderSlidingDirections(MeshUnitProfile.IsTurret,MeshUnitProfile.IsBarrel,30,128,3,4);
+        // 沿相机反方向（225°），收回到 1.32 的短管低于塔顶遮挡线。
+        // 1.95 的长管即使满后坐仍越过该线，两种情况都要测。
+        var longTube = MeshScene.Box("barrel",0,-.09f,.48f,1.95f,.09f,.72f,new MeshMaterial(0,1,0));
+        var far = Mount(longTube,2,2).RenderSlidingDirections(MeshUnitProfile.IsTurret,MeshUnitProfile.IsBarrel,30,128,3,4);
         bool consistent=true;
         for (int f=0; f<128; f++)
         for (int p=0; p<=4; p++)
@@ -141,14 +228,16 @@ internal static class MeshUnitProfileTests
             var inner=a[p][f];
             var actual=c[p][f];
             hidden &= !Green(inner.Frame) && !Green(inner.Detail) && inner.Detail.Pixels.SequenceEqual(a[0][f].Detail.Pixels);
-            visible &= Green(actual.Detail);
+            visible &= Green(far[p][f].Detail) && (p != 0 || Green(actual.Detail));
             stable &= SameCanvas(c[0][f].Frame,actual.Frame) && SameCanvas(c[0][f].Detail,actual.Detail)
                 && actual.Frame.Width*2==actual.Detail.Width && actual.Frame.Height*2==actual.Detail.Height
                 && actual.Frame.AnchorX*2==actual.Detail.AnchorX && actual.Frame.AnchorY*2==actual.Detail.AnchorY;
             consistent &= actual.Frame.Pixels.SequenceEqual(b[p][f].Frame.Pixels);
         }
         t.Check(hidden,"内部炮管在 128 个朝向及所有后坐位置均被遮住");
-        t.Check(visible,"突出炮管在全方向均保留可见段");
+        t.Check(visible,"长管全后坐行程和短管伸出时在全方向均保留可见段");
+        t.Check(Green(c[0][80].Detail) && !Green(c[4][80].Detail) && Green(c[4][16].Detail),
+            "相机反向的短管后坐至塔顶以下被遮住，正向仍可见");
         t.Check(stable,"各档后坐不改变固定炮塔的锚点与边界");
         t.Check(consistent,"并行度与显示采样不改变共深度拾取帧");
         t.Check(!c[0][48].Detail.Pixels.SequenceEqual(c[4][48].Detail.Pixels),"后坐时炮口确实移动");
@@ -175,6 +264,35 @@ internal static class MeshUnitProfileTests
             "自阴影不改变覆盖");
         t.Check(cast.Pixels.Zip(clear.Pixels,(a,b)=>b-a).Any(d=>d>20) &&
             cast.Pixels.Zip(clear.Pixels,(a,b)=>a-b).All(d=>d<=0),"悬空件只削弱被挡直射光");
+        var calibrated=MeshUnitProfile.Parse(IniFile.ParseText(
+            "[Mesh]\nNaturalLight=yes\nSurfaceMap=yes\nBuildingLight=yes\nTeamMask=yes\nUnlitMask=yes\nGloss=0.43\nKeyLight=0.93\nFillLight=0.55\nOcclusionStrength=0.4"));
+        var day=calibrated.Shading(Vector3.UnitZ,surface:bright);
+        t.Check(day.NaturalLight && !settings.NaturalLight, "新材质按单位启用，旧配置保持原效果");
+        Vector3 Response(Vector3 n,float r,float m,float ao=1,float exposure=1,float visible=1)
+            => MeshModel.Daylight(day with { KeyLight=exposure },new Vector3(.52f,.55f,.61f),n,
+                MathF.Max(0,n.Z),visible,ao,r,m);
+        var toward=day.Half;
+        t.Check(Response(toward,.37f,.9f).Length()>Response(toward,.85f,.9f).Length(),
+            "同一金属迎光时抛光面的峰值高于粗糙面");
+        t.Check(Response(toward,.4f,.02f).Length()<Response(toward,.4f,.87f).Length(),
+            "金属与漆面的反射分开");
+        t.Check(Response(toward,.5f,.08f,1,0)==Response(toward,.5f,.08f,1,1,0),
+            "无直射光时没有残留太阳高光");
+        t.Check(Response(-Vector3.UnitZ,.8f,.12f,.09f).Length()<Response(-Vector3.UnitZ,.8f,.12f).Length(),
+            "环境闭塞降低背光面的亮度");
+        t.Check(Enumerable.Range(0,101).All(i=>{
+            var c=Response(Vector3.Normalize(new Vector3(.43f,.05f,(i-50)*.04f)),i/100f,1-i/100f,.12f,2);
+            return float.IsFinite(c.LengthSquared()) && Vector3.Min(c,Vector3.One)==c && Vector3.Max(c,Vector3.Zero)==c;
+        }),"掠射角、最强主光和极端粗糙度不会过曝溢出");
+        var painted=panel.WithMaterial(panel.Material.WithBaseTexture(new DecodedImage(1,1,new byte[]{77,143,208,255})));
+        VoxelRaster Sample(MeshShading s) => new MeshModel(new[]{painted}){ NormalStrength=1f, Shading=s }.Render(_=>true,0,30);
+        var untouched=Sample(day with{Mask=new DecodedImage(1,1,new byte[]{0,255,0,255})});
+        t.Check(Enumerable.Range(0,untouched.Pixels.Length/4).Any(i=>untouched.Pixels[4*i+3]==255 &&
+            untouched.Pixels[4*i]==77 && untouched.Pixels[4*i+1]==143 && untouched.Pixels[4*i+2]==208),
+            "自然光的绿色自发光区域保留原始颜色");
+        var fallback=calibrated.Shading(lamp);
+        t.Check(Sample(fallback).Pixels.SequenceEqual(Sample(fallback with{NaturalLight=false}).Pixels),
+            "自然光缺少 ORM 时回退相同底色和法线");
         var open=Shade(bright);
         var shaded=Shade(dark);
         t.Check(open.Pixels.Where((_,i)=>i%4==0).Max()>shaded.Pixels.Where((_,i)=>i%4==0).Max(),

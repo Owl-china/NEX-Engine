@@ -101,6 +101,7 @@ public sealed class BattleRules
     private readonly Dictionary<string,OriginalBuilding> sites=new(Names), byId=new(Names);
     private readonly Dictionary<string,string[]> groups=new(Names);
     private readonly Dictionary<(string Id,Faction Side),string[][]> requirements=new();
+    private readonly Dictionary<string,float> buildTimes=new(Names);
     private readonly Dictionary<string,RuleRow> actors=new(Names);
     private readonly Dictionary<string,string> factories=new(Names);
     private readonly Dictionary<string,ProductDefinition[]> products=new(Names);
@@ -215,6 +216,13 @@ public sealed class BattleRules
         var wallFactor=General.Number("WallBuildSpeedCoefficient",3,.001,100);
         clock=new ProductionClock(steps,minFrames,maxFrames,speed,frameScale,wallFactor,multipleFactory,UnitRules.LogicFramesPerSecond)
             .WithDivisors(key=>Options[key]);
+        var times=Row(ProductionClock.Table);
+        foreach (var (id,source) in times.Fields)
+        {
+            if (Names.Equals(id,ProductionClock.ScaleKey)) continue;
+            float duration=ProductionClock.TableSeconds(source,times[ProductionClock.ScaleKey]);
+            if (duration>0) buildTimes[id]=duration;
+        }
         foreach(var (name,type) in Row("NexSiteTypes").Fields) aliases[name]=type;
         foreach(string id in data["OriginalBuildingTypes"].Values)
         {
@@ -274,8 +282,10 @@ public sealed class BattleRules
     }
     public float Seconds(int cost,float multiplier,bool wall=false,float power=1,int factories=1,float seconds=0,bool infantry=false) =>
         clock.Seconds(cost,multiplier,wall,power,factories,seconds,infantry);
+    internal float BaseSeconds(string? id,float manual) =>
+        manual>0 || id==null ? manual : buildTimes.GetValueOrDefault(id);
     internal float SiteSeconds(OriginalBuilding site,float power=1,int factories=1) =>
-        Seconds(site.Cost,site.BuildMultiplier,site.Wall,power,factories,site.SecondsOverride);
+        Seconds(site.Cost,site.BuildMultiplier,site.Wall,power,factories,BaseSeconds(site.Id,site.SecondsOverride));
     internal bool TimesBuilding(string type) => Timing &&
         (Site(type)!=null || CatalogCostTiming && BuildingCatalog.Contains(type));
     internal float FallbackSeconds(string type,int cost,float fallback,float power,int factories)
@@ -283,7 +293,7 @@ public sealed class BattleRules
         var row=Row(type);
         float value=ProductionClock.Read(row[ProductionClock.Key]);
         if(CatalogCostTiming && cost>0)
-            return Seconds(cost,row.Value("BuildTimeMultiplier",1,.001f),row.Has("Wall"),power,factories,value);
+            return Seconds(cost,row.Value("BuildTimeMultiplier",1,.001f),row.Has("Wall"),power,factories,BaseSeconds(type,value));
         return value>0 ? value : fallback;
     }
 }

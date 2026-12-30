@@ -7,6 +7,7 @@ namespace Nex.Core;
 internal readonly record struct ProductionClock(int Steps,int MinFrames,int MaxFrames,
     double Speed,double FrameScale,double WallFactor,float MultipleFactory,float Hz,int ProductionTimeDivisor=1,int InfantryTimeDivisor=1)
 {
+    internal const string Table="NexBuildTimes", ScaleKey="Scale";
     internal const string Key="BuildTimeSeconds";
     internal const string DeployKey="DeploySeconds";
     internal const float Minimum=.1f, Maximum=86400f;
@@ -14,6 +15,16 @@ internal readonly record struct ProductionClock(int Steps,int MinFrames,int MaxF
     internal static float Read(string? s) =>
         float.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out float n)
         && n>=Minimum && n<=Maximum ? n : 0;
+
+    // The game and Studio both use the original rules ID, independent of local section aliases.
+    // Convert to seconds once, without passing through credit pricing or logic-frame rounding.
+    internal static float TableSeconds(string? source,string? scale)
+    {
+        if (!double.TryParse(scale,NumberStyles.Float,CultureInfo.InvariantCulture,out var factor) ||
+            factor is not (>0 and <=100)) return 0;
+        double result=Read(source)*factor;
+        return result is >=.1 and <=Maximum ? (float)result : 0;
+    }
 
     internal ProductionClock WithDivisors(Func<string,string?> read)
     {

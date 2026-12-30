@@ -85,7 +85,8 @@ public partial class MainWindow
         await Click(ModelTab);Snap("parts");await Click(LightTab);
         await Click(Soft);Assert(current==presetItems[1].Apply(Saved,rig),"soft preset");
         await Click(Hard);Assert(current==presetItems[2].Apply(Saved,rig),"hard preset");
-        await Click(Natural);Assert(!Dirty,"natural preset");
+        await Click(Natural);Assert(current==presetItems[0].Apply(Saved,rig)&&current.NaturalLight,"natural preset");
+        if(Dirty)await Click(Undo);
         await Click(Faction);await Click(Floor);await Click(GridButton);await Click(Actual);
         Assert(pose.Enemy&&Tank.Ground=="草地"&&!Tank.ShowGrid&&!Tank.Close&&!Dirty,"preview controls do not write");
         await Click(Faction);await Click(Floor);await Click(GridButton);await Click(Near);
@@ -150,7 +151,7 @@ public partial class MainWindow
         await OpenPath(paths[0]);await Idle();
         var plans=await Task.Run(()=>BatchLighting.Validate(Preset.Defaults[1],paths[1..],paths[0]));
         int written=BatchLighting.Commit(plans);
-        Assert(written==3&&paths.Skip(1).All(f=>Profile.Load(f).FillLight==.49f),"apply to selected models");
+        Assert(written==3&&paths.Skip(1).All(f=>Profile.Load(f).FillLight==Preset.Defaults[1].Fill),"apply to selected models");
         Assert(Profile.Load(paths[2]).VisualScale==1.06f&&Profile.Load(paths[3]).NormalStrength==0,"batch no shape or unsupported normal changes");
         var oldGuard=new ProfileFile(paths[1]);
         File.AppendAllText(oldGuard.PathName,"\n; outside edit");

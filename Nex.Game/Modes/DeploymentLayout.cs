@@ -1,5 +1,6 @@
 #if NEX_BETA
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Cell = Nex.App.OrbitalConsole.Cell;
 
@@ -32,14 +33,73 @@ internal readonly record struct DeploymentLayout(float W,float H,bool Campaign,f
     internal Cell Page(bool next)=>new(next?272:56,RowY+435,88,39);
 
     internal Cell Side(int i)=>new(Directory.X,Directory.Y+i*84,Directory.W,76);
-    internal Cell Chapter(int i)=>new(Directory.X+2,Directory.Y+184+i*146,Directory.W-4,28);
-    internal Cell Slot(int group,int number)
+    internal CampaignLanes Routes(IReadOnlyList<CampaignRoutes.Group> chapters)=>new(this,chapters);
+
+    // One left-to-right run per row. Read chapter sizes from the same routes
+    // that drive input, so that a side without training uses all the space.
+    internal readonly struct CampaignLanes
     {
-        var b=Directory;
-        // A continuous two-row route, with a turn at the end of each chapter's first row.
-        int col=number%6,row=number/6;
-        if((row&1)!=0)col=5-col;
-        return new(b.X+42*col+1,b.Y+218+146*group+43*row,40,40);
+        private readonly Cell area;
+        private readonly IReadOnlyList<CampaignRoutes.Group> chapters;
+        private readonly float header,gap,pitch,gutter;
+        private const int Columns=4;
+        private static int Rows(int count)=>(count+Columns-1)/Columns;
+
+        internal CampaignLanes(DeploymentLayout layout,IReadOnlyList<CampaignRoutes.Group> chapters)
+        {
+            this.chapters=chapters;
+            var box=layout.Directory;
+            float y=layout.Side(1).Y+layout.Side(1).H+15;
+            area=new(box.X,y,box.W,layout.RouteCaption.Y-13-y);
+            int rows=0;
+            for(int i=0;i<chapters.Count;i++)rows+=Rows(chapters[i].Count);
+            int n=chapters.Count;
+            header=n<=2?39:n==3?33:28;
+            gap=n<=2?26:n==3?18:9;
+            pitch=Math.Min(60,(area.H-n*header-Math.Max(0,n-1)*gap+6)/Math.Max(1,rows));
+            gutter=Math.Min(6,pitch*.18f);
+        }
+
+        internal Cell Chapter(int i)
+        {
+            float top=area.Y;
+            for(int k=0;k<i;k++)top+=header+Rows(chapters[k].Count)*pitch+gap;
+            return new(area.X,top,area.W,header);
+        }
+
+        internal Cell Slot(int group,int number)
+        {
+            var title=Chapter(group);
+            int row=number/Columns,col=number%Columns;
+            int span=Math.Min(Columns,chapters[group].Count-row*Columns);
+            float width=title.W/span;
+            return new(title.X+width*col,title.Y+header+row*pitch,width,pitch-gutter);
+        }
+
+        internal static float Tip(Cell cell)=>Math.Min(8,cell.H*.21f);
+        internal int Hit(OpsCanvas g)
+        {
+            if(!area.Hit(g))return -1;
+            for(int k=0;k<chapters.Count;k++)
+            {
+                var section=chapters[k];
+                for(int j=0;j<section.Count;j++)
+                {
+                    var cell=Slot(k,j);
+                    float v=(g.Y-cell.Y)/cell.H;
+                    if(v<0||v>=1)continue;
+                    // Hit half the gap on either side, following the actual sloping edges.
+                    float inset=Tip(cell)*(.5f-Math.Abs(2*v-1));
+                    float left=cell.X+(First(j)?0:inset);
+                    float right=cell.X+cell.W+(Last(j,section.Count)?0:inset);
+                    if(g.X>=left&&g.X<right)return section.Start+j;
+                }
+            }
+            return -1;
+        }
+
+        internal static bool First(int j)=>j%Columns==0;
+        internal static bool Last(int j,int count)=>j==count-1||First(j+1);
     }
     internal Cell Step(bool next)=>new(Directory.X+(next?210:0),Directory.Y+582,42,60);
     internal Cell RouteCaption=>new(Directory.X+43,Directory.Y+580,166,66);

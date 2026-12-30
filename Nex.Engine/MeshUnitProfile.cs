@@ -10,6 +10,10 @@ namespace Nex.Engine;
 /// <summary>静态网格的美术参数。只查已选中模型旁的同名 .mesh.ini，不跨资产目录拼接。</summary>
 public sealed record MeshUnitProfile
 {
+    public bool BetaOnly { get; init; }
+    public bool VoxelFootprint { get; init; }
+    public int TurretScenes { get; init; }
+    public int UnloadScene { get; init; }
     public bool FitBody { get; init; }
     public bool CenterBody { get; init; }
     public bool TurretPivot { get; init; }
@@ -23,6 +27,7 @@ public sealed record MeshUnitProfile
     public bool DepthMount { get; init; }
     public int RecoilSteps { get; init; } = 6;
     public bool SurfaceMap { get; init; }
+    public bool NaturalLight { get; init; }
     public float SelfShadow { get; init; }
     public float SkyContrast { get; init; } = .25f;
     public float OcclusionStrength { get; init; } = .25f;
@@ -69,8 +74,14 @@ public sealed record MeshUnitProfile
             // 限制贴地光，避免接触阴影与光源深度图投射到过远位置。
             return Vector3.Normalize(v).Z >= .32f ? v : null;
         }
+        int Scene(string name) => int.TryParse(section.ReadString(name), NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out int value) && value is >= 1 and <= 16 ? value : 0;
         return new MeshUnitProfile
         {
+            BetaOnly = section.ReadBool("BetaOnly"),
+            VoxelFootprint = section.ReadBool("VoxelFootprint"),
+            TurretScenes = Scene("TurretScenes"),
+            UnloadScene = Scene("UnloadScene"),
             FitBody = section.ReadBool("FitBody"),
             CenterBody = section.ReadBool("CenterBody"),
             TurretPivot = section.ReadBool("TurretPivot"),
@@ -86,6 +97,7 @@ public sealed record MeshUnitProfile
             RecoilSteps = int.TryParse(section.ReadString("RecoilSteps"), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out var steps) && steps is >= 1 and <= 8 ? steps : 6,
             SurfaceMap = section.ReadBool("SurfaceMap"),
+            NaturalLight = section.ReadBool("NaturalLight"),
             SelfShadow = Number("SelfShadow", 0, 0, 1),
             SkyContrast = Number("SkyContrast", .25f, 0f, 1f),
             OcclusionStrength = Number("OcclusionStrength", .25f, 0f, 1f),
@@ -111,7 +123,7 @@ public sealed record MeshUnitProfile
         if (BuildingLight && sun.Z > 0 && float.IsFinite(sun.LengthSquared()) && sun.LengthSquared() > 1e-10f)
         {
             direction = Vector3.Normalize(sun);
-            half = Vector3.Normalize(direction + Vector3.Normalize(Vector3.One));
+            half = Vector3.Normalize(direction + MeshModel.ViewDirection);
             if (GroundShadow && direction.Z > .1f)
             {
                 // 地图空间投射到 Z=0。阴影长度只影响水平分量，光向不随车身转动。
@@ -132,6 +144,7 @@ public sealed record MeshUnitProfile
         return new MeshShading(direction, half, FillLight, KeyLight, Gloss, cast,
             (ramp != null || UnlitMask) ? mask : null, ramp, UnlitMask)
         {
+            NaturalLight = NaturalLight,
             Surface = SurfaceMap && direction.Z > 0f ? surface : null,
             SelfShadow = SelfShadow, SkyContrast = SkyContrast,
             OcclusionStrength = OcclusionStrength
@@ -184,16 +197,22 @@ public sealed record MeshUnitProfile
         var delta = CenterBody && body.Count > 0
             ? new Vector2(bounds.CenterX - hull.CenterX, bounds.CenterY - hull.CenterY)
                 * (cells * VisualScale / bounds.ExtentXy) : Vector2.Zero;
-        var model = new MeshModel(parts, cells * VisualScale, bounds)
-        {
-            AlignCanvas = true, Placement = new MeshPlacement(delta),
-            NormalStrength = NormalStrength, Shading = shading,
-            DetailTexture = DetailTexture, DetailSamples = DetailSamples, BakeWorkers = BakeWorkers
-        };
+        var model = CreateModel(parts, cells, bounds, new MeshPlacement(delta), shading);
         Vector3? tip = MeasureTip && barrel ? FrontCap(parts, bounds, cells * VisualScale) : null;
         return new MeshUnitProjection(model, bounds, filter, turret != null, barrel, mapped,
             length, width, legacy.MaxTipCells(IsBarrel), tip);
     }
+
+    private MeshModel CreateModel(IReadOnlyList<MeshPart> parts, float cells, MeshBounds bounds,
+        MeshPlacement placement, MeshShading shading) => new MeshModel(parts, cells * VisualScale, bounds)
+    {
+        AlignCanvas = true, Placement = placement, NormalStrength = NormalStrength, Shading = shading,
+        DetailTexture = DetailTexture, DetailSamples = DetailSamples, BakeWorkers = BakeWorkers
+    };
+
+    /// <summary>同一台车的替换部件、卸载姿态共用首场景的落点、比例和座圈，绝不按新外轮廓再归一化。</summary>
+    public MeshModel VariantModel(MeshUnitProjection reference, IReadOnlyList<MeshPart> parts, float cells = 1f)
+        => CreateModel(parts, cells, reference.Bounds, reference.Model.Placement, reference.Model.Shading);
 
     // 取最前端封口环的几何中心。用横向及高度极值，避免重复顶点和 UV 接缝影响均值。
     private static Vector3? FrontCap(IReadOnlyList<MeshPart> parts, MeshBounds bounds, float cells)
@@ -231,7 +250,7 @@ public sealed record MeshUnitProjection(MeshModel Model, MeshBounds Bounds, Pred
     /// <summary>前、侧为地图格，抬升为缩放前像素。方向帧按单格水平投影步长换算。</summary>
     public Vector3? ProjectTip(float cellWidth, float worldStep)
         => Tip is { } p && worldStep > 0f
-            ? new Vector3(p.X * cellWidth / worldStep, p.Y * cellWidth / worldStep, p.Z * cellWidth)
+            ? new Vector3(p.X * cellWidth / worldStep, p.Y * cellWidth / worldStep, p.Z * cellWidth * VoxelSprite.VerticalScale)
             : null;
 }
 
@@ -240,6 +259,7 @@ public readonly record struct MeshShading(Vector3 Sun, Vector3 Half, float FillL
     float Gloss, Vector2 ShadowShift, DecodedImage? Mask, Vector3[]? TeamRamp, bool UnlitMask)
 {
     public DecodedImage? Surface { get; init; }
+    public bool NaturalLight { get; init; }
     public float SelfShadow { get; init; }
     public float SkyContrast { get; init; }
     public float OcclusionStrength { get; init; }

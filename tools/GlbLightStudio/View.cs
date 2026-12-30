@@ -64,7 +64,8 @@ public sealed class Stage : FrameworkElement
     private Layer? shadow;
     private Preview? image;
     internal bool Close=true,ShowGrid=true,ShowAxes,HasHead,Turret;
-    internal double Magnification=1;
+    internal double Magnification=1,GameZoom=1.37;
+    internal double DisplayScale => GameZoom/VisualTreeHelper.GetDpi(this).DpiScaleX;
     internal double DragStep=>Math.Max(2,ActualWidth/(Turret?128:64));
     internal double DragRemainder {get;private set;}
     internal void Drag(double dx)
@@ -127,7 +128,7 @@ public sealed class Stage : FrameworkElement
         dc.DrawRectangle(new RadialGradientBrush(Artwork(grass?"#636B4E":"#4B616C"),Artwork(grass?"#2D3628":"#23333E"))
             {RadiusX=.75,RadiusY=.85},null,new Rect(0,0,w,h));
         double fit=Math.Min((w-42)/Math.Max(74,2*(image?.HalfWidth??52)),(h-70)/Math.Max(40,2*(image?.HalfHeight??37)));
-        double z=Close?Math.Max(.02,fit*Magnification):1.37;
+        double z=Close?Math.Max(.02,fit*Magnification):DisplayScale;
         var center=new Point(w*.5,h*.5+z*(image?.Elevation??0));
         if(ShowGrid && z>.13){
             var a=new Vector(30*z,15*z);var b=new Vector(-30*z,15*z);

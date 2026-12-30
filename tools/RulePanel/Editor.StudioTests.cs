@@ -77,6 +77,20 @@ internal partial class Editor
                 TestLayout(site,_=>{},baseline:result);
             }
             Check(assets.Model(ArtId(tank),33)!=null&&assets.Model(ArtId(heavy),33)!=null,"双坦克预览");
+            Click(VisualTab);ArrangeTestWorkspace(1300,820);
+            var headingSlider=InspectorBody.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<Slider>())
+                .Single(s=>s.Tag as string=="ModelHeading");
+            var track=(System.Windows.Controls.Primitives.Track)headingSlider.Template.FindName("PART_Track",headingSlider);
+            var grip=track.Thumb;
+            var knob=(FrameworkElement)grip.Template.FindName("Knob",grip);
+            Check(grip.ActualWidth>=35&&grip.ActualHeight>=35&&knob.ActualWidth>=23&&knob.ActualHeight>=23,
+                "朝向拖拽球与鼠标命中区");
+            var front=assets.Model(ArtId(tank),0)!;
+            int[] before=new int[front.PixelWidth*front.PixelHeight],after=new int[before.Length];
+            front.CopyPixels(before,front.PixelWidth*4,0);
+            _=assets.Model(ArtId(tank),87);
+            front.CopyPixels(after,front.PixelWidth*4,0);
+            Check(before.SequenceEqual(after)&&ReferenceEquals(front,assets.Model(ArtId(tank),360)),"旋转首尾衔接和已缓存画面");
         }
         var health=tank.Fields.Single(f=>f.Key=="Strength");
         var other=heavy.Fields.Single(f=>f.Key=="Strength");

@@ -21,7 +21,7 @@ internal partial class Editor
 {
     string toolTab="auto";
     Page? compare;
-    double heading=33;
+    double heading=45;
     bool banked,outline,queued;
     static bool Actor(Page p)=>p.Group is "载具" or "步兵" or "海军" or "飞机" or "建筑";
     Page ArtOf(Page p)=>p.Module=="Rules"?data.Index.Get(p.Group,p.Code,"Art")??p:p;
@@ -197,7 +197,7 @@ internal partial class Editor
             Stroke(c,25,175,25,y,Gold);Stroke(c,19,175,31,175,Gold);Stroke(c,19,y,31,y,Gold);
             Stamp(c,$"高度  {alt:0.##} 格",12,9,Gold);
         }
-        var img=new Image{Width=235,Height=148};Place(c,img,33,y-74);
+        var img=new Image{Width=235,Height=148};Place(c,img,32.5,Math.Max(0,y-74));
         var info=Note("",Grey);
         void Paint()
         {
@@ -206,7 +206,7 @@ internal partial class Editor
             var model=assets.Model(id,heading,float.TryParse(scale,out var divisor)&&divisor>0?divisor:0,flying&&banked?Number(p,"Flight.BankDegrees"):0,flying&&banked?Number(p,"Flight.PitchDegrees"):0);
             img.Source=model??Cameo(p);
             if(model==null){img.Width=128;img.Height=82;Canvas.SetLeft(img,86);Canvas.SetTop(img,y-41);}
-            info.Text=model!=null?"本地体素模型   ·   静态姿态":img.Source!=null?"本地图标   ·   未找到体素模型":"未找到本地模型或图标";
+            info.Text=model!=null?"本地体素模型   ·   等距预览":img.Source!=null?"本地图标   ·   未找到体素模型":"未找到本地模型或图标";
         }
         Paint();
         if(img.Source==null)Stamp(c,"暂无图像",121,94,Grey);
@@ -228,9 +228,11 @@ internal partial class Editor
         InspectorBody.Children.Add(info);
         if(img.Width>200&&img.Source!=null)
         {
-            var dock=new DockPanel();var read=Note("朝向 "+heading.ToString("0")+"°   ",Blue);read.Width=88;
+            var dock=new DockPanel();var read=Note("朝向 "+heading.ToString("0")+"°",Blue);read.Width=88;
+            read.VerticalAlignment=VerticalAlignment.Center;
             dock.Children.Add(read);
-            var slider=new Slider{Minimum=0,Maximum=360,Value=heading,Style=(Style)FindResource("WeatherSlider")};
+            var slider=new Slider{Minimum=0,Maximum=360,Value=heading,Height=36,Tag="ModelHeading",Style=(Style)FindResource("WeatherSlider")};
+            System.Windows.Automation.AutomationProperties.SetName(slider,"模型朝向（度）");
             var frame=new PointerFrame(slider);
             slider.ValueChanged+=(_,_)=>{heading=slider.Value;read.Text="朝向 "+heading.ToString("0")+"°";frame.Request(Paint);};
             slider.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((_,_)=>frame.Flush()));

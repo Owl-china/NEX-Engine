@@ -11,15 +11,15 @@ using Profile=Nex.Engine.MeshUnitProfile;
 namespace LightStudio;
 
 internal sealed record Preset(string Name, float Direct, float Fill, float Gloss, float Normal,
-    float Occlusion, float Shade, float Contrast, float Length, float[]? Sun=null)
+    float Occlusion, float Shade, float Contrast, float Length, float[]? Sun=null, bool NaturalLight=false)
 {
     public static Preset From(string name,Profile p)=>new(name,p.KeyLight,p.FillLight,p.Gloss,p.NormalStrength,
         p.OcclusionStrength,p.SelfShadow,p.SkyContrast,p.ShadowLength,
-        p.LightDirection is {} n?[n.X,n.Y,n.Z]:null);
+        p.LightDirection is {} n?[n.X,n.Y,n.Z]:null,p.NaturalLight);
     public static Preset[] Defaults => [
-        new("自然光",.866f,.348f,.32f,1.12f,.25f,.50f,.36f,.215f),
-        new("柔光",.66f,.49f,.17f,.95f,.25f,.27f,.36f,.215f),
-        new("硬光",.945f,.31f,.42f,1.18f,.27f,.76f,.38f,.215f)
+        new("自然光",.96f,.57f,.32f,.87f,.46f,.68f,.48f,.25f,NaturalLight:true),
+        new("柔光",.78f,.655f,.22f,.72f,.46f,.56f,.43f,.21f,NaturalLight:true),
+        new("硬光",1.04f,.48f,.4f,.94f,.40f,.75f,.55f,.25f,NaturalLight:true)
     ];
     public Profile Apply(Profile p,Rig rig)
     {
@@ -28,7 +28,7 @@ internal sealed record Preset(string Name, float Direct, float Fill, float Gloss
         return p with{
             BuildingLight=true,LightDirection=dir,KeyLight=Direct, FillLight=Fill, Gloss=Gloss,
             NormalStrength=normals?Normal:p.NormalStrength,
-            SurfaceMap=surface || p.SurfaceMap,
+            SurfaceMap=surface || p.SurfaceMap, NaturalLight=surface && NaturalLight,
             SelfShadow=surface?Shade:p.SelfShadow,
             SkyContrast=surface?Contrast:p.SkyContrast, OcclusionStrength=surface?Occlusion:p.OcclusionStrength,
             ShadowLength=Length
@@ -75,7 +75,7 @@ internal sealed class ProfileFile
         static string N(float f)=>f.ToString("R",CultureInfo.InvariantCulture);
         static string B(bool enabled)=>enabled?"yes":"no";
         return new(StringComparer.OrdinalIgnoreCase){
-            ["BuildingLight"]=B(p.BuildingLight),["LightDirection"]=p.LightDirection is {} n ? string.Join(",",N(n.X),N(n.Y),N(n.Z)):null,
+            ["NaturalLight"]=B(p.NaturalLight),["BuildingLight"]=B(p.BuildingLight),["LightDirection"]=p.LightDirection is {} n ? string.Join(",",N(n.X),N(n.Y),N(n.Z)):null,
             ["KeyLight"]=N(p.KeyLight),["FillLight"]=N(p.FillLight),["Gloss"]=N(p.Gloss),
             ["NormalStrength"]=N(p.NormalStrength),["SurfaceMap"]=B(p.SurfaceMap),
             ["SelfShadow"]=N(p.SelfShadow),["SkyContrast"]=N(p.SkyContrast),["OcclusionStrength"]=N(p.OcclusionStrength),
@@ -150,7 +150,7 @@ internal sealed class ProfileFile
         foreach(var f in Directory.EnumerateFiles(History,"*.ini").OrderByDescending(x=>x)){
             var p=Profile.Parse(IniFile.Parse(File.ReadAllBytes(f)));
             var result=Original with{
-                BuildingLight=p.BuildingLight,LightDirection=p.LightDirection,KeyLight=p.KeyLight,FillLight=p.FillLight,
+                NaturalLight=p.NaturalLight,BuildingLight=p.BuildingLight,LightDirection=p.LightDirection,KeyLight=p.KeyLight,FillLight=p.FillLight,
                 Gloss=p.Gloss,NormalStrength=p.NormalStrength,SurfaceMap=p.SurfaceMap,SelfShadow=p.SelfShadow,
                 SkyContrast=p.SkyContrast,OcclusionStrength=p.OcclusionStrength,GroundShadow=p.GroundShadow,
                 ShadowLength=p.ShadowLength,TeamMask=p.TeamMask,UnlitMask=p.UnlitMask,CenterBody=p.CenterBody,

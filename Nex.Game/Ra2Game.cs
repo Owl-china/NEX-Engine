@@ -1571,6 +1571,8 @@ public sealed partial class Ra2Game : GameHost
 
     /// <summary>已改用 glTF/GLB 模型的单位类型；这些类型的炮塔、炮管在加载时一并处理。</summary>
     private readonly HashSet<string> _meshTypes = new();
+    // 完整炮组且没有独立炮管的兼容资产沿用原炮塔挂点，无需再烘体素帧。
+    private readonly HashSet<string> _referenceTurret = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 允许走 mesh 素材的单位类型，来自 mesh 资产目录下的 mesh-units.txt。
@@ -3797,16 +3799,24 @@ public sealed partial class Ra2Game : GameHost
     private void LoadVoxelUnit(Ra2AssetLibrary library, Palette palette, string type, string fileName,
         string? artKey = null)
     {
-        // assets 下有同名 .glb/.gltf 就直接用 mesh，整条 VXL 流程跳过
-        if (TryLoadMeshUnit(type, palette))
-            return;
-
         var artRule = UnitArtRules.Get(type);
         var vxlName = artRule is null ? fileName : UnitArtRules.VoxelNameFor(type);
         var hvaName = artRule is null ? HvaSidecar(fileName) : UnitArtRules.HvaNameFor(type);
 
         if (IgnoresHva(type))
             hvaName = null;
+
+        if (TryLoadMeshUnit(type, palette, out var preserveFootprint))
+        {
+            // 只取原素材肢体包围盒，不预烘体素帧。美术替换保留与原 VXL 相同的通行尺寸。
+            if (preserveFootprint && artKey == null && library.Contains(vxlName))
+            {
+                var original = VoxelUnitArt.Load(library, vxlName, hvaName, palette, _voxelVpl,
+                    Unit.Facings, UnitBrightness, limb => CellWidthFor(limb, type));
+                if (original != null) RegisterUnitFootprint(type, original);
+            }
+            return;
+        }
 
         var art =
 #if NEX_BETA
@@ -3964,8 +3974,8 @@ public sealed partial class Ra2Game : GameHost
     private void LoadVoxelTurret(Ra2AssetLibrary library, Palette palette, string type, string fileName,
         string? artKey = null)
     {
-        if (_meshTypes.Contains(type))
-            return;
+        bool referenceOnly = _meshTypes.Contains(type);
+        if (referenceOnly && !_referenceTurret.Contains(type)) return;
 
         var artRule = UnitArtRules.Get(type);
 
@@ -3981,6 +3991,11 @@ public sealed partial class Ra2Game : GameHost
         if (art is null)
             return;
 
+        if (referenceOnly)
+        {
+            RegisterTurretMount(type, art, artKey);
+            return;
+        }
         CacheVoxelTurret(library, type,vxlName,art,palette,artKey);
 #if NEX_BETA
         if (artKey == null || artKey == type)
@@ -3992,10 +4007,6 @@ public sealed partial class Ra2Game : GameHost
     {
         var key = artKey ?? type;
         _turretArts[key] = art;
-#if NEX_BETA
-        if(key==type && BattleMedia.UseBarrel(type))
-            BattleMedia.RegisterBarrels(type,art.MuzzleTips(false,TileWidth*.5f));
-#endif
         _turretSprites[key] = CompositeSprites(art, vxlName);
 
         // 炮塔开火动画：光棱坦克的 sreftur1~3.vxl 就在 ra2.mix 的 local 里，
@@ -4013,6 +4024,16 @@ public sealed partial class Ra2Game : GameHost
             _voxelVpl, WreckBrightness));
 #endif
 
+        RegisterTurretMount(type, art, artKey);
+    }
+
+    private void RegisterTurretMount(string type, VoxelUnitArt art, string? artKey)
+    {
+#if NEX_BETA
+        if((artKey == null || artKey == type) && BattleMedia.UseBarrel(type))
+            BattleMedia.RegisterBarrels(type,art.MuzzleTips(false,TileWidth*.5f));
+#endif
+        var limb = art.PrimaryLimb(0);
         // 没有单独炮管体素的单位（IFV、磁能坦克）用炮塔尖端估炮口，避免闪光压在车体中心；
         // 炮口长度是类型自身的属性，@enemy 版本与基础版完全相同，不再重复登记
         if (artKey is null && UnitCatalog.MuzzleLengthFor(type) <= 0f)
@@ -4167,8 +4188,9 @@ public sealed partial class Ra2Game : GameHost
     /// 三块共用同一投影。Beta 可通过同名 .mesh.ini 选择车身尺寸、炮塔轴心和法线贴图。
     /// 方向数跟随 Unit，Beta 残骸按需烘焙。
     /// </summary>
-    private bool TryLoadMeshUnit(string type, Palette palette)
+    private bool TryLoadMeshUnit(string type, Palette palette, out bool preserveFootprint)
     {
+        preserveFootprint = false;
         if (!IsMeshUnitEnabled(type))
             return false;
 
@@ -4176,15 +4198,16 @@ public sealed partial class Ra2Game : GameHost
         if (path is null)
             return false;
 
-        MeshScene scene;
-#if NEX_BETA
+        Dictionary<int,MeshScene> scenes;
         var profile = MeshUnitProfile.Load(path, WriteMeshInfo);
-#else
-        var profile = MeshUnitProfile.Legacy;
+#if !NEX_BETA
+        if (profile.BetaOnly) return false;
+        profile = MeshUnitProfile.Legacy;
 #endif
         try
         {
-            scene = MeshScene.Load(path, profile.NormalStrength > 0f);
+            scenes = MeshScene.ParseVariants(File.ReadAllBytes(path), Path.GetDirectoryName(path) ?? "",
+                profile.NormalStrength > 0f, Math.Max(profile.TurretScenes, profile.UnloadScene), WriteMeshInfo);
         }
         catch (Exception exception)
         {
@@ -4193,15 +4216,23 @@ public sealed partial class Ra2Game : GameHost
             return false;
         }
 
+        var scene = scenes[0];
         if (scene.Parts.Count == 0)
             return false;
 
         // UE 之类工具导出的 glb 经常只留几何、把材质和图集丢掉，模型会渲染成纯白。
         // 同目录下放一张 <类型>.png 就当作基础色贴图补回去，模型自带贴图时以模型为准。
         if (LoadMeshSidecarTexture(type, path) is { } sidecarTexture)
-            scene = ApplyTexture(scene, sidecarTexture);
+        {
+            foreach (int index in new List<int>(scenes.Keys))
+                scenes[index] = ApplyTexture(scenes[index], sidecarTexture);
+            scene = scenes[0];
+        }
 
-        var unit = BakeMeshUnit(type, path, profile, scene, palette, TileWidth * Zoom * VoxelScale);
+        var unit = BakeMeshUnit(type, path, profile, scenes, palette, TileWidth * Zoom * VoxelScale);
+        preserveFootprint = profile.VoxelFootprint;
+        if (profile.VoxelFootprint && unit.HasTurret && !unit.HasBarrel)
+            _referenceTurret.Add(type);
         if (unit.HasBarrel)
         {
             UnitCatalog.RegisterMuzzleLength(type, unit.LegacyMuzzleLength);
@@ -4220,7 +4251,7 @@ public sealed partial class Ra2Game : GameHost
 
         UnitCatalog.RegisterFootprint(type, unit.Width, unit.Length);
         if (profile != MeshUnitProfile.Legacy)
-            WriteMeshInfo(FormattableString.Invariant($"{type} mesh center=({unit.Bounds.CenterX:F3},{unit.Bounds.CenterY:F3}) span={unit.Bounds.ExtentXy:F3} scale={profile.VisualScale:F3} normals={unit.NormalParts}/{scene.Parts.Count} strength={profile.NormalStrength:F3} footprint={unit.Length:F4}x{unit.Width:F4}"));
+            WriteMeshInfo(FormattableString.Invariant($"{type} mesh center=({unit.Bounds.CenterX:F3},{unit.Bounds.CenterY:F3}) span={unit.Bounds.ExtentXy:F3} scale={profile.VisualScale:F3} normals={unit.NormalParts}/{scene.Parts.Count} strength={profile.NormalStrength:F3} footprint={unit.Length:F4}x{unit.Width:F4} voxelFootprint={profile.VoxelFootprint}"));
 
         _meshTypes.Add(type);
         WriteMeshInfo($"{type} <- {path}（{scene.Parts.Count} 块网格）");
@@ -4328,12 +4359,23 @@ public sealed partial class Ra2Game : GameHost
     {
         var overrideDirectory = Environment.GetEnvironmentVariable("NEX_ASSETS");
         if (!string.IsNullOrWhiteSpace(overrideDirectory))
+        {
             yield return overrideDirectory;
+            // 独立试装清单（包括空清单）不能混入已安装车型。
+            if (File.Exists(Path.Combine(overrideDirectory, "mesh-units.txt"))) yield break;
+        }
 
         var baseDirectory = AppContext.BaseDirectory;
         yield return Path.Combine(baseDirectory, "assets", "mesh", "units");
         yield return Path.GetFullPath(Path.Combine(baseDirectory, "..", "..", "..", "..", "assets", "mesh", "units"));
         yield return Path.Combine(Directory.GetCurrentDirectory(), "assets", "mesh", "units");
+#if NEX_BETA
+        // FrontierBuild 的产物目录比 bin/Beta 深，使用启动器传入的同一套素材根。
+        var game = Environment.GetEnvironmentVariable("RA2_DIR");
+        if (!string.IsNullOrWhiteSpace(game) && Directory.Exists(game) &&
+            Directory.GetParent(game) is { } assets)
+            yield return Path.Combine(assets.FullName, "mesh", "units");
+#endif
     }
 
     /// <summary>

@@ -14,7 +14,7 @@ sealed partial class StudioAssets(string root)
     readonly Dictionary<string,Palette> palettes=new();
     readonly record struct Voxel(double X,double Y,double Z,int Color);
     readonly Dictionary<(string,double,float,double,double),BitmapSource> frames=new();
-    public void Clear(){frames.Clear();icons.Clear();geometry.Clear();palettes.Clear();}
+    public void Clear(){frames.Clear();icons.Clear();geometry.Clear();palettes.Clear();orbit=null;}
     Palette PaletteFor(string name)
     {
         if(!palettes.TryGetValue(name,out var pal))palettes[name]=pal=Palette.LoadFile(Path.Combine(folder,"ra2","cache",name+".pal"));
@@ -107,6 +107,54 @@ sealed partial class StudioAssets(string root)
         }
         return points.ToArray();
     }
+    const int PreviewWidth=480,PreviewHeight=304;
+    // Isometric elevation, atan(1/sqrt(2)). At the initial 45° heading all axes
+    // have equal projected length. Changing heading rotates only the horizontal plane.
+    static readonly double ElevationSin=Math.Sqrt(1d/3),ElevationCos=Math.Sqrt(2d/3);
+    sealed record PreviewOrbit(Voxel[] Source,double Bank,double Pitch,Voxel[] Points,
+        double CenterX,double CenterY,double VerticalCenter,double Scale);
+    PreviewOrbit? orbit;
+    // BitmapSource.Create copies the supplied pixels. Keep only one scratch pair
+    // for the inspector instead of allocating two large arrays on every drag event.
+    int[]? previewPixels;
+    double[]? previewDepth;
+    static PreviewOrbit FrameOrbit(Voxel[] source,double bank,double pitch)
+    {
+        var points=source;
+        if(bank!=0||pitch!=0)
+        {
+            var (sb,cb)=Math.SinCos(bank*Math.PI/180);
+            var (sp,cp)=Math.SinCos(pitch*Math.PI/180);
+            points=new Voxel[source.Length];
+            for(int i=0;i<points.Length;i++)
+            {
+                var v=source[i];
+                double z=v.Z*cb+v.Y*sb;
+                points[i]=new(v.X*cp-z*sp,v.Y*cb-v.Z*sb,z*cp+v.X*sp,v.Color);
+            }
+        }
+        double xmin=points[0].X,xmax=xmin,ymin=points[0].Y,ymax=ymin;
+        foreach(var v in points)
+        {
+            xmin=Math.Min(xmin,v.X);xmax=Math.Max(xmax,v.X);
+            ymin=Math.Min(ymin,v.Y);ymax=Math.Max(ymax,v.Y);
+        }
+        double cx=(xmin+xmax)*.5,cy=(ymin+ymax)*.5;
+        // The full turn of each voxel projects to an ellipse. Its extrema bound
+        // every intermediate heading, including asymmetric turrets and rotors.
+        double radius=0,top=double.PositiveInfinity,bottom=double.NegativeInfinity;
+        foreach(var v in points)
+        {
+            double x=v.X-cx,y=v.Y-cy,r=Math.Sqrt(x*x+y*y),z=-v.Z*ElevationCos;
+            radius=Math.Max(radius,r);
+            top=Math.Min(top,z-r*ElevationSin);bottom=Math.Max(bottom,z+r*ElevationSin);
+        }
+        const double margin=15;
+        double scale=Math.Min((PreviewWidth-2*margin)/Math.Max(1,2*radius),
+                              (PreviewHeight-2*margin)/Math.Max(1,bottom-top));
+        return new(source,bank,pitch,points,cx,cy,(top+bottom)*.5,scale);
+    }
+
     public BitmapSource? Model(string code,double angle,float divisor=0,double bank=0,double pitch=0)
     {
         if(!Safe(code))return null;
@@ -119,27 +167,24 @@ sealed partial class StudioAssets(string root)
             geometry[key]=points;
         }
         if(points.Length==0)return null;
+        angle%=360;
+        if(angle<0)angle+=360;
         var frameKey=(key,angle,divisor,bank,pitch);
         if(frames.TryGetValue(frameKey,out var cached))return cached;
-        const int w=480,h=304;
-        var buf=new int[w*h];var depth=new double[w*h];Array.Fill(depth,double.NegativeInfinity);
-        double theta=angle*Math.PI/180,phi=bank*Math.PI/180,tilt=pitch*Math.PI/180;
-        double cx=Math.Cos(theta),sx=Math.Sin(theta),cy=Math.Cos(phi),sy=Math.Sin(phi),cz=Math.Cos(tilt),sz=Math.Sin(tilt);
-        (double X,double Y,double Z) Project(Voxel v)
-        {
-            double z=v.Z*cy+v.Y*sy,y=v.Y*cy-v.Z*sy,x=v.X*cz-z*sz;
-            z=z*cz+v.X*sz;
-            double d=x*sx+y*cx;
-            return (x*cx-y*sx,d*.5-z*.866,d*.866+z*.5);
-        }
-        double minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
-        foreach(var v in points){var (x,y,_)=Project(v);minX=Math.Min(minX,x);maxX=Math.Max(maxX,x);minY=Math.Min(minY,y);maxY=Math.Max(maxY,y);}
-        double scale=Math.Min((w-30)/Math.Max(1,maxX-minX),(h-30)/Math.Max(1,maxY-minY));
+        if(orbit==null||orbit.Source!=points||orbit.Bank!=bank||orbit.Pitch!=pitch)
+            orbit=FrameOrbit(points,bank,pitch);
+        const int w=PreviewWidth,h=PreviewHeight;
+        var buf=previewPixels??=new int[w*h];
+        var depth=previewDepth??=new double[w*h];
+        Array.Clear(buf);Array.Fill(depth,double.NegativeInfinity);
+        var (sx,cx)=Math.SinCos(angle*Math.PI/180);
+        double scale=orbit.Scale;
         int r=(int)Math.Clamp(Math.Ceiling(scale*.6),2,11);
-        foreach(var v in points)
+        foreach(var v in orbit.Points)
         {
-            var (x,y,z)=Project(v);
-            int u=(int)Math.Round(w*.5+(x-(minX+maxX)*.5)*scale),t=(int)Math.Round(h*.5+(y-(minY+maxY)*.5)*scale);
+            double px=v.X-orbit.CenterX,py=v.Y-orbit.CenterY,forward=px*sx+py*cx;
+            double x=px*cx-py*sx,y=forward*ElevationSin-v.Z*ElevationCos,z=forward*ElevationCos+v.Z*ElevationSin;
+            int u=(int)Math.Round(w*.5+x*scale),t=(int)Math.Round(h*.5+(y-orbit.VerticalCenter)*scale);
             for(int j=-r;j<=r;j++)for(int i=-r;i<=r;i++)
             {
                 var dist=i*i+j*j;

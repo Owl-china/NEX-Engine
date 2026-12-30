@@ -105,6 +105,7 @@ public static class BuildTabCatalog
         new(null, BuildingCatalog.Airfield, ProductCatalog.BlackEagleType),
 #if NEX_BETA
         new(null, BuildingCatalog.WarFactory, ProductCatalog.NightHawkType),
+        new(null, BuildingCatalog.Airfield, ProductCatalog.RaptorType),
 #else
         new(null, BuildingCatalog.Airfield, ProductCatalog.NightHawkType),
 #endif

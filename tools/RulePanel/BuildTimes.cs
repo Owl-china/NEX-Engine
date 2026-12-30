@@ -49,10 +49,20 @@ static class BuildTimes
             f.AutoTime=automatic;
             f.Minimum=.1;f.Maximum=ProductionClock.Maximum;f.Tunable=true;
         }
+        var defaults=local[ProductionClock.Table];
+        var scale=Last(defaults,ProductionClock.ScaleKey);
+        foreach(var row in defaults)
+        {
+            bool factor=Store.Eq.Equals(row.Key,ProductionClock.ScaleKey);
+            row.Caption=factor?"工期倍率":(Catalog.Named(row.Key)??row.Key)+" · 基准秒数";
+            row.Minimum=factor?0:ProductionClock.Minimum;
+            row.Maximum=factor?100:ProductionClock.Maximum;
+        }
         var infantryCodes=origin["InfantryTypes"].Select(f=>f.Value).ToHashSet(Store.Eq);
         Func<float> Timer(string section,string code,float fallback,int catalogCost,bool building,bool variant=false)
         {
             var rows=origin[code].Concat(variant?local[Map("NexUnitSections",code)]:Enumerable.Empty<Field>()).Concat(local[section]).ToList();
+            var basis=Last(defaults,variant || code.Length==0 ? section : code);
             var price=Last(rows,"Cost");var factor=Last(rows,"BuildTimeMultiplier");var wall=Last(rows,"Wall");
             return ()=>{
                 float multiplier=building?(float)Number(factor?.Value,1,float.MaxValue):
@@ -62,6 +72,8 @@ static class BuildTimes
                 if(!On(Option("Enabled")) || !On(Option("ProductionTiming")) ||
                     !extended && (variant || !building && cost==0 || code.Length==0))
                     return building?fallback:fallback*multiplier;
+                float seconds=ProductionClock.TableSeconds(basis?.Value,scale?.Value);
+                if(seconds>0)return seconds;
                 if(extended && price==null)cost=catalogCost;
                 return Clock().Seconds(cost,multiplier,building&&On(wall?.Value,false),
                     infantry:!building && infantryCodes.Contains(code));

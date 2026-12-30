@@ -128,7 +128,9 @@
      </DockPanel>
      <DockPanel Grid.Row="1" Margin="13,0,13,9" x:Name="StageTools">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-       <Button Style="{StaticResource Slim}" x:Name="Actual" Content="实距" Click="ZoomClick" ToolTip="常用视距，1.37 倍"/>
+       <Button Style="{StaticResource Slim}" x:Name="NativeSize" Content="1×" Click="ZoomClick" ToolTip="游戏原始像素，单格 60 × 30，切换模型保持视距"/>
+       <Button Style="{StaticResource Slim}" x:Name="Actual" Margin="5,0,0,0" Content="1.37×" Click="ZoomClick" ToolTip="常用视距，单格 82.2 × 41.1"/>
+       <Button Style="{StaticResource Slim}" x:Name="CompareSize" Margin="5,0,0,0" Content="3.25×" Click="ZoomClick" ToolTip="五境前哨对照视距，单格 195 × 97.5"/>
        <Button Style="{StaticResource Slim}" x:Name="Near" Margin="5,0,0,0" Content="适应" Click="ZoomClick" ToolTip="用完整转向范围确定镜头大小"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -141,6 +143,9 @@
      <local:Stage Grid.Row="2" x:Name="Tank"/>
      <Border Grid.Row="2" x:Name="ModeBack" Background="#C616232E" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" CornerRadius="5" Padding="11,6" IsHitTestVisible="False">
       <TextBlock x:Name="Mode" FontSize="12.5" Foreground="#F2F6FA"/>
+     </Border>
+     <Border Grid.Row="2" x:Name="CameraPanel" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#D012202B" CornerRadius="5" Padding="10,6" Margin="12">
+      <TextBlock x:Name="CameraValue" FontSize="12" Foreground="#A9E5FA" Text="等距 30°" ToolTip="沿用游戏的 VXL 正交投影。格宽、格高按屏幕像素显示。"/>
      </Border>
      <Border Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Bottom" Background="#B514202A" CornerRadius="6" Padding="12,6" Margin="8" IsHitTestVisible="False">
       <TextBlock x:Name="Tip" Text="左右拖动旋转    ·    滚轮缩放" Foreground="#E4ECF2" FontSize="12"/>

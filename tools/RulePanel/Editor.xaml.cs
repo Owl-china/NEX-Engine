@@ -607,7 +607,7 @@ internal partial class Editor:Window
         var oldPrice=price.Key.Value;
         string auto=duration.Key.DefaultText;
         ((TextBox)price.Value).Text="2500";
-        if(duration.Key.DefaultText==auto || !seconds.Tag.ToString()!.Contains(duration.Key.DefaultText))throw new Exception("工期没有跟随造价");
+        if(duration.Key.DefaultText!=auto || !seconds.Tag.ToString()!.Contains(duration.Key.DefaultText))throw new Exception("灰熊的表定工期不应随造价改变");
         ((TextBox)price.Value).Text=oldPrice;
         seconds.Text="12.5";
         if(duration.Key.Value!="12.5" || !SupportsTrial(duration.Key))throw new Exception("建造时间编辑或实时支持失败");

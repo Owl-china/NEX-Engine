@@ -9,9 +9,9 @@ namespace Nex.Engine;
 /// <summary>
 /// 把一个 glTF/GLB 场景烘焙成等距精灵。
 ///
-/// 走的是和体素完全相同的投影与光照：
+/// 与体素使用同一组 2:1 正交相机轴。
 ///   横向 screenX = (x - y) · scale
-///   纵向 screenY = (x + y) · 0.5 · scale − z · scale
+///   纵向 screenY = (x + y) · 0.5 · scale − z · VoxelSprite.VerticalScale · scale
 ///   光照按 SceneLight 的直射 + 高光公式逐点算，再换算成亮度系数。
 /// 区别只在光栅化方式：体素是逐格画方块，这里是把三角形填进 z-buffer，
 /// 并用 2× 超采样把边缘磨平，所以导入的模型不会出现明显的锯齿。
@@ -29,6 +29,21 @@ public sealed partial class MeshModel
 
     /// <summary>等距投影的纵向压缩比，和体素烘焙保持一致。</summary>
     private const float Rise = 0.5f;
+    private const float Up = VoxelSprite.VerticalScale;
+    private const float EyeZ = 1f / Up;
+    internal static readonly Vector3 ViewDirection = Vector3.Normalize(new Vector3(1f, 1f, EyeZ));
+
+    // 先转到地图方向，再按 VXL 相机投影。深度轴同时垂直于两个屏幕轴。
+    internal static Vector3 ToView(float x, float y, float z)
+        => new(x - y, (x + y) * Rise - z * Up, x + y + z * EyeZ);
+
+    // 三角形内插的屏幕坐标和深度都已去掉画布偏移与像素缩放。
+    internal static Vector3 FromView(float sx, float sy, float depth)
+    {
+        float z = (depth - 2f * sy) / (2f * Up + EyeZ);
+        float mid = sy + Up * z;
+        return new Vector3(mid + sx * .5f, mid - sx * .5f, z);
+    }
 
     private readonly IReadOnlyList<MeshPart> _parts;
     private readonly float _centerX;
@@ -336,17 +351,20 @@ public sealed partial class MeshModel
         var rotatedX = cos * localX - sin * localY;
         var rotatedY = sin * localX + cos * localY;
 
-        Screen(rotatedX, rotatedY, localZ, scale, ground, out screenX, out screenY);
-        depth = rotatedX + rotatedY + localZ;
+        depth = Screen(rotatedX, rotatedY, localZ, scale, ground, out screenX, out screenY);
     }
 
-    private void Screen(float x, float y, float z, float scale, bool ground, out float sx, out float sy)
+    private float Screen(float x, float y, float z, float scale, bool ground, out float sx, out float sy)
     {
-        sx = (x-y) * scale;
-        sy = (x+y) * scale * Rise;
-        if (!ground) { sy -= z * scale; return; }
-        sx += Shading.ShadowShift.X * z * scale;
-        sy += Shading.ShadowShift.Y * z * scale;
+        var view = ToView(x, y, ground ? 0f : z);
+        sx = view.X * scale;
+        sy = view.Y * scale;
+        if (ground)
+        {
+            sx += Shading.ShadowShift.X * z * scale;
+            sy += Shading.ShadowShift.Y * z * scale;
+        }
+        return view.Z;
     }
 
     private void RasterizePart(MeshPart part, float cos, float sin, float scale,
@@ -384,10 +402,9 @@ public sealed partial class MeshModel
                 depths[i] = z;
                 continue;
             }
-            Screen(rotatedX[i], rotatedY[i], z, scale, ground, out screenX[i], out screenY[i]);
+            depths[i] = Screen(rotatedX[i], rotatedY[i], z, scale, ground, out screenX[i], out screenY[i]);
             screenX[i] -= left;
             screenY[i] -= top;
-            depths[i] = rotatedX[i] + rotatedY[i] + z;
 
             if (hasNormals && !ground)
             {
@@ -478,13 +495,17 @@ public sealed partial class MeshModel
                         var v = w0 * part.Uvs[i0 * 2 + 1] + w1 * part.Uvs[i1 * 2 + 1] + w2 * part.Uvs[i2 * 2 + 1];
                         if (material.Texture is { } texture)
                             SampleTexture(texture, u, v, out red, out green, out blue);
+                        float unlit = Shading.Mask is { } mask && material.Texture.HasValue
+                            ? ShadeMask(mask, u, v, ref red, ref green, ref blue) : 0f;
                         if (Shading.Surface is { } surface && bump != 0f && material.NormalTexture is { } map)
                         {
                             SampleTexture(map, u, v, out float mx, out float my, out float mz);
                             SampleTexture(surface, u, v, out float ao, out float roughness, out float metal);
+                            var color = new Vector3(red,green,blue);
                             light = SurfaceLight(part, i0, i1, i2, w0, w1, w2, cos, sin,
                                 new Vector3(mx, my, mz), bump, light, ao, roughness, metal,
-                                sunlight, (left + sampleX) / scale, (top + sampleY) / scale, pixelDepth);
+                                sunlight, (left + sampleX) / scale, (top + sampleY) / scale, pixelDepth, ref color, unlit);
+                            red=color.X;green=color.Y;blue=color.Z;
                         }
                         else if (bump != 0f && material.NormalTexture is { } normal)
                         {
@@ -492,8 +513,7 @@ public sealed partial class MeshModel
                             light = MappedLight(part, i0, i1, i2, w0, w1, w2, cos, sin,
                                 new Vector3(nx, ny, nz), bump, light);
                         }
-                        if (Shading.Mask is { } mask && material.Texture.HasValue)
-                            ShadeMask(mask, u, v, ref red, ref green, ref blue, ref light);
+                        light += (1f - light) * unlit;
                     }
 
                     var colorOffset = offset * 4;
@@ -600,7 +620,7 @@ public sealed partial class MeshModel
             : Math.Clamp(baseline + change, .28f, 1.18f);
     }
 
-    private void ShadeMask(DecodedImage mask, float u, float v, ref float red, ref float green, ref float blue, ref float light)
+    private float ShadeMask(DecodedImage mask, float u, float v, ref float red, ref float green, ref float blue)
     {
         SampleTexture(mask, u, v, out float team, out float unlit, out _);
         if (team > 0f && Shading.TeamRamp is { Length: > 0 } colors)
@@ -612,8 +632,7 @@ public sealed partial class MeshModel
             green += (swatch.Y - green) * team;
             blue += (swatch.Z - blue) * team;
         }
-        if (Shading.UnlitMask)
-            light += (1f - light) * unlit;
+        return Shading.UnlitMask ? unlit : 0f;
     }
 
     /// <summary>材质贴图采样（双线性 + 平铺），UV 越界按 REPEAT 处理。</summary>

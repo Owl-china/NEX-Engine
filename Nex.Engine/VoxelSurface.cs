@@ -11,7 +11,7 @@ namespace Nex.Engine;
 /// <summary>原始 VXL 的外表面。顶点保持在模型空间，视角和海浪变化无需重建几何。</summary>
 public sealed partial class VoxelSurface
 {
-    public const float Vertical = 1.2247f;
+    public const float Vertical = VoxelSprite.VerticalScale;
     private const int Levels = SceneLight.Sections;
     private readonly Vector3[] _vertices;
     private readonly (int Normal, int Color)[] _faces;

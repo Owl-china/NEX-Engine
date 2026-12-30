@@ -137,7 +137,7 @@ internal sealed class Rig
             var v=new Vector2(MathF.Max(MathF.Abs(e.minx-anchor.X),MathF.Abs(e.maxx-anchor.X)),
                 MathF.Max(MathF.Abs(e.miny-anchor.Y),MathF.Abs(e.maxy-anchor.Y)));
             radius=MathF.Max(radius,(v.Length()+(attached?Vector2.Distance(focus,center):0))*k);
-            maxZ=MathF.Max(maxZ,(e.maxz-b.GroundZ)*k);
+            maxZ=MathF.Max(maxZ,(e.maxz-b.GroundZ)*k*VoxelSprite.VerticalScale);
         }
         // Fit using the same orbit for every angle. Never fit a single cropped frame.
         float halfX=radius*1.414214f+3, halfY=radius*.707107f+maxZ*.5f+3;
@@ -168,7 +168,7 @@ internal sealed class Rig
         }
         VoxelRaster? floor=p.GroundShadow?model.RenderFootprint(unit.Body,angle,Cell):null;
         var bodyPoint=shift+new MeshPlacement(new Vector2(BodyBounds.CenterX,BodyBounds.CenterY)-focus).Screen(angle,k);
-        float up=HasSeat?(Seat!.Value.Z-b.GroundZ)*k:0;
+        float up=HasSeat?(Seat!.Value.Z-b.GroundZ)*k*VoxelSprite.VerticalScale:0;
         return new(layers.ToArray(),floor,shift,shift-new Vector2(0,up),bodyPoint,halfX,halfY,maxZ*.5f);
     }
     const float MaxHorizontal=.94f;

@@ -519,9 +519,9 @@
             <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" IsTabStop="False">
               <RepeatButton.Template><ControlTemplate><Grid Background="Transparent"><Border Height="4" Margin="0,0,-4,0" CornerRadius="2" Background="{local:StudioBrush SliderBar}"/></Grid></ControlTemplate></RepeatButton.Template>
             </RepeatButton></Track.DecreaseRepeatButton>
-            <Track.Thumb><Thumb Width="19" Height="20" Cursor="Hand">
+            <Track.Thumb><Thumb x:Name="Grip" Width="19" Height="20" Padding="3,3.5" Cursor="Hand">
               <Thumb.Template><ControlTemplate TargetType="Thumb">
-                <Grid Background="Transparent"><Ellipse x:Name="Knob" Width="13" Height="13" Fill="{local:StudioBrush SliderHandle}" Stroke="{local:StudioBrush SliderEdge}" StrokeThickness="1.5"/></Grid>
+                <Border Background="Transparent" Padding="{TemplateBinding Padding}"><Ellipse x:Name="Knob" Fill="{local:StudioBrush SliderHandle}" Stroke="{local:StudioBrush SliderEdge}" StrokeThickness="1.5"/></Border>
                 <ControlTemplate.Triggers>
                     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Knob" Property="Fill" Value="White"/><Setter TargetName="Knob" Property="Stroke" Value="{local:StudioBrush SliderHover}"/></Trigger>
                     <Trigger Property="IsDragging" Value="True"><Setter TargetName="Knob" Property="Fill" Value="{local:StudioBrush SliderFocus}"/></Trigger>
@@ -533,7 +533,15 @@
             </RepeatButton></Track.IncreaseRepeatButton>
           </Track>
         </Grid>
-        <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers>
+        <ControlTemplate.Triggers>
+          <Trigger Property="Tag" Value="ModelHeading">
+            <Setter TargetName="PART_Track" Property="Height" Value="36"/>
+            <Setter TargetName="Grip" Property="Width" Value="36"/>
+            <Setter TargetName="Grip" Property="Height" Value="36"/>
+            <Setter TargetName="Grip" Property="Padding" Value="6"/>
+          </Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter.Value></Setter>
   </Style>

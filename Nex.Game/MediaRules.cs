@@ -52,6 +52,7 @@ public sealed partial class Ra2Game
 
     // 共享 harv 操作的车型仍有独立的车体和部件，倒矿时才使用原版 UnloadingClass。
     private readonly Dictionary<string,string> _unloadModels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,string> _meshUnloadModels = new(StringComparer.OrdinalIgnoreCase);
 
     internal static string? UnloadModel(OriginalUnits data,string profile)
     {
@@ -62,11 +63,11 @@ public sealed partial class Ra2Game
     private string ModelTypeOf(Unit unit)
     {
         if(_campaign?.Model(unit) is {} model && _unitArts.ContainsKey(model))return model;
-        if(unit.Type!="harv" || unit.ProfileType==unit.Type || !_unitArts.ContainsKey(unit.ProfileType))
+        if(unit.Type!="harv" || !CanRenderMapUnit(unit.ProfileType))
             return unit.Type;
         if(!unit.IsDead && _unloadModels.TryGetValue(unit.ProfileType,out var empty) &&
             _world.HarvestStatusOf(unit) is {Phase:GameWorld.HarvestPhase.Unloading,Interrupted:false} &&
-            _world.HarvesterCargoOf(unit)>0 && _unitArts.ContainsKey(empty))
+            _world.HarvesterCargoOf(unit)>0 && CanRenderMapUnit(empty))
             return empty;
         return unit.ProfileType;
     }
@@ -82,6 +83,7 @@ public sealed partial class Ra2Game
         foreach(var u in _world.Units) wanted.Add(u.Type);
         // 矿厂赠车、战车工厂出车和地图预置都可能晚于加载。不能按玩家阵营推断车型。
         _unloadModels.Clear();
+        foreach(var (profile,empty) in _meshUnloadModels) _unloadModels[profile]=empty;
         if(OriginalUnits.Active is {} data && data.Sections.TryGetValue("NexUnitRoles",out var roles))
             foreach(var (profile,role) in roles)
             {

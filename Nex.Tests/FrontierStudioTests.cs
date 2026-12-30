@@ -442,8 +442,7 @@ internal static class FrontierStudioTests
                 {
                     var profile=OriginalUnits.Active.FindType(OriginalUnits.Active.Profile(p.UnitType,side))!;
                     if(profile==a)continue;
-                    times[profile.Section]=profile.SecondsOverride>0?profile.SecondsOverride:
-                        BattleRules.Active!.Seconds(profile.Cost!.Value,profile.BuildTimeMultiplier,infantry:profile.Family=="InfantryTypes");
+                    times[profile.Section]=p.SecondsFor(profile);
                 }
             }
             foreach(var b in BuildingCatalog.All)times[BattleRules.For(b.Type)?.Id??b.Type]=b.BuildSeconds;

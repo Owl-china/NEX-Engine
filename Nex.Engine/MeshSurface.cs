@@ -37,7 +37,7 @@ public sealed partial class MeshModel
 
     private float SurfaceLight(MeshPart part, int i0, int i1, int i2, float w0, float w1, float w2,
         float cos, float sin, Vector3 rgb, float strength, float fallback, float ao, float roughness, float metal,
-        SurfaceDepth? sunlight, float x, float y, float depth)
+        SurfaceDepth? sunlight, float x, float y, float depth, ref Vector3 color, float unlit)
     {
         if (!TryMappedNormal(part, i0, i1, i2, w0, w1, w2, rgb, strength,
             out var geom, out var p, out _)) return fallback;
@@ -46,18 +46,96 @@ public sealed partial class MeshModel
         float ambient = Shading.FillLight * (1f + Shading.SkyContrast * (sky - .5f))
             * (1f - Shading.OcclusionStrength * (1f - ao));
         float key = Math.Clamp(Vector3.Dot(n, Shading.Sun), 0f, 1f);
-        if (key <= 0f) return ambient;
-        if (sunlight != null)
+        float visible = 1f;
+        if (key > 0f && sunlight != null)
         {
             var normal = new Vector3(cos*geom.X - sin*geom.Y, sin*geom.X + cos*geom.Y, geom.Z);
-            key *= 1f - Shading.SelfShadow * sunlight.Occlusion(x, y, depth, normal);
+            visible -= Shading.SelfShadow * sunlight.Occlusion(x, y, depth, normal);
         }
+        if (Shading.NaturalLight)
+        {
+            if (unlit < 1f)
+                color = Vector3.Lerp(Daylight(Shading, color, n, key, visible, ao, roughness, metal),color,unlit);
+            return 1f;
+        }
+        if (key <= 0f) return ambient;
+        key *= visible;
         // 使用建筑光和斜俯视相机的半程向量。粗糙度控制高光宽度，金属度控制反射权重。
         float nh = Math.Clamp(Vector3.Dot(n, Shading.Half), 0f, 1f);
         float gloss = 1f - roughness;
         float exponent = 5f + 75f * gloss * gloss;
         float highlight = MathF.Pow(nh, exponent) * (.40f + .60f * metal) * (.55f + .45f * gloss);
         return ambient + key * (Shading.KeyLight + Shading.Gloss * highlight);
+    }
+
+
+// 贴图和显示缓冲为 sRGB，只有光能与反射在近似线性的色域中相加。
+    // 查找表在进图时只生成一遍，方向帧和调光器复用。
+    private static class SurfaceColor
+    {
+        const int Size=4096;
+        static readonly float[] In=Curve(false), Out=Curve(true);
+        static float[] Curve(bool encode)
+        {
+            var v=new float[Size+1];
+            for(int k=0;k<=Size;k++)
+            {
+                float x=k/(float)Size;
+                v[k]=encode ? (x<=.0031308f ? x*12.92f : 1.055f*MathF.Pow(x,1f/2.4f)-.055f)
+                            : (x<=.04045f ? x/12.92f : MathF.Pow((x+.055f)/1.055f,2.4f));
+            }
+            return v;
+        }
+        static int Key(float x) => (int)(Math.Clamp(x,0f,1f)*Size+.5f);
+        internal static Vector3 Linear(Vector3 c) => new(In[Key(c.X)],In[Key(c.Y)],In[Key(c.Z)]);
+        internal static Vector3 Display(Vector3 c)
+        {
+            // 只压缩接近过曝的亮部，沿同一比例保留所属色。
+            float peak=MathF.Max(c.X,MathF.Max(c.Y,c.Z));
+            if (peak>.74f)
+                c *= (1f-.0676f/(peak-.48f))/peak;
+            return new(Out[Key(c.X)],Out[Key(c.Y)],Out[Key(c.Z)]);
+        }
+    }
+
+    // 方向帧烘焙使用固定的正交视线。天空补光随法线方向变化，直射沿用建筑主光。
+    // GGX 分布使用 Smith 遮蔽，粗糙度下限和有限光源避免微小零件闪烁。
+    internal static Vector3 Daylight(MeshShading light,Vector3 color,Vector3 normal,
+        float cosine,float visible,float ao,float roughness,float metal)
+    {
+        var albedo=SurfaceColor.Linear(color);
+        float sky=Math.Clamp(normal.Z,-1f,1f);
+        float occlusion=1f-light.OcclusionStrength*(1f-ao);
+        float nv=Math.Clamp(Vector3.Dot(normal,ViewDirection),.045f,1f);
+        float r=Math.Clamp(roughness,.36f,1f);
+        float a2=r*r*r*r;
+        float gloss=light.Gloss;
+        float bounce=light.FillLight*light.FillLight*occlusion;
+        var ambient=Vector3.Lerp(new Vector3(1.025f,.985f,.925f),new Vector3(.845f,.946f,1.088f),sky*.5f+.5f);
+        var radiance=albedo*ambient*(bounce*(1f+sky*light.SkyContrast)*(1f-.46f*metal));
+
+        // 金属表面反射环境，粗糙表面看到更宽、更暗的天空。
+        float reflectedElevation=2f*nv*sky-ViewDirection.Z;
+        float horizon=Math.Clamp(.5f+reflectedElevation*(1.2f-.82f*r),0f,1f);
+        var env=Vector3.Lerp(new Vector3(.26f,.245f,.22f),new Vector3(.86f,.985f,1.19f),horizon);
+        var f0=Vector3.Lerp(new Vector3(.035f),albedo,metal);
+        radiance+=f0*env*(bounce*gloss*(1f-.56f*r)*(.36f+metal));
+        if (cosine>0f && visible>0f)
+        {
+            float nh=Math.Clamp(Vector3.Dot(normal,light.Half),0,1);
+            float vh=Math.Clamp(Vector3.Dot(ViewDirection,light.Half),0,1);
+            float g=1f-vh;
+            var fr=f0+(Vector3.One-f0)*(g*g*g*g*g);
+            float d=1f+(a2-1f)*nh*nh;
+            float smith=.5f/(cosine*MathF.Sqrt(a2+(1f-a2)*nv*nv)+nv*MathF.Sqrt(a2+(1f-a2)*cosine*cosine));
+            float reflection=a2*smith/(d*d);
+            reflection/=1f+.092f*reflection;
+            var diffuse=albedo*(1f-metal)*(Vector3.One-fr);
+            var specular=fr*(reflection*gloss);
+            var sunlight=new Vector3(1.04f,1f,.938f)*(light.KeyLight*light.KeyLight*cosine*visible);
+            radiance+=(diffuse+specular)*sunlight;
+        }
+        return SurfaceColor.Display(radiance);
     }
 
     // 与建筑一致的太阳投影。屏幕投影的精确逆变换还原表面点，斜率补偿减少亮面自遮挡。
@@ -81,9 +159,10 @@ public sealed partial class MeshModel
 
         public float Occlusion(float sx, float sy, float depth, Vector3 normal)
         {
-            float z = (depth - 2f * sy) / 3f;
-            float u = (sy + z + sx * .5f + Slope.X*z) * Scale + Center;
-            float v = (sy + z - sx * .5f + Slope.Y*z) * Scale + Center;
+            var point = FromView(sx, sy, depth);
+            float z = point.Z;
+            float u = (point.X + Slope.X*z) * Scale + Center;
+            float v = (point.Y + Slope.Y*z) * Scale + Center;
             int x = (int)u, y = (int)v;
             if (x < 1 || y < 1 || x >= Side-1 || y >= Side-1) return 0;
             float den = normal.Z - Slope.X*normal.X - Slope.Y*normal.Y;

@@ -164,6 +164,10 @@ internal static class CommandInterfaceTests
         t.Check(Math.Abs(rotating.Longitude)==180&&rotating.Latitude==30,"镜头跨日期变更线走短弧");
         rotating.Update(new OpsCanvas(no,1440,810),no,.4f,true,false,1,false);
         t.Check(rotating.Longitude==-179&&rotating.Latitude==55,"在配置的锁定时间到达选定战区");
+        var baseChapter=new CampaignRoutes.Group(CampaignRoutes.Chapter.Base,0,12);
+        var dlc=new CampaignRoutes.Group(CampaignRoutes.Chapter.Expansion,12,7);
+        var training=new CampaignRoutes.Group(CampaignRoutes.Chapter.Training,19,2);
+        CampaignRoutes.Group[] alliedChapters=[baseChapter,dlc,training],sovietChapters=[baseChapter,dlc];
         var keys=new OpsKeys();
         foreach(var (w,h) in new[]{(1440,810),(1280,1024),(1024,768),(2560,1080),(1920,1080)})
         {
@@ -186,15 +190,42 @@ internal static class CommandInterfaceTests
                     l.Narrative.Y+l.Narrative.H<l.Difficulty(0).Y&&
                     l.Difficulty(3).X+l.Difficulty(3).W<=l.Deploy.X+l.Deploy.W &&
                     l.Deploy.Y+l.Deploy.H<l.Brief.Y+l.Brief.H,"地图、简报、部署互不压盖");
-                bool fit=true;
-                foreach(var (group,count) in new[]{(0,12),(1,7),(2,2)})
-                    for(int j=0;j<count;j++)
+                foreach(var chapters in new[]{alliedChapters,sovietChapters})
+                {
+                    var route=l.Routes(chapters);
+                    bool fit=true;
+                    for(int group=0;group<chapters.Length;group++)
                     {
-                        var cell=l.Slot(group,j);
-                        fit&=cell.X>=l.Directory.X&&cell.X+cell.W<=l.Directory.X+l.Directory.W+.01f&&
-                            cell.Y+cell.H<=l.RouteCaption.Y;
+                        var b=route.Chapter(group);
+                        for(int j=0;j<chapters[group].Count;j++)
+                        {
+                            var cell=route.Slot(group,j);
+                            fit&=cell.X>=l.Directory.X&&cell.X+cell.W<=l.Directory.X+l.Directory.W+.01f&&
+                                cell.Y>=b.Y+b.H&&cell.Y+cell.H<l.RouteCaption.Y&&cell.H>=36&&
+                                (group==chapters.Length-1||cell.Y+cell.H<route.Chapter(group+1).Y);
+                            var cursor=new InputState{MouseX=(int)(cell.Mid*g.S),MouseY=(int)((cell.Y+cell.H*.5f)*g.S)};
+                            t.Equal(chapters[group].Start+j,route.Hit(new OpsCanvas(cursor,w,h)),
+                                "关卡编号与实际点击命中一致");
+                            if(j>0)
+                            {
+                                var before=route.Slot(group,j-1);
+                                fit&=cell.Y>before.Y||cell.Y==before.Y&&cell.X>=before.X+before.W-.01f;
+                            }
+                        }
                     }
-                t.Check(fit,"三章全部关卡布局在可点按范围");
+                    t.Check(fit&&route.Slot(1,6).Y==route.Slot(1,5).Y&&
+                        route.Slot(0,11).Y>route.Slot(0,7).Y,"逐行从左向右，资料片第七关与第五、第六关同排");
+                    var slot=route.Slot(0,0);
+                    int seam=(int)MathF.Round((slot.X+slot.W)*g.S);
+                    var aimTip=new InputState{MouseX=seam+1,MouseY=(int)((slot.Y+slot.H*.5f)*g.S)};
+                    var aimCorner=new InputState{MouseX=seam-1,MouseY=(int)(slot.Y*g.S)+2};
+                    t.Check(route.Hit(new(aimTip,w,h))==0&&route.Hit(new(aimCorner,w,h))==1,
+                        "箭尖与相邻缺角按斜边命中");
+                    var lastCell=route.Slot(chapters.Length-1,chapters[^1].Count-1);
+                    t.Check(MathF.Abs(l.RouteCaption.Y-lastCell.Y-lastCell.H-13)<.05f&&
+                        MathF.Abs(lastCell.X+lastCell.W-l.Directory.X-l.Directory.W)<.05f,
+                        "两个阵营都排满关卡区，末行贴齐右沿");
+                }
             }
             var home=OrbitalConsole.HomeFrame(g);
             var prev=home;
@@ -370,7 +401,18 @@ internal static class CommandInterfaceTests
         }
         if(missions.Count==40 && System.Linq.Enumerable.Any(missions,m=>m.Mission?.Scenario=="ALL07SMD.MAP"))
         {
-            Click(screen.Slot(1,6));
+            var allied=screen.Routes(alliedChapters);
+            var soviet=screen.Routes(sovietChapters);
+            for(int group=0;group<alliedChapters.Length;group++)
+            {
+                for(int i=0;i<alliedChapters[group].Count;i++)
+                {
+                    Click(allied.Slot(group,i));
+                    t.Check(campaign.SelectedMap?.Mission?.Scenario is {} code&&
+                        code.StartsWith(group==2?"TRN":"ALL",StringComparison.OrdinalIgnoreCase),"盟军选关与训练章命中正确");
+                }
+            }
+            Click(allied.Slot(1,6));
             var chosen=campaign.SelectedMap;
             t.Check(campaign.RouteSize==21&&chosen?.Mission?.Scenario=="ALL07SMD.MAP"&&
                 campaign.SelectedFaction==Nex.Core.Faction.Allied,"盟军原版和资料片共 19 关，加 2 关训练，资料片第七关为脑死");
@@ -385,7 +427,7 @@ internal static class CommandInterfaceTests
             foreach(var (group,count) in new[]{(0,12),(1,7)})
                 for(int i=0;i<count;i++)
                 {
-                    Click(screen.Slot(group,i));
+                    Click(soviet.Slot(group,i));
                     t.Check(campaign.SelectedMap?.Mission?.Scenario.StartsWith("SOV",StringComparison.Ordinal)==true,
                         "苏军路线不混入盟军关卡");
                 }

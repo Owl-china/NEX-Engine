@@ -54,7 +54,7 @@ public partial class MainWindow
             if(closing)return;
             ClearCache();rig=next.r;current=next.p;
             pose=new Pose();turret=false;
-            Tank.EndDrag();Tank.Close=true;Tank.Magnification=1;
+            Tank.EndDrag();Tank.Magnification=1;
             Tank.Update(next.frame);Cache((current,pose),next.frame);
             lib.State.Last=rig.Asset;lib.State.Hidden.RemoveAll(p=>string.Equals(p,rig.Asset,StringComparison.OrdinalIgnoreCase));
             if(compact){hideSide=true;Resize();}

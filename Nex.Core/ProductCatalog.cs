@@ -45,7 +45,8 @@ public sealed record ProductDefinition(
         float seconds=actor?.SecondsOverride ?? 0;
         if(BattleRules.Active is {Timing:true} rules && cost>0 &&
             (actor is {Cost:>0,Variant:false} || rules.CatalogCostTiming))
-            return rules.Seconds(cost,multiplier,false,power,factories,seconds,infantry:actor?.Family=="InfantryTypes");
+            return rules.Seconds(cost,multiplier,false,power,factories,
+                rules.BaseSeconds(actor?.Id??UnitType,seconds),infantry:actor?.Family=="InfantryTypes");
         return seconds>0 ? seconds : baseSeconds*multiplier;
     }
     public int Cost
@@ -83,6 +84,8 @@ public static class ProductCatalog
     public const string CarrierBlackEagleType = "beag_cv";
 
 #if NEX_BETA
+    public const string RaptorType = "f22";
+
     // ── 苏军单位类型名（β：苏军建造栏的条目，前置见各产品定义）──────────────
     public const string ConscriptType = "cons";
     public const string FlakTrooperType = "flakt";
@@ -192,6 +195,10 @@ public static class ProductCatalog
 
     public static readonly ProductDefinition BlackEagle =
         new(BlackEagleType, BuildingCatalog.Airfield, 1200, 12f);
+#if NEX_BETA
+    public static readonly ProductDefinition Raptor =
+        new(RaptorType, BuildingCatalog.Airfield, 1800, 18f);
+#endif
 
     /// <summary>夜莺直升机（原版 SHAD）：由空军指挥部生产，造价 1000，低空机枪支援。</summary>
     public static readonly ProductDefinition NightHawk =
@@ -337,6 +344,7 @@ public static class ProductCatalog
         LandingCraft,
         Destroyer, Aegis, Carrier, Submarine, Intruder, BlackEagle, NightHawk, CarrierIntruder, CarrierBlackEagle,
 #if NEX_BETA
+        Raptor,
         Conscript, FlakTrooper, TeslaTrooper, CrazyIvan, Desolator, Terrorist, Boris, Lunar,
         AttackDog, GuardianGi, Rocketeer, Spy, Seal, Tanya, ChronoLegion, ChronoCommando,
         PsiTrooper, Sniper, ChronoIvan,
@@ -373,6 +381,7 @@ public static class ProductCatalog
     {
         Intruder, BlackEagle, NightHawk, CarrierIntruder, CarrierBlackEagle,
 #if NEX_BETA
+        Raptor,
         Kirov, SiegeChopper, Hind, SpyPlane,
 #endif
     };
