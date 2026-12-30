@@ -59,6 +59,18 @@ for fname in [base_name+'.blend']+[base_name+n+s+'.glb'for n in ('','_CMON')for 
         group=bpy.data.node_groups['Hull   /   所属色']
         assert group.nodes['Livery'].outputs[0].default_value==1.
         h['Allied_Blue']=0.;h.update_tag()
+        if chrono:
+            from field import POWER
+            tree=bpy.data.materials['Cab   |   Field finish'].node_tree
+            ctrl=next(n for n in tree.nodes if n.label.startswith('Chrono_Glow'))
+            level=[]
+            for q in [0.,.5,1.5,1.]:
+                h['Chrono_Glow']=q;h.update_tag();bpy.context.view_layer.update()
+                assert abs(ctrl.inputs[4].default_value-POWER*q)<.0001
+                assert ctrl.inputs[3].default_value==POWER
+                level.append(ctrl.inputs[4].default_value)
+            assert bpy.context.scene.compositing_node_group is not None
+            report['Chrono_Glow']=level
     else:
         bpy.ops.import_scene.gltf(filepath=str(path),merge_vertices=False)
     bpy.context.view_layer.update()

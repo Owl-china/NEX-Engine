@@ -34,6 +34,9 @@ else:
         args.remove('sun')
         sun.rotation_euler=Vector((.645,-.491,1.031)).to_track_quat('Z','Y').to_euler()
         sun.data.energy=4.705
+if chrono:
+    import corona
+    corona.install(s)
 for ob in s.objects:
     if ob not in before and (ob.type in ('LIGHT','CAMERA') or ob.name=='Studio ground') and rig not in ob.users_collection:
         for co in list(ob.users_collection):co.objects.unlink(ob)

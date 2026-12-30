@@ -35,6 +35,7 @@ def produce(job,stop,run):
     blender('assemble','final')
     blender('meshcheck','geo')
     blender('rig_audit')
+    if job.get('head')=='c062':blender('headfit')
     if stop=='shape':return
     for atlas in ATLAS:
         blender('ao',atlas)
@@ -42,11 +43,16 @@ def produce(job,stop,run):
     if stop=='maps':return
     blender('pbr','export','save')
     run(job,'delivery_glb')
-    blender('stage','3328','86','rim','!drive:Chrono_Miner','save','!front:Front','blue',
-            '!drive:Allied','tip','!rear:Discharge_Blue')
-    blender('stage','2960','78','!quarter:Rear','!high:Overhead','tip','!tipview:Discharge','!rear:Tip_Rear')
-    blender('stage','2224','62','rim','!drill:Drum','!hub:Ring','!tracks:Tracks',
-            '!ram:Lift','!detail:Badge','!bed:Hopper','!head:Cab','tip','!ram:Lift_Raised')
+    if job.get('head')=='c062':
+        blender('stage','3200','78','rim','!drive:Chrono_Miner','save','!headon:Front_Shell',
+                '!shield:Chronosphere','!front:Front','blue','!drive:Allied','tip','!rear:Unload_Blue')
+        blender('stage','2240','60','rim','!bearing:Nodes','!head:Pickup','tip','!tipview:Unload')
+    else:
+        blender('stage','3328','86','rim','!drive:Chrono_Miner','save','!front:Front','blue',
+                '!drive:Allied','tip','!rear:Discharge_Blue')
+        blender('stage','2960','78','!quarter:Rear','!high:Overhead','tip','!tipview:Discharge','!rear:Tip_Rear')
+        blender('stage','2224','62','rim','!drill:Drum','!hub:Ring','!tracks:Tracks',
+                '!ram:Lift','!detail:Badge','!bed:Hopper','!head:Cab','tip','!ram:Lift_Raised')
     if stop=='export':return
     blender('roundtrip')
     blender('meshcheck','final')

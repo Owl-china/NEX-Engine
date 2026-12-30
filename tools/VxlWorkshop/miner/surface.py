@@ -7,7 +7,8 @@ tags=['Pack | Crest','Pack | Cheek','Pack | Slope','Skip | Doors','Skip | Side r
       'Arm | Cheek','Arm | Yoke','Roll | Rim','Wheel | Dish','Track | Shoe',
       'Halo | Node','Carrier | Pivot','Skip | Body','Skip | Liners','Skip | Bridge',
       'Chassis | Transom','Cab | Brow','Cab | Roof','Track | Guard','Pack | Catwalk',
-      'Axle | Swing','Skip | Rail','Lift |','Rod |','Cab | Sensor']
+      'Axle | Swing','Skip | Rail','Lift |','Rod |','Cab | Sensor','Cab | Reactor','Cab | Field bus',
+      'Cab | Field ball','Cab | Shutter guides']
 stencils=['M-03','03','03-271','CAUTION','OIL','01','02','03A','LIFT','NO STEP','AUX','MAX','24V','C-3','12t']
 
 def make_block(N,part,lut,plane,aos,aowide,edg,scr,fine,mid,broad,fleck,vn,colors,inks,base,orm,emis,mask,heightmap):
@@ -41,9 +42,9 @@ def make_block(N,part,lut,plane,aos,aowide,edg,scr,fine,mid,broad,fleck,vn,color
         paint=team|rolled|hopper|(I==111)|(I==117)
         rawpan=(I==133)|(I==134)
         badge=(I>=122)&(I<=125)
-        glass=(I==140)|(I==141)
+        glass=(I==140)|(I==141)|(I==148)
         lens=(I==105)|(I==114)
-        lamp=(I==112)|(I==113)|(I==115)|(I==116)|(I==145)
+        lamp=(I==112)|(I==113)|(I==115)|(I==116)|(I==145)|(I==146)|(I==147)
         ceramic=(I==142)|(I==143)
         dark=I==62
         protected=glass|lens|lamp|dark
@@ -187,14 +188,18 @@ def make_block(N,part,lut,plane,aos,aowide,edg,scr,fine,mid,broad,fleck,vn,color
             c[idx==0]=25;base[sl,:,ch]=cv(c)
             bit=emis[sl,:,ch]
             for id0,rgb in [(112,[231,212,169]),(113,[126,21,9]),(115,[182,198,223]),
-                            (116,[151,79,21]),(145,[73,178,241])]:
+                            (116,[151,79,21]),(145,[73,178,241]),(146,[43,173,251]),(147,[146,218,255])]:
                 take=I==id0;bit[take]=cv(rgb[ch]*(.811+.137*ripple[take]+.091*recessed[take]))
+
         mask[sl]=cv(255*team*(1-ink)*(1-chips)*(1-.81*primer)*(1-rust)*(1-dust)**1.87*(1-muddy))
         h=.031*micro+.023*grit+.04*medium+.017*streak-.161*sc-.114*chips+.13*rust+.049*ink+.182*muddy+.044*grit_patch
         h+=.052*pit*paint-.143*pit*touch+.03*runoff+.059*polished+.061*primer-.139*chipspot*paint+.063*oxide
         h+=(I==117)*.194*grip-.116*slip
         h[protected|(idx==0)]=0.;h[lamp]=.054*ripple[lamp]
         h[glass]=.003*grit[glass]+.014*film[glass]
+        if chrono and part=='Cab':
+            from field import build_field
+            build_field(I,K,(u,v,w),(nx,ny,nz),base[sl],orm[sl],emis[sl],h)
         heightmap[sl]=h
     return block
 bake_maps(sys.argv[-1],make_block,stencils,tags,'03')
