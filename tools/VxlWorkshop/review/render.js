@@ -93,7 +93,7 @@ function createRenderer(canvas) {
     out vec4 pixel;
     uniform sampler2D baseTex,blueTex,normTex,ormTex,emTex;
     uniform vec3 eye,dir,sun;
-    uniform float ortho,livery,bump,glow,picked;
+    uniform float ortho,livery,bump,glow,picked,charge;
     uniform int mode;
     const float pi=3.14159265;
     vec3 direct(vec3 N,vec3 V,vec3 L,vec3 base,vec3 f0,float a,float metal,vec3 power) {
@@ -125,7 +125,16 @@ function createRenderer(canvas) {
       vec3 b1=texture(blueTex,tc).rgb;
       vec3 base=mix(b0,b1,livery);
       vec3 orm=texture(ormTex,tc).rgb;
-      vec3 emission=texture(emTex,tc).rgb*glow;
+      vec3 texLight=texture(emTex,tc).rgb;
+      vec3 emission=texLight*glow;
+      if(charge>=0. && glow>1.){
+        // Roll the bright blue shoulders toward ice-white under this viewer's
+        // compact film curve. Do not scale the field vehicle's running lights.
+        float isCore=clamp((texLight.b-.056)/.097,0.,1.);
+        vec3 adapted=vec3(.53*emission.r+.099*emission.b,
+                          .38*emission.g+.091*emission.b,emission.b);
+        emission=mix(emission,adapted*charge,isCore);
+      }
       float ao=mix(.22,1.,orm.r),rough=clamp(orm.g,.18,.97),metal=orm.b;
       vec3 geom=normalize(n);
       vec3 tangent=normalize(t-dot(geom,t)*geom);
@@ -383,6 +392,7 @@ function createRenderer(canvas) {
     paint.num('ortho',ortho?1:0)
     paint.num('livery',s.mode===3?(s.sourcePaint===2?1:0):s.blue)
     paint.int('mode',s.mode)
+    paint.num('charge',a.head==='c062'?(s.pose.energy??100)/100:-1)
     const ids=['baseTex','blueTex','normTex','ormTex','emTex','shadowTex']
     ids.forEach((name,i)=>paint.int(name,i))
     let active

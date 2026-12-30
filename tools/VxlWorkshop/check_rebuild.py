@@ -37,6 +37,8 @@ def check(a,b):
         raise ValueError('Compare matching builds only.')
     if a.resolve()==b.resolve():
         raise ValueError('Choose an independent build for verification.')
+    if left.get('head','glass')!=right.get('head','glass'):
+        raise ValueError('Different front modules.')
     profiles=(unit,'raised') if unit=='miner' else (unit,)
     data={'unit':unit,'edition':version,'oriented_mesh_sha256':{},'records':[]}
     def same(label):

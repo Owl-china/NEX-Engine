@@ -8,11 +8,15 @@ public sealed partial class Unit
 {
     // Only explicitly selected vehicles allocate state. The steering, velocity and
     // suspension are ordinary propulsion, independent of wind, slip and sea current.
-    private readonly DriveState? _drive;
+    private DriveState? _drive;
     internal bool HasDrive => _drive != null;
     private bool RequiresPivot => _drive?.Profile.Pivot == true && !IsNaval;
     internal float DriveSpeed => _drive?.Speed ?? 0;
-    public float DrivePitch => _drive?.Pitch ?? 0;
+    public float DrivePitch => _drive is {} d ? d.Pitch + d.Compression * d.Profile.DriftPitch : 0;
+    public float DriveDip => _drive is {} d ? d.Compression * d.Profile.DriftDip : 0;
+    public Vector2 HoverVelocity => IsHovering && _drive is { Profile.Drift: > 0 } d ? d.Velocity : default;
+    private bool Gliding => IsHovering && !_sidestepping && !RequiresPivot &&
+        _drive is { Before: > 0, Profile.Drift: > 0, Velocity: var v } && v != Vector2.Zero;
     internal bool HoldsAltitude => _drive?.Profile.Float == true;
     public float DriveBob(float time) =>
         _drive?.Profile is { BobHeight: > 0 } p && IsAirborne && !IsLanding && !IsDead
@@ -20,7 +24,8 @@ public sealed partial class Unit
 
     private sealed class DriveState(DriveProfile profile)
     {
-        internal readonly DriveProfile Profile = profile;
+        internal DriveProfile Profile = profile;
+        internal float Compression, TurnLoad;
         internal float Speed, Yaw, Pitch, PitchRate, LastStep;
         internal Vector2 Velocity, Remainder;
         internal Vector2? LastAim;
@@ -31,7 +36,7 @@ public sealed partial class Unit
 
         internal void Reset()
         {
-            Speed = Before = Yaw = LastStep = Pitch = PitchRate = 0;
+            Speed = Before = Yaw = LastStep = Pitch = PitchRate = Compression = TurnLoad = 0;
             Extending = Sliding = Propelled = Steered = KeepSpeed = false;
             LastTravelHeading = 0;
             Velocity = Remainder = default;
@@ -41,6 +46,7 @@ public sealed partial class Unit
         internal void Begin()
         {
             Before = Speed;
+            TurnLoad = 0;
             Propelled = Steered = KeepSpeed = false;
         }
 
@@ -55,6 +61,11 @@ public sealed partial class Unit
         internal void End(float rated, float dt)
         {
             if (!Steered) Yaw = 0;
+            if (TurnLoad > 0 || Compression > 0)
+            {
+                Compression = float.Lerp(Compression, TurnLoad, MotionKinematics.Response(dt, Profile.DriftResponse));
+                if (TurnLoad == 0 && Compression < .00001f) Compression = 0;
+            }
             if (!Propelled)
             {
                 // A stationary pivot never contributes displacement. A small one
@@ -85,7 +96,11 @@ public sealed partial class Unit
         }
     }
 
-    internal void ReleaseDrive() => _drive?.Reset();
+    internal void ReleaseDrive()
+    {
+        _drive?.Reset();
+        _reversal = null;
+    }
 
     // A speed cap is not evidence of progress. A turn or a slow acceleration is
     // expected to cover little ground, a rejected displacement must still count.
@@ -115,11 +130,11 @@ public sealed partial class Unit
         if (RequiresPivot) d.LastTravelHeading = _bodyAngle;
         float run = distance;
         float horizon = cap * (.5f * (d.Profile.Braking + d.Profile.Acceleration) + dt);
-        if (run < horizon && _pathIndex < _path.Count)
+        if (run <= horizon && _pathIndex < _path.Count)
         {
             var point = _path[_pathIndex];
             float incoming = RequiresPivot ? d.LastTravelHeading : bearing;
-            for (int i = _pathIndex + 1; i < _path.Count && run < horizon; i++)
+            for (int i = _pathIndex + 1; i < _path.Count && run <= horizon; i++)
             {
                 var next = _path[i];
                 float x = next.X - point.X, y = next.Y - point.Y;
@@ -131,7 +146,7 @@ public sealed partial class Unit
                     if (turn > .0015f && !d.Profile.KeepsSpeed(turn)) break;
                     incoming = outgoing;
                 }
-                else if (turn > _rollingAngle) break;
+                else if (turn > _rollingAngle && !(IsHovering && d.Profile.Drift > 0)) break;
                 run += MathF.Sqrt(x * x + y * y);
                 point = next;
             }

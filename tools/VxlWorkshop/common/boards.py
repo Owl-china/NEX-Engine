@@ -80,7 +80,7 @@ def board(role,subtitle,profile,assembly):
     canvas=Image.new('RGB',(3720,2186),'#11181e')
     d=ImageDraw.Draw(canvas)
     gold='#f4b361';gray='#b0c4cd';mint='#7ad9c5';white='#faf8f0'
-    filename='Chrono_Miner_01' if miner else __import__('variants').grizzly_id(cfg)
+    filename=__import__('variants').miner_id(cfg) if miner else __import__('variants').grizzly_id(cfg)
     tx(d,(68,38),'NEX    /    VXL WORKSHOP     +     '+filename.upper(),31,gold,2)
     tx(d,(65,93),f'{name}    /    {subtitle}',63,white,1)
     tx(d,(3650,126),spec['stem']+'    /    '+('DISCHARGE' if role=='CMON' else 'TRAVEL' if role=='CMIN' else role.upper())+'       •       32,221   VIEWS',33,gray,2,'ra')

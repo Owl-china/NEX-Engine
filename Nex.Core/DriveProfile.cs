@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace Nex.Core;
 
 // Profiles are keyed by runtime type. A variant copying its parent unit's section
-// never opts in implicitly. A live unit keeps the snapshot it was spawned with.
+// never opts in implicitly. Only a Studio trial can rebind a live aircraft.
 internal sealed class DriveProfile
 {
     internal readonly float Acceleration, Braking;
@@ -13,16 +13,20 @@ internal sealed class DriveProfile
     internal readonly float TrackTolerance, KeepSpeedAngle;
     internal readonly float StartPitch, BrakePitch, CruisePitch, Suspension;
     internal readonly float SlideDistance, SlideFactor, SlideBank, RollIn, Drift;
-    internal readonly float BobHeight, BobPeriod;
+    internal readonly float BobHeight, BobPeriod, DriftDip, DriftPitch, DriftResponse;
     internal readonly FlightTuning? Flight;
 
     internal static DriveProfile? Read(Dictionary<string, Dictionary<string, string>> sections,
         string type, bool aircraft)
     {
         if (!sections.TryGetValue("NexDrive", out var master) ||
-            !UnitRules.TryParseFlag(master, "Enabled", out var enabled) || !enabled ||
-            !sections.TryGetValue("Drive." + type, out var settings) ||
-            !UnitRules.TryParseFlag(settings, "Enabled", out var use) || !use) return null;
+            !UnitRules.TryParseFlag(master, "Enabled", out var enabled) || !enabled) return null;
+        // A local section always wins, even an explicit opt-out. One level only.
+        if (!sections.TryGetValue("Drive." + type, out var settings) &&
+            (aircraft || !sections.TryGetValue("DriveBindings", out var links) ||
+             !links.TryGetValue(type, out var source) ||
+             !sections.TryGetValue("Drive." + source, out settings))) return null;
+        if (!UnitRules.TryParseFlag(settings, "Enabled", out var use) || !use) return null;
         float keep = UnitRules.TryFloat(master, "GroundKeepSpeedDegrees", out var degrees) &&
             degrees is > 0 and <= 180 ? degrees * (MathF.PI / 180) : 0;
         return new DriveProfile(settings, aircraft, keep);
@@ -38,8 +42,9 @@ internal sealed class DriveProfile
         float Number(string key, float min, float max, float fallback = 0) =>
             UnitRules.TryFloat(settings, key, out float value) && value >= min && value <= max ? value : fallback;
         float Pitch(string key) => Number(key, -15, 15) * (MathF.PI / 180);
-        Acceleration = Number("AccelerationSeconds", 0, 30);
-        Braking = Number("BrakeSeconds", 0, 30);
+        float Drive(string key) => FlightDriveTuning.Read(settings, key);
+        Acceleration = Drive("AccelerationSeconds");
+        Braking = Drive("BrakeSeconds");
         Pivot = !aircraft && Flag("StopToTurn");
         KeepSpeedAngle = Pivot ? keep : 0;
         TrackTolerance = Number("TrackTolerance", 0, 30) * (MathF.PI / 180);
@@ -47,17 +52,24 @@ internal sealed class DriveProfile
         BrakePitch = Pitch("BrakePitch");
         CruisePitch = Pitch("CruisePitch");
         Suspension = Number("SuspensionSeconds", .1f, 2, .32f);
-        if (!aircraft) return;
+        if (!aircraft)
+        {
+            Drift = Drive("DriftSeconds");
+            DriftDip = Number("DriftDip", 0, Unit.HoverHeight);
+            DriftPitch = Pitch("DriftPitch");
+            DriftResponse = Number("DriftResponseSeconds", 0, 2, .1f);
+            return;
+        }
 
         Flight = new FlightTuning(settings);
         Float = Flag("HoldPosition");
-        SlideDistance = Number("SlideDistance", 0, 12);
-        SlideFactor = Number("SlideSpeed", .05f, 1, .5f);
-        SlideBank = Number("SlideBank", 0, 45) * (MathF.PI / 180);
-        RollIn = Number("TurnRampSeconds", 0, 5);
-        Drift = Number("DriftSeconds", 0, 5);
-        BobHeight = Number("BobHeight", 0, .5f);
-        BobPeriod = Number("BobPeriod", .5f, 30, 5);
+        SlideDistance = Drive("SlideDistance");
+        SlideFactor = Drive("SlideSpeed");
+        SlideBank = Drive("SlideBank") * (MathF.PI / 180);
+        RollIn = Drive("TurnRampSeconds");
+        Drift = Drive("DriftSeconds");
+        BobHeight = Drive("BobHeight");
+        BobPeriod = Drive("BobPeriod");
     }
 }
 #endif

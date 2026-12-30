@@ -16,7 +16,8 @@ def weight(factor,name,d):
     if 'Track | Pin' in name:factor*=.78
     return factor
 def describe(scene,base):
-    scene['revision']='CMIN   /   01'
+    scene['revision']=base_name
+    if chrono:scene['front']='C062 / GACSPH · stationary, deployed shell. Vehicle adaptation.'
     scene['registration']='Raw matrices recorded in History. Common lower tread plane. CMON validated separately.'
     scene['paint']='unittem.pal / CMIN painted bands 23, 26, 28 / lenses fixed'
     base['guide']='Move Hull. Hopper, Rotor and the two halves of the lift have individual axes.'

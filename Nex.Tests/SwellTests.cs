@@ -120,6 +120,11 @@ internal static class SwellTests
             "悬浮单位驶离后双股尾迹继续扩散");
         field.Begin(5,water);
         t.Check(field.TileCount==0,"气垫余波自行消退");
+        field.Hover(pos,0,hull,2.6f,5,true,true,new Vector2(0,2.6f));
+        field.Begin(5.6f,water);
+        float stern=pos.X-hull.Length*.82f;
+        t.Check(field.At(stern-.8f,pos.Y).Foam>.15f && field.At(stern+.8f,pos.Y).Foam>.15f &&
+            field.At(stern,pos.Y+.8f).Foam<.05f,"艇首仍朝前时，漂移尾迹按实际侧移方向向两侧扩散");
     }
 
     public static void Run(TestRunner t)

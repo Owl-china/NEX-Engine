@@ -23,6 +23,11 @@ internal sealed class OperationsTerrain
     private readonly Vector3[] road=new Vector3[9];
     private readonly float[] waveX=new float[Stride],waveY=new float[Rows+1];
     private static readonly Lazy<OperationsTerrain> Instance=new(()=>new OperationsTerrain());
+    // Upload only after the worker has published the full terrain. Never wait on a menu frame.
+    internal static void UploadIfReady()
+    {
+        if(Instance.IsValueCreated && Instance.Value.pending!=null)_=Shared;
+    }
     internal static void Prepare()
     {
         if(!Instance.IsValueCreated)System.Threading.Tasks.Task.Run(()=>Instance.Value);

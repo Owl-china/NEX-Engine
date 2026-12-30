@@ -40,11 +40,13 @@ public sealed partial class Ra2Game
         _=>_frontierRules.Fleet
     };
     private float NavalLeft=>(SidebarLeft-NavalStep*NavalLabels.Length)*.5f;
+    private float NavalBarTop=>FrontierTop+FrontierBarHeight+4;
+    private float NavalReadoutTop=>NavalBarTop+(_navalView is >=0 and <=4?68:37);
     private void DrawNavalButtons(int hit)
     {
-        float step=NavalStep,y=FrontierTop+39;
+        float step=NavalStep,y=NavalBarTop;
         if(_navalView is >=0 and <=4)DrawTrialReadout(y+37);
-        DrawGyreReadout(y+(_navalView is >=0 and <=4?68:37));
+        DrawGyreReadout(NavalReadoutTop);
         for (int i=0;i<NavalLabels.Length;i++)
         {
             var label=NavalLabels[i];

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+#if NEX_BETA
+using System.Threading.Tasks;
+#endif
 using Nex.Engine;
 
 namespace Nex.App;
@@ -47,10 +50,40 @@ internal static class UiText
         fonts.Add((pixelHeight,fine),face=new Face(pixelHeight,fine));
         return face;
     }
-    internal static void Prime(float size,bool fine)
+    // Snapshot only the missing keys on the render thread. A worker owns its font,
+    // device context and DIB from creation through disposal. Its only output is RGBA.
+    internal static Task<Action>? PrepareMasks(IEnumerable<(string Text,float Size,bool Fine)> labels)
     {
-        int height=Math.Clamp((int)MathF.Round(size),8,160);
-        GetFace(fine?2*height:height,fine).Prime();
+        var missing=new HashSet<TextKey>();
+        foreach(var (text,size,fine) in labels)
+        {
+            var key=new TextKey(text,Height(size),0xffffff,fine);
+            if(text.Length!=0 && !Cache.ContainsKey(key))missing.Add(key);
+        }
+        if(missing.Count==0)return null;
+        return Task.Run<Action>(()=>
+        {
+            var pixels=new List<(TextKey Key,DecodedImage Image)>(missing.Count);
+            var faces=new Dictionary<(int,bool),Face>();
+            try
+            {
+                foreach(var key in missing)
+                {
+                    int px=key.Fine?key.PixelHeight*2:key.PixelHeight;
+                    var id=(px,key.Fine);
+                    if(!faces.TryGetValue(id,out var face))faces[id]=face=new Face(px,key.Fine);
+                    if(face.Rasterize(key.Text,px,key.Fine,(255,255,255)) is {} image)
+                        pixels.Add((key,image));
+                }
+            }
+            finally {foreach(var face in faces.Values)face.Dispose();}
+            // The foreground may have rendered one of these labels in the meantime.
+            return ()=>
+            {
+                foreach(var (key,img) in pixels)
+                    if(!Cache.ContainsKey(key))Store(key,Texture.FromPixels(img.Width,img.Height,img.Rgba));
+            };
+        });
     }
     internal static void ReleaseFonts()
     {
@@ -76,10 +109,6 @@ internal static class UiText
             Gdi.SetBkMode(dc,1);
             Gdi.SetTextColor(dc,0x00ffffff);
         }
-        internal void Prime()
-        {
-            if(oldFont!=IntPtr.Zero)Gdi.GetTextExtentPoint32W(dc,"作战 0123",7,out _);
-        }
         private bool EnsureSize(int w,int h)
         {
             if(stride>=w*4&&lines>=h&&bitmap!=IntPtr.Zero)return true;
@@ -103,15 +132,15 @@ internal static class UiText
             clear=new byte[checked(stride*height)];scratch=new byte[clear.Length];
             return true;
         }
-        internal Texture Draw(string text,int px,bool fine,(byte R,byte G,byte B) color)
+        internal DecodedImage? Rasterize(string text,int px,bool fine,(byte R,byte G,byte B) color)
         {
-            if(oldFont==IntPtr.Zero||!Gdi.GetTextExtentPoint32W(dc,text,text.Length,out var size))return Fallback;
+            if(oldFont==IntPtr.Zero||!Gdi.GetTextExtentPoint32W(dc,text,text.Length,out var size))return null;
             int padding=Math.Max(fine?4:2,px/10);
             int w=Math.Max(1,size.Width+padding*2),h=Math.Max(1,size.Height+padding);
-            if(!EnsureSize(w,h))return Fallback;
+            if(!EnsureSize(w,h))return null;
             int bytes=checked(stride*h);
             Marshal.Copy(clear,0,bits,bytes);
-            if(!Gdi.TextOutW(dc,padding,fine?2:1,text,text.Length)||!Gdi.GdiFlush())return Fallback;
+            if(!Gdi.TextOutW(dc,padding,fine?2:1,text,text.Length)||!Gdi.GdiFlush())return null;
             Marshal.Copy(bits,scratch,0,bytes);
             int width=fine?(w+1)/2:w,height=fine?(h+1)/2:h;
             byte[] rgba=new byte[checked(width*height*4)];
@@ -134,7 +163,7 @@ internal static class UiText
                 }
                 rgba[k]=color.R;rgba[k+1]=color.G;rgba[k+2]=color.B;rgba[k+3]=(byte)a;
             }
-            return Texture.FromPixels(width,height,rgba);
+            return new DecodedImage(width,height,rgba);
         }
         public void Dispose()
         {
@@ -169,15 +198,20 @@ internal static class UiText
         return (texture.Width, texture.Height);
     }
 
+    private static int Height(float px)=>Math.Clamp((int)MathF.Round(px),8,160);
     private static Texture Get(string text, float pixelHeight, (byte R, byte G, byte B) color, bool fine)
     {
-        var height = Math.Clamp((int)MathF.Round(pixelHeight), 8, 160);
+        var height = Height(pixelHeight);
         var key = new TextKey(text, height, color.R << 16 | color.G << 8 | color.B, fine);
 
         if (Cache.TryGetValue(key, out var cached))
             return cached;
 
-        var texture = Render(text, fine ? 2*height : height, color, fine);
+        return Store(key,Render(text, fine ? 2*height : height, color, fine));
+    }
+
+    private static Texture Store(TextKey key,Texture texture)
+    {
 #if NEX_BETA
         // 滚动浏览上万条素材时限制 GDI 字符串纹理占用。
         if(Cache.Count>=1024&&Cache.Remove(order.Dequeue(),out var old)&&!ReferenceEquals(old,_fallback))
@@ -195,7 +229,8 @@ internal static class UiText
     private static Texture Render(string text, int pixelHeight, (byte R, byte G, byte B) color, bool fine)
     {
 #if NEX_BETA
-        return GetFace(pixelHeight,fine).Draw(text,pixelHeight,fine,color);
+        return GetFace(pixelHeight,fine).Rasterize(text,pixelHeight,fine,color) is {} img
+            ? Texture.FromPixels(img.Width,img.Height,img.Rgba) : Fallback;
 #else
         var hdc = IntPtr.Zero;
         var font = IntPtr.Zero;

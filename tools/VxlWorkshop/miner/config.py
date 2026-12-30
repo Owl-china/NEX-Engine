@@ -20,4 +20,6 @@ def local(role,v):
     return (v-origin)/step
 joints={'Hull':np.zeros(3),'Hopper':world('Hull',PIVOT),'Rotor':world('Hull',DRUM),
         'Cylinder':world('Hull',LOWER),'Piston':world('Hull',UPPER)}
-base_name='Chrono_Miner_01'
+from variants import miner_id
+base_name=miner_id(cfg)
+chrono=cfg.get('head')=='c062'

@@ -12,6 +12,37 @@ public sealed partial class Ra2Game
 {
     private Task<MapCatalog>? catalogJob;
     private MenuAction requestedMapPage;
+    private MapSelectScene? arriving;
+    private MenuLabels? arrivingLabels;
+    private MenuAction destination;
+
+    private MapSelectScene CreateSelector(MapCatalog catalog,MapSelectMode mode)
+    {
+        var scene=new MapSelectScene(catalog,mode,_menu?.SelectedFaction??_playerFaction,
+            _menu?.SelectedDifficulty??_difficulty);
+        if(mode==MapSelectMode.Campaign && _menu?.CampaignPoint is {} point)scene.OpenFrom(point);
+        return scene;
+    }
+
+    private bool PrepareSelector(MenuAction action)
+    {
+        if(arriving==null || action!=destination)
+        {
+            destination=action;
+            var mode=action==MenuAction.OpenCampaign?MapSelectMode.Campaign:MapSelectMode.Skirmish;
+            arriving=CreateSelector(_mapCatalog!,mode);
+            arrivingLabels=new MenuLabels();
+            arrivingLabels.Begin(new OpsCanvas(Input,Width,Height),arriving.DrawDeployment);
+        }
+        return arrivingLabels!.Finish();
+    }
+
+    private void ClearArrival()
+    {
+        arriving=null;
+        arrivingLabels=null;
+        destination=MenuAction.None;
+    }
 
     private bool CatalogReady(MenuAction action) =>
         catalogJob==null && _mapCatalog!=null && (action!=MenuAction.OpenCampaign || _mapCatalog.CampaignScanned);
@@ -50,26 +81,32 @@ public sealed partial class Ra2Game
                 menu.Status="读取地图失败，"+error.Message;
                 requestedMapPage=MenuAction.None;
                 menu.LoadingMaps=false;
+                ClearArrival();
                 menu.CancelTransition();
                 return MenuAction.None;
             }
         }
         var action=menu.Update(Input,delta,Width,Height);
-        if(menu.Preparing is MenuAction.OpenCampaign or MenuAction.OpenSkirmish)
-            PrepareCatalog(menu.Preparing);
-        if(menu.LoadingMaps)
-            action=requestedMapPage;
+        if(menu.LoadingMaps)action=requestedMapPage;
         else requestedMapPage=MenuAction.None;
-        if(action is not (MenuAction.OpenCampaign or MenuAction.OpenSkirmish))return action;
-
-        if(CatalogReady(action))
+        bool opening=action is MenuAction.OpenCampaign or MenuAction.OpenSkirmish;
+        var page=opening?action:menu.Preparing;
+        if(page is not (MenuAction.OpenCampaign or MenuAction.OpenSkirmish))
+        {
+            if(arriving!=null)ClearArrival();
+            return action;
+        }
+        PrepareCatalog(page);
+        bool loaded=CatalogReady(page);
+        bool ready=loaded && PrepareSelector(page);
+        if(!opening)return action;
+        if(ready)
         {
             menu.LoadingMaps=false;
             requestedMapPage=MenuAction.None;
             return action;
         }
-        PrepareCatalog(action);
-        if(catalogJob==null)
+        if(!loaded && catalogJob==null)
         {
             menu.Status="未找到原版游戏目录，无法读取地图";
             return MenuAction.None;
@@ -81,6 +118,9 @@ public sealed partial class Ra2Game
 
     private void ReleaseClientMaps()
     {
+        ClearCampaign();
+        ClearArrival();
+        _mapSelect?.CloseArchive();
         if(catalogJob!=null)
         {
             try { _mapCatalog=catalogJob.GetAwaiter().GetResult(); }

@@ -4,7 +4,7 @@ from mathutils import Vector,Quaternion
 W=Path(__file__).resolve().parent
 sys.path.insert(0,str(W))
 from lighting import *
-def finish(title,exports,base_rgb,team_rgb,remap,owner,describe):
+def finish(title,exports,base_rgb,team_rgb,remap,owner,describe,emission=None):
     O=pkg
     import yard
     D=out; T=tmp
@@ -50,7 +50,7 @@ def finish(title,exports,base_rgb,team_rgb,remap,owner,describe):
         ao.location=(60,620)
         link(split.outputs[0],ao.inputs['Occlusion'])
         link(normal.outputs[0],norm.inputs['Color']);link(norm.outputs[0],p.inputs['Normal'])
-        link(em.outputs[0],p.inputs['Emission Color']);p.inputs['Emission Strength'].default_value=.596
+        link(em.outputs[0],p.inputs['Emission Color']);p.inputs['Emission Strength'].default_value=(emission or {}).get(part,.596)
         for n in nd:n.select=False
         nd.active=color;color.select=True
 

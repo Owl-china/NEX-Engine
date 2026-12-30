@@ -94,7 +94,8 @@ internal static class OrbitalArt
     // The same spatial field covers the source and uncovers the destination.
     internal static void Transfer(OpsCanvas g,float progress,bool opening)
     {
-        if(progress<=0 || progress>=1)return;
+        // On the first frame of a new page, keep the cover closed until the reveal starts.
+        if(progress<0||progress>=1||progress==0&&!opening)return;
         const float radius=37, step=radius*1.7320508f;
         float cx=g.W*.58f,cy=g.H*.5f,limit=Sqrt(cx*cx+cy*cy);
         for(int i=0;i<g.W/(1.5f*radius)+1;i++)

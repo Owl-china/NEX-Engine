@@ -30,6 +30,8 @@ internal static class StudioProtocol
             || section is "UnitHealthBar" or "UnitDetails" or "RankInsignia" or "WadingStyle"))return true;
         if(file is not ("OriginalUnits.beta.ini" or "OriginalBuildings.beta.ini" or "rulesmd.beta.ini"))return false;
         if(section=="Frontier")return key=="Reveal";
+        if(file=="rulesmd.beta.ini" && section.StartsWith("Drive.",StringComparison.OrdinalIgnoreCase) &&
+            Nex.Core.FlightDriveTuning.Supports(key))return true;
         if(key.StartsWith("Motion.")||section.StartsWith("Motion.")||key.StartsWith("Flight."))return true;
         return key is "Strength" or "Speed" or "Cost" or "Armor" or "TechLevel" or "BuildLimit" or "BuildTimeMultiplier" or "BuildTimeSeconds" or "DeploySeconds"
             or "Sight" or "Primary" or "Secondary" or "Damage" or "Range" or "ROF" or "MinimumRange" or "Burst"

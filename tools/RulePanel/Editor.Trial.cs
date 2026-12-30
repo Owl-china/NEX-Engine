@@ -16,6 +16,7 @@ internal partial class Editor
     int version;
     bool retryTrial;
     bool SupportsTrial(Field f)=>StudioProtocol.Live(f.File.Name,f.Section,f.Key)
+        && (!f.Section.StartsWith("Drive.",StringComparison.OrdinalIgnoreCase)||f.DriveOwner!=null||f.Key.StartsWith("Flight."))
         && (f.Module!="AI"||TrialAi.SelectedIndex>0)
         && (f.Key!="Strength"||f.Section!="WildlifeShadows");
     void TrialMessage(string msg,bool warning=false)

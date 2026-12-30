@@ -6,12 +6,14 @@ namespace Nex.Core;
 
 public sealed partial class Unit
 {
+    private float TurnRamp => _flight.ExplicitTurn ? 0 : _drive!.Profile.RollIn;
+
     private void SteerFlight(float bearing, float dt)
     {
         var d = _drive!;
         d.Steered = true;
-        _bodyAngle = MotionKinematics.Slew(_bodyAngle, bearing, BodyStepRate,
-            _flight.ExplicitTurn ? 0 : d.Profile.RollIn, dt, ref d.Yaw);
+        if (TurnRamp == 0) d.Yaw = 0;
+        _bodyAngle = MotionKinematics.Slew(_bodyAngle, bearing, BodyStepRate, TurnRamp, dt, ref d.Yaw);
     }
 
     private float InterceptHeading(float bearing, float range)
@@ -22,7 +24,7 @@ public sealed partial class Unit
         // Distance from the aim point to the center of the turn, squared:
         // r*r + range*range - 2*r*range*abs(sin(error)).
         if (range < 2 * radius * side) d.Extending = true;
-        if (range >= 2 * radius + Speed * d.Profile.RollIn) d.Extending = false;
+        if (range >= 2 * radius + Speed * TurnRamp) d.Extending = false;
         return d.Extending ? _bodyAngle : bearing;
     }
 

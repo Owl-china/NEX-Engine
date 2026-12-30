@@ -66,6 +66,8 @@ internal partial class Editor:Window
                 if(!movement && field.AutoTime!=null)return 2;
                 if(!movement && field.Pending)return 40;
                 if(movement && (field.Key=="FlightAltitude"||field.Key=="JetHeight"))return -10;
+                if(movement && field.Key.StartsWith("Flight.HelicopterReverse"))return -9;
+                if(movement && field.DriveOwner!=null)return -3;
                 if(movement && field.Key.StartsWith("Flight."))return -4;
                 if(movement && field.Pending)return 40;
                 if(field.Key=="FlightAltitude")return 1;
@@ -383,6 +385,10 @@ internal partial class Editor:Window
                 var before=Snapshot(f);
                 f.Value=value;f.RestorePresence=null;
                 RecordEdit(f,before);invalid.Remove(f);
+                if(f.Key is "Flight.TurnRadius" or "Flight.TurnRate" || f.DriveOwner!=null && f.Key=="Enabled")
+                    foreach(var (other,control) in editors)
+                        if(other.FlightFallback!=null && control is TextBox number)
+                            number.Tag=Show(other,"");
                 if(f.Key is "Cost" or "BuildTimeMultiplier" or "Wall")
                     foreach(var (timer,control) in editors)
                         if(timer.AutoTime!=null && control is TextBox timeBox)
@@ -531,6 +537,12 @@ internal partial class Editor:Window
         if(!Contents().Contains("Strength = ")||data.Changes.Any())throw new Exception("原文切换失败");
         Mode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Search.Text="夜鹰直升机";movement=true;Render();var turn=editors.Keys.Single(f=>f.Key=="Flight.TurnRadius");
+        var pause=editors.Keys.Single(f=>f.Key=="Flight.HelicopterReversePauseSeconds");
+        if(GroupFor(pause)!="直升机掉头" || !SupportsTrial(pause) ||
+            !current.Any(x=>x.F.DriveOwner=="SHAD" && x.F.Key=="DriftSeconds" && SupportsTrial(x.F)))
+            throw new Exception("仅运动页面遗漏直升机停顿或平移");
+        ExplainField(pause);
+        if(!HelpExample.Text.Contains("0.4"))throw new Exception("掉头停顿说明缺失");
         ExplainField(turn);
         if(!current.Any(x=>x.F.Section=="Motion.Skills"))throw new Exception("单位页未显示位移绑定");
         if(!HelpExample.Text.Contains("3")  || !HelpBody.Text.Contains("半径"))throw new Exception("转弯说明缺失");
@@ -541,7 +553,9 @@ internal partial class Editor:Window
         ToggleGuide(turn);ExplainField(editors.Keys.First());
         if(!pinned || activeHelp!=turn)throw new Exception("行内锁定失效");
         ToggleGuide(turn);
+        ExplainField(pause,true);
         Shot("flight",1280,800);
+        ExplainField(turn,true);
         ScriptTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         TestLongPage(turn);
         VisualTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

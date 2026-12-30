@@ -55,7 +55,7 @@ public sealed partial class Ra2Game
         track.Emission += dt;
         bool emit = track.Emission >= interval;
         if (emit) track.Emission %= interval;
-        _sea.Wakes.Hover(position,unit.BodyAngle,track.Shape,track.Speed,_sea.Time,emit,transport);
+        _sea.Wakes.Hover(position,unit.BodyAngle,track.Shape,track.Speed,_sea.Time,emit,transport,unit.HoverVelocity);
     }
 
     private void UpdateCushion(Unit unit,HoverTrack track,float amount)

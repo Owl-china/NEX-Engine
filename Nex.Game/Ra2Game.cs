@@ -2354,6 +2354,8 @@ public sealed partial class Ra2Game : GameHost
         if (_testAssetsLoaded)
             return;
 #if NEX_BETA
+        if(_pendingMap?.Mission is {} mission)
+            _playerFaction=mission.Scenario.StartsWith('S')?Faction.Soviet:Faction.Allied;
         PlantingMap? wildlifeGround = null;
         bool? gyreMap = null;
         GraphicsQuality.BeginScene(Width, Height);
@@ -2509,6 +2511,7 @@ public sealed partial class Ra2Game : GameHost
                     else WeatherLabMap.Populate(_world,_playerFaction);
                     if(HasRanges)PrepareRanges();
                 }
+                else if (_pendingMap?.Mission is {} operation) BuildCampaign(operation);
                 else
 #endif
                     MapScenario.Build(_world, _map, _playerFaction, skirmish: _pendingMap is { Campaign: false });
@@ -2569,7 +2572,7 @@ public sealed partial class Ra2Game : GameHost
             }
 
 #if NEX_BETA
-            if (!_flatPerf && !MixedGround && !lunarLab && !volcanoDemo)
+            if (_campaign==null && !_flatPerf && !MixedGround && !lunarLab && !volcanoDemo)
             {
                 // 电脑对手：布景里的敌方基地车由它展开，之后自己补科技链、生产部队并发动进攻
                 _world.EnemyAi = new SkirmishAi(_world, Scenario.EnemyOwner,
@@ -3027,8 +3030,12 @@ public sealed partial class Ra2Game : GameHost
         if (_map is not null)
         {
             // 综合试验场默认不设对手：地图上的敌方单位全部不生成，免得开火干扰观察
-            MapScenario.SpawnMapUnits(_world, _map, CanRenderMapUnit,
-                _weatherLab ? side => side != Scenario.EnemyOwner : null);
+#if NEX_BETA
+            if(_campaign!=null)_campaign.Start(CanRenderMapUnit);
+            else
+#endif
+                MapScenario.SpawnMapUnits(_world, _map, CanRenderMapUnit,
+                    _weatherLab ? side => side != Scenario.EnemyOwner : null);
             if (_revealMap || lunarLab)
                 _world.Fog.RevealAll();
         }
@@ -3114,6 +3121,7 @@ public sealed partial class Ra2Game : GameHost
 
         FocusPlayerCamera();
 #if NEX_BETA
+        if(_campaign!=null)BeginCampaignView();
         loading.Show(MapLoadStep.Ready);
 #endif
     }
@@ -3790,7 +3798,7 @@ public sealed partial class Ra2Game : GameHost
         string? artKey = null)
     {
         // assets 下有同名 .glb/.gltf 就直接用 mesh，整条 VXL 流程跳过
-        if (TryLoadMeshUnit(type))
+        if (TryLoadMeshUnit(type, palette))
             return;
 
         var artRule = UnitArtRules.Get(type);
@@ -4159,7 +4167,7 @@ public sealed partial class Ra2Game : GameHost
     /// 三块共用同一投影。Beta 可通过同名 .mesh.ini 选择车身尺寸、炮塔轴心和法线贴图。
     /// 方向数跟随 Unit，Beta 残骸按需烘焙。
     /// </summary>
-    private bool TryLoadMeshUnit(string type)
+    private bool TryLoadMeshUnit(string type, Palette palette)
     {
         if (!IsMeshUnitEnabled(type))
             return false;
@@ -4193,23 +4201,9 @@ public sealed partial class Ra2Game : GameHost
         if (LoadMeshSidecarTexture(type, path) is { } sidecarTexture)
             scene = ApplyTexture(scene, sidecarTexture);
 
-        var unit = profile.Prepare(scene.Parts, MeshTargetCells);
-        var model = unit.Model;
-        var cellWidth = TileWidth * Zoom * VoxelScale;
-        var bodyFilter = unit.Body;
-        _voxelSprites[type] = model.Bake(bodyFilter, cellWidth, Unit.Facings);
-        _wreckSprites[type] = MeshWreck(model, bodyFilter, cellWidth, Unit.Facings);
-
-        if (unit.HasTurret)
-        {
-            _turretSprites[type] = model.Bake(MeshUnitProfile.IsTurret, cellWidth, Unit.TurretFacings);
-            _wreckTurrets[type] = MeshWreck(model, MeshUnitProfile.IsTurret, cellWidth, Unit.TurretFacings);
-        }
-
+        var unit = BakeMeshUnit(type, path, profile, scene, palette, TileWidth * Zoom * VoxelScale);
         if (unit.HasBarrel)
         {
-            _barrelSprites[type] = model.Bake(MeshUnitProfile.IsBarrel, cellWidth, Unit.TurretFacings);
-            _wreckBarrels[type] = MeshWreck(model, MeshUnitProfile.IsBarrel, cellWidth, Unit.TurretFacings);
             UnitCatalog.RegisterMuzzleLength(type, unit.LegacyMuzzleLength);
 #if NEX_BETA
             if (BattleMedia.UseBarrel(type) && unit.ProjectTip(TileWidth * VoxelScale, TileWidth * .5f) is { } tip)
@@ -4523,6 +4517,7 @@ public sealed partial class Ra2Game : GameHost
         // 音效库的内部时钟用于「同一事件最小间隔」保护
         _sound?.Update(delta);
         if (_optionsOpen) { SilenceTerrainSounds(); UpdateBattleOptions(); return; }
+        if (_mode==GameMode.Test && UpdateCampaignMedia(delta))return;
         JournalRequested = CommandSettings.Editor==null && Bindings.Pressed(Input,"NexJournal");
         if (CommandSettings.Editor==null && UpdateMediaBrowser(delta))
         {
@@ -4591,7 +4586,11 @@ public sealed partial class Ra2Game : GameHost
         }
 
         if (_crashShotDirectory != null) { UpdateSimulation(delta); return; }
+#if NEX_BETA
+        if (!_observing && !CampaignInputLocked) UpdateBattleInput(delta);
+#else
         if (!_observing) UpdateBattleInput(delta);
+#endif
 #if NEX_BETA
         else ClampCamera();
         if (_optionsOpen || FlightUI && _avPaused) { SilenceTerrainSounds(); return; }
@@ -4822,6 +4821,7 @@ public sealed partial class Ra2Game : GameHost
             _noticeTime=0;
             LeaveObserver();
             FadeBattleSources();
+            _campaignMedia?.Finish(_world.Outcome==SkirmishOutcome.Victory);
 #endif
             SaveBattleReport();
         }
@@ -7450,16 +7450,17 @@ public sealed partial class Ra2Game : GameHost
             return;
         }
 
+#if NEX_BETA
+        _mapSelect = arriving ?? CreateSelector(_mapCatalog, mode);
+        ClearArrival();
+        _mapSelect.OnOpen(Input);
+#else
         _mapSelect = new MapSelectScene(_mapCatalog, mode,
             _menu?.SelectedFaction ?? _playerFaction,
             _menu?.SelectedDifficulty ?? _difficulty)
         {
             Catalog = _mapCatalog,
         };
-#if NEX_BETA
-        _mapSelect.OnOpen(Input);
-        if(mode==MapSelectMode.Campaign && _menu?.CampaignPoint is {} point)
-            _mapSelect.OpenFrom(point);
 #endif
         _mode = mode == MapSelectMode.Skirmish ? GameMode.SkirmishLobby : GameMode.CampaignSelect;
     }
@@ -7523,7 +7524,7 @@ public sealed partial class Ra2Game : GameHost
                 || (_testAssetsLoaded
                     && (
 #if NEX_BETA
-                        _pendingMap?.Volcano!=null || GraphicsQuality.Active != GraphicsQuality.Selected(Width, Height) ||
+                        _pendingMap?.Mission!=null || _pendingMap?.Volcano!=null || GraphicsQuality.Active != GraphicsQuality.Selected(Width, Height) ||
 #endif
                         _world.PlayerFaction != _playerFaction
                         || _world.Outcome != SkirmishOutcome.Ongoing
@@ -7556,7 +7557,7 @@ public sealed partial class Ra2Game : GameHost
         catch (Exception exception)
         {
 #if NEX_BETA
-            if(frontier || _frontierSession!=null || _pendingMap?.Volcano!=null)
+            if(frontier || _frontierSession!=null || _pendingMap?.Volcano!=null || _pendingMap?.Mission!=null)
             {
                 InFrontier=false;
                 _weatherLab=false;
@@ -7644,6 +7645,7 @@ public sealed partial class Ra2Game : GameHost
     private void ResetBattleWorld()    {
         _world = new GameWorld(_mapSize, _mapSize);
 #if NEX_BETA
+        ClearCampaign();
         _detailSlide=default;
         SyncCargoPage(null);
         // 重开对局时先收起上一局的海况，启动天气由 LoadTestAssets 在读取配置后统一应用。
@@ -7802,6 +7804,7 @@ public sealed partial class Ra2Game : GameHost
     private void ReturnToMenu(bool escapeHeld)
     {
 #if NEX_BETA
+        ClearCampaign();
         // A dedicated studio process must never reuse its static tables for another map.
         if(_studio!=null){Window.Close();return;}
         _detailSlide=default;
@@ -7839,6 +7842,8 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
         DrawFrameContent();
         if (_mode==GameMode.Test) DrawPowerNotice();
+        if(_mode==GameMode.Test && !_optionsOpen && _campaign!=null)
+            _campaignMedia?.Draw(new OpsCanvas(Input,Width,Height,Renderer),_campaign.Triggers,_matchOver);
         // 仅在最终 UI 上方绘制一次。暂停、结算、侧栏也走相同的指针路径。
         DrawGamePointer();
     }
@@ -8083,7 +8088,7 @@ public sealed partial class Ra2Game : GameHost
             string message=_saving!=null?"正在保存录像…":_notice;
             float available=Math.Max(120,SidebarLeft);
             float x=available/2f;
-            float top=FlightUI?Math.Max(82,86*AvScale):62;
+            float top=BattleNoticeY;
             float width=Math.Min(available,UiText.Measure(message,17).Width+32);
             Renderer.Fill(x-width*.5f,top,width,38,.022f,.054f,.066f,.94f);
             var overlay=new OpsCanvas(Input,Width,Height,Renderer,1);
@@ -11009,7 +11014,11 @@ public sealed partial class Ra2Game : GameHost
             var known = MapScenario.TryGetBuildingType(structure.Type, out _);
 
             // 参与逻辑的建筑由结构渲染器自己画，这里只补中立的和引擎没有类型的
+#if NEX_BETA
+            if (_campaign!=null ? _campaign.Opening.Placed(structure) : !neutral && known)
+#else
             if (!neutral && known)
+#endif
                 continue;
 
 #if NEX_BETA
@@ -14096,6 +14105,14 @@ public sealed partial class Ra2Game : GameHost
             VoxelSprite? topShadow = null;
             if (!wrecked && _unitArts.TryGetValue(artKey, out var groundArt))
                 topShadow = groundArt.GetGroundShadow(frameIndex, unit.Facing);
+#if NEX_BETA
+            else if (!wrecked && unit.IsVehicle && !unit.IsAircraft && !unit.IsNaval && !unit.IsHovering
+                && _meshGroundShadows.TryGetValue(artKey, out var meshShadow))
+            {
+                topShadow = meshShadow[unit.Facing];
+                shadowAlpha *= 1f - airborneShadow;
+            }
+#endif
 
             var shadowTexture = topShadow?.Shadow ?? sprite.Shadow;
             var shadowAnchorX = topShadow?.AnchorX ?? sprite.AnchorX;
@@ -14365,10 +14382,10 @@ public sealed partial class Ra2Game : GameHost
                     shear: bankShift, flip: bankShift == 0 && crashFlip);
 #endif
                 if (bankShift != 0f)
-                    Renderer.DrawSheared(sprite.Texture, flashLeft, topY, flashWidth, flashHeight,
+                    Renderer.DrawSheared(sprite.DisplayTexture, flashLeft, topY, flashWidth, flashHeight,
                         bankShift, unitAlpha);
                 else
-                    Renderer.Draw(sprite.Texture, flashLeft, topY, flashWidth, flashHeight, unitAlpha,
+                    Renderer.Draw(sprite.DisplayTexture, flashLeft, topY, flashWidth, flashHeight, unitAlpha,
                         crashFlip);
                 DrawVoxelSprite(turret, originX, originY, scale, 0f, 0f, tiltScale, unitAlpha, unit);
                 if (_barrelHalves.TryGetValue(PartArtKeyOf(unit,_barrelSprites), out var barrelHalves))
@@ -14582,7 +14599,7 @@ public sealed partial class Ra2Game : GameHost
         var y = MathF.Round(originY - sprite.AnchorY * scale * scaleY + offsetY);
         var width = sprite.Texture.Width * scale;
         var height = sprite.Texture.Height * scale * scaleY;
-        Renderer.Draw(sprite.Texture, x, y, width, height, alpha);
+        Renderer.Draw(sprite.DisplayTexture, x, y, width, height, alpha);
 #if NEX_BETA
         if (unit != null) _unitPicks.Sprite(unit, sprite.Texture.Coverage, x, y, width, height);
 #endif

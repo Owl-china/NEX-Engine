@@ -141,7 +141,23 @@ public sealed class FogOfWar
     }
 
 #if NEX_BETA
-    internal void ForgetExploration()
+    public void SetExploredArea(int x,int y,int radius,bool explored)
+    {
+        radius=Math.Clamp(radius,0,Math.Max(_width,_height));
+        bool changed=false;
+        for(int yy=Math.Max(0,y-radius);yy<=Math.Min(_height-1,y+radius);yy++)
+        for(int xx=Math.Max(0,x-radius);xx<=Math.Min(_width-1,x+radius);xx++)
+        {
+            int i=yy*_width+xx;
+            if((xx-x)*(xx-x)+(yy-y)*(yy-y)>radius*radius || _states[i]==FogState.Visible)continue;
+            var next=explored?FogState.Explored:FogState.Unexplored;
+            if(_states[i]==next)continue;
+            _states[i]=next;
+            changed=true;
+        }
+        if(changed)Revision++;
+    }
+    public void ForgetExploration()
     {
         _allVisible = false;
         Array.Clear(_states);

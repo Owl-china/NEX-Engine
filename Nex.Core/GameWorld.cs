@@ -7278,6 +7278,7 @@ public sealed partial class GameWorld
         foreach (var structure in _structures)
         {
 #if NEX_BETA
+            if (CampaignActive && structure.Owner == NeutralOwner) continue;
             if (structure.Disconnected || _erasing.ContainsKey(structure))continue;
             if(BattleRules.Active is {WeaponDefenses:true} rules && rules.Site(structure.Type) is {} site)
             {
@@ -9851,6 +9852,7 @@ public sealed partial class GameWorld
                 continue;
 
 #if NEX_BETA
+            if (CampaignActive && structure.Owner == NeutralOwner) continue;
             if (!unit.Allows(structure) || unit.CanPlantBomb && HasTimedBomb(structure) || !unit.EffectiveAgainst(structure)) continue;
 #endif
             var dx = structure.CenterX - unit.X;

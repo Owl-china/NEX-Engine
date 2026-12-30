@@ -117,10 +117,10 @@ public sealed partial class Unit
     {
         if (RequiresPivot)
             return StopAndFace(bearing, dt) ? bearing : float.NaN;
-        if (_rollingAngle <= 0f || _sidestepping || TurnsWhileMoving)
+        if (_rollingAngle <= 0f || _sidestepping || TurnsWhileMoving || Gliding)
         {
             _bodyAngle = RotateTowards(_bodyAngle, bearing, _bodyStepRate * dt);
-            return TurnsWhileMoving || IsAligned(bearing) ? bearing : float.NaN;
+            return TurnsWhileMoving || Gliding || IsAligned(bearing) ? bearing : float.NaN;
         }
         var desired = bearing;
         var lead = MathF.Min(0.45f, Speed * _rollingAngle / _bodyStepRate);

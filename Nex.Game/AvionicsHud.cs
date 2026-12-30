@@ -28,6 +28,14 @@ public sealed partial class Ra2Game
         return d.Y*d.Scale/AvScale-UnitDetailLayout.Gap;
     }
 
+    // Frontier controls use physical pixels. Convert once at the boundary with the scaled HUD.
+    private const int PauseButtonHeight=34;
+    private float AvPauseY=>Math.Max(16,(FrontierHudBottom+4)/AvScale);
+    private float AvPromptY=>Math.Max(65,_avPaused ? AvPauseY+PauseButtonHeight+4 : (FrontierHudBottom+4)/AvScale);
+    private float BattleNoticeY=>FlightUI
+        ? Math.Max(82,Math.Max(86,AvPromptY+(_avKind>=0 || _avPickHost!=null ? 30 : 0))*AvScale)
+        : Math.Max(62,FrontierHudBottom+4);
+
     private void DrawAvHud()
     {
         DrawAvScope();
@@ -41,8 +49,8 @@ public sealed partial class Ra2Game
         if(_deckPage!=DrawerPage)AvSummary(g);
         if(HasDrawer)DrawDrawer(g);
         if(_deckPage!=0&&_deckPage!=DrawerPage)AvPanel(g);
-        if(_avPaused)AvButton(g,AvRight*.5f-75,16,150,34,"已暂停   "+AvKeyName(AvRules.KeyPause)+"  继续","pause",ink:Amber);
-        if(_avKind>=0)g.Text("指定"+PinNames[_avKind]+"位置    右键取消",AvRight/2,65,15,Snow,1,.5f);
+        if(_avPaused)AvButton(g,AvRight*.5f-75,AvPauseY,150,PauseButtonHeight,"已暂停   "+AvKeyName(AvRules.KeyPause)+"  继续","pause",ink:Amber);
+        if(_avKind>=0)g.Text("指定"+PinNames[_avKind]+"位置    右键取消",AvRight/2,AvPromptY,15,Snow,1,.5f);
         if(_superWeaponTargeting is {} target)
         {
             float bottom=AvNoticeBottom(AvRight*.5f-157,314);
@@ -51,7 +59,7 @@ public sealed partial class Ra2Game
                 AvRight*.5f,bottom-34,14,Amber,1,.5f);
         }
         if(_avPickHost!=null)
-            g.Text(_avStrike?"指定精确打击目标   /   右键取消":"点选己方乘员登载   /   右键取消",AvRight/2,74,14,Frost,1,.5f);
+            g.Text(_avStrike?"指定精确打击目标   /   右键取消":"点选己方乘员登载   /   右键取消",AvRight/2,Math.Max(74,AvPromptY),14,Frost,1,.5f);
         if(_deckPage!=DrawerPage&&(_gridHeld||DeckHit()==5))DrawPowerReadout(g);
     }
 

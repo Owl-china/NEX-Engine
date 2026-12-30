@@ -180,6 +180,7 @@ function sliders(){
   if(app.unit==='miner'){
     if(app.focus===0||app.focus===3)items.push(['lift','料斗举升',0,app.data.tilt])
     if(app.focus===0||app.focus===2)items.push(['roll','滚筒转动',0,360])
+    if(app.data.head==='c062'&&app.mode===0&&(app.focus===0||app.focus===4))items.push(['energy','传送仪辉光',0,200])
   }
   if(isUpper)items.push(['yaw','上装回转',-180,180])
   if(isUpper&&app.model.elevation&&!(app.unit==='grizzly'&&app.focus===2))items.push(['elev','俯仰偏移',...app.model.elevation])
@@ -191,12 +192,12 @@ function sliders(){
     l.className='range'
     l.innerHTML='<div><span>'+label+'</span><output></output></div><input type="range" id="'+param+'" aria-label="'+label+'" min="'+lo+'" max="'+hi+'" step="1">'
     const input=l.querySelector('input')
-    input.value=app.pose[param]||0
+    input.value=app.pose[param]??(param==='energy'?100:0)
     const show=()=>{
-      l.querySelector('output').textContent=input.value+'°'
+      l.querySelector('output').textContent=input.value+(param==='energy'?'%':'°')
       input.style.setProperty('--val',100*(+input.value-lo)/(hi-lo)+'%')
     }
-    input.oninput=()=>{app.pose[param]=+input.value;show();clearPick();invalidate(true)}
+    input.oninput=()=>{app.pose[param]=+input.value;show();clearPick();invalidate(param!=='energy')}
     show();cont.append(l)
   }
 }
@@ -355,6 +356,13 @@ source.remove()
 async function init(){
   if(typeof DecompressionStream!=='function')throw Error('请用支持 gzip 流的新版浏览器查看此文件。')
   sceneList=modelTable.filter(m=>assets[m.unit])
+  if(assets.miner?.head==='c062'){
+    closeViews.miner[2]=['传送仪前罩',39,19,[15.73,17.45,-1.0],23.8,62]
+    for(const m of sceneList.filter(x=>x.unit==='miner')){
+      m.name=m.name.replace('矿车','矿车 V2')
+      m.note='前罩参考盟军超时空传送仪 C062。点「传送仪前罩」可近看非对称开槽。辉光默认 100%。原件对比使用'+(m.profile?'卸矿':'行驶')+'姿态。'
+    }
+  }
   const v=assets.grizzly?.edition,gt=sceneList.find(m=>m.unit==='grizzly')
   if(gt&&['mounted','air','fans','fuel','drums'].includes(v)){
     gt.code=['air','mounted'].includes(v)?'08':'07'

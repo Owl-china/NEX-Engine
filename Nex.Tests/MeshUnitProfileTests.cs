@@ -11,6 +11,7 @@ internal static class MeshUnitProfileTests
 {
     public static void Run(TestRunner t)
     {
+        CheckSurface(t);
         var legacy = MeshUnitProfile.Legacy;
         var profile = MeshUnitProfile.Parse(IniFile.ParseText(
             "[Mesh]\nFitBody=yes\nTurretPivot=yes\nMeasureTip=yes\nVisualScale=1.25\nNormalStrength=0.75"));
@@ -67,6 +68,67 @@ internal static class MeshUnitProfileTests
         t.Check(lit.Width == off.Width && lit.Height == off.Height && lit.AnchorX == off.AnchorX
             && lit.AnchorY == off.AnchorY && lit.Pixels.Where((_,i)=>i%4==3)
             .SequenceEqual(off.Pixels.Where((_,i)=>i%4==3)), "法线不改变覆盖与锚点");
+    }
+
+    private static void CheckSurface(TestRunner t)
+    {
+        var profile = MeshUnitProfile.Parse(IniFile.ParseText(
+            "[Mesh]\nBuildingLight=yes\nGroundShadow=yes\nShadowLength=0.4\nDetailTexture=yes\nFillLight=0.28\nKeyLight=0.75\nGloss=0.06\nTeamMask=yes\nUnlitMask=yes"));
+        var lamp = new Vector3(-.6f, .25f, 1f);
+        var basic = profile.Shading(lamp);
+        var invalid = MeshUnitProfile.Parse(IniFile.ParseText("[Mesh]\nFillLight=NaN\nKeyLight=3\nGloss=-1\nShadowLength=4"));
+        t.Equal(MeshUnitProfile.Legacy,invalid,"光照参数超出范围时回退");
+        t.Check(profile.DetailTexture && profile.GroundShadow && profile.BuildingLight, "细节开关与受光独立接入");
+        t.Check(MeshUnitProfile.Legacy.Shading(lamp).Sun==Vector3.Zero, "旧资产未改光向");
+        t.Check(basic.Mask==null && basic.TeamRamp==null, "无蒙版时仍用底色");
+        t.Equal(Vector3.Normalize(lamp),basic.Sun,"使用调用者的建筑主光");
+        t.EqualFloat(.34f,basic.ShadowShift.X,"建筑影向右投影");
+        t.EqualFloat(.07f,basic.ShadowShift.Y,"建筑影向下投影");
+        t.Check(profile.Shading(Vector3.Zero).Sun==Vector3.Zero, "零光向回退");
+        var pal = new byte[768];pal[48]=63;pal[52]=63;
+        var palette=Palette.Load(pal);
+        var maskR=new DecodedImage(1,1,new byte[] {255,0,0,255});
+        var maskG=new DecodedImage(1,1,new byte[] {0,255,0,255});
+        var red = profile.Shading(lamp,maskR,palette,16,1);
+        var green = profile.Shading(lamp,maskG,palette,16,1);
+        t.Check(profile.Shading(lamp,maskR,palette,256,2).TeamRamp==null,"越界色带回退");
+        var flat = new MeshPart("body",new float[]{0,0,1, 1,0,1, 0,1,1},
+            new float[]{0,0,1,0,0,1,0,0,1},new float[]{0,0,1,0,0,1},new[]{0,1,2},
+            new MeshMaterial(1,1,1,new DecodedImage(1,1,new byte[]{150,166,185,255})));
+        var bounds=new MeshBounds(0,0,0,1);
+        MeshModel Model(MeshShading s)=>new(new[]{flat},1,bounds) {Shading=s};
+        VoxelRaster Shade(MeshShading s)=>Model(s).Render(_=>true,0,36);
+        bool EqualAlpha(VoxelRaster a,VoxelRaster b)=>a.AnchorX==b.AnchorX && a.AnchorY==b.AnchorY &&
+            a.Width==b.Width && a.Height==b.Height && a.Pixels.Where((_,i)=>i%4==3).SequenceEqual(b.Pixels.Where((_,i)=>i%4==3));
+        static int Channel(VoxelRaster f,int i) => f.Pixels.Where((_,j)=>j%4==i).Max();
+        var plain=Shade(basic);
+        var recolor=Shade(red);
+        var unlit=Shade(green);
+        t.Check(EqualAlpha(plain,recolor) && EqualAlpha(plain,unlit), "两路蒙版不改变覆盖");
+        t.Check(Channel(recolor,0)>100 && Channel(recolor,1)==0 && Channel(recolor,2)==0,"红通道只选色带");
+        t.Check(Math.Abs(Channel(unlit,1)-166)<=1 && Math.Abs(Channel(unlit,2)-185)<=1,"绿通道保留未受光底色");
+        t.Check(Channel(plain,0)>Channel(Shade(profile.Shading(new Vector3(-1,0,.02f))),0), "顶面接受上方主光");
+        var model=Model(basic);
+        var elevated=model.RenderFootprint(_=>true,0,36);
+        var vertical=Model(basic with {ShadowShift=Vector2.Zero}).RenderFootprint(_=>true,0,36);
+        t.Check(elevated.AnchorX<vertical.AnchorX && elevated.AnchorY<vertical.AnchorY, "影子落在右下方");
+        t.Check(vertical.AnchorY<plain.AnchorY && Channel(elevated,3)==255 && Channel(elevated,0)==0, "接触投影忽略顶面颜色和高度");
+        var small=model.RenderWithDetail(_=>true,.34f,36,out var big);
+        var original=model.Render(_=>true,.34f,36);
+        t.Check(small.Pixels.SequenceEqual(original.Pixels) && EqualAlpha(small,original), "保留高分图时原拾取图逐字节相同");
+        t.Check(big.Width==2*small.Width && big.Height==2*small.Height &&
+            big.AnchorX==2*small.AnchorX && big.AnchorY==2*small.AnchorY,"显示图与逻辑图坐标成对");
+        bool sameCoverage=true;
+        for(int y=0;y<small.Height;y++)
+        for(int x=0;x<small.Width;x++)
+        {
+            int p=4*(2*y*big.Width+2*x)+3,j=big.Width*4;
+            int a=big.Pixels[p]+big.Pixels[p+4]+big.Pixels[p+j]+big.Pixels[p+j+4];
+            sameCoverage &= a/4==small.Pixels[4*(y*small.Width+x)+3];
+        }
+        t.Check(sameCoverage, "二倍显示图保留原始子像素覆盖");
+        model.RenderWithDetail(_=>false,0,36,out var none);
+        t.Check(none.Width==0,"无可见网格时不生成增强纹理");
     }
 
     private static VoxelRaster Render(byte r, byte g, byte b, float strength, float sign = 1f)

@@ -77,8 +77,12 @@ def trim():
         ts=np.linspace(21.,48.,12)
         tube(n,[arch(50.024,t*s,.248)for t in ts],.088,95,8)
         tube(n,[arch(50.024,t*s,.166)for t in ts],.048,102,7)
-        # Cowl and work lights set into the central front mullion.
-        n=cab('Brow '+str(s),'座舱前缘与双联工作灯 '+str(s))
+    optical_bar()
+
+def optical_bar():
+    for s in [-1,1]:
+        y=lambda off:14.171+s*off
+        n=cab('Brow '+str(s),'采集头前缘与双联工作灯 '+str(s))
         plate(n,(51.977,y(4.702),11.98),(.829,3.825,1.906),92,.348,.08,axis='x')
         plate(n,(52.386,y(4.706),11.999),(.211,3.487,1.565),95,.27,.047,axis='x')
         for j in [-.739,.739]:

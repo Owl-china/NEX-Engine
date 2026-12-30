@@ -31,6 +31,18 @@ internal partial class Editor
     {
         string k=f.Key;
         if(f.Caption!="")return f.Caption;
+        if(f.File.Name=="CampaignMedia.ini")
+            return f.Section switch
+            {
+                "Coordinates"=>"地图坐标 · "+k,"CampaignDialogue"=>"对白 · "+k,
+                _=>k switch{
+                    "Library"=>"游戏资料目录","Localization"=>"本地化资料目录","IncludeExternalMaps"=>"包含外部地图",
+                    "PlayOpening"=>"播放开场","Volume"=>"播放音量","BaseMovies"=>"原版影片","ExpansionMovies"=>"资料片影片",
+                    "OpeningFields"=>"开场字段","OtherFields"=>"其他影片字段","TextGroups"=>"文本分组",_=>Word(k)??k}
+            };
+        if(f.Section=="DriveBindings")return (ObjectWord(k,true)??k)+"动力来源";
+        if(f.Section=="NexDrive" || f.Section.StartsWith("Drive.",StringComparison.OrdinalIgnoreCase))
+            return FlightControls.DriveCaption(k)??Word(k)??k;
         if(f.File.Name=="CommandInterface.ini")
         {
             if(f.Section=="CampaignSites"&&k.LastIndexOf('.') is int split && split>=0)
@@ -134,6 +146,9 @@ internal partial class Editor
         if(f.Key=="CliffSets" && raw==f.Original)return "悬崖地块组（"+raw.Split(',').Length+" 项）";
         if(f.Key=="Image" && Catalog.Named("NX"+raw) is {} animal)return animal;
         if(f.Key=="Image" && Catalog.Named(raw) is {} imageName)return imageName;
+        if(f.DriveOwner!=null && f.Switch)
+            return raw.Length==0?"默认关闭":FlightControls.On(raw)?"是 · 开启":"否 · 关闭";
+        if(raw.Length==0 && f.OptionalFlight)return "默认 "+f.DefaultText;
         if(raw.Length==0)return f.Pending?(f.DefaultText.Length>0?"默认 "+f.DefaultText:"沿用默认"):"空";
         if(f.Key=="AIBasePlanningSide")return raw switch{"0"=>"盟军","1"=>"苏军",_=>raw};
         if(f.Key=="LandTargeting" && raw=="1")return "禁止对地";

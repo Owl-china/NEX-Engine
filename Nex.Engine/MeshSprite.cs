@@ -57,6 +57,8 @@ public sealed class MeshModel
 
     /// <summary>默认 0 沿用旧顶点光照。配置开启后只在方向帧生成时采样切线法线。</summary>
     public float NormalStrength { get; init; }
+    public bool DetailTexture { get; init; }
+    public MeshShading Shading { get; init; }
 
     public IReadOnlyList<MeshPart> Parts => _parts;
 
@@ -67,7 +69,15 @@ public sealed class MeshModel
         for (var i = 0; i < sprites.Length; i++)
         {
             var angle = MathF.PI * 2f * i / sprites.Length;
-            sprites[i] = VoxelSprite.FromRaster(Render(include, angle, cellWidth), brightness);
+            if (DetailTexture && brightness == 1f)
+            {
+                var frame = RenderWithDetail(include, angle, cellWidth, out var detailed);
+                var sprite = VoxelSprite.FromRaster(frame, brightness);
+                if (detailed.Width > 0)
+                    sprite.Detail = Texture.FromLinearPixels(detailed.Width, detailed.Height, detailed.Pixels);
+                sprites[i] = sprite;
+            }
+            else sprites[i] = VoxelSprite.FromRaster(Render(include, angle, cellWidth), brightness);
         }
 
         return sprites;
@@ -77,7 +87,21 @@ public sealed class MeshModel
     public VoxelRaster Render(Predicate<MeshPart> include, float angle, float cellWidth)
     {
         var scale = cellWidth * _targetCells / _extentXy * Supersample;
-        return Rasterize(include, angle, scale);
+        return Rasterize(include, angle, scale, false, false, out _);
+    }
+
+    /// <summary>复用 2× 采样结果作为可选显示贴图。返回值仍是原尺寸的拾取、锚点和阴影基准。</summary>
+    public VoxelRaster RenderWithDetail(Predicate<MeshPart> include, float angle, float cellWidth, out VoxelRaster detail)
+    {
+        var scale = cellWidth * _targetCells / _extentXy * Supersample;
+        return Rasterize(include, angle, scale, false, true, out detail);
+    }
+
+    /// <summary>复用车身三角形、等距投影与超采样。只取覆盖，不烘焙贴图、法线和颜色。</summary>
+    public VoxelRaster RenderFootprint(Predicate<MeshPart> include, float angle, float cellWidth)
+    {
+        var scale = cellWidth * _targetCells / _extentXy * Supersample;
+        return Rasterize(include, angle, scale, true, false, out _);
     }
 
     /// <summary>被选中部件在地图 XY 上的尺寸（格），用于登记占地碰撞盒。</summary>
@@ -127,8 +151,10 @@ public sealed class MeshModel
         return maxX == float.MinValue ? 0f : maxX * _targetCells / _extentXy;
     }
 
-    private VoxelRaster Rasterize(Predicate<MeshPart> include, float angle, float scale)
+    private VoxelRaster Rasterize(Predicate<MeshPart> include, float angle, float scale, bool ground,
+        bool preserveDetail, out VoxelRaster detail)
     {
+        detail = default;
         var cos = MathF.Cos(angle);
         var sin = MathF.Sin(angle);
 
@@ -147,7 +173,7 @@ public sealed class MeshModel
             var positions = part.Positions;
             for (var i = 0; i + 2 < positions.Length; i += 3)
             {
-                Project(positions[i], positions[i + 1], positions[i + 2], cos, sin, scale,
+                Project(positions[i], positions[i + 1], positions[i + 2], cos, sin, scale, ground,
                     out var screenX, out var screenY, out _);
                 minX = MathF.Min(minX, screenX);
                 maxX = MathF.Max(maxX, screenX);
@@ -165,21 +191,50 @@ public sealed class MeshModel
         var width = Math.Max(1, (int)(MathF.Ceiling(maxX) - left) + Padding);
         var height = Math.Max(1, (int)(MathF.Ceiling(maxY) - top) + Padding);
 
-        var depth = new float[width * height];
+        var depth = ground ? Array.Empty<float>() : new float[width * height];
         var pixels = new byte[width * height * 4];
         Array.Fill(depth, float.MinValue);
 
         foreach (var part in _parts)
         {
             if (include(part))
-                RasterizePart(part, cos, sin, scale, left, top, width, height, depth, pixels);
+                RasterizePart(part, cos, sin, scale, left, top, width, height, depth, pixels, ground);
         }
 
-        return Downsample(width, height, pixels, left, top);
+        var frame = Downsample(width, height, pixels, left, top);
+        if (preserveDetail)
+        {
+            // Downsample 舍弃奇数尾行、尾列的透明留边。高分辨率画布必须与原帧精确同宽高比。
+            int w = frame.Width * Supersample, h = frame.Height * Supersample;
+            byte[] raw = pixels;
+            if (w != width || h != height)
+            {
+                raw = new byte[w*h*4];
+                for (int y=0; y<h; y++) Buffer.BlockCopy(pixels, y*width*4, raw, y*w*4, w*4);
+            }
+            ExtendEdgeColor(raw,w,h);
+            detail = new VoxelRaster(w,h,raw,frame.AnchorX * Supersample,frame.AnchorY * Supersample);
+        }
+        return frame;
+    }
+
+    // 线性插值取到透明边时借用相邻表面色，保持 alpha 为零，防止出现黑色轮廓。
+    private static void ExtendEdgeColor(byte[] rgba,int w,int h)
+    {
+        for (int y=0; y<h; y++)
+        for (int x=0; x<w; x++)
+        {
+            int i=(y*w+x)*4;
+            if (rgba[i+3]!=0) continue;
+            int j = x>0 && rgba[i-1]!=0 ? i-4 : x+1<w && rgba[i+7]!=0 ? i+4 :
+                y>0 && rgba[i-w*4+3]!=0 ? i-w*4 : y+1<h && rgba[i+w*4+3]!=0 ? i+w*4 : -1;
+            if (j<0) continue;
+            rgba[i]=rgba[j]; rgba[i+1]=rgba[j+1]; rgba[i+2]=rgba[j+2];
+        }
     }
 
     /// <summary>投影：返回屏幕坐标与朝相机方向的深度（越大越靠近观察者）。</summary>
-    private void Project(float x, float y, float z, float cos, float sin, float scale,
+    private void Project(float x, float y, float z, float cos, float sin, float scale, bool ground,
         out float screenX, out float screenY, out float depth)
     {
         var localX = x - _centerX;
@@ -189,13 +244,21 @@ public sealed class MeshModel
         var rotatedX = cos * localX - sin * localY;
         var rotatedY = sin * localX + cos * localY;
 
-        screenX = (rotatedX - rotatedY) * scale;
-        screenY = (rotatedX + rotatedY) * scale * Rise - localZ * scale;
+        Screen(rotatedX, rotatedY, localZ, scale, ground, out screenX, out screenY);
         depth = rotatedX + rotatedY + localZ;
     }
 
+    private void Screen(float x, float y, float z, float scale, bool ground, out float sx, out float sy)
+    {
+        sx = (x-y) * scale;
+        sy = (x+y) * scale * Rise;
+        if (!ground) { sy -= z * scale; return; }
+        sx += Shading.ShadowShift.X * z * scale;
+        sy += Shading.ShadowShift.Y * z * scale;
+    }
+
     private void RasterizePart(MeshPart part, float cos, float sin, float scale,
-        float left, float top, int width, int height, float[] depth, byte[] pixels)
+        float left, float top, int width, int height, float[] depth, byte[] pixels, bool ground)
     {
         var count = part.VertexCount;
         if (count == 0 || part.Indices.Length < 3)
@@ -221,11 +284,12 @@ public sealed class MeshModel
             rotatedX[i] = cos * x - sin * y;
             rotatedY[i] = sin * x + cos * y;
             rotatedZ[i] = z;
-            screenX[i] = (rotatedX[i] - rotatedY[i]) * scale - left;
-            screenY[i] = (rotatedX[i] + rotatedY[i]) * scale * Rise - z * scale - top;
+            Screen(rotatedX[i], rotatedY[i], z, scale, ground, out screenX[i], out screenY[i]);
+            screenX[i] -= left;
+            screenY[i] -= top;
             depths[i] = rotatedX[i] + rotatedY[i] + z;
 
-            if (hasNormals)
+            if (hasNormals && !ground)
             {
                 var nx = part.Normals[i * 3];
                 var ny = part.Normals[i * 3 + 1];
@@ -253,7 +317,7 @@ public sealed class MeshModel
 
             // 没导出法线时按面法线着色；反正 Engines 的模型多数是硬表面，逐面更接近原版体素观感
             var faceLight = 0f;
-            if (!hasNormals)
+            if (!hasNormals && !ground)
             {
                 var ax = rotatedX[i1] - rotatedX[i0];
                 var ay = rotatedY[i1] - rotatedY[i0];
@@ -287,6 +351,12 @@ public sealed class MeshModel
                     if (w0 < -0.0001f || w1 < -0.0001f || w2 < -0.0001f)
                         continue;
 
+                    if (ground)
+                    {
+                        pixels[(py * width + px) * 4 + 3] = 255;
+                        continue;
+                    }
+
                     var pixelDepth = w0 * depths[i0] + w1 * depths[i1] + w2 * depths[i2];
                     var offset = py * width + px;
                     if (pixelDepth <= depth[offset])
@@ -313,6 +383,8 @@ public sealed class MeshModel
                             light = MappedLight(part, i0, i1, i2, w0, w1, w2, cos, sin,
                                 new Vector3(nx, ny, nz), bump, light);
                         }
+                        if (Shading.Mask is { } mask && material.Texture.HasValue)
+                            ShadeMask(mask, u, v, ref red, ref green, ref blue, ref light);
                     }
 
                     var colorOffset = offset * 4;
@@ -378,8 +450,19 @@ public sealed class MeshModel
     }
 
     /// <summary>与体素同一套公式：直射 + 高光换算成亮度系数。</summary>
-    private static float LightFactor(float nx, float ny, float nz)
+    private float LightFactor(float nx, float ny, float nz)
     {
+        if (Shading.Sun.Z > 0f)
+        {
+            var n = new Vector3(nx,ny,nz);
+            var len = n.LengthSquared();
+            if (len < 1e-12f || !float.IsFinite(len)) return Shading.FillLight;
+            n /= MathF.Sqrt(len);
+            var key = MathF.Max(0, Vector3.Dot(n, Shading.Sun));
+            var h = Math.Clamp(Vector3.Dot(n, Shading.Half), 0f, 1f);
+            var shine = h / (SceneLight.Alpha - (SceneLight.Alpha - 1f) * h);
+            return Shading.FillLight + Shading.KeyLight * key + Shading.Gloss * shine;
+        }
         var diffuse = MathF.Max(0f, nx * SceneLight.DirectionX + ny * SceneLight.DirectionY + nz * SceneLight.DirectionZ);
         var half = nx * SceneLight.HalfX + ny * SceneLight.HalfY + nz * SceneLight.HalfZ;
         var specular = MathF.Max(0f, half / (SceneLight.Alpha - (SceneLight.Alpha - 1f) * half));
@@ -396,7 +479,7 @@ public sealed class MeshModel
 
     // 在未旋转的地图坐标中构造正交切线基，再与模型一同转向并复用场景光照。
     // 只叠加凹凸引起的明暗差，平坦法线严格保留原来的顶点插值和轮廓。
-    private static float MappedLight(MeshPart part, int i0, int i1, int i2, float w0, float w1, float w2,
+    private float MappedLight(MeshPart part, int i0, int i1, int i2, float w0, float w1, float w2,
         float cos, float sin, Vector3 rgb, float strength, float baseline)
     {
         var local = rgb * 2f - Vector3.One;
@@ -418,7 +501,25 @@ public sealed class MeshModel
         if (!float.IsFinite(length) || length < 1e-10f) return baseline;
         float Lit(Vector3 v) => LightFactor(cos * v.X - sin * v.Y, sin * v.X + cos * v.Y, v.Z);
         float change = Lit(perturbed / MathF.Sqrt(length)) - Lit(n);
-        return Math.Clamp(baseline + change, .28f, 1.18f);
+        return Shading.Sun.Z > 0f
+            ? Math.Clamp(baseline + change, Shading.FillLight, Shading.FillLight + Shading.KeyLight + Shading.Gloss)
+            : Math.Clamp(baseline + change, .28f, 1.18f);
+    }
+
+    private void ShadeMask(DecodedImage mask, float u, float v, ref float red, ref float green, ref float blue, ref float light)
+    {
+        SampleTexture(mask, u, v, out float team, out float unlit, out _);
+        if (team > 0f && Shading.TeamRamp is { Length: > 0 } colors)
+        {
+            float value = Math.Clamp(MathF.Max(red, MathF.Max(green,blue)), 0f, 1f);
+            int index = (int)MathF.Round((1f - value) * (colors.Length - 1));
+            var swatch = colors[index];
+            red += (swatch.X - red) * team;
+            green += (swatch.Y - green) * team;
+            blue += (swatch.Z - blue) * team;
+        }
+        if (Shading.UnlitMask)
+            light += (1f - light) * unlit;
     }
 
     /// <summary>材质贴图采样（双线性 + 平铺），UV 越界按 REPEAT 处理。</summary>
@@ -500,4 +601,11 @@ public readonly record struct MeshBounds(float CenterX, float CenterY, float Gro
             minZ,
             MathF.Max(0.0001f, MathF.Max(maxX - minX, maxY - minY)));
     }
+}
+
+public sealed partial class VoxelSprite
+{
+    internal Texture? Detail { get; set; }
+    // 仅显示用。外形、命中、残骸与逻辑尺寸始终使用 Texture 和既有锚点。
+    public Texture DisplayTexture => Detail ?? Texture;
 }

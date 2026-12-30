@@ -30,10 +30,13 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     public bool Pending=>Virtual && Weather==null;
     public bool Included=>Present;
     public string Caption="";
+    public string? DriveOwner;
+    public Func<string>? FlightFallback;
+    public bool OptionalFlight => FlightFallback!=null || DriveOwner!=null;
     string defaultText="";
     public string DefaultText
     {
-        get=>AutoTime==null?defaultText:AutoTime().ToString("0.#####",CultureInfo.InvariantCulture);
+        get=>FlightFallback?.Invoke() ?? (AutoTime==null?defaultText:AutoTime().ToString("0.#####",CultureInfo.InvariantCulture));
         set=>defaultText=value;
     }
     public string[]? Menu;
@@ -56,7 +59,7 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     public bool Layout=>Section==Nex.Core.ModelLayout.Section;
     public bool Simple=>SimpleGroup!="";
     public Func<float>? AutoTime;
-    public bool Present=>RestorePresence??(AutoTime!=null||Simple||Layout?Value.Length!=0:!Virtual || Value!=Original);
+    public bool Present=>RestorePresence??(AutoTime!=null||Simple||Layout||OptionalFlight?Value.Length!=0:!Virtual || Value!=Original);
     public bool Changed=>Value!=Original || Virtual==Present;
     string? module;
     public string Module=>module??=Classify();
@@ -79,7 +82,7 @@ sealed class Field(Source src,string section,string key,string value,int offset,
     {
         string s=Token==JsonTokenType.String?input:input.Trim();
         if(Layout){Nex.Core.ModelLayout.Parse(s);return s;}
-        if(s==Original || (AutoTime!=null||Simple) && s.Length==0)return s;
+        if(s==Original || (AutoTime!=null||Simple||OptionalFlight) && s.Length==0)return s;
         if(Switch)
         {
             if(s.Equals("yes",StringComparison.OrdinalIgnoreCase)||s.Equals("no",StringComparison.OrdinalIgnoreCase))return s.ToLowerInvariant();
@@ -250,6 +253,8 @@ sealed class Store
         ["NexMineralMap"]="矿区与初始储量",["NexMineralGrowth"]="矿物生长与扩散",["NexHarvest"]="矿车调度与采集",["NexLedger"]="资金明细",
         ["NexEconomy"]="经济",["NexCombat"]="战斗",["NexVeterancy"]="晋升",["NexService"]="维修",
         ["NexIntel"]="情报",["NexDefense"]="防御",["NexSupport"]="支援",["NexMotion"]="单位运动",
+        ["NexDrive"]="载具动力总开关",["DriveBindings"]="水面动力绑定",
+        ["CampaignMedia"]="战役媒体",["CampaignDialogue"]="战役对白",["Coordinates"]="战役地图坐标",
         ["NexAbilities"]="特殊能力",["NexBuildingRepair"]="建筑维修",["BattlePointer"]="战场指令",
         ["NexDamageSmoke"]="受损烟雾",["NavalAudio"]="舰船音效",["NexClouds"]="云层",["WildlifeShadows"]="动物阴影"
     };
@@ -274,6 +279,7 @@ sealed class Store
         // Only per-vehicle dimensions are editable in Studio. Keep the game's
         // global snow rendering settings intact when writing the original INI.
         var all=Files.SelectMany(s=>s.Fields).Where(f=>f.InStudio).ToList();
+        var drives=all.Where(f=>f.DriveOwner!=null).ToLookup(f=>f.DriveOwner!,Eq);
         var lookup=all.ToLookup(f=>f.File.Name+"|"+f.Section,Eq);
         const string beta="rulesmd.beta.ini",units="OriginalUnits.beta.ini",sites="OriginalBuildings.beta.ini";
         IEnumerable<Field> Local(string s)=>lookup[beta+"|"+s];
@@ -313,6 +319,7 @@ sealed class Store
             string type=Map(unit?"NexUnitTypes":"NexSiteTypes",id);
             string local=unit?Map("NexUnitSections",id):id;
             var rows=lookup[f.File.Name+"|"+id].Concat(Local(local)).GroupBy(r=>r.Key,Eq).Select(g=>g.Last()).ToList();
+            if(unit)rows.AddRange(drives[local]);
             if(rows.Count==0)continue;
             if(unit && rows.Any(r=>r.Key=="Naval"&&r.Value.Equals("yes",StringComparison.OrdinalIgnoreCase)))category="海军";
             if(unit||category=="建筑")rows.Add(LayoutFor(type));
@@ -321,7 +328,7 @@ sealed class Store
             page=Catalog.Translate(page);Pages.Add(page);indexed.UnionWith(rows);
             References.TryAdd(category+"|"+id,page);
         }
-        foreach(var set in all.Where(f=>!indexed.Contains(f)).GroupBy(f=>(f.File,f.Section)))
+        foreach(var set in all.Where(f=>f.DriveOwner==null && !indexed.Contains(f)).GroupBy(f=>(f.File,f.Section)))
         {
             var (file,section)=set.Key;
             string category=file.Name switch{
@@ -337,6 +344,7 @@ sealed class Store
             if(name!=section)name+="   ·   "+section;
             if(category is "坠毁与死亡" or "地形与火山" or "美术与动画")name+="  /  "+file.Name;
             var loose=set.ToList();
+            if(category=="飞机")loose.AddRange(drives[section]);
             if(category is "飞机" or "建筑")loose.Add(LayoutFor(section));
             if(section==Nex.Core.ModelLayout.Section)name="素材操作图";
             Pages.Add(new Page(category,name,section,loose));

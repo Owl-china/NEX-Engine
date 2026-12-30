@@ -74,6 +74,9 @@ def reference_parts(build,unit):
             yield 'Raised' if source=='raised' else key,part,meta,palette
 
 def models(unit,config):
+    if unit=='miner':
+        from variants import miner_id
+        return [miner_id(config)]
     if unit=='grizzly':
         from variants import grizzly_id
         return [grizzly_id(config)]
@@ -89,6 +92,7 @@ def project(build, unit):
     if unit=='miner':
         from miner.design import ANGLE
         result['tilt']=ANGLE
+        result['head']=config.get('head','glass')
     for key,part,meta,palette in reference_parts(build,unit):
         original=Path(meta['vxl'])
         if hashlib.sha256(original.read_bytes()).hexdigest()!=meta['vxl_sha256']:
@@ -147,7 +151,7 @@ def project(build, unit):
                     assert mat['occlusionTexture']['index']==orm
                     kit=dict(textures=[base,alt,texid(mat['normalTexture']['index']),texid(orm),
                                       texid(mat['emissiveTexture']['index'])],
-                             scale=mat['normalTexture'].get('scale',1), glow=mat['emissiveFactor'][0])
+                             scale=mat['normalTexture'].get('scale',1), glow=mat['emissiveFactor'][0]*mat.get('extensions',{}).get('KHR_materials_emissive_strength',{}).get('emissiveStrength',1.))
                     add(result['mat'],e['atlas'],kit)
                     arrays=[array(p['attributes'][tag],n) for tag,n in
                             [('POSITION',3),('NORMAL',3),('TEXCOORD_0',2),('TANGENT',4)]]

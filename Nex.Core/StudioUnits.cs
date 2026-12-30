@@ -43,6 +43,19 @@ public sealed partial class Unit
         _flight=rule?.Flight??FlightTuning.Default;
         if(IsAircraft && rule!=null)
         {
+            // Preserve momentum and orders on ordinary value edits. A change
+            // of driver alone invalidates its transient guidance state.
+            if (_drive?.Profile.Float!=rule.Drive?.Float)
+            {
+                _drive=rule.Drive is {} next ? new DriveState(next) : null;
+                if (HoldsAltitude) _orbiting=false;
+                _reversal=null;
+            }
+            else if (_drive!=null)
+                _drive.Profile=rule.Drive!;
+            if (!_flight.TuneReversal && _reversal is { Busy:true }) _reversal=null;
+            ConfigureAircraftFlight(rule.AircraftArriveRadius, rule.BombRunDistance,
+                rule.BombReleaseCone, rule.LoiterSeconds);
             bool cruising=_altitudeTarget>=_flightAltitude-.001f&&!IsLanding;
             _flightAltitude=MathF.Max(.5f,rule.FlightAltitude);
             if(cruising)_altitudeTarget=_flightAltitude;

@@ -75,6 +75,7 @@ public sealed partial class Ra2Game
     {
         if(_mediaRules is not {} registry) return;
         var wanted=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _campaign?.CollectArt(wanted);
         if(_map!=null)
             foreach(var placed in _map.Units) wanted.Add(MapScenario.EngineName(placed.Type));
         foreach(var u in _world.Units) wanted.Add(u.Type);

@@ -7,7 +7,7 @@ using Nex.Core;
 
 namespace Nex.Tests;
 
-internal static class DriveTests
+internal static partial class DriveTests
 {
     private const float Tick = 1f / 60;
     private static readonly string[] Pilots = ["gtnk","robo","dest","orca","shad","zep"];
@@ -17,7 +17,7 @@ internal static class DriveTests
     private static Unit Spawn(string type)
     {
         var world = new GameWorld(100, 100);
-        if (type == "dest") world.FillTerrain(0, 0, 100, 100, TerrainType.Water);
+        if (Fleet.Contains(type)) world.FillTerrain(0, 0, 100, 100, TerrainType.Water);
         var u = world.Spawn(type, 0, 40.5f, 40.5f, 0);
         if (u.IsAircraft) u.TakeOff();
         u.SetBodyAngle(0);
@@ -31,12 +31,31 @@ internal static class DriveTests
         {
             var profiles = MotionRoster.Profiles().ToArray();
             var active = profiles.Where(type => UnitRules.Get(type)?.Drive != null).Order().ToArray();
-            t.Check(active.SequenceEqual(Pilots.Order()), "仅六个显式配置启用，排除步兵、舰载型与其他载具");
+            t.Check(active.SequenceEqual(Fleet.Concat(Cushions).Concat(["orca","shad","zep"]).Order()),
+                "只启用常规水面船只、三种悬浮载具和原飞行样本");
+            GroundDefaults(t);
+            FleetAndDrift(t);
+            FrontierAiTrials.DriveCoast(t);
+            Reversals(t);
+            // Test the dormant ground options only in this process. Reloading
+            // the actual rules in finally also restores the normal ground drivers.
+            Ra2Game.LoadRules(null);
+            var trial = UnitRules.ParseSections(MotionTests.ReadBetaRules()!);
+            trial["NexDrive"]["GroundKeepSpeedDegrees"] = "30";
+            trial.Remove("DriveBindings");
+            trial.Remove("Drive.lcrf");
+            trial["Drive.gtnk"]["Enabled"] = "yes";
+            trial["Drive.robo"] = new() {
+                ["Enabled"]="yes", ["StopToTurn"]="yes", ["TrackTolerance"]="6",
+                ["AccelerationSeconds"]="0.38", ["BrakeSeconds"]="0.42"
+            };
+            UnitRules.LoadFromSections(trial);
+            t.Check(profiles.Where(type => UnitRules.Get(type)?.Drive != null).Order().SequenceEqual(Pilots.Order()),
+                "显式启用地面试验后仍限于原六个样本");
             foreach (var fps in new[] { 30, 60, 144 })
             {
                 Straight(t, "gtnk", .55f, .3f, fps);
                 Straight(t, "robo", .38f, .42f, fps);
-                Straight(t, "dest", 1.8f, 1.4f, fps);
                 Straight(t, "shad", .75f, .65f, fps);
                 Straight(t, "zep", 3, 2.5f, fps);
             }
@@ -50,10 +69,36 @@ internal static class DriveTests
             Hover(t);
             Combat(t);
             Handoffs(t);
-            FrontierAiTrials.DriveCoast(t);
             Controls(t);
         }
         finally { Ra2Game.LoadRules(null); }
+    }
+
+    private static void GroundDefaults(TestRunner t)
+    {
+        foreach (string type in new[] { "gtnk", "robo" })
+        {
+            var u = Spawn(type);
+            var start = At(u);
+            u.MoveTo(start.X + 10, start.Y);
+            u.Update(Tick);
+            float first = (u.X - start.X) / Tick;
+            int ticks = 1;
+            while (u.State == UnitState.Moving && ticks < 600) { u.Update(Tick); ticks++; }
+            Console.WriteLine($"Default {type}: first {first:F4} cells/s, 10 cells {ticks*Tick:F3}s");
+            t.Check(u.HasDrive == (type=="robo") && u.DrivePitch == 0 && MathF.Abs(first-u.Speed)<.001f &&
+                At(u)==start+new Vector2(10,0) && MathF.Abs(ticks*Tick-10/u.Speed)<=Tick,
+                type + " 默认首步全速，无额外动力俯仰和末段制动");
+            var pos = At(u);
+            u.MoveTo(u.X+10,u.Y+3);
+            u.Update(Tick);
+            t.Check(u.BodyAngle>0 && At(u)!=pos, type + " 恢复原有小角度行进转向");
+            pos=At(u);
+            u.MoveTo(u.X,u.Y+10);
+            u.Update(Tick);
+            t.Check(u.TurnsWhileMoving == (type=="robo") && (At(u)!=pos)==(type=="robo"),
+                type + " 恢复原有大角度转向方式");
+        }
     }
 
     private static void Straight(TestRunner t, string type, float rise, float stop, int fps)
@@ -80,7 +125,7 @@ internal static class DriveTests
         float expected = 10 / cap + (rise + stop) / 2;
         if (fps == 60) Console.WriteLine(FormattableString.Invariant(
             $"drive {type} 10 cells {i * dt:F3}s first {first:F6} peak {peak:F4} nominal {expected:F3}s"));
-        t.Check(MathF.Abs(first - .5f * cap * dt * dt / rise) < .00001f, sample + " 首步按加速度积分");
+        t.Check(MathF.Abs(first - (rise>0 ? .5f*cap*dt*dt/rise : cap*dt)) < .00001f, sample + " 首步速度符合配置");
         t.Check(bounded && braking && !detour && MathF.Abs(peak - cap) < .0001f, sample + " 平稳加减速，保持最高速度");
         t.Check(At(u) == start + new Vector2(10, 0) && u.State == UnitState.Idle &&
             u.DriveSpeed == 0 && MathF.Abs(i * dt - expected) <= dt + .002f,

@@ -27,6 +27,8 @@ sealed class Catalog
     public static Page Translate(Page p)
     {
         var name=Names.GetValueOrDefault(p.Group+"|"+p.Code)??Names.GetValueOrDefault(p.Code)??Tuning.Titles.GetValueOrDefault(p.Code);
+        if(p.Code.StartsWith("Drive.",StringComparison.OrdinalIgnoreCase))
+            name=(Names.GetValueOrDefault(p.Code[6..])??p.Code[6..].ToUpperInvariant())+" · 动力参数";
         if(name==null)return p;
         return p with {Title=name+"   ·   "+p.Code+(p.Title.Contains("  /  ")?"  /  "+p.SourceName:"")};
     }

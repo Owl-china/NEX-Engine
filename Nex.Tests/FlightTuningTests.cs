@@ -18,6 +18,27 @@ internal static class FlightTuningTests
         var ship=world.Spawn("shad",0,30,30,5);
         t.EqualFloat(6.75f,ship.FlightAltitude,"面板导出的夜鹰高度");
         t.EqualFloat(3.25f,ship.TurnRadius,"面板导出的夜鹰半径");
+        var rotor=UnitRules.Get("shad")!;
+        t.Check(rotor.Drive is { Drift:.32f,SlideDistance:2.75f } &&
+            rotor.Flight is { ReverseAngle:160f,ReverseBrake:.2f,ReversePause:.4f },
+            "面板导出的掉头和侧移规则通过同一套读取器生效");
+        t.Check(UnitRules.Get("orca")!.Drive is { RollIn:.55f } &&
+            UnitRules.Get("orca_cv")!.Drive is { RollIn:.65f } &&
+            UnitRules.Get("beag_cv")!.Drive==null,"调试台固定翼动力按运行时代号独立写入");
+        ship.TakeOff();
+        ship.SetBodyAngle(0);
+        ship.MoveTo(84,ship.Y);
+        const float dt=1f/60;
+        for(int i=0;i<180;i++)ship.Update(dt);
+        ship.MoveTo(3,ship.Y);
+        int held=0;
+        for(int i=0;i<120;i++)
+        {
+            float before=ship.X;
+            ship.Update(dt);
+            if(before==ship.X) held++;
+        }
+        t.Check(Math.Abs(held-24)<=1,"调试台导出后实飞反向停顿 0.4 秒");
         t.Check(MotionBindings.HasPath("MedusaProjectile") &&
             MotionPaths.Get("NexHelix")?.RadiusGrow==.7f,"面板导出的神盾旋转弹道");
     }

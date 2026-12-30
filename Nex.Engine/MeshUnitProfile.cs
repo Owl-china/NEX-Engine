@@ -15,6 +15,15 @@ public sealed record MeshUnitProfile
     public bool MeasureTip { get; init; }
     public float VisualScale { get; init; } = 1f;
     public float NormalStrength { get; init; }
+    public bool DetailTexture { get; init; }
+    public bool BuildingLight { get; init; }
+    public bool GroundShadow { get; init; }
+    public bool TeamMask { get; init; }
+    public bool UnlitMask { get; init; }
+    public float FillLight { get; init; } = .46f;
+    public float KeyLight { get; init; } = .86f;
+    public float Gloss { get; init; } = .16f;
+    public float ShadowLength { get; init; } = .45f;
     public static MeshUnitProfile Legacy { get; } = new();
 
     public static MeshUnitProfile Load(string asset, Action<string>? warn = null)
@@ -41,8 +50,48 @@ public sealed record MeshUnitProfile
             TurretPivot = section.ReadBool("TurretPivot"),
             MeasureTip = section.ReadBool("MeasureTip"),
             VisualScale = Number("VisualScale", 1f, .25f, 4f),
-            NormalStrength = Number("NormalStrength", 0f, 0f, 2f)
+            NormalStrength = Number("NormalStrength", 0f, 0f, 2f),
+            DetailTexture = section.ReadBool("DetailTexture"),
+            BuildingLight = section.ReadBool("BuildingLight"),
+            GroundShadow = section.ReadBool("GroundShadow"),
+            TeamMask = section.ReadBool("TeamMask"),
+            UnlitMask = section.ReadBool("UnlitMask"),
+            FillLight = Number("FillLight", .46f, 0f, 1f),
+            KeyLight = Number("KeyLight", .86f, 0f, 2f),
+            Gloss = Number("Gloss", .16f, 0f, 1f),
+            ShadowLength = Number("ShadowLength", .45f, 0f, 1f)
         };
+    }
+
+    /// <summary>由游戏层传入已有主光与调色板。烘焙一次后，帧循环无需读取贴图或全局配置。</summary>
+    public MeshShading Shading(Vector3 sun, DecodedImage? mask = null, Palette? palette = null,
+        int start = 0, int count = 0)
+    {
+        Vector3 direction = default, half = default;
+        Vector2 cast = default;
+        if (BuildingLight && sun.Z > 0 && float.IsFinite(sun.LengthSquared()) && sun.LengthSquared() > 1e-10f)
+        {
+            direction = Vector3.Normalize(sun);
+            half = Vector3.Normalize(direction + Vector3.Normalize(Vector3.One));
+            if (GroundShadow && direction.Z > .1f)
+            {
+                // 地图空间投射到 Z=0。阴影长度只影响水平分量，光向不随车身转动。
+                var shift = new Vector2(-direction.X, -direction.Y) * (ShadowLength / direction.Z);
+                cast = new Vector2(shift.X - shift.Y, (shift.X + shift.Y) * .5f);
+            }
+        }
+        Vector3[]? ramp = null;
+        if (TeamMask && mask.HasValue && palette is not null && start >= 0 && count > 0 && count <= palette.Count - start)
+        {
+            ramp = new Vector3[count];
+            for (int i = 0; i < count; i++)
+            {
+                var (r,g,b) = palette.GetColor(start+i);
+                ramp[i] = new Vector3(r,g,b) / 255f;
+            }
+        }
+        return new MeshShading(direction, half, FillLight, KeyLight, Gloss, cast,
+            (ramp != null || UnlitMask) ? mask : null, ramp, UnlitMask);
     }
 
     public static bool IsTurret(MeshPart p) => p.Name.Contains("turret", StringComparison.OrdinalIgnoreCase);
@@ -54,6 +103,9 @@ public sealed record MeshUnitProfile
 
     /// <summary>统一解析基准，正常帧与残骸共用同一投影。碰撞继续取旧整车口径的车体尺寸。</summary>
     public MeshUnitProjection Prepare(IReadOnlyList<MeshPart> parts, float cells = 1f)
+        => Prepare(parts, cells, default);
+
+    public MeshUnitProjection Prepare(IReadOnlyList<MeshPart> parts, float cells, MeshShading shading)
     {
         var body = new List<MeshPart>();
         MeshPart? turret = null;
@@ -83,7 +135,7 @@ public sealed record MeshUnitProfile
 
         var legacy = new MeshModel(parts, cells, all);
         var (length, width) = legacy.FootprintCells(filter);
-        var model = new MeshModel(parts, cells * VisualScale, bounds) { NormalStrength = NormalStrength };
+        var model = new MeshModel(parts, cells * VisualScale, bounds) { NormalStrength = NormalStrength, Shading = shading, DetailTexture = DetailTexture };
         Vector3? tip = MeasureTip && barrel ? FrontCap(parts, bounds, cells * VisualScale) : null;
         return new MeshUnitProjection(model, bounds, filter, turret != null, barrel, mapped,
             length, width, legacy.MaxTipCells(IsBarrel), tip);
@@ -128,3 +180,7 @@ public sealed record MeshUnitProjection(MeshModel Model, MeshBounds Bounds, Pred
             ? new Vector3(p.X * cellWidth / worldStep, p.Y * cellWidth / worldStep, p.Z * cellWidth)
             : null;
 }
+
+/// <summary>单份方向帧的光照和材质输入。默认值保持旧版光照和贴图。</summary>
+public readonly record struct MeshShading(Vector3 Sun, Vector3 Half, float FillLight, float KeyLight,
+    float Gloss, Vector2 ShadowShift, DecodedImage? Mask, Vector3[]? TeamRamp, bool UnlitMask);

@@ -217,9 +217,15 @@ internal sealed class MainMenuScene
         if(reveal>0 && CommandSettings.Motion)
             OrbitalArt.Transfer(g,1-reveal/(ConsoleProfile.Active.Transfer*.52f),true);
     }
+    // Use the real layout, without changing the player's current menu or camera.
+    internal static void CollectLab(OpsCanvas layout)
+    {
+        var lab=new MainMenuScene {page=Page.Labs};
+        lab.DrawTable(layout);
+    }
     private void DrawTable(OpsCanvas g)
     {
-        OperationsArt.Background(g,camera,clock,setup!=null);
+        if(g.Labels==null)OperationsArt.Background(g,camera,clock,setup!=null);
         if(setup!=null){setup.Draw(g);return;}
         var c=LabPage?Ice:CommandSettings.Accent;
         int focus=selected<Entries.Length?selected:0;

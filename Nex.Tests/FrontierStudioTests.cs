@@ -42,6 +42,7 @@ internal static class FrontierStudioTests
         FrontierMap.Deploy(world,Faction.Allied,config);
         var tank=world.Units.First(u=>u.Type=="gtnk");
         var heli=world.Spawn("shad",Scenario.PlayerOwner,102,105,1);
+        FlightChanges(t,world,new FrontierStudio(world,config,null,Read),Read(beta));
         var session=new FrontierStudio(world,config,AiDifficulty.Hard,Read);
         float hp=tank.MaxHp,baseDamage=tank.AttackDamage,alt=heli.FlightAltitude;
         tank.TakeDamage(hp*.25f);
@@ -275,6 +276,48 @@ internal static class FrontierStudioTests
         t.Check(session.Apply(new(8,new())).Accepted&&ModelLayout.For("shad")==null&&ModelLayout.For("carrier")==null,"结束试验清空部件覆盖");
         t.Check(sites.All(type=>ModelLayout.For(type)==null),"撤回时恢复未配置的建筑");
         if(art!=null)t.Check(AirframeGeometry.Center("shad",AirPart.Tail)==originalTail&&AirframeGeometry.BodyCenter("shad")==default,"还原真实夜鹰与默认分件质心");
+    }
+
+    static void FlightChanges(TestRunner t,GameWorld world,FrontierStudio session,string baseline)
+    {
+        const string beta="rulesmd.beta.ini";
+        const float dt=1f/60;
+        var heli=world.Spawn("shad",Scenario.PlayerOwner,91,93,0);
+        var jet=world.Spawn("orca",Scenario.PlayerOwner,90,91,0);
+        var wing=world.Spawn("orca_cv",Scenario.PlayerOwner,91,91,0);
+        var hind=world.Spawn("hind",Scenario.PlayerOwner,88,91,0);
+        foreach(string key in new[]{"Enabled","AccelerationSeconds","BrakeSeconds","DriftSeconds","SlideSpeed","SlideDistance","SlideBank","TurnRampSeconds","BobHeight","BobPeriod"})
+            t.Check(StudioProtocol.Live(beta,"Drive.shad",key),"允许实时调节 "+key);
+        t.Check(!StudioProtocol.Live(beta,"Drive.shad","Unknown"),"忽略未知动力键");
+        heli.TakeOff();heli.SetBodyAngle(0);heli.MoveAlong([(138,93),(138,134)]);
+        for(int i=0;i<180;i++)heli.Update(dt);
+        Vector2 start=new(heli.X,heli.Y);
+        float speed=heli.DriveSpeed,loiter=jet.LoiterSeconds;
+        string patch=baseline.Replace("Flight.HelicopterReversePauseSeconds=0","Flight.HelicopterReversePauseSeconds=0.35")
+            .Replace("Flight.HelicopterReverseBrakeSeconds=-1","Flight.HelicopterReverseBrakeSeconds=0")
+            .Replace("Flight.TurnRadius=4.5","Flight.TurnRadius=6.25")
+            .Replace("[ORCA]","[ORCA]\nLoiterSeconds=17.5")
+            .Replace("SlideSpeed=0.5","SlideSpeed=0.25")
+            +"\n[Drive.hind]\nEnabled=yes\nAccelerationSeconds=2\n";
+        var applied=session.Apply(new(1,new(){{beta,patch}}));
+        t.Check(applied.Accepted,applied.Message);
+        t.Check(start==new Vector2(heli.X,heli.Y)&&speed==heli.DriveSpeed&&heli.WaypointIndex==0 &&
+            heli.TargetX==138 && heli.TargetY==93 && heli.GoalY==134 && heli.State==UnitState.Moving,
+            "实时改参保留飞行位置、动量、当前航点及下一航段");
+        t.Check(jet.TurnRadius==6.25f && jet.LoiterSeconds==17.5f && !wing.HasDrive && hind.HasDrive,
+            "在场飞机切换动力、转弯与返航，舰载机动力仍独立");
+        world.OrderMove(heli,70,93);
+        for(int i=0;i<20;i++)heli.Update(dt);
+        t.Check(new Vector2(heli.X,heli.Y)==start,"已在场夜鹰掉头等待生效");
+        for(int i=0;i<3;i++)heli.Update(dt);
+        t.Check(heli.X<start.X,"停顿结束自动前飞");
+        heli.Stop();
+        heli.MoveTo(heli.X,heli.Y+2);
+        for(int i=0;i<50;i++)heli.Update(dt);
+        t.Check(MathF.Abs(heli.DriveSpeed-heli.Speed*.25f)<.001f,"在场夜鹰采用新的平移速度");
+        t.Check(session.Apply(new(2,new())).Accepted && jet.TurnRadius==4.5f && !hind.HasDrive &&
+            jet.LoiterSeconds==loiter && heli.State==UnitState.Moving,"清空实时覆盖恢复动力配置和等待时间，保留指令");
+        heli.Stop();
     }
 
     static void TestProduction(TestRunner t,GameWorld world,FrontierStudio session,string baseline)

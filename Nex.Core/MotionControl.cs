@@ -54,6 +54,9 @@ public sealed partial class Unit
                 UpdateFlight(dt);
                 break;
             case MovementDriver.Helicopter:
+#if NEX_BETA
+                if (ReverseRotor(TargetX, TargetY, ref dt)) break;
+#endif
                 UpdateHoverFlight(dt);
                 break;
 #if NEX_BETA
@@ -78,10 +81,14 @@ public sealed partial class Unit
         if (driver is MovementDriver.FixedWing or MovementDriver.Helicopter or MovementDriver.Airship)
         {
 #if NEX_BETA
-            if (driver == MovementDriver.Helicopter && _drive != null)
+            if (driver == MovementDriver.Helicopter)
             {
-                MoveToHover(target.CenterX, target.CenterY, dt, true);
-                return;
+                if (ReverseRotor(target.CenterX, target.CenterY, ref dt)) return;
+                if (_drive != null)
+                {
+                    MoveToHover(target.CenterX, target.CenterY, dt, true);
+                    return;
+                }
             }
 #endif
             if (driver != MovementDriver.Helicopter && UpdateBombRunEscape(dt)) return;

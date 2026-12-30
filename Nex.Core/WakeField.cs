@@ -239,7 +239,7 @@ public sealed partial class WakeField
 
     // 气垫将水向裙边两侧排开，尾部留下两道扇形白沫。艇首没有排水舰的艏浪。
     public void Hover(Vector2 center, float heading, HullProfile hull, float speed, float time, bool emit,
-        bool circularWash = false)
+        bool circularWash = false, Vector2 velocity = default)
     {
         if (_water == null || speed <= .06f) return;
         var (sin,cos) = MathF.SinCos(heading);
@@ -263,7 +263,10 @@ public sealed partial class WakeField
         if (!emit) return;
         power *= _water.WaveFactor(stern.X,stern.Y);
         if (power <= 0) return;
-        var pulse = new Pulse { Origin=stern, Forward=forward, Power=power, Beam=beam,
+        // Keep the skirt and emission point on the hull. During a drift the
+        // detached wake spreads perpendicular to travel, independently of yaw.
+        var course = velocity.LengthSquared() > 0 ? Vector2.Normalize(velocity) : forward;
+        var pulse = new Pulse { Origin=stern, Forward=course, Power=power, Beam=beam,
             Born=time, Rate=Math.Clamp(speed*.28f,.42f,.95f), Cushion=true };
         Spread(ref pulse,0);
         _pulses.Add(pulse);

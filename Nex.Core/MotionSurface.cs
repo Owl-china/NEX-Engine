@@ -118,7 +118,7 @@ public sealed partial class Unit
             else
             {
                 _bodyAngle = RotateTowards(_bodyAngle, bearing, BodyStepRate * dt);
-                if (!TurnsWhileMoving && !IsAligned(bearing)) return;
+                if (!TurnsWhileMoving && !Gliding && !IsAligned(bearing)) return;
             }
             budget = SurfaceRun(distance, bearing, MathF.Min(Speed, ColumnSpeed), dt, true);
         }
@@ -143,7 +143,7 @@ public sealed partial class Unit
             }
         }
 #endif
-        if (ProbeBlocked(delta.X, delta.Y, out var blocker))
+        if (ProbeSurface(ref delta, bearing, distance, step, X + dx, Y + dy, dt, out var blocker))
         {
             RecordBlocked(blocker, dt);
             return;
@@ -157,6 +157,9 @@ public sealed partial class Unit
             var waypoint = _path[_pathIndex++];
             SetPosition(waypoint.X, waypoint.Y);
         }
+#if NEX_BETA
+        RememberGlide(delta, dt);
+#endif
     }
 
     // Both ships and land vehicles retain their own terrain, helm and turn rules.
@@ -229,7 +232,7 @@ public sealed partial class Unit
 
         // 侧移（让路）同样要按体积判定：已经贴着挡路者时，朝「把重叠变浅」的方向仍然允许走，
         // 但侧移落点若被后来的单位占住就不能再压过去，否则又会绕回「顶开别人」的老路
-        var blocked = ProbeBlocked(delta.X, delta.Y, out var blocker);
+        var blocked = ProbeSurface(ref delta, bearing, distance, step, TargetX, TargetY, dt, out var blocker);
 
         if (!blocked)
         {
@@ -245,6 +248,9 @@ public sealed partial class Unit
             {
                 Translate(delta);
             }
+#if NEX_BETA
+            RememberGlide(delta, dt);
+#endif
             return;
         }
 
@@ -275,7 +281,11 @@ public sealed partial class Unit
     private void RecordBlocked(Unit? blocker, float dt)
     {
 #if NEX_BETA
-        if (_drive != null) _drive.Speed = 0;
+        if (_drive != null)
+        {
+            _drive.Speed = _drive.TurnLoad = 0;
+            _drive.Velocity = default;
+        }
 #endif
         _blocker = blocker;
         if (blocker != null) WakeTraffic();

@@ -220,15 +220,18 @@ public sealed partial class Ra2Game
     private float FrontierStep=>Math.Clamp((SidebarLeft-42)/(_frontierViews.Length+1),46,62);
     private float FrontierLeft=>(SidebarLeft-FrontierStep*(_frontierViews.Length+1))/2;
     private float FrontierTop=>FrontierLeft<510?67:16;
+    private const int FrontierBarHeight=35;
+    private float FrontierHudBottom=>!ShowFrontierBar || _frontierFolded ? 0 :
+        NavalButtons ? NavalReadoutTop+26 : FrontierTop+FrontierBarHeight;
     private int FrontierHit()
     {
         if (!ShowFrontierBar) return -1;
-        if (NavalButtons && Input.MouseY>=FrontierTop+39 && Input.MouseY<FrontierTop+72)
+        if (NavalButtons && Input.MouseY>=NavalBarTop && Input.MouseY<NavalBarTop+33)
         {
             int index2=(int)MathF.Floor((Input.MouseX-NavalLeft)/NavalStep);
             if ((uint)index2<NavalLabels.Length) return _frontierViews.Length+1+index2;
         }
-        if(Input.MouseY<FrontierTop || Input.MouseY>=FrontierTop+35)return -1;
+        if(Input.MouseY<FrontierTop || Input.MouseY>=FrontierTop+FrontierBarHeight)return -1;
         int index=(int)MathF.Floor((Input.MouseX-FrontierLeft)/FrontierStep);
         return index==_frontierViews.Length || !_frontierFolded && (uint)index<_frontierViews.Length ? index:-1;
     }
@@ -253,8 +256,8 @@ public sealed partial class Ra2Game
             float x=FrontierLeft+i*step;
             bool hot=hit==i,active=i==_frontierView;
             bool fire=Ember!=null;
-            if(fire) Renderer.Fill(x,top,step-1,35,hot?.34f:.115f,hot?.145f:.072f,.067f,.93f);
-            else Renderer.Fill(x,top,step-1,35,.025f,hot?.25f:.105f,hot?.29f:.15f,.89f);
+            if(fire) Renderer.Fill(x,top,step-1,FrontierBarHeight,hot?.34f:.115f,hot?.145f:.072f,.067f,.93f);
+            else Renderer.Fill(x,top,step-1,FrontierBarHeight,.025f,hot?.25f:.105f,hot?.29f:.15f,.89f);
             if(active||hot) Renderer.Fill(x,top+32,step-1,3,fire?1:.4f,fire?.56f:.89f,fire?.17f:.8f,1f);
             UiText.Draw(Renderer,text,x+(step-UiText.Measure(text,16).Width)*.5f,top+7,16,
                 active?(fire?((byte)255,(byte)199,(byte)119):((byte)131,(byte)255,(byte)218)):((byte)218,(byte)235,(byte)241));

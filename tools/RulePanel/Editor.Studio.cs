@@ -121,6 +121,17 @@ internal partial class Editor
         if(f.Naval is {} naval)return naval.Group;
         if(f.File.Name==Nex.Core.VolcanoTuning.FileName)return VolcanoPanel.Group(f);
         string k=f.Key;
+        if(f.DriveOwner!=null)return k switch
+        {
+            "SlideDistance" or "SlideSpeed" or "SlideBank" or "DriftSeconds"=>"悬空与平移",
+            "BobHeight" or "BobPeriod"=>"空中起伏",
+            _=>"飞行动力"
+        };
+        if(k.StartsWith("Flight.HelicopterReverse"))return "直升机掉头";
+        if(k.StartsWith("Flight.Orbit")||k=="LoiterSeconds")return "盘旋与等待";
+        if(k.StartsWith("Flight.Landing")||k is "Flight.ParkingTurnRate" or "Flight.HelicopterManualLandingRate")return "进近与着陆";
+        if(k is "BombRunDistance" or "BombReleaseCone")return "攻击航线";
+        if(k is "Flight.HelicopterArriveRadius" or "Flight.CaptureFactor" or "Flight.ApproachFactor")return "常规旋翼进近";
         if(f.Module=="AI")
         {
             int dot=k.IndexOf('.');
@@ -165,6 +176,7 @@ internal partial class Editor
         int Priority(IGrouping<string,EditorEntry> group)
         {
             if(group.First().Tag!=p!.Code)return 100;
+            if(movement && group.Key=="§直升机掉头")return -1;
             if(p.Module=="AI")return AiGroupOrder.GetValueOrDefault(group.Key,AiGroupOrder.Count);
             return group.Key=="§高级参数"?2:group.Key=="§常用属性"&&!movement?0:1;
         }

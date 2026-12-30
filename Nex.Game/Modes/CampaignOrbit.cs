@@ -69,8 +69,7 @@ internal sealed class CampaignOrbit
     private readonly ConsoleProfile config;
     private readonly OrbitCamera view;
     private readonly (float X,float Y,float S)[] stars=new (float,float,float)[460];
-    private static float Center(OpsCanvas g)=>g.W*.5f-17;
-    private float Radius(OpsCanvas g)=>Min((g.W-846)*.403f,g.H*.300f)*view.Zoom;
+    private float Radius(DeploymentLayout layout)=>Min(layout.Radius*view.Zoom,layout.MaxRadius);
     internal CampaignOrbit(IReadOnlyList<MapEntry> entries,ConsoleProfile config)
     {
         this.config=config;
@@ -79,7 +78,8 @@ internal sealed class CampaignOrbit
         for(int i=0;i<entries.Count;i++)
         {
             var m=entries[i];
-            sites[i]=Site.Read(config.CampaignSites?.ReadString(m.Source+"."+m.Ordinal));
+            sites[i]=m.Mission is {} mission ? Site.Read(mission.Site)
+                : Site.Read(config.CampaignSites?.ReadString(m.Source+"."+m.Ordinal));
         }
         var random=new Random(9284);
         for(int i=0;i<stars.Length;i++)stars[i]=(random.NextSingle(),random.NextSingle(),random.NextSingle());
@@ -107,21 +107,20 @@ internal sealed class CampaignOrbit
             else view.Aim(site.Longitude,site.Latitude);
         }
     }
-    internal static bool Over(OpsCanvas g)=>g.Hit(371,97,g.W-778,g.H-194);
+    internal static bool Over(OpsCanvas g)=>new DeploymentLayout(g).View.Hit(g);
     internal void Update(OpsCanvas g,InputState input,float dt,bool motion,bool editing)
     {
         view.Update(g,input,dt,motion,!editing&&Over(g),1.12f,false);
     }
-    private const float MoonRadius=47;
-    private static Vector2 MoonCenter(OpsCanvas g)=>new(438,g.H*.5f-235);
     internal Vector2? Marker(OpsCanvas g,int id)
     {
         if(sites[id] is not {} s)return null;
-        if(s.Moon)return MoonCenter(g);
+        var area=new DeploymentLayout(g);
+        if(s.Moon)return area.Moon;
         Vector3 p=Vector3.TransformNormal(CommandGlobe.Geo(s.Longitude,s.Latitude),
             CommandGlobe.Basis(view.Longitude,view.Latitude));
         if(p.Z<=.025f)return null;
-        return new(Center(g)+p.X*Radius(g),g.H*.5f-p.Y*Radius(g));
+        return area.Center+new Vector2(p.X,-p.Y)*Radius(area);
     }
     internal int Pick(OpsCanvas g,IReadOnlyList<int> visible)
     {
@@ -133,22 +132,24 @@ internal sealed class CampaignOrbit
             int id=visible[i];
             if(Marker(g,id) is not {} p)continue;
             float d=Vector2.Distance(p,new(g.X,g.Y));
-            if(d<best&&d<(sites[id]!.Value.Moon?MoonRadius:23)){best=d;nearest=i;}
+            if(d<best&&d<(sites[id]!.Value.Moon?DeploymentLayout.MoonRadius:23)){best=d;nearest=i;}
         }
         return nearest;
     }
     internal void Draw(OpsCanvas g,float time,IReadOnlyList<int> visible,int index,string[] codes)
     {
-        float x=Center(g),y=g.H*.5f,r=Radius(g);
+        var area=new DeploymentLayout(g);
+        var center=area.Center;
+        float x=center.X,y=center.Y,r=Radius(area);
+        const float MoonRadius=DeploymentLayout.MoonRadius;
         g.Box(0,0,g.W,g.H,Black);
         foreach(var a in stars)g.Box(g.W*a.X,g.H*a.Y,1+a.S,1+a.S,Pale,.13f+.4f*a.S);
-        var satellite=MoonCenter(g);
-        CommandGlobe.Shared.Draw(g,x,y,r,view.Longitude,view.Latitude,time);
-        CommandGlobe.Shared.Draw(g,satellite.X,satellite.Y,MoonRadius,0,2,time,true);
-        g.Box(30,94,344,g.H-187,Night,.84f);
-        g.Line(376,100,376,g.H-96,Axis,.44f);
-        g.Text("战区定位",x,102,18,Pale,1,.5f);
-        g.Text("右键旋转    /    滚轮缩放    /    点击标记选区",x,g.H-120,14,Mist,1,.5f);
+        var satellite=area.Moon;
+        if(g.Labels==null)
+        {
+            CommandGlobe.Shared.Draw(g,x,y,r,view.Longitude,view.Latitude,time);
+            CommandGlobe.Shared.Draw(g,satellite.X,satellite.Y,MoonRadius,0,2,time,true);
+        }
         int hot=Pick(g,visible);
         int top=hot>=0?hot:index;
         for(int j=0;j<=visible.Count&&visible.Count>0;j++)
@@ -172,11 +173,14 @@ internal sealed class CampaignOrbit
             g.Dot(p.X,p.Y,current?4:2.6f,col);
             g.Ring(p.X,p.Y,size,size,col,.95f,28);
             if(i!=top)continue;
-            float left=Math.Clamp(p.X+30,394,g.W-571),ty=p.Y<200?p.Y+38:p.Y-62;
-            g.Line(p.X+size,p.Y,left,ty+14,col,.88f);
-            g.Box(left,ty,148,30,Night,.96f);
-            g.Line(left,ty,left+148,ty,col);
-            g.Text(codes[id]+"  "+Region(id),left+6,ty+4,14,col,max:136);
+            const float badge=173;
+            bool toLeft=p.X+badge+36>area.Brief.X;
+            float left=Math.Clamp(toLeft?p.X-30-badge:p.X+30,area.View.X+6,area.Brief.X-badge-6);
+            float ty=p.Y<area.View.Y+76?p.Y+38:p.Y-62;
+            g.Line(p.X+(toLeft?-size:size),p.Y,toLeft?left+badge:left,ty+15,col,.88f);
+            g.Box(left,ty,badge,30,Night,.96f);
+            g.Line(left,ty,left+badge,ty,col);
+            g.Text(codes[id]+"  "+Region(id),left+6,ty+4,14,col,max:badge-12);
         }
     }
 }

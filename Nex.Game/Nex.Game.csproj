@@ -61,6 +61,8 @@
     <Content Include="..\rules\SkirmishAi.beta.ini" Link="rules\SkirmishAi.beta.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\assets\YR\MixFiles\langmd\keyboardmd.ini" Link="rules\keyboardmd.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\CommandInterface.ini" Link="rules\CommandInterface.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\CampaignMedia.ini" Link="rules\CampaignMedia.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\CampaignPlay.ini" Link="rules\CampaignPlay.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\KeyCommands.ini" Link="rules\KeyCommands.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\Skills.ini" Link="rules\Skills.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\FlightCrash.json" Link="rules\FlightCrash.json" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />

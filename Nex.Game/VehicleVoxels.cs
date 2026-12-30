@@ -58,7 +58,7 @@ public sealed partial class Ra2Game
         }
         else if (unit.IsHovering)
         {
-            lift += (Unit.HoverHeight * TileHeight + 2f * MathF.Sin(_elapsed * 3.2f + unit.Id * 0.7f)) * Zoom * (1 - wind.Contact);
+            lift += ((Unit.HoverHeight - unit.DriveDip) * TileHeight + 2f * MathF.Sin(_elapsed * 3.2f + unit.Id * 0.7f)) * Zoom * (1 - wind.Contact);
             if (unit.GyreStrength>0 && _hoverTracks.TryGetValue(unit,out var skirt))
             {
                 var (s,c)=MathF.SinCos(unit.BodyAngle);

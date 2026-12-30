@@ -82,24 +82,30 @@ internal static partial class FrontierAiTrials
         // also exercises path smoothing and the world's traffic pass.
         const float dt = 1f/60;
         world.OrderMove(hover,shoal.X,shoal.Y);
-        for (int i=0; i<180 && hover.DriveSpeed < .999f * hover.Speed; i++) world.Update(dt);
+        world.Update(dt);
+        float speed = Vector2.Distance(dry,new(hover.X,hover.Y))/dt;
+        t.Check(hover.HasDrive && hover.TurnsWhileMoving && MathF.Abs(hover.Speed-speed)<.002f,
+            "五境前哨悬浮车首步以原速出发");
+        for (int i=1; i<40; i++) world.Update(dt);
         var start = new Vector2(hover.X,hover.Y);
         var axis = Vector2.Normalize(shoal-dry);
         var across = MotionKinematics.Tangent(axis);
         if (Vector2.Dot(new Vector2(FrontierMap.Center)-dry,across)<0) across = -across;
         var next = dry + axis*10 + across*3;
-        float speed = hover.DriveSpeed;
+        float heading = hover.BodyAngle;
         world.OrderMoveGroup([hover],next.X,next.Y);
-        int turning=0;
-        for (;turning<40;turning++)
-        {
-            world.Update(dt);
-            if (new Vector2(hover.X,hover.Y)!=start) break;
-        }
+        world.Update(dt);
         float resumed = Vector2.Distance(start,new(hover.X,hover.Y))/dt;
-        Console.WriteLine($"Frontier redirect: {speed:F4} -> {resumed:F4} cells/s, pivot {turning} ticks");
-        t.Check(turning is > 0 and < 40 && speed > 0 && MathF.Abs(speed-resumed)<.002f,
-            "五境前哨实际改令后首步保持原行驶速度");
+        Console.WriteLine($"Frontier hover: first {speed:F4}, redirect {resumed:F4} cells/s");
+        t.Check(hover.BodyAngle!=heading && MathF.Abs(speed-resumed)<.002f && hover.DriveDip>0,
+            "五境前哨悬浮车改令当步边转边移动并压身");
+        foreach (string type in new[]{"lcrf","sapc"})
+        {
+            hover.Stop();
+            hover.TeleportTo(deep.X+4,deep.Y+4);
+            hover = world.Spawn(type,0,dry.X,dry.Y,0);
+            t.Check(Travel(hover,shoal) && Travel(hover,dry), type+" 两栖运输艇滩头往返");
+        }
     }
 }
 #endif

@@ -175,6 +175,8 @@ internal partial class Editor
         var c=Chart(213);
         bool flying=p.Fields.Any(f=>f.Key is "FlightAltitude" or "Flight.TurnRadius" or "JetHeight");
         if(flying)Watch(p,"FlightAltitude","JetHeight","Speed","ROT","Flight.BankDegrees","Flight.PitchDegrees","Flight.TurnRadius","Flight.TurnRate");
+        if(flying)Watch(p,"Enabled","HoldPosition","AccelerationSeconds","BrakeSeconds","TurnRampSeconds",
+            "Flight.HelicopterReverseAngle","Flight.HelicopterReverseBrakeSeconds","Flight.HelicopterReversePauseSeconds");
         double alt=Number(p,"FlightAltitude",Number(p,"JetHeight"));
         var y=flying?120-Math.Clamp(alt,0,8)*7:105;
         Ring(c,150,171,99,ColorOf("#304454"),.24).Fill=ColorOf("#6803080C");
@@ -244,6 +246,7 @@ internal partial class Editor
         {
             double bank=Number(p,"Flight.BankDegrees"),pitch=Number(p,"Flight.PitchDegrees");
             InspectorBody.Children.Add(Note($"倾侧上限 {bank:0.#}°    俯仰上限 {pitch:0.#}°",Pale));
+            FlightReadout(p);
             double r=Math.Clamp(turnRadius*15,0,61);
             var chart=Chart(148);
             Ring(chart,78,74,r,Pale);
@@ -255,6 +258,33 @@ internal partial class Editor
         var gun=data.Index.Out(p).FirstOrDefault(e=>e.Key=="Primary")?.To;
         if(gun!=null)Ranges(gun);
         else if(!flying)InspectorBody.Children.Add(Note("边界仅用于核对图像和占地参数，实际碰撞以引擎为准。",Grey));
+    }
+    void FlightReadout(Page p)
+    {
+        var drive=p.Fields.FirstOrDefault(f=>f.DriveOwner!=null && f.Key=="Enabled");
+        if(drive==null)return;
+        var master=data.Index.Get("世界与系统","NexDrive")?.Fields.FirstOrDefault(f=>f.Key=="Enabled");
+        if(master!=null)diagramFields?.Add(master);
+        bool active=FlightControls.On(drive.Value)&&FlightControls.On(master?.Value);
+        var rotor=p.Fields.Any(f=>f.Key=="Flight.HelicopterReverseAngle");
+        var hold=active && p.Fields.Any(f=>f.Key=="HoldPosition"&&FlightControls.On(f.Value));
+        string mode=rotor?(active?"动力悬停":"常规旋翼"):hold?"定点悬空":active?"动力前飞":"常规前飞";
+        string start=active?$"    起步 {Number(p,"AccelerationSeconds"):0.##} 秒":"";
+        InspectorBody.Children.Add(Note(mode+start,Blue));
+        if(rotor)
+        {
+            double angle=Number(p,"Flight.HelicopterReverseAngle");
+            double stop=Number(p,"Flight.HelicopterReverseBrakeSeconds",-1);
+            double pause=Number(p,"Flight.HelicopterReversePauseSeconds");
+            if(stop<0 && pause==0 && !active)return;
+            if(stop<0)stop=active?Number(p,"BrakeSeconds"):0;
+            InspectorBody.Children.Add(Note($"满速掉头 ≥ {angle:0.#}°    制动 {stop:0.##} 秒    停顿 {pause:0.##} 秒",Pale));
+        }
+        else if(active)
+        {
+            bool direct=p.Fields.Any(f=>f.Present && f.Key is "Flight.TurnRate" or "Flight.TurnRadius");
+            InspectorBody.Children.Add(Note(direct?"已指定转速或半径，直接转向":$"转向渐入 {Number(p,"TurnRampSeconds"):0.##} 秒",Pale));
+        }
     }
     void Ranges(Page p)
     {

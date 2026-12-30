@@ -245,6 +245,40 @@ static class Program
         members.Value=members.Check("htnk,mtnk");
         var night=copy.Index.Get("载具","SHAD")!;
         Field Flight(string name)=>night.Fields.Single(f=>f.Key==name);
+        var airPages=copy.Pages.Where(p=>p.Fields.Any(f=>f.DriveOwner!=null)).ToArray();
+        bool HasFlightControls(Page page)
+        {
+            var controls=page.Fields.Where(f=>f.OptionalFlight).ToArray();
+            bool rotor=page.Fields.Any(f=>f.Key=="Helicopter" && FlightControls.On(f.Value));
+            var specs=Nex.Core.FlightTuning.Settings.Concat(Nex.Core.FlightDriveTuning.Settings)
+                .Where(s=>s.Kind=="全"||s.Kind==(rotor?"旋":"固"));
+            return specs.All(s=>controls.Count(f=>f.Key==s.Key)==1) &&
+                controls.All(f=>Tuning.IsMovement(f) && Nex.Studio.StudioProtocol.Live(f.File.Name,f.Section,f.Key));
+        }
+        Test(airPages.Contains(night) && airPages.All(HasFlightControls),"固定翼与直升机的飞行动力、姿态、进近与掉头字段可检索并实时发送");
+        Field Jet(string key)=>copy.Index.Get("飞机","ORCA")!.Fields.Single(f=>f.Key==key);
+        var turnRate=Jet("Flight.TurnRate");
+        Test(Jet("Flight.TurnRadius").DefaultText=="4.5" && Jet("Flight.BankGain").DefaultText=="0.38" &&
+            Jet("TurnRampSeconds").Section=="Drive.orca","入侵者采用动力段中的实际转弯和倾侧参数");
+        turnRate.Value=turnRate.Check("90");
+        Test(Jet("Flight.TurnRadius").DefaultText=="0","转速覆盖不会显示失效的默认半径");
+        turnRate.Value=turnRate.Original;
+        Field Deck(string key)=>copy.Index.Get("飞机","ORCA_CV")!.Fields.Single(f=>f.Key==key);
+        Test(Deck("Flight.TurnRadius").DefaultText=="0" && Deck("Enabled").Section=="Drive.orca_cv",
+            "舰载机保持独立动力参数");
+        foreach(var value in new[]{"-0.1","5.01","NaN","Infinity"})
+        {
+            bool bad=false;
+            try{Flight("Flight.HelicopterReversePauseSeconds").Check(value);}catch(ArgumentException){bad=true;}
+            Test(bad,"拒绝非法掉头停顿 "+value);
+        }
+        var edits=new (Field f,string value)[]{
+            (Flight("Flight.HelicopterReversePauseSeconds"),"0.4"),
+            (Flight("Flight.HelicopterReverseBrakeSeconds"),"0.2"),
+            (Flight("Flight.HelicopterReverseAngle"),"160"),
+            (Flight("DriftSeconds"),"0.32"),(Flight("SlideDistance"),"2.75"),
+            (Jet("TurnRampSeconds"),"0.55"),(Deck("Enabled"),"yes"),(Deck("TurnRampSeconds"),"0.65")};
+        foreach(var (f,value) in edits)f.Value=f.Check(value);
         Flight("Flight.TurnRadius").Value=Flight("Flight.TurnRadius").Check("3.25");
         Flight("FlightAltitude").Value=Flight("FlightAltitude").Check("6.75");
         var helix=copy.Index.Get("向量轨迹","NexHelix")!;
@@ -277,6 +311,14 @@ static class Program
         foreach(var source in copy.Files.Where(f=>f.Name=="OriginalBuildings.beta.ini" || f.Fields.Any(k=>k.Changed)))
             File.Copy(source.PathName,Path.Combine(export,source.Name),true);
         var after=new Store(dir);
+        Test(edits.All(edit=>after.Files.Single(s=>s.Name==edit.f.File.Name).Fields
+            .Single(f=>Store.Eq.Equals(f.Section,edit.f.Section)&&f.Key==edit.f.Key).Value==edit.value),
+            "直升机掉头、侧移和固定翼、舰载机动力分段保存重读");
+        var pause=after.Index.Get("载具","SHAD")!.Fields.Single(f=>f.Key=="Flight.HelicopterReversePauseSeconds");
+        pause.Value=pause.Check("");
+        Test(!pause.Present && pause.DefaultText=="0" &&
+            !pause.File.Codec.GetString(pause.File.Build()).Contains("Flight.HelicopterReversePauseSeconds="),"删除掉头停顿覆盖后恢复默认");
+        pause.Value=pause.Original;
         Test(after.Files.SelectMany(f=>f.Fields).Count(f=>f.Section=="MTNK" && f.Key=="Strength" && f.Value=="487")==1,"重新读取单位属性");
         Test(after.Index.Out(after.Index.Get("载具","MTNK")!).Any(e=>e.To.Code=="20mmRapid") &&
              after.Index.Get("AI 指挥","Soviet","AI")!.Fields.Any(f=>f.Key=="SquadCore.Assault" && f.Value=="htnk,mtnk"),"英文武器和编组代号写回重读");
@@ -289,7 +331,7 @@ static class Program
         savedTimer.Value=savedTimer.Check("");
         Test(!savedTimer.Present&&!new System.Text.UTF8Encoding().GetString(savedTimer.File.Build()).Contains("[GTNK]"+Environment.NewLine+"BuildTimeSeconds="),"清空秒数移除覆盖");
         savedTimer.Value=savedTimer.Original;
-        Test(after.RestorePreview(backup)==(timer.Changed?13:12),"跨表恢复预览");
+        Test(after.RestorePreview(backup)==(timer.Changed?13:12)+edits.Count(e=>e.f.Changed),"跨表恢复预览");
         after.Save(Path.Combine(dir,"history"));
         Test(copy.Files.All(f=>f.Bytes.SequenceEqual(File.ReadAllBytes(f.PathName))),"注释、编码与未改数据逐字节还原");
         File.AppendAllText(ai.File.PathName,"\n; external\n");

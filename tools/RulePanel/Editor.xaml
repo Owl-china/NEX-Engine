@@ -171,7 +171,7 @@
                                     </Grid>
                                 </DockPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="MoveOnly" MinWidth="61" Content="运动" Style="{StaticResource Tool}" Height="34" Margin="0,0,6,0" ToolTip="只看运动、飞行及向量参数"/>
+                                    <Button x:Name="MoveOnly" MinWidth="82" Content="运动" Style="{StaticResource Tool}" Height="34" Margin="0,0,6,0" ToolTip="只看运动、飞行及向量参数"/>
                                     <Grid x:Name="FilterBox" Width="162">
                                         <TextBox x:Name="Filter" Style="{StaticResource SearchBox}" Height="34" Tag="筛选属性" ToolTip="筛选当前属性   Ctrl+Shift+F" AutomationProperties.Name="筛选属性"/>
                                         <Path Style="{StaticResource SearchMark}"/>

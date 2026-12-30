@@ -3089,6 +3089,7 @@ public sealed partial class Unit : IDamageable
         UpdateRotor(dt);
 #if NEX_BETA
         _drive?.End(_baseSpeed, dt);
+        if (IsHelicopter && (_hoverTranslating || _reversal != null)) SampleRotorTravel(flightBefore.P, dt);
         float fieldAltitude = ActiveMotion is { FlightWorld: {} world } field ? world.StepFlightField(field, dt) : 0;
         float terrainPitch = IsAircraft && FlightTerrain != null ? FollowTerrain(altitudeBefore, dt) : 0;
         if (fieldAltitude > 0 && fieldAltitude > Altitude) Altitude = fieldAltitude;

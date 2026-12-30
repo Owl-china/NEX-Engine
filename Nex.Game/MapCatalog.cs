@@ -42,6 +42,7 @@ internal sealed class MapEntry
 
     private MapFile.Summary Info => _summary;
     internal string? BriefingName { get; set; }
+    internal CampaignMission? Mission { get; init; }
     internal string Theater => Info.Theater;
     internal int Width => Info.Width;
     internal int Height => Info.Height;
@@ -122,6 +123,7 @@ internal sealed partial class MapCatalog : IDisposable
 
 #if NEX_BETA
     private bool _campaignLoaded;
+    internal CampaignLibrary? CampaignLibrary { get; private set; }
     internal bool CampaignScanned => _campaignLoaded;
     public IReadOnlyList<MapEntry> CampaignMaps
     {
@@ -130,6 +132,7 @@ internal sealed partial class MapCatalog : IDisposable
             // 先扫描遭遇战，维持跨包去重顺序。普通遭遇战无需解包战役地图。
             if (!_campaignLoaded)
             {
+                CampaignLibrary = new CampaignLibrary(_gameDirectory);
                 Scan(CampaignPackages, campaign: true, _campaign);
                 _campaignLoaded = true;
             }
@@ -171,6 +174,10 @@ internal sealed partial class MapCatalog : IDisposable
         foreach (var package in packages)
         {
             var path = Path.Combine(_gameDirectory, package);
+#if NEX_BETA
+            bool external = campaign && !File.Exists(path);
+            if (external && CampaignLibrary?.ExternalMap(package) is {} other) path=other;
+#endif
             if (!File.Exists(path))
                 continue;
 
@@ -181,6 +188,7 @@ internal sealed partial class MapCatalog : IDisposable
 #if NEX_BETA
                 // MIX 共用一个流，顺序读，分批并行解码。最终严格按索引顺序去重、编号。
                 var batch = new List<byte[]>(24);
+                var ids = new uint[batch.Capacity];
                 var summaries = new MapFile.Summary?[batch.Capacity];
                 var options = new System.Threading.Tasks.ParallelOptions
                     { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount - 1, 1, 6) };
@@ -192,13 +200,21 @@ internal sealed partial class MapCatalog : IDisposable
                     {
                         if (summaries[i] is not { } m) continue;
                         var key = $"{m.Width}x{m.Height}:{m.Count}:{m.Theater}:{m.First}:{m.Last}";
-                        if (_seenMaps.Add(key))
-                            target.Add(new MapEntry(package, campaign, ++ordinal, m, batch[i]));
+                        var scenario=campaign ? CampaignLibrary?.Scenario(ids[i]) : null;
+                        // Original discs overlap and also contain editor/demo maps. Only add
+                        // named missions from external discs. Preserve local custom entries.
+                        if(external && scenario==null) continue;
+                        if (!_seenMaps.Add(scenario==null ? key : "campaign:"+scenario)) continue;
+                        var mission=scenario==null ? null : CampaignLibrary?.Describe(scenario,batch[i]);
+                        target.Add(new MapEntry(package,campaign,++ordinal,m,batch[i])
+                            { Mission=mission, BriefingName=mission?.Title });
                     }
                     batch.Clear();
                 }
                 foreach (var entry in mix.Index)
                 {
+                    ids[batch.Count]=entry.Key;
+                    if(external && CampaignLibrary?.Scenario(entry.Key)==null) continue;
                     try { batch.Add(mix.ReadEntry(entry.Value)); }
                     catch { continue; }
                     if (batch.Count == batch.Capacity) RegisterBatch();

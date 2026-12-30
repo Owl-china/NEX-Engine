@@ -33,7 +33,7 @@ public sealed partial class Ra2Game
 
     private void HandleBattleButton(BattleButton button)
     {
-        if (_optionsOpen) return;
+        if (_optionsOpen || CampaignInputLocked) return;
         if (button==BattleButton.Hotkey && ChangePowerStyle(Input.EventChord)) return;
         _orders.SampleInput(Input.EventTime);
         // Invalidate velocity before any radar skin can consume the click.
@@ -134,10 +134,12 @@ public sealed partial class Ra2Game
             TrackFieldExits();
             if (_navalStrikeAt>=0 && InFrontier) StepNavalTrial();
             _world.Update(BattleClock.Step);
+            _campaign?.Tick(BattleClock.Step);
             if (_focusGyreAfterStep && InFrontier) FinishGyreRefresh();
             RecordFieldExits();
             StepWindScene(BattleClock.Step);
             StepVolcano(BattleClock.Step);
+            if(_campaignMedia?.Blocking==true || _campaign?.PausedFor>0)break;
         }
         _orders.Report(delta);
     }

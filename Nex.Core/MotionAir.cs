@@ -299,7 +299,7 @@ public sealed partial class Unit
         {
             // Join the final orbit on a tangent. Aim slightly inside the ring to
             // leave space to roll in. Intermediate points remain exact fly-bys.
-            float inset = MathF.Max(0, TurnRadius - Speed * _drive.Profile.RollIn * .5f);
+            float inset = MathF.Max(0, TurnRadius - Speed * TurnRamp * .5f);
             int direction = _orbitDirection == 0 ? 1 : _orbitDirection;
             if (distance <= TurnRadius * (1 + _flight.ArrivalFactor))
                 desired -= direction * MathF.Asin(MathF.Min(1, inset / distance));

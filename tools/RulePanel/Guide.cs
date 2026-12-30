@@ -163,6 +163,16 @@ internal partial class Editor
         if(f.File.Name=="CommandInterface.ini"&&f.Section=="CampaignSites")
             return ("设置战役在指挥界面中的名称和显示位置。依次填地点名、经度、纬度，使用英文逗号分隔。","白令海峡,-168,65。月球任务可填写 月球轨道,Moon。");
         if(f.Naval is {} naval)return (naval.Help,NavalTuning.Range(f));
+        if(f.DriveOwner!=null)
+        {
+            if(f.Key=="Enabled")return ("开启后使用本机的加速、平移和转向渐入参数。动力总开关也需开启。关闭后沿用常规飞行逻辑。","直升机掉头三项在两种模式下都可以调节。");
+            if(f.Key=="HoldPosition")return ("启用飞行动力后，选择到点定点悬空或常规的固定翼前飞、盘旋。","定点悬空时使用制动与短距平移参数。切换前建议先结束攻击航次。");
+            var spec=Array.Find(Nex.Core.FlightDriveTuning.Settings,s=>s.Key==f.Key)!;
+            return (spec.Hint,$"启用飞行动力后生效。范围 {spec.Min} 到 {spec.Max}，留空采用 {spec.Default}。");
+        }
+        if(f.Section=="DriveBindings")return ("使用右侧代号对应的水面动力配置。只引用一层，单位专属配置优先。","填 dest 沿用驱逐舰制动，填 lcrf 沿用两栖运输艇漂移。");
+        if(f.Section.StartsWith("Drive.") && f.DriveOwner==null && f.Key=="DriftSeconds")
+            return ("悬浮载具的速度方向转过半圈所需的秒数。仅行进中触发，遇障碍时让位给通行检测。","0 关闭漂移，最大 5 秒。");
         var owner=data.Index.Owner(f);
         var label=Caption(f);
         if(f.Layout)return ("可按型号编辑部件、舱门、开火点、炮塔、炮管、车辙宽度、甲板机位、格纳库与坠毁分件。","选夜鹰的「部件」，按 Ctrl 单击旋翼，再选「旋转轴心」调整桨毂。拖金色圆环旋转部件，拖透视图改变视角。");
@@ -236,6 +246,9 @@ internal partial class Editor
             "FireShakeTime"=>("一次开火抖动的持续时间，单位为秒。",""),
             "Weight"=>("抵抗爆炸掀翻的重量。数值越高，越不容易被爆炸掀翻。",""),
             "Hover"=>("启用贴地悬浮移动。具体可通行范围仍受地形和其他移动规则限制。",""),
+            "Flight.HelicopterReverseAngle"=>("按原有飞行方向与新目标方向的夹角判断掉头，范围 90 到 180 度。","填 150，直角转向不会触发停顿。"),
+            "Flight.HelicopterReverseBrakeSeconds"=>("从满速反向制动至停稳的时间，范围 -1 到 5 秒。负值沿用原制动，0 直接消除余速。","填 0.2 缩短掉头制动，直线到点制动保持原值。"),
+            "Flight.HelicopterReversePauseSeconds"=>("掉头刹停后，机身停在原位但机头继续转向。范围 0 到 5 秒。重复下达相同指令不会重新计时。","填 0.4 增加 0.4 秒停顿。要立即反向，制动与停顿都填 0。"),
             "BombRunDistance"=>("投弹后保持平飞的距离，单位为格。数值越大，越晚掉头。","从 3 改成 5，投弹后再多飞 2 格才脱离。"),
             "BombReleaseCone"=>("投弹允许的机头偏角，单位为弧度。数值越大，对正目标的要求越宽松。","0.45 弧度约等于 25.8 度。"),
             "LoiterSeconds"=>("空中待命时允许盘旋的秒数，超过时限后按返航规则处理。",""),

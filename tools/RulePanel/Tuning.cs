@@ -29,7 +29,7 @@ static class Tuning
         ["ORCA_CV"]="舰载入侵者",["BEAG_CV"]="舰载黑鹰"
     };
     public static bool IsMotion(Field f)=>f.Section.StartsWith("Motion.") || f.Key.StartsWith("Motion.");
-    public static bool IsMovement(Field f)=>IsMotion(f)||f.Key.StartsWith("Flight.")||
+    public static bool IsMovement(Field f)=>IsMotion(f)||f.OptionalFlight||f.Key.StartsWith("Flight.")||
         f.Key is "FlightAltitude" or "JetHeight" or "ROT" or "TurretRot" or "IdleTurretRot" or "CollisionScale" or
         "FootprintWidth" or "FootprintLength" or "ArriveRadius" or "BombRunDistance" or "BombReleaseCone" or "LoiterSeconds" or
         "RollingTurnDegrees" or "TurnWhileMoving" or "Helicopter" or "Aircraft" or "FramesPerSecond" or "FireOnMove" or "CushionWash" or
@@ -76,14 +76,16 @@ static class Tuning
             bool variant=item.Section=="NexUnitVariants";
             string id=item.Value;
             section=variant?item.Key:Map("NexUnitSections",id);
-            runtime.Add(variant?item.Key.ToLowerInvariant():Map("NexUnitTypes",id).ToLowerInvariant());
+            string type=variant?item.Key.ToLowerInvariant():Map("NexUnitTypes",id).ToLowerInvariant();
+            runtime.Add(type);
             var baseRows=origin[id].Concat(variant?local[Map("NexUnitSections",id)]:Array.Empty<Field>()).ToList();
             var rows=baseRows.Concat(local[section]).ToList();
             string? Read(string key)=>rows.LastOrDefault(x=>Store.Eq.Equals(x.Key,key))?.Value;
             bool infantry=origin["InfantryTypes"].Any(x=>Store.Eq.Equals(x.Value,id));
             bool air=!infantry && (origin["AircraftTypes"].Any(x=>Store.Eq.Equals(x.Value,id))||
-                Read("MovementZone")=="Fly"||Read("ConsideredAircraft")=="yes"||Read("Aircraft")=="yes");
-            bool rotor=Read("Helicopter")=="yes" || Read("JumpJet")=="yes";
+                Store.Eq.Equals(Read("MovementZone"),"Fly")||FlightControls.On(Read("ConsideredAircraft"))||
+                FlightControls.On(Read("Aircraft"))||FlightControls.On(Read("Helicopter")));
+            bool rotor=FlightControls.On(Read("Helicopter")??Read("JumpJet"));
             void Number(string key,string fallback,double min=0,double max=10000)
             {
                 if(!variant && Read(key)!=null && !local[section].Any(x=>x.Key==key))return;
@@ -151,8 +153,8 @@ static class Tuning
             Number("LoiterSeconds","8",0,3600);
             Number("BombRunDistance","3.2",0,256);Number("BombReleaseCone","0.45",.001,Math.PI);
             if(!rotor)Number("ArriveRadius","1.2",.001,128);
-            foreach(var spec in FlightTuning.Settings.Where(s=>s.Kind=="全"||s.Kind==(rotor?"旋":"固")))
-                Add(spec.Key,spec.Label,Read(spec.Key)??spec.Default.ToString("G7",CultureInfo.InvariantCulture),spec.Min,spec.Max,hint:spec.Hint);
+            FlightControls.Attach(beta,local,baseRows,section,type,rotor,
+                spec=>Add(spec.Key,spec.Label,"",spec.Min,spec.Max,hint:spec.Hint));
         }
         var paths=local.Where(g=>g.Any(f=>f.Key=="Motion.Mode")).Select(g=>g.Key).ToArray();
         var nodes=local.Where(g=>g.Any(f=>f.Key.StartsWith("Motion."))).Select(g=>g.Key).ToArray();

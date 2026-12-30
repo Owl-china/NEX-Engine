@@ -62,6 +62,26 @@ public sealed class MixArchive : IDisposable
 
     public bool Contains(string name) => TryFind(name, out _);
 
+    /// <summary>
+    /// 返回根包中已登记条目的物理字节区间 [start, end)，供支持随机读取的外部解码器使用。
+    /// 子包的偏移相对于父流，不能直接用于磁盘文件。重新打开过的索引也要重新核对。
+    /// </summary>
+    public bool TryGetFileRange(Entry entry, out long start, out long end)
+    {
+        start = end = 0;
+        if (_stream is not FileStream file || entry.Offset < 0 || entry.Length <= 0 ||
+            !_index.ContainsValue(entry))
+            return false;
+
+        var available = file.Length - _dataStart;
+        if (entry.Offset > available || entry.Length > available - entry.Offset)
+            return false;
+
+        start = _dataStart + entry.Offset;
+        end = start + entry.Length;
+        return true;
+    }
+
     public byte[]? ReadFile(string name)
     {
         if (!TryFind(name, out var entry))
