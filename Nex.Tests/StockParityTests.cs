@@ -156,7 +156,7 @@ internal static partial class StockParityTests
                 if(type==ProductCatalog.RaptorType)
                     t.Check(actor.Variant && actor.Cost==1800 && product.Cost==actor.Cost,note+" 独立造价");
                 else
-                t.Equal(int.TryParse(actor.Original.GetValueOrDefault("Cost"),out int price)?price:product.Cost,actor.Cost??product.Cost,note+" 原始造价");
+                    t.Equal(int.TryParse(actor.Original.GetValueOrDefault("Cost"),out int price)?price:product.Cost,actor.Cost??product.Cost,note+" 原始造价");
                 bool stolen=type is "ccomand" or "civan";
                 t.Equal(!stolen,w.IsProductUnlocked(0,type),note+" 科技树齐全时的解锁");
                 if(stolen)continue;

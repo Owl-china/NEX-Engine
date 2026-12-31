@@ -96,7 +96,8 @@ internal static class AircraftTests
     {
         var products = ProductCatalog.ForFactory(BuildingCatalog.Airfield);
 #if NEX_BETA
-        t.Equal(9, products.Length, "空军指挥部能生产 3 种常规机型 + 2 种舰载型 + 4 种苏军机型");
+        t.Equal(10, products.Length, "空军指挥部登记 4 种常规机型 + 2 种舰载型 + 4 种苏军机型");
+        t.Check(products.Contains(ProductCatalog.Raptor) && !ProductCatalog.Raptor.CarrierDeck, "F-22 使用陆基机位");
 #else
         t.Equal(5, products.Length, "空军指挥部能生产 3 种常规机型 + 2 种舰载型");
 #endif

@@ -462,7 +462,12 @@ public sealed partial class Ra2Game
             else if(!DeckOn || item.StructureType==BuildingCatalog.GunTurret)
                 DrawBuildIcon(item, local, x, y, w, h, true, true, dim, dim);
             else
+            {
                 Renderer.Draw(_alliedSocket??=ConsoleMaterial(true),x,y,w,h);
+                // 没有原版图标的新单位，复用已缓存的模型缩略图。
+                if (unit != null)
+                    DrawBuildIcon(item, local, x, y, w, h, true, true, dim, dim);
+            }
             if (choosing && _constructionChoice is {} request)
             {
                 DrawConstructionButtons(request,x,y,w,h);

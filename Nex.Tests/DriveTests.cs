@@ -10,7 +10,7 @@ namespace Nex.Tests;
 internal static partial class DriveTests
 {
     private const float Tick = 1f / 60;
-    private static readonly string[] Pilots = ["gtnk","robo","dest","orca","shad","zep"];
+    private static readonly string[] Pilots = ["gtnk","robo","dest","orca","f22","shad","zep"];
     private static Vector2 At(Unit u) => new(u.X, u.Y);
     private static void RunFor(Unit u, int ticks) { for (int i = 0; i < ticks; i++) u.Update(Tick); }
 
@@ -31,8 +31,8 @@ internal static partial class DriveTests
         {
             var profiles = MotionRoster.Profiles().ToArray();
             var active = profiles.Where(type => UnitRules.Get(type)?.Drive != null).Order().ToArray();
-            t.Check(active.SequenceEqual(Fleet.Concat(Cushions).Concat(["orca","shad","zep"]).Order()),
-                "只启用常规水面船只、三种悬浮载具和原飞行样本");
+            t.Check(active.SequenceEqual(Fleet.Concat(Cushions).Concat(["orca","f22","shad","zep"]).Order()),
+                "只启用常规水面船只、三种悬浮载具和四种飞行样本");
             GroundDefaults(t);
             FleetAndDrift(t);
             FrontierAiTrials.DriveCoast(t);
@@ -51,7 +51,7 @@ internal static partial class DriveTests
             };
             UnitRules.LoadFromSections(trial);
             t.Check(profiles.Where(type => UnitRules.Get(type)?.Drive != null).Order().SequenceEqual(Pilots.Order()),
-                "显式启用地面试验后仍限于原六个样本");
+                "显式启用地面试验后仅保留七个指定样本");
             foreach (var fps in new[] { 30, 60, 144 })
             {
                 Straight(t, "gtnk", .55f, .3f, fps);
@@ -409,7 +409,7 @@ internal static partial class DriveTests
                 if (u.TakePendingShot() != null) { hit = true; break; }
             }
             t.Check(hit && (type is not ("robo" or "gtnk") || !rolling), type + " 追击进入射程并开火，地面转向不滑动");
-            if (type is "orca" or "zep")
+            if (type is "orca" or "f22" or "zep")
             {
                 var before = At(u);
                 u.Update(Tick);

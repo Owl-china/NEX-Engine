@@ -22,7 +22,8 @@ internal static class OriginalUnitTests
         t.Equal(56, actors.Count(u=>u.Family=="InfantryTypes"), "步兵、平民、动物");
         t.Equal(67, actors.Count(u=>u.Family=="VehicleTypes"), "载具、舰船、旋翼机");
         t.Equal(10, actors.Count(u=>u.Family=="AircraftTypes"), "固定翼与飞行子体");
-        t.Equal(2, db.Entries.Count(u=>u.Variant && u.Family=="AircraftTypes"), "两种本地舰载机继承基础数据");
+        t.Equal(3, db.Entries.Count(u=>u.Variant && u.Family=="AircraftTypes"), "两种舰载机和一款陆基战机继承基础数据");
+        t.Equal(ProductCatalog.RaptorType,MapScenario.EngineName("F22"),"地图 F22 对应独立战机");
         foreach (string code in "YURI YURIPR YENGINEER INIT BRUTE VIRUS SLAV YDOG YADOG LTNK YHVR PCV SMIN SMON YTNK TELE CAOS BSUB MIND DISK CMISL YDUM APACHE DeathDummy".Split(' '))
             t.Check(db.Excluded(code) && db.FindCode(code)==null && db.FindType(code)==null, code+" 未登记为单位");
         t.Check(WeaponRules.Get("SuperMindControl") == null && WeaponRules.Get("MindControl") != null,
@@ -48,7 +49,8 @@ internal static class OriginalUnitTests
             var raw=u.Original;
             var row=u.Effective;
             string id=u.Id;
-            float Number(string field) => float.Parse(raw[field], CultureInfo.InvariantCulture);
+            var stats=u.Type==ProductCatalog.RaptorType ? row : raw;
+            float Number(string field) => float.Parse(stats[field], CultureInfo.InvariantCulture);
             t.Check(!raw.Keys.Any(k=>k.StartsWith("JumpJet",StringComparison.OrdinalIgnoreCase) ||
                 k.Equals("Locomotor",StringComparison.OrdinalIgnoreCase)),id+" 不用旧运动控制器");
             var world=new GameWorld(32,32);
@@ -73,7 +75,7 @@ internal static class OriginalUnitTests
                 t.EqualFloat(0,a.AttackDamage,id+" 无武器不出现通用火力");
             if (raw.TryGetValue("Passengers",out var capacity))
                 t.Equal(int.Parse(capacity),a.CargoCapacity,id+" 载员容量");
-            if (raw.TryGetValue("Cost",out var price) && ProductCatalog.Get(u.Type) is {} product)
+            if (stats.TryGetValue("Cost",out var price) && ProductCatalog.Get(u.Type) is {} product)
                 t.Equal(int.Parse(price),product.Cost,id+" 原版价格");
         }
 
@@ -91,6 +93,7 @@ internal static class OriginalUnitTests
             t.Check(WarheadRules.Get(id)!=null,id+" 弹头");
         foreach (var id in sections["OriginalProjectileTypes"].Values)
             t.Check(ProjectileRules.Get(id)!=null,id+" 弹体");
+        Raptor(t);
         Combat(t);
         Garrison(t);
         Production(t);
@@ -161,6 +164,40 @@ internal static class OriginalUnitTests
         t.Check(vehicle.WeaponName=="120mmx" && vehicle.AntiAirName=="MammothTusk","天启火炮及防空导弹");
         t.Check(w.Spawn("v3rocket",1,32,34,1).ArmorTier==11 && WarheadRules.Get("AP")?.Verses.Length==11,
             "特殊护甲与完整弹头倍率");
+    }
+
+    private static void Raptor(TestRunner t)
+    {
+        var world=new GameWorld(64,64){PlayerFaction=Faction.Allied};
+        var port=world.PlaceStructure(BuildingCatalog.Airfield,0,16,28,3,2,0)!;
+        world.AddCredits(0,5000);
+        t.Check(world.EnqueueProduction(port,ProductCatalog.RaptorType),"盟军机场可下单 F-22");
+        Unit? plane=null;
+        for(int i=0;i<3600 && plane==null;i++)
+        {
+            world.Update(1f/30);
+            plane=world.Units.FirstOrDefault(u=>u.Type==ProductCatalog.RaptorType);
+        }
+        t.Check(plane is {IsAircraft:true, IsAirborne:false, MaxHp:185, GroundAmmo:1, AirAmmo:4}
+            && plane.HomeAirfieldId==port.Id,"F-22 停靠母机场，携带 1 发对地弹、4 发对空弹");
+        if(plane==null)return;
+        var rules=UnitRules.Get(plane.Type)!;
+        t.Check(rules.Speed>UnitRules.Get("beag")!.Speed && rules.Speed>UnitRules.Get("orca")!.Speed
+            && rules.PrimaryWeapon==UnitRules.Get("orca")!.PrimaryWeapon
+            && rules.SecondaryWeapon==UnitRules.Get("beag")!.SecondaryWeapon,"F-22 更快，复用入侵者对地和黑鹰对空武器");
+        var surface=world.Spawn("htnk",1,32,24,0,5000);
+        world.OrderAttack([plane],surface);
+        for(int i=0;i<900 && plane.GroundAmmo>0;i++)world.Update(1f/30);
+        t.Check(plane is {GroundAmmo:0, AirAmmo:4, IsAirborne:true},"F-22 对地打击后保留制空弹量");
+        var air=world.Spawn("zep",1,42,25,0,5000);
+        air.TakeOff();
+        for(int i=0;i<90 && air.Altitude<2.5f;i++)world.Update(1f/30);
+        world.OrderAttack([plane],air);
+        for(int i=0;i<1950 && plane.AirAmmo>0;i++)world.Update(1f/30);
+        t.Check(plane.AirAmmo==0,"F-22 完成四发空中拦截");
+        for(int i=0;i<2250 && (plane.IsAirborne || plane.Ammo<5);i++)world.Update(1f/30);
+        t.Check(plane is {GroundAmmo:1,AirAmmo:4,IsAirborne:false} && plane.HomeAirfieldId==port.Id,
+            "F-22 用尽两类弹药后自动返回机场补满");
     }
 
     private static void Production(TestRunner t)
