@@ -160,14 +160,94 @@ internal static class GraphicsQualityTests
 
     private static void CheckShelfArt(TestRunner t)
     {
+        var underwater=OceanOptics.Default.Read(UnitRules.ParseSections(
+            "[OceanOptics]\nWaveScale=0\nWaveContrast=3\nRockRelief=.37\nLagoonLight=.75"));
+        var invalid=underwater.Read(UnitRules.ParseSections(
+            "[OceanOptics]\nWaveScale=Infinity\nWaveContrast=NaN\nRockRelief=bad"));
+        t.Check(underwater.WaveScale==.5f && underwater.WaveContrast==1.5f && underwater.RockRelief==.37f &&
+            underwater.LagoonLight==.75f && invalid==underwater,"共用水面尺寸、明暗、岩架独立限幅并沿用上层合法值");
+        t.Check(System.Runtime.InteropServices.Marshal.SizeOf<Nex.Engine.SurfaceLight>()==52*sizeof(float),
+            "海洋着色参数恰好占用已有的 52 个根常量，无需扩展根签名");
+        t.Check(OceanPrint.Load("absent-optional-print.dds",512,512)==null &&
+            SeabedArt.ShelfRock(0)==null,"缺失表面纹理和关闭岩架时回落到基础材质");
+        bool disjoint=true;
+        foreach(float d in new[]{-.1f,0,.15f,.75f,2,6,10,22,48})
+        {
+            uint code=OceanMesh.PackColumn(d,.68f,167);
+            float restored=5f*(code&255)/(255-(code&255));
+            disjoint &= System.MathF.Abs(restored-System.MathF.Max(0,d))<.017f+.028f*System.MathF.Abs(d)
+                && (code>>24)==167 && ((code>>16)&255)==255 && ((code>>8)&255)==43;
+        }
+        for(int n=0;n<=100;n++)
+        {
+            float t0=n*.01f;
+            uint code=OceanMesh.PackLip(t0-.5f,t0,97);
+            uint current=OceanMesh.PackCurrent(new(0,t0*2-1,0,0),97);
+            disjoint &= (code>>24)==97 && ((code>>16)&255)==255 &&
+                ((code>>8)&255) is >=192 and <=239 && ((current>>8)&255) is >=65 and <=191 &&
+                System.MathF.Abs((code&255)/255f-t0)<.0021f;
+        }
+        t.Check(disjoint,"水深、浪缘、入海口流速和泡沫透明度互不串值");
+        uint shelf=OceanMesh.PackColumn(.8f,.72f,94);
+        foreach(float pressure in new[]{-1f,-.1f,0,.08f,1f})
+        {
+            var val=OceanMesh.PackPressure(shelf,pressure);
+            float decoded=(((val>>16)&255)-127f)/127f;
+            t.Check((val&0xff00ffffu)==(shelf&0xff00ffffu) &&
+                System.MathF.Abs(decoded-pressure)<.004f && ((val>>16)&255)<255,
+                "压水波仅改变盐水标签内的光学分量 "+pressure);
+        }
+        const int side=OceanPrint.Side,pitch=OceanPrint.Height;
+        byte[] first=new byte[side*side*4],second=new byte[first.Length];
+        new System.Random(584).NextBytes(first);
+        new System.Random(854).NextBytes(second);
+        var combined=OceanPrint.Compose(first,second);
+        bool intact=true;
+        for(int panel=0;panel<2;panel++)
+        for(int y=0;y<pitch;y++)
+        for(int x=0;x<pitch;x++)
+        {
+            int src=4*(((x-1)&(side-1))+side*((y-1)&(side-1)));
+            int dst=4*(panel*pitch+x+OceanPrint.Width*y);
+            var material=panel==0 ? first : second;
+            for(int c=0;c<4;c++) intact &= material[src+c]==combined[dst+c];
+        }
+        t.Check(intact && combined.SequenceEqual(OceanPrint.Compose(first,second)),
+            "原水流、浪花和海面纹理四边及四角独立回卷，平移折返重建一致");
+        var bottom=new float[WaterLens.Side*WaterLens.Side];
+        for(int p=0;p<bottom.Length;p++) bottom[p]=(p%29-14)/14f;
+        var sandAtlas=OceanPrint.Compose(first,second,bottom);
+        bool stableSand=true;
+        for(int y=0;y<pitch;y++)
+        for(int x=0;x<pitch;x++)
+        {
+            int left=4*(x+y*OceanPrint.Width),right=left+4*pitch;
+            int u=(x-1)&(side-1),v=(y-1)&(side-1);
+            byte ridge=(byte)(128+60*WaterLens.Trace(bottom,u*.5f,v*.5f));
+            stableSand &= sandAtlas[right+3]==ridge;
+            for(int c=0;c<4;c++) stableSand &= sandAtlas[left+c]==combined[left+c];
+            for(int c=0;c<3;c++) stableSand &= sandAtlas[right+c]==combined[right+c];
+        }
+        t.Check(stableSand,"透沙层在四边独立平铺，只使用海面材质的第四通道");
+        static string Material(string name) =>
+            System.IO.Path.Combine(System.AppContext.BaseDirectory,"Assets","WeatherOcean",name);
+        if(System.IO.File.Exists(Material("SeaBrush.dds")))
+            t.Check(OceanPrint.Relief?.Length==first.Length && OceanPrint.Relief.Any(v=>v>200) &&
+                OceanPrint.Load("SeaBrush.dds",384,384)==null,"海面笔触按原尺寸读取，错误尺寸回退");
         var opt=OceanOptics.Default.Read(UnitRules.ParseSections(
             "[OceanOptics]\nLagoonLight=2\nReefMosaic=-.2"));
         var stable=opt.Read(UnitRules.ParseSections(
             "[OceanOptics]\nLagoonLight=NaN\nReefMosaic=Infinity"));
         t.Check(opt.LagoonLight==1 && opt.ReefMosaic==0 && stable==opt,
             "海湾透光和礁床独立限幅，非法值沿用上一层");
-        string path=System.IO.Path.Combine(System.AppContext.BaseDirectory,"Assets","WeatherOcean","ReefLedge.dds");
+        string path=Material("ReefLedge.dds");
         int bytes=SeabedArt.Width*SeabedArt.Height*4;
+        if(System.IO.File.Exists(Material("ShelfStone.dds")))
+            t.Check(SeabedArt.ShelfRock(1) is {} rock && rock.Length==bytes && rock[3]>=203 &&
+                rock.SequenceEqual(SeabedArt.ShelfRock(1)!),"重建岩架仍使用同一套纹理和透明度");
+        if(System.IO.File.Exists(Material("KelpGarden.dds")))
+            t.Check(OceanPrint.Load("KelpGarden.dds",SeabedArt.Width,SeabedArt.Height)?.Length==bytes,
+                "海草与礁床使用相同的投影尺寸");
         byte[] reef=new byte[bytes],meadow=new byte[bytes];
         t.Check(SeabedArt.BlendLedge(path,reef,meadow,0)==0 &&
             SeabedArt.BlendLedge(path+".absent.dds",reef,meadow,1)==0 &&

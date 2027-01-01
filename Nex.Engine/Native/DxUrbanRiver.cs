@@ -11,8 +11,8 @@ internal sealed unsafe partial class DxRenderer
             float wall=saturate(i.uv.y);
             float width=1-smoothstep(.27,.54,i.uv.w);
             float level=river.x;
-            float2 broad=atlas.SampleLevel(linearWrap,p*.0031,0).rg*2-1;
-            float2 turn=atlas.SampleLevel(linearWrap,p*.0137+.009*broad,0).gr*2-1;
+            float2 broad=fieldAt(p*.0031).rg*2-1;
+            float2 turn=fieldAt(p*.0137+.009*broad).gr*2-1;
             float depth=max(.05,lerp(i.uv.z+.11*turn.x+.20*broad.y,max(.68,i.uv.z),wall));
             float edge=1-smoothstep(.25,3.35,depth);
             float openness=saturate(depth*.20+.16*width);
@@ -20,7 +20,7 @@ internal sealed unsafe partial class DxRenderer
             // river bed. Different wavelengths advance at different velocities.
             float2 air=float2(.38,.47);
             float2 q=p-.38*air*clock+float2(32.7,-19.1)*3.0;
-            float4 field=atlas.SampleLevel(linearWrap,q*.0096+.007*broad,0);
+            float4 field=fieldAt(q*.0096+.007*broad);
             float gust=smoothstep(-.41,.59,(field.r-.5)*1.64+.67*turn.y-.35*broad.x);
             float deepWind=(.49+.44*openness)*(1-.35*wall);
             float amp=district.z*(.98+.46*waves.w)*(.32+.71*gust)*deepWind;
@@ -33,14 +33,14 @@ internal sealed unsafe partial class DxRenderer
             float yaw=.23;
             float2 uv0=pos+float2(-pos.y,pos.x)*yaw;
             float2 pitch=float2(.034,.128);
-            float4 swell=atlas.SampleLevel(linearWrap,uv0*pitch,0);
+            float4 swell=fieldAt(uv0*pitch);
             float2 sk=(swell.gr-.5)*2;
             float2 w=p-.74*clock*air+.32*curl+.042*sk;
             float2 wrinkles=(w+float2(-w.y,w.x)*(yaw-.21))*float2(.092,.365);
-            float4 capillary=atlas.SampleLevel(linearWrap,wrinkles,0);
+            float4 capillary=fieldAt(wrinkles);
             float2 ripples=(capillary.gr-.5)*2;
             float2 surfaceUV=p-.54*clock*air+.44*curl+.059*ripples;
-            float4 fine=atlas.SampleLevel(linearWrap,surfaceUV*float2(.036,.081),0);
+            float4 fine=fieldAt(surfaceUV*float2(.036,.081));
             float micro=(fine.b-.849)*2.16;
             // The shortest ripples break up the skyline without broadening the wind bands.
             float fringe=(swell.b-.854)*2.73;
@@ -48,7 +48,7 @@ internal sealed unsafe partial class DxRenderer
             float ywind=.62*sk.x+.55*ripples.y+.22*(fine.r-.5);
             [branch] if(level>=4) {
                 float2 capUV=(p-.71*clock*air+.26*curl+.036*sk.yx)*float2(.119,.48);
-                float2 r=atlas.SampleLevel(linearWrap,capUV,0).gr-.5;
+                float2 r=fieldAt(capUV).gr-.5;
                 xwind+=.66*r.x; ywind+=.63*r.y;
             }
             float2 slope=amp*float2(.57*xwind+.15*micro,.83*ywind+.17*xwind+.21*micro)

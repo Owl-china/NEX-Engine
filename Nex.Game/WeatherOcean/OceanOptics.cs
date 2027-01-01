@@ -24,6 +24,9 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
     internal float FoamLace { get; init; } = 1;
     internal float MarineTint { get; init; } = 1;
     internal float LagoonLight { get; init; } = 1;
+    internal float WaveScale { get; init; } = 1;
+    internal float WaveContrast { get; init; } = 1;
+    internal float RockRelief { get; init; } = 1;
     internal float ReefMosaic { get; init; } = 1;
     internal float HullContact { get; init; } = 1.25f;
     internal float CushionSpray { get; init; } = .22f;
@@ -55,6 +58,9 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
             FoamLace=Amount("FoamLace",FoamLace,0,1),
             MarineTint=Amount("MarineTint",MarineTint,0,1),
             LagoonLight=Amount("LagoonLight",LagoonLight,0,1),
+            WaveScale=Amount("WaveScale",WaveScale,.5f,2f),
+            WaveContrast=Amount("WaveContrast",WaveContrast),
+            RockRelief=Amount("RockRelief",RockRelief,0,1),
             ReefMosaic=Amount("ReefMosaic",ReefMosaic,0,1),
             HullContact=Amount("HullContact",HullContact),
             CushionSpray=Amount("CushionSpray",CushionSpray),
@@ -108,11 +114,13 @@ internal sealed partial class OceanMesh
         float phase, int width, int height, bool showShafts)
     {
         var lab = Laboratory;
-        var style = lab?.Style ?? OceanOptics.Default;
+        var quality=GraphicsQuality.Active;
+        var config=OceanOptics.Config;
+        var style = lab?.Style ?? (_painted ? config.Select(quality,null,true) : OceanOptics.Default);
         if (lab!=null) { lab.SinglePass=false; lab.WaterLight=default; }
         MappedSurface=false;
         if (style.Stage==0 || lab is { Optics:false } || _surfaceMap==null ||
-            lab==null && (Fresh==null || !renderer.LabSurfaceReady)) return;
+            lab==null && (!UsesSurface || !renderer.LabSurfaceReady)) return;
 
         int stage=lab?.ViewStage ?? 2;
         float wind = sea.WindActivity;
@@ -144,7 +152,10 @@ internal sealed partial class OceanMesh
                 lab!=null ? 0 : Fresh?.Snow==true ? 2 : 1),
             Waterfront = _visibleFresh?.BankUV ?? default,
             District = new(fresh?.UrbanSilt ?? 0,fresh?.UrbanReflection ?? 0,
-                fresh?.UrbanWaves ?? 0,fresh?.UrbanClarity ?? 0)
+                fresh?.UrbanWaves ?? 0,fresh?.UrbanClarity ?? 0),
+            Marine = _painted ? new(_lagoon,quality.Allows(QualityLevel.High) ? 3 :
+                quality.Allows(QualityLevel.Medium) ? 2 : 1,style.Caustics*config.ShoreLight,style.Refraction) : default,
+            Brush = new(config.WaveScale,config.WaveContrast,config.MarineTint,optics.Cold)
         };
         if(lab?.ViewStage==2)
             lab.WaterLight = new(style.Refraction,style.Caustics,showShafts ? style.Shafts : 0,style.Motes);

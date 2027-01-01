@@ -121,8 +121,9 @@ internal sealed partial class OceanMesh
         return (detail,BuildFoam(lace,combined,detail),combined);
     }
 
-    public void PreparePatterns(bool lab = false)
+    public void PreparePatterns(bool lab = false,bool ocean = false)
     {
+        _marine=ocean;
         PrepareSeabed();
         var material=SurfMaterial.Select(OceanOptics.Config,GraphicsQuality.Active);
         SelectFoamPattern(material.Lace);
@@ -131,32 +132,51 @@ internal sealed partial class OceanMesh
             _patterns = System.Threading.Tasks.Task.Run(() =>
             {
                 if(material.Light>0)_=WaterLens.FilmPattern;
-                return BuildPatterns(lab,material.Lace);
+                if(ocean)
+                {
+                    _=OceanPrint.Relief;
+                    if(material.Light>0)_=StrandMaterial.Ridges;
+                }
+                return BuildPatterns(lab || ocean,material.Lace);
             });
         }
     }
 
     private float _lagoon;
+    private bool _marine, _painted, _printedSand;
+    internal bool UsesSurface => Fresh!=null || _painted;
     private void UploadPatterns()
     {
         UploadSeabed();
         SelectFoamPattern(_surf.Lace);
-        float lagoon=basinMap!=null ? _matchSea?.Lagoon ?? 0 : 0;
+        float lagoon=_marine ? OceanOptics.Config.LagoonLight : 0;
+        bool relief=lagoon>0 && OceanOptics.Config is {Stage:2,SandTransmission:>0} &&
+            GraphicsQuality.Active.Allows(QualityLevel.Medium);
+        if(_printedSand!=relief)
+        {
+            _printedSand=relief;
+            _surfaceMap?.Dispose(); _surfaceMap=null;
+        }
         if(lagoon!=_lagoon)
         {
             _lagoon=lagoon;
+            _painted=false;
             _shortWaves?.Dispose(); _shortWaves=null;
             _surfaceMap?.Dispose(); _surfaceMap=null;
         }
-        bool combined = Laboratory is {Style.Stage: > 0} || Laboratory==null && Fresh!=null;
+        bool combined = Laboratory is {Style.Stage: > 0} || Laboratory==null && (Fresh!=null || lagoon>0);
         if (_shortWaves != null && _spindrift != null && (!combined || _surfaceMap != null)) return;
         var (detail, foam, optics) = _patterns != null
             ? _patterns.GetAwaiter().GetResult() : BuildPatterns(combined,_surf.Lace);
         if(combined && optics==null) (_,_,optics)=BuildPatterns(true,_surf.Lace);
-        if(_lagoon>0) ShapeWavelets(detail,optics,_lagoon);
-        if (combined)
+        if(_lagoon>0) ShapeWavelets(detail,null,_lagoon);
+        if (combined && _surfaceMap==null)
         {
-            _surfaceMap ??= Texture.FromTiledPixels(FoamSize, FoamSize, optics!);
+            var brush=lagoon>0 ? OceanPrint.Relief : null;
+            _painted=brush!=null;
+            var sand=brush!=null && relief ? StrandMaterial.Ridges : null;
+            _surfaceMap=brush==null ? Texture.FromTiledPixels(FoamSize,FoamSize,optics!) :
+                Texture.FromTiledPixels(OceanPrint.Width,OceanPrint.Height,OceanPrint.Compose(optics!,brush,sand));
         }
         _shortWaves ??= Texture.FromTiledPixels(DetailSize, DetailSize, detail);
         _spindrift ??= Texture.FromTiledPixels(FoamSize, FoamSize, foam);
@@ -530,7 +550,8 @@ internal sealed partial class OceanMesh
         // Classify the wave at its world vertex, not by the owner of the diamond.
         // Mixed cells retain the marine endpoint; MixEstuary blends the other end.
         var coast=shore!=null && inland ? lab!.SurfCorners(tx,ty) : Vector4.One;
-        var skyCorners=HasMarineLight ? MarineSky(tx,ty) : Vector4.Zero;
+        bool marineMap=HasMarineLight;
+        var skyCorners=marineMap ? MarineSky(tx,ty) : Vector4.Zero;
         var sandCorners=floor.Sand*OceanOptics.Config.SandTransmission;
         float reliefGain=ShelfBars==null ? 0 : OceanOptics.Config.ShelfRelief;
         float coastClarity=skyCorners!=Vector4.Zero && !iceBank && !cold && !frozen ? strandStrength : 0;
@@ -544,6 +565,7 @@ internal sealed partial class OceanMesh
         float clarity=1f-.72f*sea.Strength;
         // A single phase basis for the whole map. Never multiply an absolute
         // world coordinate by a local depth, tide or camera-dependent weight.
+        bool painted=MappedSurface && _painted;
         float lagoon=_lagoon;
         float transmitted=lagoon*clarity*OceanOptics.Config.MarineTint;
         // A single curvature lookup supplies both the legacy bed and the
@@ -643,7 +665,7 @@ internal sealed partial class OceanMesh
                 float phase=ShortWavePhase(x-y,stretch*oceanShare,polarLimit);
                 float along=(x+y)*1.25f;
                 float driftWarp=warp;
-                if(lagoon>0)
+                if(lagoon>0 && !painted && lab==null)
                 {
                     // Oblique packets follow the low-frequency wave. Their speed
                     // is shared with the existing wrapped drift and foam clock.
@@ -703,6 +725,7 @@ internal sealed partial class OceanMesh
                 var cap = sample.Cap == 0f ? 0f : sample.Cap * Saturate((layer.Group - .52f) * 1.92f
                     + wind * (3.6f * (layer.Height - h[p]) + 1.9f * layer.Ripple));
                 var opacity = offshore ? 255f : float.Lerp(_edgeOpacity, 255f, Saturate(depth * 3f));
+                float lipWeight=0, lipAxis=0;
                 if (!plain && depth < 4f)
                 {
                     cap *= Saturate(depth * 1.6f);
@@ -790,6 +813,12 @@ internal sealed partial class OceanMesh
                         {
                             float rim=Smooth(weight*1.65f)*SwashLip(reach,pulse,StrandGrain(x,y),sample.Surf,
                                 breaker.WhiteLip,breaker.Drain)*(1-ShoreSnow)*Saturate(shoreBreak);
+                            if(painted && MathF.Abs(reach-.152f)<.49f)
+                            {
+                                lipAxis=reach-.152f+.033f*StrandGrain(x,y)+.018f*pulse;
+                                lipWeight=single*Smooth(weight*1.65f)*(1-ShoreSnow)*Saturate(shoreBreak);
+                                rim*=1-.50f*lagoon;
+                            }
                             cap=MathF.Max(cap,rim*single);
                             wash=float.Lerp(wash,rim,single);
                             opacity=MathF.Max(opacity,250*single*rim);
@@ -928,7 +957,7 @@ internal sealed partial class OceanMesh
                     float flash=finish.Highlight(facet,layer,sample.Specular);
                     specular=float.Lerp(specular,flash,surfaceWeight);
                     color=MarineReflection(color,depth,surfaceWeight*uncovered,sandCover,finish,facet,layer,flash,coastClarity);
-                    if(MappedSurface && finish.Detail>0)
+                    if(MappedSurface && !painted && finish.Detail>0)
                     {
                         float shelfLight=Smooth((8.2f-depth)*.17f);
                         float film=surfaceWeight*uncovered*(1-edge.Wall);
@@ -937,11 +966,19 @@ internal sealed partial class OceanMesh
                             film*beam*shelfLight,alpha);
                     }
                 }
+                if(painted)
+                {
+                    float seaMask=tile.Pond ? 0 : (marineMap ? oceanShare : 1-pool)*surfOpen*(1-exposed)*(1-edge.Wall);
+                    foamColor=lipWeight>0 && !tile.Pond ? PackLip(lipAxis,lipWeight,alpha) :
+                        PackColumn(rawDepth,seaMask*uncovered,alpha);
+                    if(shortWave!=0 && rawDepth<5 && finish.Focus>0 && seaMask>0)
+                        foamColor=PackPressure(foamColor,shortWave*seaMask);
+                }
                 if(sandCover>0 && surfOpen>0)
                 {
                     float cover=sandCover*surfOpen*(1-edge.Wall)*uncovered;
                     float light=specular*.78f+11*sample.Surf+layer.Ripple*21;
-                    if(cover>0 && _filmPattern!=null && sandDetail>0)
+                    if(!painted && cover>0 && _filmPattern!=null && sandDetail>0)
                     {
                         // One continuous lens lookup even at a mixed shoreline.
                         float beam=WaterLens.Trace(_filmPattern,x*.52f+.91f*sea.Time+1.6f*offset,
@@ -968,10 +1005,10 @@ internal sealed partial class OceanMesh
                     if(clear>0 && cover>0)
                     {
                         float film=surfaceWeight*uncovered*(1-edge.Wall);
-                        float ridge=sandDetail*SandRay(strandRidges,x,y,facet,film*finish.Bend);
-                        ridge*=1-.25f*film*finish.Bend;
+                        float ridge=painted && _printedSand && strandRidges!=null ? 0 :
+                            sandDetail*SandRay(strandRidges,x,y,facet,film*finish.Bend)*(1-.25f*film*finish.Bend);
                         float window=transmitted*film*(1-snowMix);
-                        ridge*=1+window*(.26f+1.04f*barHeight);
+                        ridge*=painted ? .61f : 1+window*(.26f+1.04f*barHeight);
                         // Keep the pressure trough visible under a translucent
                         // shelf even when a cloud covers the refracted sunlight.
                         light+=film*(finish.Focus*(28*(facet.Light-.19f)+6*facet.Face)
@@ -979,7 +1016,7 @@ internal sealed partial class OceanMesh
                         uint clean=SandColumn(water,rawDepth,cover*(1-.36f*sea.Strength),
                             ridge,StrandGrain(x,y),light,barHeight*reliefGain,snowMix,window);
                         if(shortWave!=0)
-                            clean=RefractWash(clean,shortWave,cover*film*finish.Detail);
+                            clean=RefractWash(clean,shortWave,cover*film*finish.Detail*(painted ? 1-.37f*lagoon : 1));
                         color=clear>=1 ? clean : Pack(float.Lerp(color&255,clean&255,clear),
                             float.Lerp((color>>8)&255,(clean>>8)&255,clear),float.Lerp(color>>16,clean>>16,clear));
                     }
@@ -1015,9 +1052,10 @@ internal sealed partial class OceanMesh
                         float tone=6*pore+2*_bed[p];
                         float dampEdge=stain*strandMix;
                         beach=float.Lerp(beach,exposed,dampEdge*.72f);
-                        r=float.Lerp(r,224-52*stain+tone-53*snowMix,strandMix);
-                        g=float.Lerp(g,193-52*stain+tone-18*snowMix,strandMix);
-                        b=float.Lerp(b,142-34*stain+tone+20*snowMix,strandMix);
+                        float glaze=painted ? lagoon*(1-snowMix) : 0;
+                        r=float.Lerp(r,224-(52-19*glaze)*stain+tone-53*snowMix,strandMix);
+                        g=float.Lerp(g,193-(52-17*glaze)*stain+tone-18*snowMix,strandMix);
+                        b=float.Lerp(b,142-(34-9*glaze)*stain+tone+20*snowMix,strandMix);
                     }
                     float water = opacity * (1f - exposed);
                     float sand = 255f * beach;

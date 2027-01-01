@@ -126,6 +126,27 @@ internal sealed partial class OceanMesh
         Channel(170*focus+.5f) |
         (Channel(63*Saturate(weight)+.5f)<<8) | 0x00ff0000u | (foam<<24);
 
+    // Reuse only the salt-water foam payload. Encode a nonnegative sounding
+    // with sub-decimetre precision along the strand and no hard deep-water cut.
+    internal static uint PackColumn(float depth,float coverage,uint foam)
+    {
+        float d=MathF.Max(0,depth);
+        return Channel(255*d/(5+d)+.5f) | (Channel(63*Saturate(coverage)+.5f)<<8) |
+            0x00ff0000u | (foam<<24);
+    }
+
+    // G=192..239 is above signed currents and below the normal pale foam.
+    // The vertex shader decodes before interpolating; a receding swash front
+    // therefore stays narrow even when the projected grid becomes coarse.
+    internal static uint PackLip(float axis,float exposure,uint foam) =>
+        Channel(255*Saturate(axis+.5f)+.5f) | ((192+Channel(47*Saturate(exposure)+.5f))<<8) |
+        0x00ff0000u | (foam<<24);
+
+    // Use the blue byte only on the two tagged salt formats. A normal foam
+    // vertex keeps B=255. The VS restores B=255 before mixing with currents.
+    internal static uint PackPressure(uint salt,float ripple) =>
+        (salt&0xff00ffffu)|(Channel(127.5f+127*Math.Clamp(ripple,-1,1))<<16);
+
     // Refract only a lookup into the fixed ridge print. Never accumulate an
     // offset, advect a shoreline or displace the visible edge of the sand bed.
     internal static float SandRay(float[]? print,int x,int y,in Facet facet,float bend)

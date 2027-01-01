@@ -2674,8 +2674,11 @@ public sealed partial class Ra2Game : GameHost
 #if NEX_BETA
             loading.Show(MapLoadStep.Coast);
             bool mapInland = CanMapInland() && _waterCells.Length>0;
-            if (mapInland) Renderer.StartInland();
-            if (_waterCells.Length > 0) _oceanMesh.PreparePatterns(weatherOcean && _weatherLab && !_worldMap || mapInland);
+            bool paintOcean = _waterCells.Length>0 && _theater!=TheaterProfile.Lunar &&
+                OceanOptics.Config is { Stage: >0, LagoonLight: >0 };
+            if (mapInland || paintOcean) Renderer.StartInland();
+            if (_waterCells.Length > 0) _oceanMesh.PreparePatterns(
+                weatherOcean && _weatherLab && !_worldMap || mapInland,paintOcean);
             LoadPresetMarks();
             wildlifeGround = RemasterSkirmish ? _planting : null;
             if (!mapInland) PlantGroundCover();
@@ -2692,6 +2695,8 @@ public sealed partial class Ra2Game : GameHost
             InitializeRegionalWeather();
             _oceanMesh.SetWaterOptics(_temperateView?.Geography, _theater.Extension);
             if (mapInland || MapPonds && _waterCells.Length>0) StartMappedInland(mapInland);
+            // A map with no flowing rivers still needs the full sea material.
+            if (paintOcean && !Renderer.LabSurfaceReady) Renderer.PrepareInland();
             if (mapInland)
             {
                 PlantGroundCover();
@@ -10543,7 +10548,7 @@ public sealed partial class Ra2Game : GameHost
             var inland=lab==null || _anyInlandInView ? _oceanMesh.ActiveFresh : null;
             bool onlyInland=inland!=null && (lab!=null ? _allInlandInView : inland.EntireMap);
             _oceanMesh.Begin(_sea, Zoom, _map is not null, Height, _labWaterView.Count,inland,onlyInland);
-            if (lab==null && _oceanMesh.Fresh!=null)
+            if (lab==null && _oceanMesh.UsesSurface)
             {
                 var tile=TileToScreen(0,0);
                 _oceanMesh.BeginSurface(Renderer,_sea,new(tile.X,tile.Y),Zoom,LightingPhase,Width,Height,false);

@@ -247,7 +247,7 @@ internal sealed partial class OceanMesh
             }
             // Fade the existing marine layers with the same weight as the bed.
             if(lab is {Optics:true})lab.Ground[k].Z*=1-m;
-            if ((habitat&3)!=0)
+            if ((habitat&(3|RockLayer))!=0)
             {
                 _groundLayer[k].Z*=1-m;
                 _groundLayer[k].W*=1-m;

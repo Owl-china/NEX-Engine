@@ -25,6 +25,8 @@ namespace Nex.Engine.Native
             float4 setting; // urban, urban turbidity, shade below wall, original map/climate
             float4 waterfront; // diagonal to map UV
             float4 district;   // sediment, reflected environment, wave height, clarity
+            float4 marine;     // print weight, sampling tier, caustics, refraction
+            float4 brush;      // world scale, contrast, marine tint, cold climate
         };
         Texture2D atlas : register(t0);
         Texture2D alluvium : register(t2);
@@ -34,21 +36,31 @@ namespace Nex.Engine.Native
             float4 col:COLOR0;
             float4 cap:COLOR1;
             float4 uv:TEXCOORD0;
-            float2 film:TEXCOORD1;
+            float4 film:TEXCOORD1;
+            float pressure:TEXCOORD2;
         };
         Wave BreakerVS(float3 p:POSITION, float2 uv:TEXCOORD0, float4 c:COLOR0,
                        float2 foam:TEXCOORD1, float4 cap:COLOR1) {
             Wave i;
             i.pos=float4(p.xy * viewport.xy + float2(-1,1), .5 - p.z * .5, 1);
-            i.film=0;
+            i.film=0; i.pressure=0;
             // Restore the constant salt foam before interpolating velocities
             // at an estuary. G below 64 is outside the signed current range.
-            if(setting.w>0 && cap.b>.9999 && cap.g<.25) {
-                i.film=float2(1.5*cap.r,255*cap.g/63);
+            bool lip=cap.g>.751 && cap.g<.94;
+            if(setting.w>0 && marine.x>0 && (cap.g<.25 || lip)) {
+                if(lip) {
+                    float w=saturate((cap.g*255-192)/47);
+                    i.film=float4(max(0,cap.r-.348),w*smoothstep(.36,.67,cap.r),(cap.r-.5)*w,w);
+                } else i.film.xy=float2(5*cap.r/max(.0039,1-cap.r),255*cap.g/63);
+                i.pressure=cap.b>.9999 ? 0 : (cap.b*255-127)/127;
+                cap.rgb=float3(228,248,255)/255;
+            } else if(setting.w>0 && cap.b>.9999 && cap.g<.25) {
+                i.film.xy=float2(1.5*cap.r,255*cap.g/63);
                 cap.rg=float2(228,248)/255;
             }
             i.col=c; i.cap=cap; i.uv=float4(uv,foam); return i;
         }
+        """ + SeaPrintProgram + """
         // Two overlapping advected samples let a local current follow a bend without
         // stretching the bed texture over time or restarting on camera movement.
         float4 runWater(float2 p, float2 velocity, float seconds) {
@@ -59,9 +71,9 @@ namespace Nex.Engine.Native
             // Standing water has no downstream crossfade. Wind still moves its
             // capillaries. A still lake must not pulse every half-cycle.
             [branch] if(dot(velocity,velocity)<.000001)
-                return atlas.SampleLevel(linearWrap,uv,0);
-            float4 a=atlas.SampleLevel(linearWrap,uv-(phase-.5)*stride,0);
-            float4 b=atlas.SampleLevel(linearWrap,uv+.377-(next-.5)*stride,0);
+                return fieldAt(uv);
+            float4 a=fieldAt(uv-(phase-.5)*stride);
+            float4 b=fieldAt(uv+.377-(next-.5)*stride);
             return lerp(b,a,1-abs(2*phase-1));
         }
         """ + UrbanRiverProgram + """
@@ -78,8 +90,8 @@ namespace Nex.Engine.Native
             float speed=length(flow);
             float strength=lerp(.93,bank.y,lake);
             float detail=saturate(weather.x*1.3);
-            float2 broad=atlas.SampleLevel(linearWrap,p*.00265,0).rg*2-1;
-            float2 grain=atlas.SampleLevel(linearWrap,p*.0108+.005*broad,0).gr*2-1;
+            float2 broad=fieldAt(p*.00265).rg*2-1;
+            float2 grain=fieldAt(p*.0108+.005*broad).gr*2-1;
             float d=i.uv.z+.226*grain.x+.31*broad.x;
             d=lerp(d,max(d,1.48),wall);
             float wet=smoothstep(-.36,.39,d);
@@ -94,7 +106,7 @@ namespace Nex.Engine.Native
             skyScale=lerp(skyScale,float2(.029,.086),city);
             float2 skyUV=(p-wind*strength)*skyScale+.007*broad;
             skyUV+=(moving.rg-.5)*(.003+.011*creek);
-            float4 sky=atlas.SampleLevel(linearWrap,skyUV,0);
+            float4 sky=fieldAt(skyUV);
             float2 ripples=(moving.rg-.5)*1.57+(sky.rg-.5)*float2(.7,.85);
             float sparkle=(lerp(sky.b,moving.b,.56+.17*creek)-.855)*4.3;
             float facet=(.66*ripples.x+.44*ripples.y+sparkle)*strength;
@@ -130,7 +142,7 @@ namespace Nex.Engine.Native
                 float shortwave=lerp(moving.b,sky.b,.46)-.852;
                 [branch] if(river.x>=4) {
                     float2 small=(p-.62*wind*strength)*float2(.069,.175);
-                    float4 crosswave=atlas.SampleLevel(linearWrap,small+.026*ripples,0);
+                    float4 crosswave=fieldAt(small+.026*ripples);
                     capillary+=(crosswave.rg-.5)*(river.x>=5 ? .47 : .32);
                     shortwave+=(crosswave.b-.852)*.23;
                 }
@@ -204,7 +216,7 @@ namespace Nex.Engine.Native
                     float curl=saturate(.18+.68*ripples.x+.33*ripples.y+.79*moving.a);
                     foam+=river.w*min(1,speed)*wake*curl*(.43+.28*creek);
                     if(river.x>=5){
-                        float4 slip=atlas.SampleLevel(linearWrap,(p-.092*advect+.073*ripples)*.128+.14*moving.rg,0);
+                        float4 slip=fieldAt((p-.092*advect+.073*ripples)*.128+.14*moving.rg);
                         facet+=.33*(slip.g-.5)*strength;
                         foam*=.77+.58*slip.a+.35*slip.r;
                     }
@@ -257,14 +269,18 @@ namespace Nex.Engine.Native
         float4 waterColor(Wave i, bool streams) {
             // The comparison view uses the original short waves and whitecaps without
             // allocating the old index buffer or compiling a pipeline on a keypress.
-            [branch] if(weather.x<0 || (streams && setting.w>0 && i.cap.b>.9999)) {
-                float4 micro=atlas.SampleLevel(linearWrap,i.uv.xy*.5,0);
-                float4 drift=atlas.SampleLevel(linearWrap,i.uv.zw,0);
-                float3 water=i.col.rgb*lerp(micro.b,218.0/255,.61*i.film.y);
+            [branch] if(weather.x<0 || (setting.w>0 && i.cap.b>.9999)) {
+                float4 micro=fieldAt(i.uv.xy*.5);
+                float4 drift=fieldAt(i.uv.zw);
+                float3 water=i.col.rgb*lerp(micro.b,218.0/255,marine.x>0 ? 0 : .61*i.film.y);
+                [branch] if(marine.x>0 && weather.x>0 && i.film.y>0) {
+                    float2 world=(i.pos.xy-origin.xy)*origin.zw;
+                    water=paintSea(i,world,water,i.col.rgb*(218.0/255),micro,drift,i.film.x,i.film.y);
+                }
                 // The mesh supplies only irradiance. Evaluate narrow ray folds
                 // per pixel so they cannot trace the edges of a mesh triangle.
                 // Only natural alluvium contains caustics in its blue channel.
-                [branch] if(streams && river.x>=3 && setting.x<.5 && i.film.x>0) {
+                [branch] if(marine.x<=0 && streams && river.x>=3 && setting.x<.5 && i.film.x>0) {
                     float2 w=(i.pos.xy-origin.xy)*origin.zw;
                     float2 ray=float2(w.x-.21*w.y,w.y+.51*w.x)*float2(.039,.078);
                     float2 bend=(micro.rg-.5)*float2(.027,.017)+(drift.rg-.5)*.006;
@@ -282,6 +298,17 @@ namespace Nex.Engine.Native
                     water+=float3(.202,.194,.154)*(beam-.116)*i.film.x;
                 }
                 float cap=i.cap.a*drift.a;
+                [branch] if(i.film.w>.001 && weather.x>0) {
+                    float2 p=(i.pos.xy-origin.xy)*origin.zw;
+                    float4 cells=fieldAt(.165*p-.009*motion.xy+.013*drift.gr);
+                    float d=i.film.z/i.film.w+.053*(cells.g-.5)+.040*(drift.r-.5);
+                    float w=.024+.044/max(.55,weather.x);
+                    float rim=1-smoothstep(.18*w,1.6*w,abs(d));
+                    float lace=smoothstep(.29,.81,.57*cells.a+.43*drift.a);
+                    float fray=1-smoothstep(.047,.184,abs(d-.022));
+                    float foam=(rim*(.084+.182*drift.a)+fray*lace*.41);
+                    cap=lerp(cap,max(.49*cap,saturate(foam)),marine.x*i.film.w);
+                }
                 float alpha=i.col.a+(1-i.col.a)*cap;
                 return float4(lerp(water,i.cap.rgb,cap/max(alpha,.0001)),alpha);
             }
@@ -298,13 +325,13 @@ namespace Nex.Engine.Native
             // Long oblique packets modulate a second, crossing train. Do not rotate the
             // whole texture when the wind changes, or move any coastline vertices.
             float2 a=float2(s.x+.29*s.y, s.y-.29*s.x)*float2(.0051,.0162);
-            float2 swell=atlas.SampleLevel(linearWrap,a,0).rg*2-1;
+            float2 swell=fieldAt(a).rg*2-1;
             float2 q=p-.46*motion.xy+float2(.135,-.092)*motion.z+.31*swell;
             float2 b=float2(q.x-.19*q.y, q.y+.19*q.x)*float2(.019,.071);
-            float2 chop=atlas.SampleLevel(linearWrap,b,0).gr*2-1;
+            float2 chop=fieldAt(b).gr*2-1;
             // Vertex UV already contains displacement from the simulated sea.
             float2 micro=i.uv.xy*.5+.0047*chop-.002*motion.xy;
-            float4 fine=atlas.SampleLevel(linearWrap,micro,0);
+            float4 fine=fieldAt(micro);
             float detail=fine.b-.855;
             float focus=saturate(weather.x*1.27);
             float band=.68*swell.x+.34*swell.y;
@@ -334,7 +361,15 @@ namespace Nex.Engine.Native
                 float lit=(.048+.952*cone*cone)*(.86+.24*chop.y);
                 water+=sun.rgb*waves.y*sea*gleam*lit;
             }
-            float foam=atlas.SampleLevel(linearWrap,i.uv.zw,0).a*i.cap.a;
+            float4 spray=fieldAt(i.uv.zw);
+            [branch] if(marine.x>0) {
+                // The independent GPU ocean carries soundings in its existing
+                // colour attenuation. Keep its ice, silt and tide masks intact.
+                float d=1.3+12*(1-smoothstep(.15,.69,i.col.g));
+                float wet=saturate(8*(i.col.b-i.col.r)+.35)*i.col.a;
+                water=paintSea(i,p,water,lerp(i.col.rgb*1.149,water,.41),fine,spray,d,wet);
+            }
+            float foam=spray.a*i.cap.a;
             // A over B in straight alpha, including partially covered shoreline pixels.
             float alpha=i.col.a+(1-i.col.a)*foam;
             float4 salt=float4(lerp(saturate(water),i.cap.rgb,foam/max(alpha,.0001)),alpha);
@@ -419,7 +454,7 @@ namespace Nex.Engine
 {
     public struct SurfaceLight
     {
-        public Vector4 Origin,Motion,Waves,Sun,Path,Weather,River,Bank,Setting,Waterfront,District;
+        public Vector4 Origin,Motion,Waves,Sun,Path,Weather,River,Bank,Setting,Waterfront,District,Marine,Brush;
     }
     public sealed partial class SpriteRenderer
     {

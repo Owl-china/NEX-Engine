@@ -40,7 +40,7 @@ internal sealed partial class OceanMesh
     }
 
     // 横向沿岩壁延伸，纵向从暗部爬升至陆架。先生成起伏，再按局部坡度照亮断层。
-    private static byte[] BuildCliff()
+    private static byte[] BuildCliff(byte[]? shelf,float amount)
     {
         const int w=CliffWidth,h=CliffHeight;
         var random=new Random(72641);
@@ -81,6 +81,13 @@ internal sealed partial class OceanMesh
             float sun=Saturate(.38f+.62f*face)*occlusion;
             float strata=Smooth((relief[p]+y-39)*.0135f);
             float light=(.22f+.85f*sun)*(.29f+.71f*strata);
+            if(shelf!=null)
+            {
+                int k=4*(x+((3*y+47)&(SeabedArt.Height-1))*SeabedArt.Width);
+                float facet=Smooth((shelf[k+1]-39)*.015f);
+                float ledge=(.23f+.69f*facet)*(.21f+.79f*strata);
+                light=float.Lerp(light,ledge,.68f*amount);
+            }
             pixels[4*p]=(byte)Channel(3+46*light);
             pixels[4*p+1]=(byte)Channel(11+95*light);
             pixels[4*p+2]=(byte)Channel(26+112*light);

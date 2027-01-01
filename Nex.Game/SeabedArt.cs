@@ -20,8 +20,46 @@ internal sealed class SeabedArt
     private static readonly Vector3[] Limestone=[
         new(112,150,124),new(166,150,107),new(91,152,139),new(149,112,94),new(96,118,84)];
 
-    // Bake a single registered albedo into the two existing material planes.
-    // The meadow retains its moving blades over a cool, broken rock substrate.
+    // A ledge is visible through a blue water column. Retain the warm upper
+    // faces, let the underlying sea show through its fissures and dark sides.
+    internal static byte[]? ShelfRock(float amount)
+    {
+        if(amount<=0 || OceanPrint.Load("ShelfStone.dds",Width,Height) is not {} texels)return null;
+        static byte Value(float f)=>(byte)Math.Clamp(f+.5f,0,255);
+        for(int i=0;i<texels.Length;i+=4)
+        {
+            float r=texels[i],g=texels[i+1],b=texels[i+2];
+            float top=Clamp((g-94)*.011f);
+            texels[i]=Value(.37f*r+33*top);
+            texels[i+1]=Value(8+.46f*g+35*top);
+            texels[i+2]=Value(30+.45f*b+19*top);
+            texels[i+3]=Value(203+52*Clamp(.009f*g));
+        }
+        return texels;
+    }
+
+    // Prefilter the fixed meadow print at its projected footprint. The same
+    // level is used at every zoom to avoid switching materials while panning.
+    private static void FilterLeaves(byte[] art)
+    {
+        var temp=new byte[art.Length];
+        // Three successive two-axis binomial filters give the narrower
+        // leaves a stable footprint without losing the edge of the colony.
+        for(int pass=0;pass<6;pass++)
+        {
+            int dx=1-(pass&1),dy=pass&1;
+            var src=dy==0 ? art : temp;
+            var dst=dy==0 ? temp : art;
+            for(int y=0;y<Height;y++)
+            for(int x=0;x<Width;x++)
+            {
+                int p=4*Index(x,y),a=4*Index(x-dx,y-dy),b=4*Index(x+dx,y+dy);
+                for(int c=0;c<3;c++) dst[p+c]=(byte)((src[a+c]+2*src[p+c]+src[b+c]+2)>>2);
+            }
+        }
+    }
+
+    // The meadow retains its moving blades above a broken rock substrate.
     internal static float BlendLedge(string path, byte[] reef, byte[] grass, float amount)
     {
         if(amount<=0)return 0;
@@ -30,20 +68,36 @@ internal sealed class SeabedArt
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException)
         { return 0; }
         static byte Mix(byte old,float next,float a)=>(byte)Math.Clamp(float.Lerp(old,next,a)+.5f,0,255);
+        var kelp=OceanPrint.Load("KelpGarden.dds",Width,Height);
+        if(kelp!=null)FilterLeaves(kelp);
         for(int p=0;p<art.Length;p+=4)
         {
             float r=art[p],g=art[p+1],b=art[p+2];
             float tip=Clamp((r+g-178)*.008f);
             // Warm limestone tops retain their colour through the green water column.
-            reef[p]=Mix(reef[p],r*1.08f+4,amount);
-            reef[p+1]=Mix(reef[p+1],g*.97f+23,amount);
-            reef[p+2]=Mix(reef[p+2],b*.79f+38,amount);
+            reef[p]=Mix(reef[p],r*1.15f+3+17*tip,amount);
+            reef[p+1]=Mix(reef[p+1],g*.92f+19,amount);
+            reef[p+2]=Mix(reef[p+2],b*.66f+35-11*tip,amount);
+            reef[p+3]=Mix(reef[p+3],MathF.Min(reef[p+3],200+55*tip),amount);
             float leaf=grass[p+3]/255f;
+            if(kelp!=null)
+            {
+                float sun=Clamp((kelp[p]+kelp[p+1]-106)*.0068f);
+                float mix=amount*(1-.20f*leaf);
+                // Smaller warm stone plates show through the gaps between
+                // broad leaves. Individual tips keep their own silhouette.
+                float floor=(1-sun)*(.12f+.32f*tip);
+                grass[p]=Mix(grass[p],float.Lerp(kelp[p]*1.13f-5+19*sun,r*1.02f,floor),mix);
+                grass[p+1]=Mix(grass[p+1],float.Lerp(kelp[p+1]*1.21f-8+10*sun,g*.96f+17,floor),mix);
+                grass[p+2]=Mix(grass[p+2],float.Lerp(kelp[p+2]*.92f+24+12*sun,b*.70f+35,floor),mix);
+                grass[p+3]=Mix(grass[p+3],196+59*sun,amount);
+                continue;
+            }
             float baseMix=amount*(1-.83f*leaf);
-            grass[p]=Mix(grass[p],r*1.05f+13*tip,baseMix);
-            grass[p+1]=Mix(grass[p+1],g*.98f+19,baseMix);
-            grass[p+2]=Mix(grass[p+2],b*.74f+29,baseMix);
-            grass[p+3]=Mix(grass[p+3],MathF.Max(grass[p+3],206+48*tip),amount);
+            grass[p]=Mix(grass[p],r*1.15f+27*tip,baseMix);
+            grass[p+1]=Mix(grass[p+1],g*.96f+24,baseMix);
+            grass[p+2]=Mix(grass[p+2],b*.72f+33-15*tip,baseMix);
+            grass[p+3]=Mix(grass[p+3],MathF.Max(grass[p+3],155+100*tip),amount);
         }
         return amount;
     }

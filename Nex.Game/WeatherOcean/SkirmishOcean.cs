@@ -86,14 +86,15 @@ internal sealed partial class OceanMesh
     internal sealed partial class LabFloor
     {
         // 采用综合试验场的基础色图和同一张 1024×512 高程图，不载入试验场专用的地形、舰船或交互。
-        internal static byte[] ReadCompactBasin(int id,bool enhanced,out bool useDepth, ShelfHabitats gardens,string climate)
+        internal static byte[] ReadCompactBasin(int id,bool enhanced,out bool useDepth, ShelfHabitats gardens,string climate,
+            bool caustics)
         {
             useDepth=false;
             if (enhanced)
             {
                 try
                 {
-                    var pixels=ReadMap(id,true,false,gardens,climate);
+                    var pixels=ReadMap(id,true,caustics,gardens,climate);
                     useDepth=true;
                     return pixels;
                 }
@@ -113,8 +114,8 @@ internal sealed partial class OceanMesh
     {
         // Follow the linked ground atlases even on maps without a PolarSea.
         internal readonly int? SnowEdge=snowEdge;
-        internal readonly float Lagoon=climate=="tem" && snowEdge==null ? OceanOptics.Config.LagoonLight : 0;
         internal readonly bool Optics=SkirmishOceanLayout.UseOptics(GraphicsQuality.Active);
+        internal readonly OceanOptics Style=OceanOptics.Config.Select(GraphicsQuality.Active,null,true);
         internal readonly Dictionary<int,(Texture Image,bool UseDepth)> Art=new();
         internal readonly List<SkirmishOceanLayout.Site> Sites=new();
         internal SeafloorVertex[] Vertices=[];
@@ -163,7 +164,8 @@ internal sealed partial class OceanMesh
             {
                 try
                 {
-                    var pixels=LabFloor.ReadCompactBasin(stage,sea.Optics,out bool useDepth,gardens,climate);
+                    var pixels=LabFloor.ReadCompactBasin(stage,sea.Optics,out bool useDepth,gardens,climate,
+                        sea.Style.Caustics>0 && sea.Style.LagoonLight>0);
                     sea.Art.Add(stage,(Texture.FromTiledPixels(1536,768+512,pixels),useDepth));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -229,7 +231,10 @@ internal sealed partial class OceanMesh
             var optics=new SeafloorLight
             {
                 Mode=new(useDepth?1:0,image.Width,site.Basin,0),
-                Sun=new(SunStrength,0,0,waves.WindActivity)
+                Sun=new(SunStrength,0,0,waves.WindActivity),
+                Optics=useDepth && sea.Style.Stage==2
+                    ? new System.Numerics.Vector4(sea.Style.Refraction,sea.Style.Caustics,sea.Style.Shafts,sea.Style.Motes)
+                        *sea.Style.LagoonLight : default
             };
             renderer.DrawLabSeabed(_grid,tiles,sea.Vertices,image,optics);
         }
