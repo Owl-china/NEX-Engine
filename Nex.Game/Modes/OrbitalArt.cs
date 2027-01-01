@@ -16,13 +16,24 @@ internal sealed class ConsoleProfile
     internal readonly int InspectModifier;
     internal readonly float MaxZoom,InspectZoom,PolarStart,PolarEnd,CloseClouds;
     internal readonly float MoonPeriod,MoonTilt,MoonOrbit,MoonFlatten,MoonPhase,SunPeriod,SunRadius;
-    internal readonly float FlightHeight,ArrowWidth,ArrowHead;
+    internal readonly float FlightHeight,ArrowWidth,ArrowHead,FlightDash,FlightGap;
     internal readonly Ink AlliedArrow,SovietArrow;
     internal readonly float SkyExposure,SunGlow,SolarExposure,SunSaturation,MoonScale;
-    internal readonly bool ShowFlights;
+    internal readonly float CoronaSeconds,CoronaIntensity,EclipseDistance;
+    internal readonly bool ShowFlights,RouteNumbers;
     internal readonly IniSection? CampaignSides;
     internal readonly float Lock,CloudOpacity;
-    internal readonly IniSection? CampaignSites;
+    internal readonly IniSection? CampaignSites,CampaignPhotos;
+    internal readonly float TrailPause,PhotoTime,PhotoFade;
+    internal readonly float BriefFade,PhotoPush,PhotoShift,MapPeriod,MapSweep,MapOpen,ReadyTime,FlyTime;
+    internal readonly IniSection? ObjectiveLinks,FieldNotes,OperationNames;
+    internal readonly string[] DifficultyHints=new string[4];
+    internal readonly float Fold,ScanPeriod,ScanTime,TrailTime,Coast,Parallax;
+    internal float ScanProgress(float seconds)
+    {
+        float phase=seconds%ScanPeriod;
+        return ScanTime>0&&phase<ScanTime?phase/ScanTime:-1;
+    }
     private static ConsoleProfile Load()
     {
         try {return new(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"rules","CommandInterface.ini")));}
@@ -31,9 +42,34 @@ internal sealed class ConsoleProfile
     internal ConsoleProfile(string text)
     {
         var ini=IniFile.ParseText(text);
+        ObjectiveLinks=ini.GetSection("CampaignObjectives");
+        FieldNotes=ini.GetSection("CampaignIntel");
+        OperationNames=ini.GetSection("CampaignNames");
+        for(int i=0;i<DifficultyHints.Length;i++)
+            DifficultyHints[i]=ini.ReadString("CampaignPanel","Difficulty"+i)??"";
         float Value(string section,string key,float fallback,float min,float max)=>
             float.TryParse(ini.ReadString(section,key),NumberStyles.Float,CultureInfo.InvariantCulture,out var n)
                 && float.IsFinite(n) ? Math.Clamp(n,min,max) : fallback;
+        CampaignPhotos=ini.GetSection("CampaignPhotos");
+        float Panel(string key,float ms,float min=0,float max=3000)=>Value("CampaignPanel",key,ms,min,max)/1000;
+        BriefFade=Panel("BriefFade",500);
+        PhotoPush=Value("CampaignPanel","PhotoPush",4,0,12)/100;
+        PhotoShift=Value("CampaignPanel","PhotoShift",5,0,14);
+        MapPeriod=Panel("ScanPeriod",12000,2000,60000);
+        MapSweep=Panel("ScanTime",1700,0,MapPeriod*500);
+        MapOpen=Panel("MapOpen",420);
+        ReadyTime=Panel("Prepare",720);
+        FlyTime=Panel("Approach",1650,0,5000);
+        Fold=Value("CampaignDeck","Fold",590,100,1200)/1000;
+        ScanPeriod=Value("CampaignDeck","ScanPeriod",6000,2000,60000)/1000;
+        ScanTime=Value("CampaignDeck","ScanTime",850,0,ScanPeriod*500)/1000;
+        TrailTime=Value("CampaignDeck","Trail",1550,200,5000)/1000;
+        TrailPause=Value("CampaignDeck","TrailPause",3500,500,60000)/1000;
+        PhotoTime=Value("CampaignDeck","PhotoTime",5000,0,60000)/1000;
+        if(PhotoTime>0)PhotoTime=Max(1,PhotoTime);
+        PhotoFade=Value("CampaignDeck","PhotoFade",350,0,900)/1000;
+        Coast=Value("CampaignDeck","Coast",180,0,600)/1000;
+        Parallax=Value("CampaignDeck","Parallax",9,0,20);
         CampaignSites=ini.GetSection("CampaignSites");
         CampaignSides=ini.GetSection("CampaignSides");
         MaxZoom=Value("Orbit","CampaignZoom",3.4f,1,6);
@@ -50,7 +86,9 @@ internal sealed class ConsoleProfile
         SunRadius=Value("Orrery","SunSize",19,14,66);
         SunSaturation=Value("Orrery","SunSaturation",36,0,100)/100;
         MoonScale=Value("Orrery","MoonScale",85,60,110)/100;
+        EclipseDistance=Value("Orrery","EclipseDistance",2.4f,0,65);
         ShowFlights=ini.GetSection("FlightRoutes")?.ReadBool("Enabled")??true;
+        RouteNumbers=ini.GetSection("FlightRoutes")?.ReadBool("RimNumbers")??true;
         FlightHeight=Value("FlightRoutes","Altitude",12,0,28)/100;
         Ink Color(string key,Ink fallback)
         {
@@ -61,9 +99,13 @@ internal sealed class ConsoleProfile
         AlliedArrow=Color("AlliedColor",(66,163,255));SovietArrow=Color("SovietColor",(255,72,66));
         ArrowWidth=Value("FlightRoutes","Width",4,2,8);
         ArrowHead=Value("FlightRoutes","HeadLength",15,9,26);
+        FlightDash=Value("FlightRoutes","DashLength",12,4,30);
+        FlightGap=Value("FlightRoutes","DashGap",7,2,20);
         SkyExposure=Value("Orrery","SkyExposure",85,25,100)/100;
         SunGlow=Value("Orrery","SunGlow",40,0,100)/100;
         SolarExposure=Value("Orrery","SolarExposure",82,50,100)/100;
+        CoronaSeconds=Value("Orrery","CoronaSeconds",5.6f,2,24);
+        CoronaIntensity=Value("Orrery","CoronaIntensity",85,0,100)/100;
         Lock=Value("Orbit","Lock",720,100,2400)/1000;
         CloudOpacity=Value("Orbit","CloudOpacity",87,0,100)/100;
         Longitude=Value("Orbit","Longitude",110,-180,180);

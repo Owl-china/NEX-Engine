@@ -94,10 +94,12 @@ internal sealed partial class TemperateHd
                         {
                             rock[k]=1;
                             tags[k]=CliffTag.Rock|CliffTag.Ramp;
+                            if(src.TileLabels!=null)src.TileLabels[k]=0; // the joined rim replaces the old sample
                         }
                         else if(native && lip<0)
                         {
                             rock[k]=0;tags[k]=CliffTag.Soil;
+                            if(src.TileLabels!=null)src.TileLabels[k]=CliffSurface.Lane;
                         }
                     }
                 }

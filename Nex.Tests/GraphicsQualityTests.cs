@@ -248,11 +248,15 @@ internal static class GraphicsQualityTests
         world.FillTerrain(0,0,31,31,TerrainType.Clear);
         world.FillTerrain(7,7,4,4,TerrainType.Water);
         world.FillTerrain(0,20,6,5,TerrainType.Water);
+        var sea=new OceanMesh{Floor=new WaterDepthMap(world)};
         var profile=new SkirmishArtProfile{Seed=437,GroundStrength=65};
         foreach(var tag in new[]{"TEMPERATE","SNOW","DESERT"})
         {
             var map=MapFile.CreateTerrain("terrain",tag,16,31,tiles);
             var field=new SkirmishLandscape(map,world,profile);
+            sea.SetWaterOptics(field,tag switch {"SNOW"=>".sno","DESERT"=>".des",_=>".tem"});
+            t.Check(sea.HasMarineLight && sea.MarineShare(2,22)==1 && sea.MarineShare(8,8)==0 &&
+                sea.MarineShare(6,8)==0 && sea.MarineShare(-1,0)==0,"日光区分外海、内湖、陆地和图外 "+tag);
             bool ok=field.BasinCorners(8,8)==Vector4.One && field.BasinCorners(2,22)==Vector4.Zero;
             for(int y=0;y<30;y++) for(int x=0;x<30;x++)
             {
@@ -264,6 +268,7 @@ internal static class GraphicsQualityTests
             t.Check(ok && field.BankAt(-30,255)==1 && world.TerrainAt(6,8)==TerrainType.Clear &&
                 world.TerrainAt(7,8)==TerrainType.Water,"水岸共享角点、内外海和原始通行 "+tag);
         }
+        CoastMeadowQualityTests.CheckDaylight(t,sea,world);
         var raw=new byte[768];
         raw[3]=55;raw[4]=18;raw[5]=5;
         var pal=Palette.Load(raw);
@@ -338,6 +343,37 @@ internal static class GraphicsQualityTests
 
     public static void Run(TestRunner t)
     {
+        t.Check(OceanMesh.SandCover(WaterKind.Beach,1)>OceanMesh.SandCover(WaterKind.Beach,WaterDepthMap.BeachWidth)
+            && OceanMesh.SandCover(WaterKind.Beach,WaterDepthMap.BeachWidth)>OceanMesh.SandCover(WaterKind.Shallow,0)
+            && OceanMesh.SandCover(WaterKind.Shallow,0)>0,"涉水内排到浅海保持透沙层次");
+        t.Check(new[]{WaterKind.None,WaterKind.Deep,WaterKind.Coastal,WaterKind.Ocean}.All(k=>OceanMesh.SandCover(k,0)==0)
+            && OceanMesh.SandLight(0x335588,0,.3f,12,0)==0x335588,"无沙区保持水色");
+        t.Check(OceanOptics.Default.Read(UnitRules.ParseSections("[OceanOptics]\nSandTransmission=0\n")).SandTransmission==0
+            && OceanOptics.Default.Read(UnitRules.ParseSections("[OceanOptics]\nSandTransmission=2\n")).SandTransmission==1,
+            "沙底透光开关与上限");
+        t.Check(OceanMesh.ShelfReady,"共享沙洲和沙脊高度图加载成功");
+        var shelf=new WaterTile(WaterKind.Shallow,2,2,2,2,0);
+        var widths=Enumerable.Range(0,40).Select(i=>OceanMesh.ShelfCover(shelf,i,24,1)).ToArray();
+        t.Check(widths.Min()>.4f && widths.Max()-widths.Min()>.25f,"浅海沙脊和槽沟保留透光下限");
+        t.Check(OceanMesh.ShelfCover(shelf with { Pond=true },5,9,1)==OceanMesh.SandCover(WaterKind.Shallow,0)
+            && OceanMesh.ShelfCover(shelf with { Kind=WaterKind.Deep },5,9,1)==0
+            && OceanMesh.ShelfCover(shelf,5,9,0)==OceanMesh.SandCover(WaterKind.Shallow,0),"内湖深海和旧海床回退");
+        var sandWorld=new GameWorld(28,28);
+        sandWorld.FillTerrain(2,2,23,23,TerrainType.Water);
+        var seaFloor=new WaterDepthMap(sandWorld);
+        bool seam=true,hasSand=false;
+        for(int sy=0;sy<27;sy++)
+        for(int sx=0;sx<27;sx++)
+        {
+            var at=OceanMesh.SandCorners(seaFloor,sx,sy,Vector4.One,1);
+            var right=OceanMesh.SandCorners(seaFloor,sx+1,sy,Vector4.One,1);
+            var down=OceanMesh.SandCorners(seaFloor,sx,sy+1,Vector4.One,1);
+            seam&=at.Y==right.X && at.W==right.Z && at.Z==down.X && at.W==down.Y;
+            hasSand|=at.X>0;
+        }
+        t.Check(hasSand && seam,"涉水和浅海四角权重连续且地图边界安全");
+        t.Check(OceanMesh.SandCorners(seaFloor,2,2,Vector4.Zero)==Vector4.Zero,"保护区域沙底遮罩为零");
+        CoastMeadowQualityTests.Run(t);
         GraphicsProfileTests.Run(t);
         AlliedRadarTests.Run(t);
         PowerMeterTests.Run(t);

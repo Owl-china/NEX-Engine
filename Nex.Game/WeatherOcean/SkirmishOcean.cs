@@ -77,7 +77,7 @@ public sealed partial class Ra2Game
         var sites=SkirmishOceanLayout.Place(_waterDepth,_mapCells,_mapSize,MatchArt.OceanSites,
                                             MatchArt.OceanMinRadius,MatchArt.OceanBasins,MatchArt.Seed,
                                             _oceanMesh.Fresh==null ? null : (x,y)=>_oceanMesh.Fresh.Get(x,y).Active);
-        _oceanMesh.PrepareSkirmishOcean(Renderer,sites,MatchArt.Climate);
+        _oceanMesh.PrepareSkirmishOcean(Renderer,sites,MatchArt.Climate,_temperateView?.Zones?.East);
     }
 }
 
@@ -109,8 +109,10 @@ internal sealed partial class OceanMesh
         }
     }
 
-    private sealed class MatchSea(string climate) : IDisposable
+    private sealed class MatchSea(string climate,int? snowEdge) : IDisposable
     {
+        // Follow the linked ground atlases even on maps without a PolarSea.
+        internal readonly int? SnowEdge=snowEdge;
         internal readonly bool Optics=SkirmishOceanLayout.UseOptics(GraphicsQuality.Active);
         internal readonly Dictionary<int,(Texture Image,bool UseDepth)> Art=new();
         internal readonly List<SkirmishOceanLayout.Site> Sites=new();
@@ -142,14 +144,16 @@ internal sealed partial class OceanMesh
         _matchSea?.Dispose();
         _matchSea=null;
     }
-    internal void PrepareSkirmishOcean(SpriteRenderer renderer,List<SkirmishOceanLayout.Site> sites,string climate)
+    internal void PrepareSkirmishOcean(SpriteRenderer renderer,List<SkirmishOceanLayout.Site> sites,string climate,int? snowEdge=null)
     {
         ReleaseSkirmishOcean();
-        var sea=_matchSea=new MatchSea(climate);
+        var sea=_matchSea=new MatchSea(climate,snowEdge);
         if (sites.Count==0) return;
         renderer.PrepareSeafloor();
         var missing=new HashSet<int>();
-        var gardens=ShelfHabitats.Capture(OceanOptics.Config);
+        // Compact sites are in coastal or deeper cells. Only the depth-clipped
+        // mesh may draw live reefs, while rocky sites keep their ridge layer.
+        var gardens=ShelfHabitats.Capture(OceanOptics.Config) with {Reefs=0};
         foreach (var site in sites)
         {
             int stage=site.Basin;

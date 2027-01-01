@@ -11,8 +11,79 @@ namespace Nex.Tests;
 
 internal static class CommandInterfaceTests
 {
+    private static void CheckSolarMotion(TestRunner t)
+    {
+        // The screen-space overlap of two disks does not describe a lunar eclipse.
+        var axis=Vector3.UnitZ;
+        var full=OrbitalShadow.Cast(new(0,0,300),axis,100,26,.028f);
+        var near=OrbitalShadow.Cast(new(0,0,-300),axis,100,26,.028f);
+        var side=OrbitalShadow.Cast(new(153,0,300),axis,100,26,.028f);
+        var partial=OrbitalShadow.Cast(new(100,0,300),axis,100,26,.028f);
+        bool dark=true,lit=true;
+        for(int i=0;i<=90;i++)
+        {
+            var n=Vector3.Normalize(new Vector3(MathF.Cos(i),MathF.Sin(i),MathF.Sin(i*.4f)));
+            dark&=CommandGlobe.LunarBrightness(1,n,full)==0&&CommandGlobe.LunarBrightness(0,n,full)==0;
+            lit&=near.Transmission(n)==1&&side.Transmission(n)==1&&default(OrbitalShadow).Transmission(n)==1;
+        }
+        t.Check(dark,"地球位于日月之间时全食，月面所有采样均无直射光和底光");
+        t.Check(lit,"同一投影但月球在向阳面、位于影锥外或未指定遮挡时光照不受影响");
+        t.Check(partial.Transmission(-Vector3.UnitX)==0&&partial.Transmission(Vector3.UnitX)==1&&
+            partial.Transmission(axis) is >.48f and <.53f,"同一月面同时覆盖本影、半影和亮面");
+        float last=0;
+        bool smooth=true;
+        for(int i=0;i<=240;i++)
+        {
+            float x=88+i*.1f;
+            var edge=OrbitalShadow.Cast(new(x,0,300),axis,100,26,.028f);
+            float v=edge.Transmission(axis);
+            smooth&=float.IsFinite(v)&&v>=last&&v-last<.01f;
+            last=v;
+        }
+        t.Check(smooth&&last==1,"出影连续单调且可恢复到正常亮度");
+        t.Check(DiscCoverage.Uncovered(0,5,3) is >.639f and <.641f&&
+            DiscCoverage.Uncovered(0,5,5)==0&&DiscCoverage.Uncovered(8,5,3)==1&&
+            DiscCoverage.Uncovered(1,0,2)==0,"环形遮挡、等径、外切与点光源");
+        var orbit=new ConsoleProfile("");
+        var c=new Vector2(385,449);
+        var star=OrbitMotion.Sun(1440,810,c,4,orbit);
+        var towards=Vector3.Normalize(new Vector3(star.Center.X-c.X,c.Y-star.Center.Y,-1440*.45f));
+        t.Check(Vector3.Distance(towards,-star.EarthPosition)<.0001f,"投影日心与月食轴线方向一致");
+        var point=star.EarthPosition*350;
+        var target=new OrbitFrame(c,220,c+new Vector2(point.X,-point.Y),61,point.Z,Vector3.UnitY);
+        t.Check(OrbitMotion.Eclipse(target,star with {Visible=false},1440).Transmission(axis)==0&&
+            OrbitMotion.Eclipse(target,star,1440,.5f).Transmission(axis)==.5f&&
+            OrbitMotion.Eclipse(target,star,1440,0).Transmission(axis)==1,
+            "日面出画不取消月食，镜头切换逐渐恢复独立照明");
+        var screen=new OpsCanvas(new InputState(),1440,810);
+        bool umbra=false,penumbra=false,recovered=false;
+        for(int i=0;i<320;i++)
+        {
+            float seconds=i*.1f;
+            var moon=OrbitalConsole.HomeFrame(screen,seconds,orbit);
+            var sun=OrbitMotion.Sun(1440,810,moon.Earth,seconds,orbit);
+            var shadow=OrbitMotion.Eclipse(moon,sun,1440,1,orbit.EclipseDistance);
+            float light=shadow.Transmission(Vector3.UnitZ);
+            if(!umbra&&light is >0 and <1)penumbra=true;
+            if(light==0&&moon.Depth>0)umbra=true;
+            if(umbra&&light==1)recovered=true;
+        }
+        t.Check(penumbra&&umbra&&recovered,"压缩公转依次经过半影、本影和出影，不把背向镜头当作月食");
+        var separation=new ConsoleProfile("[Orrery]\nEclipseDistance=0");
+        t.Check(separation.EclipseDistance==0&&orbit.EclipseDistance>1,"月食投影可切换为显示轨道距离");
+        var f=CelestialTextures.CoronaFrames(0,orbit.CoronaSeconds);
+        var end=CelestialTextures.CoronaFrames(orbit.CoronaSeconds*.99999f,orbit.CoronaSeconds);
+        t.Check(f==(0,1,0f)&&end.First==63&&end.Next==0&&end.Mix>.999f&&
+            CelestialTextures.CoronaFrames(orbit.CoronaSeconds,orbit.CoronaSeconds)==f,
+            "OreoFX 首尾插值连续，关闭动效固定首帧");
+        var configured=new ConsoleProfile("[Orrery]\nCoronaIntensity=0\nCoronaSeconds=99");
+        t.Check(configured.CoronaIntensity==0&&configured.CoronaSeconds==24&&orbit.CoronaIntensity>0,
+            "动态日冕强度和周期配置可控");
+    }
+
     internal static void Run(TestRunner t)
     {
+        CheckSolarMotion(t);
         var profile=new ConsoleProfile("[Orbit]\nLongitude=75\nLatitude=15\nDrift=2\n[Motion]\nHover=300\nTransfer=240\n[Orrery]\nMoonSeconds=41");
         t.Check(profile.MoonPeriod==41 && profile.Hover==.3f,"读取轨道周期和时序");
         t.Check(new ConsoleProfile("[Orbit]\nLatitude=999\nDrift=NaN").Latitude==75,"非法参数钳制");
@@ -74,10 +145,24 @@ internal static class CommandInterfaceTests
             new(CampaignRoutes.Chapter.Expansion,12,7)],12,19);
         t.Check(!arcGroup.Contains(11)&&arcGroup.Contains(18)&&!new ConsoleProfile("[FlightRoutes]\nEnabled=no").ShowFlights,
             "章节边界不连线，航线可以单独关闭");
-        t.Check(CampaignFlights.Leg(arcGroup,12)==(12,13)&&CampaignFlights.Leg(arcGroup,17)==(17,18)&&
-            CampaignFlights.Leg(arcGroup,18)==(17,18)&&CampaignFlights.Leg(arcGroup,11)==null&&
-            CampaignFlights.Leg(new(CampaignRoutes.Chapter.Additional,20,1),20)==null,
-            "每次仅相邻一段，最后一关显示来路，单关或跨章节不连线");
+        var firstLeg=CampaignFlights.Neighbours(arcGroup,12);
+        var fourth=CampaignFlights.Neighbours(arcGroup,15);
+        var finalLeg=CampaignFlights.Neighbours(arcGroup,18);
+        t.Check(firstLeg.Arrival==null&&firstLeg.Departure==new CampaignFlights.Leg(12,13,true)&&
+            finalLeg.Arrival==new CampaignFlights.Leg(17,18,false)&&finalLeg.Departure==null,
+            "一章首关只画去路虚线，尾关只画来路实线");
+        t.Check(fourth.Arrival==new CampaignFlights.Leg(14,15,false)&&
+            fourth.Departure==new CampaignFlights.Leg(15,16,true),
+            "资料片第 4 关的实线从 3 到 4，虚线从 4 到 5");
+        t.Check(CampaignFlights.Neighbours(arcGroup,11)==(null,null)&&
+            CampaignFlights.Neighbours(new(CampaignRoutes.Chapter.Additional,20,1),20)==(null,null),
+            "不跨章节或连接孤立任务");
+        var patterned=new ConsoleProfile("[FlightRoutes]\nDashLength=9\nDashGap=5\nRimNumbers=no");
+        t.Check(profile.RouteNumbers&&!patterned.RouteNumbers,"相邻任务在背面时，球缘编号可单独开关");
+        var shortDash=CampaignFlights.Pattern(11,patterned.FlightDash,patterned.FlightGap);
+        t.Check(CampaignFlights.Pattern(200,patterned.FlightDash,patterned.FlightGap)==(9f,5f)&&
+            CampaignFlights.Pattern(200,patterned.FlightDash,0)==(200f,0f)&&shortDash.Gap>0&&
+            MathF.Abs(shortDash.Dash*2+shortDash.Gap-11)<.001f,"去路依投影弧长分段，短线仍留间隔，来路连续");
         var centerScreen=new OpsCanvas(no,1440,810);
         var homeStart=OrbitalConsole.HomeFrame(centerScreen,0,profile);
         var homeEnd=OrbitalConsole.HomeFrame(centerScreen,profile.MoonPeriod,profile);
@@ -192,39 +277,21 @@ internal static class CommandInterfaceTests
                     l.Deploy.Y+l.Deploy.H<l.Brief.Y+l.Brief.H,"地图、简报、部署互不压盖");
                 foreach(var chapters in new[]{alliedChapters,sovietChapters})
                 {
-                    var route=l.Routes(chapters);
-                    bool fit=true;
-                    for(int group=0;group<chapters.Length;group++)
+                    foreach(var chapter in chapters)
                     {
-                        var b=route.Chapter(group);
-                        for(int j=0;j<chapters[group].Count;j++)
+                        for(int j=0;j<chapter.Count;j++)
                         {
-                            var cell=route.Slot(group,j);
-                            fit&=cell.X>=l.Directory.X&&cell.X+cell.W<=l.Directory.X+l.Directory.W+.01f&&
-                                cell.Y>=b.Y+b.H&&cell.Y+cell.H<l.RouteCaption.Y&&cell.H>=36&&
-                                (group==chapters.Length-1||cell.Y+cell.H<route.Chapter(group+1).Y);
-                            var cursor=new InputState{MouseX=(int)(cell.Mid*g.S),MouseY=(int)((cell.Y+cell.H*.5f)*g.S)};
-                            t.Equal(chapters[group].Start+j,route.Hit(new OpsCanvas(cursor,w,h)),
-                                "关卡编号与实际点击命中一致");
-                            if(j>0)
-                            {
-                                var before=route.Slot(group,j-1);
-                                fit&=cell.Y>before.Y||cell.Y==before.Y&&cell.X>=before.X+before.W-.01f;
-                            }
+                            var row=l.CompactRow(j,chapter.Count);
+                            var cursor=new InputState{MouseX=(int)(row.Mid*g.S),MouseY=(int)((row.Y+row.H/2)*g.S)};
+                            t.Check(row.H>=36&&row.Y>=l.RowsArea.Y&&row.Y+row.H<l.Timeline.Y&&
+                                row.Hit(new OpsCanvas(cursor,w,h)),"展开目录所有行都可点击且不覆盖预览条");
+                            var seg=l.Segment(j,chapter.Count);
+                            t.Check(seg.X>=l.Overview.X+l.Overview.W&&seg.X+seg.W<=l.Directory.X+l.Directory.W,
+                                "悬停预览区和展开按钮分离");
                         }
                     }
-                    t.Check(fit&&route.Slot(1,6).Y==route.Slot(1,5).Y&&
-                        route.Slot(0,11).Y>route.Slot(0,7).Y,"逐行从左向右，资料片第七关与第五、第六关同排");
-                    var slot=route.Slot(0,0);
-                    int seam=(int)MathF.Round((slot.X+slot.W)*g.S);
-                    var aimTip=new InputState{MouseX=seam+1,MouseY=(int)((slot.Y+slot.H*.5f)*g.S)};
-                    var aimCorner=new InputState{MouseX=seam-1,MouseY=(int)(slot.Y*g.S)+2};
-                    t.Check(route.Hit(new(aimTip,w,h))==0&&route.Hit(new(aimCorner,w,h))==1,
-                        "箭尖与相邻缺角按斜边命中");
-                    var lastCell=route.Slot(chapters.Length-1,chapters[^1].Count-1);
-                    t.Check(MathF.Abs(l.RouteCaption.Y-lastCell.Y-lastCell.H-13)<.05f&&
-                        MathF.Abs(lastCell.X+lastCell.W-l.Directory.X-l.Directory.W)<.05f,
-                        "两个阵营都排满关卡区，末行贴齐右沿");
+                    t.Check(l.Edition(0).Y<l.Side(0).Y&&l.Side(1).Y+l.Side(1).H<l.RowsArea.Y,
+                        "先选版本再选阵营");
                 }
             }
             var home=OrbitalConsole.HomeFrame(g);
@@ -262,6 +329,32 @@ internal static class CommandInterfaceTests
         }
         var previousKey=new InputState();
         previousKey.OnKeyDown('T');keys.Update(previousKey);
+        var globeDrag=new OrbitalConsole(profile);
+        var grab=new InputState();
+        grab.RecordButton(BattleButton.RightDown,380,450);
+        grab.MouseX=500;grab.MouseY=495;
+        globeDrag.Update(new(grab,1440,810),grab,keys,.016f,true);
+        var firstPose=globeDrag.CurrentPose(0);
+        t.Check(firstPose.Lon<50&&firstPose.Lat>25,"右键按下同帧已移动也按起点计算旋转");
+        grab.EndFrame();grab.MouseX=800;
+        globeDrag.Update(new(grab,1440,810),grab,keys,.016f,true);
+        t.Check(globeDrag.CurrentPose(0).Lon<firstPose.Lon-60,"越过地球边界继续拖动");
+        grab.EndFrame();grab.RecordButton(BattleButton.RightUp,840,495);
+        globeDrag.Update(new(grab,1440,810),grab,keys,.016f,true);
+        float released=globeDrag.CurrentPose(0).Lon;
+        grab.EndFrame();grab.MouseX=390;
+        globeDrag.Update(new(grab,1440,810),grab,keys,.5f,true);
+        t.Check(Math.Abs(globeDrag.CurrentPose(0).Lon-released+1)<.01f,"松开后恢复自转");
+        grab.RecordButton(BattleButton.RightDown,380,450);
+        grab.RecordButton(BattleButton.RightUp,320,450);
+        globeDrag.Update(new(grab,1440,810),grab,keys,.016f,false);
+        t.Check(globeDrag.CurrentPose(0).Lon>released+10&&!globeDrag.Transferring,"同帧按下松开仍旋转且不进入战役");
+        grab.EndFrame();
+        grab.RecordButton(BattleButton.RightDown,380,450);
+        grab.RecordButton(BattleButton.Cancel,500,450);
+        float cancelled=globeDrag.CurrentPose(0).Lon;
+        globeDrag.Update(new(grab,1440,810),grab,keys,.016f,false);
+        t.EqualFloat(cancelled,globeDrag.CurrentPose(0).Lon,"失焦取消地球拖动");
         var main=new OrbitalConsole(profile);
         t.Check(main.Update(new(previousKey,1440,810),previousKey,keys,.01f,true)==-1&&!main.Transferring&&!main.Expanded,
             "旧首页切换键不再触发界面");
@@ -329,12 +422,22 @@ internal static class CommandInterfaceTests
             "放大到配置上限，当前关卡仍居中，月球不抢点选");
         layer.CenterOn(1);layer.Update(canvas,pointer,.2f,false,false);
         t.Check(layer.Pose(0).Zoom==1&&layer.Marker(canvas,2)!=null,"重新居中恢复全景");
+        var tracing=new CampaignOrbit([map,back],catalog);
+        tracing.Focus(1);
+        tracing.Update(new(no,1440,810),no,.1f,true,false);
+        t.Check(tracing.TrailClock<0,"镜头转动期间光点不抢跑");
+        tracing.Update(new(no,1440,810),no,1,true,false);
+        t.EqualFloat(0,tracing.TrailClock,"镜头定位完成开始计时");
+        tracing.Update(new(no,1440,810),no,.3f,true,false);
+        t.EqualFloat(.3f,tracing.TrailClock,"定位后按真实帧间隔推进");
+        tracing.Focus(0);
+        t.Check(tracing.TrailClock<0,"途中换关清除旧光点");
         var menu=new MainMenuScene{LoadingMaps=true};
         var cancel=new InputState();
         cancel.RecordButton(BattleButton.LeftDown,720,455);
         t.Check(menu.Update(cancel,.016f,1440,810)==MenuAction.None&&!menu.LoadingMaps,"取消地图加载不能穿透到菜单");
         var directory=Path.Combine(AppContext.BaseDirectory,"Assets","Interface","Orbit");
-        foreach(var (asset,w,h) in new[]{("milkyway",4096,2048),("sun-hmi",2048,1024),("corona",1024,1024),("solar-bloom",512,512)})
+        foreach(var (asset,w,h) in new[]{("milkyway",4096,2048),("sun-hmi",2048,1024),("corona",1024,1024),("solar-bloom",512,512),("sun-oreo",2048,2048)})
         {
             var raw=new Bc7Dds(File.ReadAllBytes(Path.Combine(directory,asset+".dds")));
             t.Check(raw.Width==w&&raw.Height==h&&raw.Levels==1+BitOperations.Log2((uint)w),"天文材质 "+asset);
@@ -366,12 +469,48 @@ internal static class CommandInterfaceTests
             "按球面距离预选日期变更线附近战区");
         t.Equal(-1,layer.Nearest(new CommandGlobe.SurfacePick(CommandGlobe.Geo(0,0),0,0),[2]),
             "地表点击不误选月面任务");
-        var content=new string('北',37)+"。第一段末尾。\r\n第二段文字𠀀"+new string('南',70);
+        var content=new string('北',37)+"。第一段末尾。\r\n第二段文字𠀀"+new string('南',MissionText.Lines*19);
         var wrapped=MissionText.Wrap(content);
         t.Check(wrapped.Count>MissionText.Lines && string.Concat(wrapped)==content.Replace("\r\n","") &&
             wrapped.TrueForAll(line=>line.Length>0&&line[0]!='。'&&!char.IsHighSurrogate(line[^1])),
             "长简报换行不丢字，不拆分补充平面字符");
         t.Check(MissionText.Wrap("   \r\n   ").Count==0,"空白段落不会占用简报页");
+        var marks=Path.Combine(Path.GetTempPath(),"Nex-marks-"+Guid.NewGuid().ToString("N")+".txt");
+        try
+        {
+            var saved=new CampaignStars(marks);
+            saved.Toggle("YR-A04");
+            t.Check(new CampaignStars(marks).Has("YR-A04")&&!saved.Has("RA2-A04"),"收藏持久化且版本独立");
+            saved.Toggle("YR-A04");
+            t.Check(!new CampaignStars(marks).Has("YR-A04"),"再次点击取消收藏");
+        }
+        finally {File.Delete(marks);}
+        var timing=new ConsoleProfile("[CampaignDeck]\nTrail=1000\nTrailPause=2000\nPhotoTime=2000\nPhotoFade=200");
+        t.Check(CampaignFlights.Phase(timing,-1,true,true,false)<0&&
+            CampaignFlights.Phase(timing,.5f,true,true,false)==.5f&&
+            CampaignFlights.Phase(timing,.5f,true,true,true)<0&&
+            CampaignFlights.Phase(timing,1.5f,true,true,true)==.5f&&
+            CampaignFlights.Phase(timing,2.5f,true,true,true)<0&&
+            CampaignFlights.Phase(timing,4.5f,true,true,false)==.5f,"定位后光点先实后虚，停顿并循环");
+        t.Check(CampaignFlights.Phase(timing,.25f,false,true,true)==.25f&&
+            CampaignFlights.Phase(timing,3.25f,true,false,false)==.25f,"首尾关只走有效航段");
+        var album=new MissionGallery();
+        album.Tick(3,timing,false,5);
+        t.Equal(0,album.Page,"悬停暂停相册");
+        album.Tick(2,timing,true,5);
+        t.Check(album.Page==1&&album.Blend==0,"相册按配置翻页");
+        album.Tick(.1f,timing,false,5);
+        t.EqualFloat(.5f,album.Blend,"相册过渡不会因悬停卡住");
+        album.Show(-1,5,false);
+        t.Check(album.Page==4&&album.Blend==1,"手动向前循环到第五张");
+        album.Reset();
+        t.Check(album.Page==0,"换关从第一张开始");
+        var scan=new ConsoleProfile("[CampaignDeck]\nScanPeriod=3200\nScanTime=400");
+        t.Check(scan.ScanProgress(.2f) is >.49f and <.51f&&scan.ScanProgress(.5f)<0&&
+            scan.ScanProgress(3.4f)>0&&scan.ScanProgress(3.9f)<0,"自定义扫描周期包含空闲段");
+        t.Check(ConsoleProfile.Active.ScanProgress(1)<0&&ConsoleProfile.Active.ScanProgress(5.95f)<0&&
+            ConsoleProfile.Active.ScanProgress(6.2f)>0,"默认六秒间隔扫描");
+        t.Check(CampaignFlights.Distance(new("",179,0),new("",-179,0))==222,"航线距离跨日期变更线");
         var available=ConsoleProfile.Active.CampaignSites;
         for(int i=1;i<=14;i++)t.Check(CampaignOrbit.Site.Read(available?.ReadString("mapsmd03.mix."+i))!=null,"战区编号 "+i);
         if(Ra2AssetLibrary.FindGameDirectory() is not {} path)return;
@@ -401,19 +540,125 @@ internal static class CommandInterfaceTests
         }
         if(missions.Count==40 && System.Linq.Enumerable.Any(missions,m=>m.Mission?.Scenario=="ALL07SMD.MAP"))
         {
-            var allied=screen.Routes(alliedChapters);
-            var soviet=screen.Routes(sovietChapters);
+            var panelTiming=new ConsoleProfile("[CampaignPanel]\nBriefFade=290\nPhotoPush=9\nScanPeriod=14000\nScanTime=1500\nMapOpen=320\nPrepare=350\nApproach=0");
+            t.Check(panelTiming.BriefFade==.29f&&panelTiming.PhotoPush==.09f&&panelTiming.MapPeriod==14&&
+                panelTiming.MapSweep==1.5f&&panelTiming.MapOpen==.32f&&panelTiming.ReadyTime==.35f&&panelTiming.FlyTime==0,
+                "右栏参数按毫秒和百分比读取");
+            void Advance(float dt)=>campaign.Update(new InputState(),dt,1440,810);
+            Advance(1);
+            Click(screen.Tab(1));
+            Advance(.18f);
+            Click(screen.Tab(0));
+            Advance(.1f);
+            float progress=campaign.ReadingProgress;
+            t.Check(!CommandSettings.Motion||progress is >0 and <1,"切回战况时逐段淡入");
+            Click(screen.Difficulty(3));Click(screen.PhotoButton(1,5));Click(screen.Tab(0));
+            t.Check(campaign.ReadingProgress==progress,"难度、手动换图和重复点击当前页签不重新播放淡入");
+            Click(screen.Tab(1));Advance(1);
+            Click(screen.Atlas);Advance(1);
+            t.Check(campaign.ChartOpen,"打开地图");
+            if(campaign.SelectedMap?.Mission?.Code=="RA2-A02")
+            {
+                Click(screen.Legend(1,3));
+                t.Check(campaign.OpenOrder==1&&campaign.ReadingProgress==1,"从地图选择目标不会重播整段说明");
+            }
+            Click(screen.Deploy);Advance(1);
+            t.Check(!campaign.ChartOpen,"地图内返回不能误启动");
+            Click(screen.Tab(0));Advance(1);
+            var orders=new MissionText();
+            foreach(var entry in missions)
+            {
+                orders.Show(entry);
+                if(entry.Mission!.Code=="RA2-A01")
+                    t.Check(orders.Tasks.Count==3&&orders.Tasks[2].Title=="谭雅不能殉职"&&orders.Pages==1,"原版完整目标与战况分栏");
+                if(entry.Mission.Objectives.Length>0)t.Check(orders.HasObjectives,"载入关卡目标 "+entry.Mission.Code);
+                var mission=entry.Mission;
+                int total=System.Text.RegularExpressions.Regex.Matches(mission.Briefing,"任务目标[一二三四五六七八九十]：").Count;
+                if(total>0)t.Check(orders.Tasks.Count==total,"每条原版任务目标只出现一次 "+mission.Code);
+                string full="";
+                for(int page=0;page<orders.Pages;page++)
+                {
+                    for(int row=0;row<orders.Count;row++)full+=orders.Line(row);
+                    orders.Move(1);
+                }
+                if(total>0)t.Check(full==mission.Briefing.Split("任务目标一：")[0].Trim().Replace("\n",""),
+                    "战况逐页与原文相符 "+mission.Code);
+                foreach(var task in orders.Tasks)
+                {
+                    t.Check(task.Head.Length<=2&&task.Detail.Length<=2,"目标文字容纳在展开行 "+mission.Code+" "+task.Title);
+                    if(task.Types.Length==0)continue;
+                    var data=entry.Map;
+                    t.Check(System.Linq.Enumerable.Any(data.Structures,task.Matches)||
+                        System.Linq.Enumerable.Any(data.Units,task.Matches)||
+                        System.Linq.Enumerable.Any(data.Infantry,task.Matches),"初始地图有对应实体 "+mission.Code+" "+task.Label);
+                }
+                if(orders.HasObjectives)
+                {
+                    orders.Read(true);
+                    orders.Move(99);
+                    t.Check(orders.Page*MissionText.PerPage<orders.Tasks.Count,"目标末页可达");
+                }
+            }
+            foreach(var m in missions)
+                t.Check(CampaignPictures.Tile(ConsoleProfile.Active,m.Mission!.Code)>=0,"每关映射地标与卫星图 "+m.Mission.Code);
+            void Choose(int group,int i,int side=0)
+            {
+                Click(screen.Edition(group));
+                if(group!=2)Click(screen.Side(side));
+                Click(screen.Overview);
+                Click(screen.CompactRow(i,alliedChapters[group].Count));
+                t.Check(campaign.SelectedMap?.Mission?.Code.EndsWith((i+1).ToString("D2"))==true,"选中指定序号");
+            }
             for(int group=0;group<alliedChapters.Length;group++)
             {
                 for(int i=0;i<alliedChapters[group].Count;i++)
                 {
-                    Click(allied.Slot(group,i));
+                    Choose(group,i);
                     t.Check(campaign.SelectedMap?.Mission?.Scenario is {} code&&
                         code.StartsWith(group==2?"TRN":"ALL",StringComparison.OrdinalIgnoreCase),"盟军选关与训练章命中正确");
                 }
             }
-            Click(allied.Slot(1,6));
+            Choose(1,3);
+            if(CommandSettings.Motion)t.Check(campaign.ReadingProgress==0,"实际换关重置淡入");
+            campaign.Update(new InputState(),1,1440,810);
+            t.Check(campaign.SelectedMap?.Mission is {Scenario:"ALL04DMD.MAP"} fourthMission&&
+                CampaignOrbit.Site.Read(fourthMission.Site) is {} at&&campaign.Camera is {} focused&&
+                MathF.Abs(OrbitCamera.Wrap(focused.Lon-at.Longitude))<.01f&&
+                MathF.Abs(focused.Lat-at.Latitude)<.01f,"选择 YR 盟军第 4 关后镜头转向该任务的地理坐标");
+            var hoverNext=screen.Segment(4,7);
+            var held=campaign.Camera;
+            campaign.Update(new InputState{MouseX=(int)hoverNext.Mid,MouseY=(int)hoverNext.Y+9},.12f,1440,810);
+            t.Check(campaign.SelectedMap?.Mission?.Scenario=="ALL04DMD.MAP"&&
+                campaign.Camera is {} unchanged&&held is {} beforeHover&&
+                MathF.Abs(unchanged.Lon-beforeHover.Lon)<.0001f&&MathF.Abs(unchanged.Lat-beforeHover.Lat)<.0001f,
+                "仅悬停第五关不会改变第四关的位置或选中状态");
+            t.Check(campaign.PreviewPosition==16,"实时预览显示第五关");
+            var previewChoice=campaign.SelectedMap;
+            Click(screen.Segment(1,7));
+            var drag=new InputState();
+            drag.RecordButton(BattleButton.LeftDown,(int)screen.Segment(1,7).Mid,(int)screen.Timeline.Y+12);
+            drag.MouseX=(int)screen.Segment(6,7).Mid;
+            campaign.Update(drag,.05f,1440,810);
+            t.Check(campaign.PreviewPosition==18&&campaign.SelectedMap==previewChoice,"点击和拖过进度条仅预览");
+            Click(new(screen.RowsArea.X+70,screen.RowsArea.Y+175,140,110));
+            t.Check(campaign.SelectedMap==previewChoice&&campaign.PreviewPosition==-1,"点击地标照片不换关，离开进度条结束预览");
+            Click(new(screen.Center.X-6,screen.Center.Y-6,12,12));
+            t.Check(campaign.SelectedMap==previewChoice,"收起实景卡不换关");
+            Click(new(screen.Center.X-6,screen.Center.Y-6,12,12));
+            Click(new(screen.Center.X+100,screen.Center.Y-140,90,65));
+            var escape=new InputState();escape.OnKeyDown(27);
+            t.Check(campaign.Update(escape,.01f,1440,810)==MapSelectAction.None&&campaign.SelectedMap==previewChoice,
+                "Esc 仅缩小已放大的实景图");
+            Choose(1,6);
             var chosen=campaign.SelectedMap;
+            if(CommandSettings.Motion&&ConsoleProfile.Active.ReadyTime>0)
+            {
+                Click(screen.Deploy);
+                var abort=new InputState();abort.OnKeyDown(27);
+                t.Check(campaign.Update(abort,.01f,1440,810)==MapSelectAction.None&&campaign.SelectedMap==chosen,
+                    "取消部署不启动或修改任务");
+                Advance(.01f);
+            }
             t.Check(campaign.RouteSize==21&&chosen?.Mission?.Scenario=="ALL07SMD.MAP"&&
                 campaign.SelectedFaction==Nex.Core.Faction.Allied,"盟军原版和资料片共 19 关，加 2 关训练，资料片第七关为脑死");
             var oldBrief=new InputState();oldBrief.OnKeyDown('B');
@@ -427,10 +672,14 @@ internal static class CommandInterfaceTests
             foreach(var (group,count) in new[]{(0,12),(1,7)})
                 for(int i=0;i<count;i++)
                 {
-                    Click(soviet.Slot(group,i));
+                    Choose(group,i,1);
                     t.Check(campaign.SelectedMap?.Mission?.Scenario.StartsWith("SOV",StringComparison.Ordinal)==true,
                         "苏军路线不混入盟军关卡");
                 }
+            Click(screen.Edition(2));
+            t.Check(campaign.SelectedFaction==Nex.Core.Faction.Allied,"训练章仅进入盟军训练任务");
+            Click(screen.Edition(1));
+            t.Check(campaign.SelectedFaction==Nex.Core.Faction.Soviet,"版本独立记住上次阵营");
             Click(screen.Side(0));
             t.Check(campaign.SelectedMap==chosen,"切回盟军保留原关卡");
             var original=new InputState();original.OnKeyDown('1');

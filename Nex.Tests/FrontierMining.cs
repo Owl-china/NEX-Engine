@@ -56,6 +56,27 @@ internal static partial class FrontierAiTrials
         }
         try
         {
+            int[] bands={5,4,3,2,1,0,7,6};
+            for(int i=0;i<8;i++)
+            {
+                int Frame(float age)=>Ra2Game.DirectionalFrame(i*Unit.Facings/8,age,1f/15,120);
+                int startFrame=bands[i]*15;
+                t.Check(Frame(0)==startFrame && Frame(.98f)==startFrame+14 && Frame(1.01f)==startFrame,
+                    "吸矿动画单方向循环 "+i);
+            }
+            if(library!=null)
+            {
+                var oreClip=library.LoadShp("oregath.shp");
+                t.Check(oreClip?.Frames.Count==120 && oreClip.Frames.All(f=>f.Pixels.Any(p=>p!=0)),
+                    "原版吸矿八向素材可解码");
+                foreach(string value in new[]{"","missing-gather.shp","oregath.shp"})
+                {
+                    Tune("[NexHarvest]\nGatherAnim="+value+"\nGatherFPS=10\n");
+                    var clip=Ra2Game.GatherClip(library,BattleRules.Active?.Row("NexHarvest"));
+                    t.Check(value=="oregath.shp"?clip?.Rate==.1f:clip==null,"吸矿配置及回退 "+value);
+                }
+                Tune("");
+            }
             foreach(var faction in new[]{Faction.Allied,Faction.Soviet})
             {
                 var w=World(faction,true);
@@ -67,7 +88,14 @@ internal static partial class FrontierAiTrials
                 int capacity=faction==Faction.Allied?20:40;
                 t.Check(GameWorld.HarvesterCapacity(miner)==capacity && w.SellRefund(mine)==600,
                     faction+" 赠车与退款上限");
-                Advance(w,45);
+                bool began=false, stopped=false;
+                for(int tick=0;tick<45*60;tick++)
+                {
+                    w.Update(BattleClock.Step);
+                    if(w.MiningAge(miner) is float age) began |= age>.3f;
+                    else if(began && w.HarvesterCargoOf(miner)==capacity) stopped=true;
+                }
+                t.Check(began && stopped,faction+" 连续装矿不重置动画，满载停播");
                 t.Check(w.Ledger.Mining>=capacity*25 && w.Credits==48000+w.Ledger.Mining,
                     faction+" 赠车自动连续采矿及入账 "+w.Ledger.Mining);
                 t.Check(w.Sell(mine) && w.Ledger.Refunds==600 && w.Units.Contains(miner),faction+" 卖厂保留车且无法套利");
@@ -313,8 +341,10 @@ internal static partial class FrontierAiTrials
                 var worker=orders.Spawn("harv",0,105.5f,104.5f,2);
                 Advance(orders,1.2f);
                 int held=orders.HarvesterCargoOf(worker);
+                t.Check(orders.MiningAge(worker)>0,"采矿中播放吸矿动画");
                 orders.OrderPlayerStop(worker);
                 Advance(orders,2);
+                t.Check(orders.MiningAge(worker)==null,"停止隐藏吸矿动画");
                 t.Check(held>0 && orders.MiningPaused(worker) && orders.HarvestStatusOf(worker).Interrupted &&
                     orders.HarvesterCargoOf(worker)==held,"玩家停止后超过恢复时限仍暂停，保留载货");
                 orders.OrderMove(worker,110.5f,104.5f);

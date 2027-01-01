@@ -356,6 +356,9 @@ internal sealed partial class CliffSurface
         float b=float.Lerp(Luma(Original(k+w)),Luma(Original(k+w+1)),dx);
         return float.Lerp(a,b,dy);
     }
+    static float RiftDrop(float mass,float dist,bool moon)=>
+        moon ? S(54,13,mass)*S(4,11.8f,dist) : S(162,27,mass)*S(0,6,dist);
+
     Vector3 Rift(int k,float x,float y,float dist,float erosion,Vector3 floor,Vector4 photo,
         Vector4 shade,float crack,float chip,float grit,bool iceFace)
     {
@@ -369,7 +372,7 @@ internal sealed partial class CliffSurface
         float grains=N(x*.72f,y*.069f,893)+.54f*N(x*1.48f,y*.23f,872);
         float fissure=1-S(.02f,.26f,Abs(grains+.13f*chip));
         float direct=Sat(.32f+.63f*shade.X-.27f*shade.Z+.18f*shade.Y);
-        float drop=S(162,27,mass)*S(0,6,dist);
+        float drop=RiftDrop(mass,dist,lunar);
         if(lunar)
         {
             // Keep midtones in the benches. Only the narrow floor loses direct sunlight.
@@ -377,7 +380,6 @@ internal sealed partial class CliffSurface
             n=Math.Clamp(n*.73f+.12f*grains,-1.47f,1.41f);
             float shelf=S(12.2f,.46f,lip)*(.53f+.47f*S(11,100,sample));
             height=Sat(.19f+.25f*zone+.44f*S(3,148,sample)+.36f*shelf);
-            drop=S(54,13,mass)*S(4,11.8f,dist);
         }
         float ridge=S(1,-3,lip)*S(-9,-3,lip);
         float exposure=1+art.Shade*(.29f*direct-.23f*shade.W-.18f*crack-.12f*fissure);

@@ -20,6 +20,8 @@ public partial class MainWindow
         Tune("自身阴影","淡","浓",0,1,p=>p.SelfShadow,(p,v)=>p with{SelfShadow=v},"需要匹配的 ORM 贴图，并在模型选项中开启材质和法线。",Orm);
         Tune("接缝暗度","浅","深",0,1,p=>p.OcclusionStrength,(p,v)=>p with{OcclusionStrength=v},"需要 ORM 贴图的 R 通道，调整凹槽和接缝暗度。",Orm);
         Tune("顶侧反差","弱","强",0,1,p=>p.SkyContrast,(p,v)=>p with{SkyContrast=v},"调节顶部与侧面的环境光差异，需要法线和 ORM。",Orm);
+        Tune("底盘补光","暗","亮",0,1,p=>p.GearFill,(p,v)=>p with{GearFill=v},
+            "只增加履带、车轮和悬挂的地面反光。需要自然材质和 .mask.png 蓝通道。",(r,p)=>r.HasGear&&p.NaturalLight&&Orm(r,p));
         Tune("地面投影","短","长",0,1,p=>p.ShadowLength,(p,v)=>p with{ShadowLength=v,GroundShadow=true},"改变投影长度。拖动此项将开启地面投影。");
         Switch("使用模型光照",p=>p.BuildingLight,(p,v)=>p with{BuildingLight=v},"关闭时使用旧版通用光照。拖动调光面板将重新开启。");
         Switch("法线采样",p=>p.NormalStrength>0,(p,v)=>p with{NormalStrength=v?(Saved.NormalStrength>0?Saved.NormalStrength:1):0},"使用可采样的切线空间法线。",r=>r.NormalCount>0);
@@ -107,7 +109,7 @@ public partial class MainWindow
         Notes.Text=rig.Notes;Notes.Visibility=Show(Notes.Text.Length>0);
         Explanation.Text=!p.BuildingLight?"拖动太阳或滑块可启用模型光照。":rig.NormalCount==0?"此模型使用几何法线，缺少贴图的选项已停用。":
             rig.Surface==null?"未找到匹配的 ORM，材质相关选项已停用。":!p.SurfaceMap||p.NormalStrength<=0?"在“模型与贴图”开启法线和 ORM 后可使用材质滑块。":
-            p.NaturalLight?"自然材质已开启。双击滑块名称可复位。":"当前沿用旧材质。点“自然光”试用新打光。";
+            p.NaturalLight?(rig.HasGear?"底盘补光只影响行走机构。双击滑块名称可复位。":"未标记行走机构，底盘补光已停用。"):"当前沿用旧材质。点“自然光”试用新打光。";
         Undo.IsEnabled=Dirty;SaveBtn.IsEnabled=Dirty||!rig.Config.Exists;
         Title=Caption+"    /    "+rig.ID+(Dirty?"    ·    未保存":"");
     }

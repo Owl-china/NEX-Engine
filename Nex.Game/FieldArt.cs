@@ -91,13 +91,16 @@ public sealed partial class Ra2Game
         {
             // 28 号仙人掌在温带和沙漠共用同一张本体。
             string material = folder=="tem" && name=="tree28" ? "des" : folder;
-            body = FieldImage("Ultra/"+material,name,w*2,h*2);
+            // 常温灌木与城市共用投影。新版只覆盖自然场景主体，缺图时沿用共用素材。
+            body = material=="plants" && name.StartsWith("tem_bush_",StringComparison.Ordinal)
+                ? FieldImage("Ultra/tem",name,w*2,h*2) : null;
+            body ??= FieldImage("Ultra/"+material,name,w*2,h*2);
             if (body==null) return null;
         }
         else
         {
             if (sheet==null) return null;
-            // 城市用的高档花草与自然花草完全相同，共用一份。
+            // 城市高档花草继续使用共用主体。
             string tier = folder=="plants" ? "Ultra/" : "Detail/";
             // 城市的树也能成为伪装载体。各档从同一棵源树裁剪，避免树种、锚点或轮廓随画质变化。
             bool tree = folder=="tem" && name.StartsWith("tree",StringComparison.Ordinal);

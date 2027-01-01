@@ -466,6 +466,7 @@ public sealed partial class Unit : IDamageable
         {
             if (field == value) return;
             SlotChanged();
+            SeekingPost = false;
             WakeTraffic();
             field = value;
             if (IsDead) Wake(UnitWork.Death);
@@ -2495,6 +2496,7 @@ public sealed partial class Unit : IDamageable
                 _drive.Extending = _drive.Sliding = false;
                 _drive.LastAim = null;
             }
+            EndPostSearch();
             _firePoseAge=float.PositiveInfinity;
             _outsideRange=0;
 #endif
@@ -2669,8 +2671,15 @@ public sealed partial class Unit : IDamageable
 #endif
         if (_canDeploy && !IsDead && !IsDeployed && !IsDeployTransactional)
         {
+#if NEX_BETA
+            if (IsLoaded || SeekingPost && State == UnitState.Moving) return;
+#endif
             ClearOrders();
             DeployAnimTime = 0f;
+#if NEX_BETA
+            EndPostSearch();
+            if (SeekPost(null, 0f)) return;
+#endif
             State = UnitState.Deploying;
         }
     }
@@ -3123,6 +3132,13 @@ public sealed partial class Unit : IDamageable
             UpdateAttacking(dt);
             break;
         case UnitState.Moving:
+#if NEX_BETA
+            if (SeekingPost)
+            {
+                if (!AdvancePost(dt, null, 0f)) Deploy();
+                break;
+            }
+#endif
             UpdateMoving(dt);
             break;
         default:
@@ -3473,6 +3489,7 @@ public sealed partial class Unit : IDamageable
         var attackRange = HasC4 && target is Structure ? 1.2f : AttackRange;
 #endif
 #if NEX_BETA
+        if (SeekingPost && AdvancePost(dt, target, attackRange)) return;
         // 非建筑的接触距离就是上面的中心距离。只有建筑需要检查是否改用占地边缘。
         var engagementDistance = target is Structure &&
             (_currentWeapon?.Suicide == true || HeadingForService(target) || UsesContactRange(target))
@@ -3589,6 +3606,7 @@ public sealed partial class Unit : IDamageable
             if (Ability!=null && (RepairsVehicles || HasStrikeGroup || Erases || IsMindController || IsInfiltrator ||
                 HasC4 && target is Structure || target is Unit victim && Demolishes(victim) ||
                 target is Structure home && home.Owner==Owner && Ability.Text("OccupyWeapon")!=null)) return;
+            if (SeekPost(target, attackRange)) return;
 #endif
             UpdateWeaponCycle(target, num4, dt);
         }

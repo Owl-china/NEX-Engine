@@ -122,8 +122,11 @@ internal sealed class OrbitalConsole
             if(i!=Campaign&&Card(g,i).Hit(g))return i;
             if(Tool(g,i).Hit(g))return Settings+i;
         }
+        return BodyAt(g,new(g.X,g.Y));
+    }
+    private int BodyAt(OpsCanvas g,Vector2 pointer)
+    {
         var frame=HomeFrame(g,orbitTime,config);
-        var pointer=new Vector2(g.X,g.Y);
         bool onMoon=Vector2.DistanceSquared(pointer,frame.Moon)<=frame.LunarRadius*frame.LunarRadius;
         float r=frame.Radius*earth.Zoom;
         bool onEarth=Vector2.DistanceSquared(pointer,frame.Earth)<=r*r;
@@ -170,10 +173,16 @@ internal sealed class OrbitalConsole
             CampaignPoint=CommandGlobe.Unproject(g.X-CoreX(g),g.Y-CoreY(g),SphereSize(g)*earth.Zoom,
                 earth.Longitude,earth.Latitude);
         if(enter)Lunar=hit==Moon;
-        earth.Update(g,input,dt,motion,!Lunar&&(Expanded||hit==Planet),Expanded?config.InspectZoom:1.12f,!Lunar);
+        Vector2? grab=null;
+        if(!Lunar&&input.RightPressed&&input.PointerEdge(BattleButton.RightDown) is {} down)
+        {
+            var start=new Vector2(down.X/g.S,down.Y/g.S);
+            if(Expanded||BodyAt(g,start)==Planet)grab=start;
+        }
+        earth.Update(g,input,dt,motion,!Lunar&&(Expanded||hit==Planet),Expanded?config.InspectZoom:1.12f,!Lunar,grab:grab);
         if(Lunar)moon.Update(g,input,dt,motion,Expanded,config.InspectZoom,false);
         if(hit==Planet&&!enter)hit=Campaign;
-        if(!Expanded && !input.RightDown && (moved||input.LeftPressed) && hit is >=0 and <=Exit)Select(hit);
+        if(!Expanded && !input.RightDown && !input.RightReleased && (moved||input.LeftPressed) && hit is >=0 and <=Exit)Select(hit);
         lastX=g.X;lastY=g.Y;
         bool toggle=keys[Key.Escape]&&Expanded || enter ||
             Expanded && input.LeftPressed&&hit==Back;
@@ -240,7 +249,8 @@ internal sealed class OrbitalConsole
         var star=OrbitMotion.Sun(g.W,g.H,home.Earth,phase,config);
         float retreat=Smooth(fly*1.58f);
         float sunFade=(1-retreat)*(1-step);
-        OrbitMotion.DrawSun(g,star,sunFade);
+        OrbitMotion.DrawSun(g,star,sunFade,phase);
+        var shadow=OrbitMotion.Eclipse(home,star,g.W,(1-Smooth(fly))*(1-step),config.EclipseDistance);
         var light=Vector3.Normalize(Vector3.Lerp(star.Light,OrbitMotion.MapLight,Smooth(fly)));
         var window=fly>0?new GlobeWindow(new DeploymentLayout(g).View):default;
         if(fly>0)
@@ -252,10 +262,10 @@ internal sealed class OrbitalConsole
         float detail=Smooth((earth.Zoom-1)/(Max(1.01f,config.InspectZoom)-1));
         detail+=(OrbitCamera.Detail(arrivalZoom,config.MaxZoom)-detail)*Smooth(fly);
         bool rear=home.Depth<0 && !Lunar;
-        if(rear&&mx-mr<g.W)globe.Draw(g,mx,my,mr,0,0,phase,true,light,attitude:attitude);
+        if(rear&&mx-mr<g.W)globe.Draw(g,mx,my,mr,0,0,phase,true,light,attitude:attitude,shadow:shadow);
         if(cx+radius>0)globe.Draw(g,cx,cy,radius,earth.Longitude,earth.Latitude,phase,false,light,
             window,detail);
-        if(!rear&&mx-mr<g.W)globe.Draw(g,mx,my,mr,0,0,phase,true,light,attitude:attitude);
+        if(!rear&&mx-mr<g.W)globe.Draw(g,mx,my,mr,0,0,phase,true,light,attitude:attitude,shadow:shadow);
         CelestialTextures.DrawScatter(g,star,sunFade,new(cx,cy),radius,new(mx,my),mr);
         if(retreat>=1)return;
         if(retreat>0)g=g with {Opacity=1-retreat,Passive=true};

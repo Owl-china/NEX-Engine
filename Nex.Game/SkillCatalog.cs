@@ -32,6 +32,9 @@ public sealed class SkillCatalog
     private readonly Dictionary<string,CommandSet> _sets = new(StringComparer.OrdinalIgnoreCase);
     public int FocusKey { get; }
     public bool ClickUnload { get; }
+    public bool PrimaryExitCursor { get; }
+    public string PrimaryExitSound { get; }
+    public float PrimaryExitVolume { get; }
     public bool SpyAppearance { get; }
     public bool CopyFriendly { get; }
     public int ActionLineFrames { get; }
@@ -43,6 +46,9 @@ public sealed class SkillCatalog
             line => line.IndexOf(';') is int p && p >= 0 ? line[..p] : line)));
         var pointer = _ini.GetSection("BattlePointer");
         ClickUnload = pointer?.ReadBool("ClickUnload") ?? false;
+        PrimaryExitCursor = pointer?.ReadBool("PrimaryExitCursor",true) ?? true;
+        PrimaryExitSound = pointer?.ReadString("PrimaryExitSound") ?? "EVA_PrimaryBuildingSelected";
+        PrimaryExitVolume = Math.Clamp(pointer?.ReadInt("PrimaryExitVolume",85) ?? 85,0,100)/100f;
         SpyAppearance = pointer?.ReadBool("SpyAppearance") ?? false;
         CopyFriendly = pointer?.ReadBool("CopyFriendly") ?? false;
         ActionLineFrames = Math.Clamp(pointer?.ReadInt("ActionLineFrames",25) ?? 25,0,900);

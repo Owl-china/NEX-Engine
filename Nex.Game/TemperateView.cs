@@ -40,6 +40,7 @@ internal sealed partial class TemperateView : IDisposable
     private readonly Shoreline? _shore;
     private readonly TemperateHd? _atlas;
     private readonly UrbanSurface? _city;
+    internal bool RepairGround { get; set; }
     internal bool IsUrban => _city != null && _cliffs?.Lunar!=true;
     private readonly CliffKit? _cliffs;
     private IceCrown? iceCrown;
@@ -146,6 +147,8 @@ internal sealed partial class TemperateView : IDisposable
             bottom=Math.Max(bottom,baseY+30);
         }
         bool newCliff=UseCliffTemplate(family);
+        if(newCliff && tile.Level>0 && _cliffs!.Settings.SolidContours)
+            _contourCells.Add((tile.X,tile.Y));
         bool legacyWide=Ra2Game.HybridEnabled && LabSurface is { IsEarth:false };
         // Register neighbours in the same order so overlap always respects the TMP Z test.
         int border=_cliffs!=null || legacyWide ? CliffKit.Border : 12;
@@ -221,7 +224,7 @@ internal sealed partial class TemperateView : IDisposable
         // Streamed pages have no pinned root. Capture their native silhouette during normal baking.
         var key=(left/W,top/H);
         bool streamed=_virtual==null && _cliffs!=null && _wideCliffs.Contains(key);
-        if(streamed)faces=new byte[W*H/8];
+        if(streamed)faces=CliffPixels.Allocate(W,H,_cliffs!.Settings.SolidContours);
         byte[] pixels;
         if(_city!=null)
         {
@@ -235,8 +238,13 @@ internal sealed partial class TemperateView : IDisposable
             }
             var mask=new Nex.Engine.Rendering.IsoTileSurface(W+2*pad,H+2*pad);
             foreach(var t in _tiles[(left/W,top/H)])
-                mask.DrawMaterialMask(_templates[t.Art].Tmp,t.Sub,t.X-left+pad,t.Y-top+pad,
-                    t.Col+t.Row,t.Level,_urbanMasks[t.Art].Mask);
+            {
+                var (family,tmp)=_templates[t.Art];
+                ushort label=faces!=null && _cliffs!.Settings.SolidContours
+                    ? CliffSurface.Label(_cliffs.Family(family),t.Level,tmp,t.Sub) : (ushort)0;
+                mask.DrawLabeledTile(tmp,t.Sub,t.X-left+pad,t.Y-top+pad,
+                    t.Col+t.Row,t.Level,_urbanMasks[t.Art].Mask,label,materialMask:true);
+            }
             if(detailed && _cliffs!.City)
                 foreach(var t in _tiles[(left/W,top/H)])
                 {
@@ -259,12 +267,35 @@ internal sealed partial class TemperateView : IDisposable
                         UrbanSurface.ParkBank(mask,t.X-left+pad,t.Y-top+pad,t.Level,null);
                 }
             }
+            // Repair only the native footprint. Kind.Open is an intentional
+            // cutout in the rendered city, including ponds and canal channels.
+            if(RepairGround)
+            {
+                if(gaps.TryGetValue(key,out var holes))
+                {
+                    var clear=gapMask!;
+                    foreach(var (x,y) in holes)
+                    {
+                        int u=x-left+pad,v=y-top+pad;
+                        if((uint)u>=mask.Width || (uint)v>=mask.Height)continue;
+                        int k=4*(v*mask.Width+u);
+                        if(mask.Pixels[k+3]==0)clear.AsSpan(4,4).CopyTo(mask.Pixels.AsSpan(k,4));
+                    }
+                }
+                TerrainGaps.Close(mask);
+            }
             pixels=_city.Render(mask,left,top,factor,_quality,output,pad,faces);
         }
         else pixels=BakeClimate(left,top,factor,output,control,cancel,cliffCover,faces);
         cancel.ThrowIfCancellationRequested();
+        if(curtains.Count!=0)
+        {
+            // Higher-resolution city pages still sample the waterfall mask at native centres.
+            byte[]? contour=faces?.Length==W*H ? faces : null;
+            if(factor!=1 && contour!=null)PaintCurtains(null,left,top,1,contour);
+            PaintCurtains(pixels,left,top,factor,factor==1?contour:null);
+        }
         if(streamed)StoreFaces(key,faces!);
-        if(curtains.Count!=0)PaintCurtains(pixels,left,top,factor);
         return AddSprites(left,top,factor,pixels);
     }
 
@@ -277,6 +308,7 @@ internal sealed partial class TemperateView : IDisposable
         else chunk = new TemperateHd.Chunk(_atlas!,W,H,left,top,_palette,factor,wide?CliffKit.Border:12);
         try
         {
+            if(RepairGround) chunk.TrackGround();
             chunk.Cliffs=wide?_cliffs:null;
             chunk.Crown=iceCrown;
             chunk.GeneratedRelief=GeneratedCorners!=null;
@@ -309,6 +341,7 @@ internal sealed partial class TemperateView : IDisposable
                 chunk.Draw(family,tmp,t.Sub,t.X,t.Y,t.Col+t.Row-(LabSurface!.IsEarth ? 2*EarthMap.Center : 0),
                     t.Level,null,null,null);
             }
+            if(RepairGround) chunk.ResolveGround(gaps.GetValueOrDefault((left/W,top/H)));
             chunk.Mountains = _skirmishMountains;
             chunk.Landscape = Landscape;
             chunk.Survey = survey;

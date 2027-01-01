@@ -11,6 +11,9 @@ internal sealed partial class WeatherOverlay
     // Shared by wind wakes and surface reflections, irrespective of which
     // weather effect first requests the terrain texture for this map.
     internal InlandField? ReliefBasins { get; set; }
+    internal OceanMesh? DaylightSea { get; set; }
+    internal OceanMesh? HeatGlintFilter { get; private set; }
+    private Texture? _sunWater;
 
     internal void ReleaseWeatherTextures()
     {
@@ -20,6 +23,9 @@ internal sealed partial class WeatherOverlay
         _weatherNoise = null;
         _relief?.Dispose();
         _relief = null;
+        _sunWater?.Dispose();
+        _sunWater = null;
+        DaylightSea = null;
         _screenCopy?.Dispose();
         _screenCopy = null;
         _softFlake?.Dispose();
@@ -33,6 +39,11 @@ internal sealed partial class WeatherOverlay
         var field=ReliefBasins;
         int w=world.Width, h=world.Height;
         var data=new byte[checked(w*h*4)];
+        var sea=DaylightSea;
+        // Keep elevation, inland highlights, validity and noise intact. WakePS
+        // and the other weather effects read those same four channels.
+        var mirror=sea!=null && GraphicsQuality.Active.Allows(QualityLevel.Medium)
+            ? new byte[data.Length] : null;
         var random=new Random(5089);
         for (int y=0; y<h; y++)
         for (int x=0; x<w; x++)
@@ -46,10 +57,13 @@ internal sealed partial class WeatherOverlay
                 var reach=field?.Get(x,y) ?? default;
                 float freshwater=(reach.A.W+reach.B.W+reach.C.W+reach.D.W)*.25f;
                 data[4*cell+1]=(byte)(255-55*freshwater);
+                if(mirror!=null)sea!.WriteMarineLight(mirror.AsSpan(cell*4,2),x,y,data[4*cell+1]);
             }
             data[4*cell+2]=_cells==null || _cells[cell] ? (byte)255 : (byte)0;
             data[4*cell+3]=(byte)random.Next(256);
         }
+        _sunWater?.Dispose();
+        _sunWater=mirror==null ? null : Texture.FromLinearGround(w,h,mirror);
         return Texture.FromTiledPixels(w,h,data);
     }
 
@@ -62,7 +76,13 @@ internal sealed partial class WeatherOverlay
     {
         if (_surfaceWorld is not { } world || _zoom<=0 || height<=0) return;
         if (type == WeatherType.Heat && _intensity > .01f)
-            DrawSunGlints(r,width,height,_intensity * (.12f + .88f * Daylight));
+        {
+            // The sea already reflects the sun. Keep the legacy crossed lines
+            // outside the marine material only, without changing rain probes.
+            HeatGlintFilter=DaylightSea;
+            try { DrawSunGlints(r,width,height,_intensity * (.12f + .88f * Daylight)); }
+            finally { HeatGlintFilter=null; }
+        }
         var q=GraphicsQuality.Active;
         int snow=WeatherRules.SnowLevel(type);
         int kind=type switch
@@ -85,9 +105,15 @@ internal sealed partial class WeatherOverlay
         _relief ??= BuildRelief(world);
         float soften=showInland && ReliefBasins is {} field ? 1-field.Rules.Highlights : 0;
         float view=Math.Min(width,_viewWidth);
+        var mirror=kind is 6 or 7 ? _sunWater : null;
+        // Snow level and ion flash are unused by the daylight branch. The
+        // positive offset distinguishes Reflection=0 from a missing mask.
+        var optics=OceanOptics.Config;
         r.WeatherQuad(_relief, WeatherEffect.GroundAir, new(0,0,view,height),Settings(power),
             new(_originX,_originY,1/_zoom,kind),new(_airX,_airY,_airDirection.X,_airDirection.Y),
-            new(1f/world.Width,1f/world.Height,world.Width,world.Height),new(view/height,snow,kind is 6 or 7 ? soften : _gale,IonFlash));
+            new(1f/world.Width,1f/world.Height,world.Width,world.Height),
+            new(view/height,mirror==null ? snow : 1+optics.Reflection,kind is 6 or 7 ? soften : _gale,
+                mirror==null ? IonFlash : optics.SandTransmission),mirror);
     }
 }
 #endif

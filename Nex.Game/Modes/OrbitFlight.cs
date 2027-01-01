@@ -27,11 +27,11 @@ internal readonly record struct OrbitFrame(Vector2 Earth,float Radius,Vector2 Mo
 
 internal static class OrbitSky
 {
-    internal static void Draw(OpsCanvas g,Vector2 center,float phase)
+    internal static void Draw(OpsCanvas g,Vector2 center,float phase,Vector2 shift=default)
     {
         if(g.Labels!=null)return;
         g.Box(0,0,g.W,g.H,Black);
-        CelestialTextures.DrawSky(g,center);
+        CelestialTextures.DrawSky(g,center,shift);
     }
 }
 #endif

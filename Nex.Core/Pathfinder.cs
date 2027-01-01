@@ -679,9 +679,12 @@ public sealed class Pathfinder
     }
 
 #if NEX_BETA
+    internal GameWorld World => _world;
+
     // 由近到远寻找可达的停靠位，沿用寻路的八邻格、坡度和拐角检查。
     // 被占用的步兵小格能穿过，只在选取终点时排除，不限定队伍大小。
-    internal List<(int X, int Y)>? FindInfantryStop(Unit unit, HashSet<(int X, int Y)> reserved)
+    internal List<(int X, int Y)>? FindInfantryStop(Unit unit,
+        Func<int, int, bool> available, int budget = int.MaxValue)
     {
         UseMover(unit);
         SetMoveProfile(unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, 0);
@@ -698,8 +701,9 @@ public sealed class Pathfinder
         {
             if (_seen[current] == -_search) continue;
             _seen[current] = -_search;
+            if (budget-- <= 0) return null;
             int cx = current % _width, cy = current / _width;
-            if (!reserved.Contains((cx, cy)) && IsWalkable(cx, cy) &&
+            if (available(cx, cy) && IsWalkable(cx, cy) &&
                 unit.BlockedByUnit?.Invoke(CellCenter(cx), CellCenter(cy), out _) != true)
             {
                 if (current == start) return [(cx, cy)];

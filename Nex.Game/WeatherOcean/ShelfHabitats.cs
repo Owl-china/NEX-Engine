@@ -88,7 +88,7 @@ internal readonly record struct ShelfHabitats(float Reefs,float Ridges)
         }
     }
 
-    internal void ExistingBeds(byte[] reef,byte[] grass)
+    internal void ExistingBeds(byte[] reef)
     {
         if(Reefs<=0 || !Available)return;
         const int w=SeabedArt.Width,h=SeabedArt.Height;
@@ -96,9 +96,10 @@ internal readonly record struct ShelfHabitats(float Reefs,float Ridges)
         Paint(reef,w,0,h,3,797,121,469,Reefs*.94f);
         Paint(reef,w,0,h,5,640,366,636,Reefs*.95f);
         Paint(reef,w,0,h,2,193,389,399,Reefs*.89f);
-        Paint(grass,w,0,h,4,321,254,671,Reefs*.94f);
-        Paint(grass,w,0,h,6,795,381,473,Reefs*.81f);
-        Paint(grass,w,0,h,4,762,112,499,Reefs*.89f);
+        // The seagrass plane extends into deeper water. Keep all coloured
+        // colonies on the independently clipped reef texture.
+        Paint(reef,w,0,h,4,321,254,420,Reefs*.73f);
+        Paint(reef,w,0,h,6,800,364,368,Reefs*.68f);
     }
 
     private readonly record struct Patch(int Art, float U,float V,float Span,float Strength);

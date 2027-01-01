@@ -10,6 +10,37 @@ public readonly record struct GridEstimate(int Reserve,float? FirstDeficit);
 
 public sealed partial class GameWorld
 {
+    private bool AvailableExit(Structure s,int owner) =>
+        s.Owner==owner && !s.IsDead && !s.IsPacking && !s.IsUnderConstruction &&
+        !s.Disconnected && !_erasing.ContainsKey(s);
+
+    public bool CanSetPrimaryExit(Structure site) =>
+        !site.PrimaryExit && AvailableExit(site,Commander) &&
+        BattleRules.Active?.Options.Has("PrimaryExit",true)!=false &&
+        ProductCatalog.ForFactory(BuildingCatalog.FactoryKind(site.Type)).Length>0 &&
+        FindStructure(site.Id)==site;
+
+    public bool SetPrimaryExit(Structure site)
+    {
+        if(!CanSetPrimaryExit(site))return false;
+        var kind=BuildingCatalog.FactoryKind(site.Type);
+        foreach(var s in _structures)
+            if(s.Owner==Commander && BuildingCatalog.FactoryKind(s.Type)==kind)
+                s.PrimaryExit=s==site;
+        return true;
+    }
+
+    // Resolve only after payment. Queue ownership, work rate and refunds stay with the producer.
+    private Structure ExitFactory(Structure producer,string type)
+    {
+        if(producer.PrimaryExit)return producer;
+        foreach(var s in _structures)
+            if(s.PrimaryExit && AvailableExit(s,producer.Owner) &&
+               BuildingCatalog.FactoryKind(s.Type)==BuildingCatalog.FactoryKind(producer.Type) &&
+               ProductCatalog.CanProduce(s.Type,type))return s;
+        return producer;
+    }
+
     public float WorkSecondsLeft(Structure site) => Math.Max(0,1-site.BuildProgress)*site.BuildSeconds/
         Math.Max(.001f,ConstructionSpeed(site));
 

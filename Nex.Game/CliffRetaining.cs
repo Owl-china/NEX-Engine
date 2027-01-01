@@ -66,6 +66,15 @@ internal sealed partial class CliffSurface
         for(int k=0;k<mask.Width*mask.Height;k++)
         {
             int stamp=raw[4*k+2];
+            // In the natural urban set a few blue mineral pixels are tagged as open sea.
+            // Only repair them on the raised solid face, leaving the actual waterline open.
+            if(raw[4*k]==(byte)Kind.Open && mask.TileLabels is {} labels &&
+                ((CliffTag)labels[k]&CliffTag.Material)==CliffTag.Rock && (labels[k]&(int)CliffTag.Cascade)==0)
+            {
+                int datum=Datum(labels[k]);
+                int above=mask.ZBuffer[k]+14-top-k/mask.Width-15*datum;
+                if(((CliffTag)labels[k]&CliffTag.Bank)==0 || above is >0 and <FaceRise)raw[4*k]=(byte)Kind.Rock;
+            }
             if(stamp<128 || raw[4*k]>=UrbanSurface.RouteTag || raw[4*k+3]==0)continue;
             int rise=mask.ZBuffer[k]+14-top-k/mask.Width-15*(stamp&31);
             bool ramp=(stamp&32)!=0,bank=(stamp&64)!=0;
@@ -79,8 +88,7 @@ internal sealed partial class CliffSurface
             }
             else if(id!=Kind.Open)
             {
-                bool vertical=k>=mask.Width*2 && k<mask.Width*(mask.Height-2) &&
-                    (mask.ZBuffer[k]==mask.ZBuffer[k-mask.Width*2] || mask.ZBuffer[k]==mask.ZBuffer[k+mask.Width*2]);
+                bool vertical=Upright(mask,k);
                 id=vertical && rise>0?Kind.Wall:Kind.Paving;
             }
             raw[4*k]=(byte)id;

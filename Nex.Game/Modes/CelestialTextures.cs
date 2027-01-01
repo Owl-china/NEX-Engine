@@ -9,13 +9,15 @@ using static System.MathF;
 
 namespace Nex.App;
 
-// The HDR sky projection and the three solar passes are prepared offline.
+// The HDR sky, solar passes and looping OreoFX sequence are prepared offline.
 // Each resource is uploaded once. There are no per-frame texture conversions.
 internal static class CelestialTextures
 {
     private static readonly Lazy<Texture?> sky=new(()=>Load("milkyway",4096,2048));
     private static readonly Lazy<Texture?> photosphere=new(()=>Load("sun-hmi",2048,1024));
     private static readonly Lazy<Texture?> emission=new(()=>Load("corona",1024,1024));
+    private const int Columns=8,Tile=256,Frames=Columns*Columns;
+    private static readonly Lazy<Texture?> plasma=new(()=>Load("sun-oreo",Columns*Tile,Columns*Tile));
     private static readonly Lazy<Texture?> glare=new(()=>Load("solar-bloom",512,512));
 
     private static Texture? Load(string layer,int w,int h)
@@ -36,13 +38,15 @@ internal static class CelestialTextures
         }
     }
 
-    internal static void DrawSky(OpsCanvas g,Vector2 center)
+    internal static void DrawSky(OpsCanvas g,Vector2 center,Vector2 shift=default)
     {
         if(sky.Value is not {} field)return;
         float height=Max(g.H,g.W*.5f)*1.025f;
         float width=height*2;
         float left=(g.W-width)*.5f+Math.Clamp((center.X-g.W*.5f)*.021f,-g.W*.01f,g.W*.01f);
         float top=(g.H-height)*.5f;
+        left=Math.Clamp(left+shift.X,g.W-width,0);
+        top=Math.Clamp(top+shift.Y,g.H-height,0);
         g.R.Draw(field,left*g.S,top*g.S,width*g.S,height*g.S,ConsoleProfile.Active.SkyExposure);
     }
 
@@ -64,13 +68,38 @@ internal static class CelestialTextures
         g.R.DrawColoredMesh(xy,tint,index,index.Length,texture,uv);
     }
 
-    internal static void DrawSun(OpsCanvas g,OrbitMotion.Solar star,float opacity)
+    internal static (int First,int Next,float Mix) CoronaFrames(float phase,float seconds)
+    {
+        float cycle=phase/seconds;
+        float frame=(cycle-Floor(cycle))*Frames;
+        int i=(int)frame;
+        return (i%Frames,(i+1)%Frames,frame-i);
+    }
+
+    private static void Corona(OpsCanvas g,Texture sheet,OrbitMotion.Solar star,float power,float phase)
+    {
+        float r=star.Radius*2.5f*g.S,x=star.Center.X*g.S-r,y=star.Center.Y*g.S-r;
+        var (first,next,mix)=CoronaFrames(phase,ConsoleProfile.Active.CoronaSeconds);
+        void Frame(int id,float light)
+        {
+            if(light<=.001f)return;
+            g.R.DrawRegion(sheet,id%Columns*Tile,id/Columns*Tile,Tile,Tile,x,y,2*r,2*r,light);
+        }
+        g.R.BeginAdditive();
+        Frame(first,power*(1-mix));
+        Frame(next,power*mix);
+        g.R.EndAdditive();
+    }
+
+    internal static void DrawSun(OpsCanvas g,OrbitMotion.Solar star,float opacity,float phase)
     {
         var profile=ConsoleProfile.Active;
-        if(emission.Value is {} corona)
+        float glow=profile.SunGlow*opacity;
+        var sheet=glow>0&&profile.CoronaIntensity>0?plasma.Value:null;
+        if(glow>0&&emission.Value is {} corona)
         {
             g.R.BeginAdditive();
-            Pass(g,corona,star,2.65f,profile.SunGlow*opacity);
+            Pass(g,corona,star,2.65f,glow*(sheet==null?1:1-.78f*profile.CoronaIntensity));
             g.R.EndAdditive();
         }
         if(photosphere.Value is {} solar)
@@ -84,25 +113,16 @@ internal static class CelestialTextures
             Pass(g,solar,star,1.25f,chroma,natural,profile.SolarExposure);
         }
         else g.Dot(star.Center.X,star.Center.Y,star.Radius,(255,234,203),opacity);
+        // The inner edge extends just onto the photosphere. Draw before either
+        // foreground body so the world silhouettes also occlude the moving gas.
+        if(sheet!=null)Corona(g,sheet,star,Min(1,profile.SunGlow*2.5f)*profile.CoronaIntensity*opacity,phase);
     }
 
     // Scatter is an optical effect on the camera. The opaque bodies occult the
     // source before the remaining glare is added, so no flare shines through Earth.
     internal static float Transmission(OrbitMotion.Solar star,Vector2 body,float r)
     {
-        if(r<1)return 1;
-        // Near tangency the two circle sectors and the chord area almost
-        // cancel. Compute them at double precision to avoid a flash at contact.
-        double d=Vector2.Distance(star.Center,body);
-        double rad=star.Radius,radius=r;
-        if(d>=radius+rad)return 1;
-        if(d<=Math.Abs(radius-rad))return radius>=rad?0:(float)(1-radius*radius/(rad*rad));
-        double x=(d*d+rad*rad-radius*radius)/(2*d);
-        double y=d-x;
-        double overlap=rad*rad*Math.Acos(Math.Clamp(x/rad,-1,1))+
-            radius*radius*Math.Acos(Math.Clamp(y/radius,-1,1))-
-            d*Math.Sqrt(Math.Max(0,rad*rad-x*x));
-        return Sat((float)(1-overlap/(Math.PI*rad*rad)));
+        return r<1?1:DiscCoverage.Uncovered(Vector2.Distance(star.Center,body),star.Radius,r);
     }
 
     internal static void DrawScatter(OpsCanvas g,OrbitMotion.Solar star,float opacity,

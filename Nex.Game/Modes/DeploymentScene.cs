@@ -58,7 +58,11 @@ internal sealed partial class MapSelectScene
             if(occurrence>1) titles[i]+=" "+occurrence;
             source[i].BriefingName=codes[i]+"  "+titles[i];
         }
-        if(campaign)routes=new CampaignRoutes(source,codes,ConsoleProfile.Active);
+        if(campaign)
+        {
+            routes=new CampaignRoutes(source,codes,ConsoleProfile.Active);
+            InitDeck();
+        }
         Refilter();
     }
     public void OnOpen(InputState input)=>keys.Update(input);
@@ -72,7 +76,7 @@ internal sealed partial class MapSelectScene
         if(routes!=null)
         {
             routes.Populate(SelectedFaction,visible);
-            Select(remembered[(int)SelectedFaction]);
+            Select(0);
             return;
         }
         for(int i=0;i<source.Count;i++)
@@ -93,8 +97,8 @@ internal sealed partial class MapSelectScene
         if(visible.Count>0)orbit?.Focus(visible[index]);
         if(campaign)
         {
-            remembered[(int)SelectedFaction]=index;
-            if(briefing.Show(SelectedMap)){mapZoom=0;zoomTarget=0;}
+            RememberSelection();
+            if(briefing.Show(SelectedMap))ResetFieldPanel();
         }
     }
     private readonly MissionText briefing=new();
@@ -278,15 +282,7 @@ internal sealed partial class MapSelectScene
         {
             float k=Math.Min(w/tex.Width,h/tex.Height),a=tex.Width*k,b=tex.Height*k;
             float left=x+(w-a)/2,top=y+(h-b)/2;
-            if(campaign && mapZoom>.001f)
-            {
-                float f=1+mapZoom*(Math.Max(w/tex.Width,h/tex.Height)/k*1.24f-1);
-                float sw=Math.Min(tex.Width,w/(k*f)),sh=Math.Min(tex.Height,h/(k*f));
-                a=sw*k*f;b=sh*k*f;left=x+(w-a)*.5f;top=y+(h-b)*.5f;
-                g.R.DrawRegion(tex,(tex.Width-sw)*lookX,(tex.Height-sh)*lookY,sw,sh,
-                    left*g.S,top*g.S,a*g.S,b*g.S,g.Opacity);
-            }
-            else g.R.Draw(tex,left*g.S,top*g.S,a*g.S,b*g.S,g.Opacity);
+            g.R.Draw(tex,left*g.S,top*g.S,a*g.S,b*g.S,g.Opacity);
             for(int i=1;i<8;i++)
             {
                 g.Line(x+i*w/8,y,x+i*w/8,y+h,Snow,.1f);

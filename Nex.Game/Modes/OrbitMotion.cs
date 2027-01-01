@@ -59,28 +59,45 @@ internal static class OrbitMotion
     // the negative heliocentric position of the Earth. When it is behind
     // the observer we retain its illumination but omit the visible disk.
     internal readonly record struct Solar(Vector3 EarthPosition,Vector3 Light,Vector2 Center,float Radius,bool Visible);
+    private static float Focal(float width)=>width*.45f;
+
+    // Evaluate sunlight in the orbit frame before any pan, zoom or scene transfer.
+    // Negative camera depth only affects drawing order, not the eclipse test.
+    internal static OrbitalShadow Eclipse(OrbitFrame frame,Solar star,float width,float weight=1,float distance=0)
+    {
+        var offset=new Vector3(frame.Moon.X-frame.Earth.X,frame.Earth.Y-frame.Moon.Y,frame.Depth);
+        // The on-screen ellipse is squeezed to avoid the menu, and includes a
+        // perspective size cue. A separate 3D orbital radius keeps the duration
+        // of an eclipse independent of the space available beside the panels.
+        if(distance>0&&offset.LengthSquared()>1e-6f)
+            offset=Vector3.Normalize(offset)*(frame.Radius*distance);
+        return OrbitalShadow.Cast(offset,star.EarthPosition,frame.Radius,frame.LunarRadius,
+            star.Radius/Focal(width),weight);
+    }
+
     internal static Solar Sun(float width,float height,Vector2 earth,float time,ConsoleProfile profile)
     {
-        float focal=width*.45f;
+        float focal=Focal(width);
         float phase=Tau*(time/profile.SunPeriod%1)-Atan((earth.X+profile.SunRadius+14)/focal);
         var (s,c)=SinCos(phase);
         float slope=(earth.Y-height*.178f)/focal;
-        var toSun=Vector3.Normalize(new Vector3(s,slope*c,-c));
-        // Keep shaded terrain legible while the disk crosses the far side of the sky.
-        var key=Vector3.Normalize(new Vector3(toSun.X,.4f+toSun.Y*.55f,.56f+.34f*toSun.Z));
         float x=earth.X+focal*s/Max(.002f,c);
         // Rise below the campaign title, pass close to the northern limb,
         // then continue behind the translucent command panels.
         float rise=Smooth((earth.X-x)/Max(285,earth.X*.77f));
         float y=earth.Y-focal*slope+height*(.075f*(1-c)+.115f*rise);
+        // Use the actual projected disk direction for shadow geometry, even
+        // while the disk is outside the screen. Keep a separate terrain fill.
+        var toSun=Vector3.Normalize(new Vector3(s,(earth.Y-y)*c/focal,-c));
+        var key=Vector3.Normalize(new Vector3(toSun.X,.4f+toSun.Y*.55f,.56f+.34f*toSun.Z));
         float r=profile.SunRadius*(1.04f-.04f*c);
         return new(-toSun,key,new(x,y),r,c>0&&x>-7*r&&x<width+7*r);
     }
 
-    internal static void DrawSun(OpsCanvas g,Solar star,float opacity)
+    internal static void DrawSun(OpsCanvas g,Solar star,float opacity,float phase)
     {
         if(star.Visible&&opacity>.001f&&g.Labels==null)
-            CelestialTextures.DrawSun(g,star,opacity);
+            CelestialTextures.DrawSun(g,star,opacity,phase);
     }
 }
 #endif

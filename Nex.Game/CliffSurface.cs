@@ -85,7 +85,7 @@ internal sealed partial class CliffSurface
     }
 
     internal static void Paint(IsoTileSurface src,CliffTag[] labels,byte[] pixels,int x,int y,int factor,
-        int pad,CliffKit kit,float cast,SkirmishMountains? mountains,WeatherLabSurface? lab,Palette? palette=null,byte[]? levels=null,byte[]? cover=null,bool generated=false,byte[]? faces=null)
+        int pad,CliffKit kit,float cast,SkirmishMountains? mountains,WeatherLabSurface? lab,Palette? palette=null,byte[]? levels=null,byte[]? cover=null,bool generated=false,byte[]? faces=null,float[]? slopeLift=null)
     {
         CliffTag found=0;
         bool rock=false,ice=false,wall=false;
@@ -98,11 +98,18 @@ internal sealed partial class CliffSurface
             else if(type==CliffTag.Ice)ice=true;
             else rock=true;
         }
-        if(found==0)return;
+        bool contours=faces!=null && faces.Length==CliffPixels.BytesPerPixel*(src.Width-2*pad)*(src.Height-2*pad);
+        if(found==0 && !contours)return;
         var pass=new CliffSurface(src,labels,pixels,x,y,factor,pad,kit,cast,mountains,lab,palette,rock,ice,wall);
         try
         {
             pass.Edges();
+            if(contours)
+            {
+                pass.Contours(faces!,levels,slopeLift);
+                if(found==0)return;
+                faces=null; // Composite writes only the legacy material mask.
+            }
             if(levels!=null && pad>=CliffKit.Border && pass.HasSection)pass.CrossSection(levels);
             // On generated terrain the section already owns the lip. A second
             // terrace inferred from projected depth would outline the tile grid.

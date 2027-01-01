@@ -28,6 +28,7 @@ public sealed record MeshUnitProfile
     public int RecoilSteps { get; init; } = 6;
     public bool SurfaceMap { get; init; }
     public bool NaturalLight { get; init; }
+    public float GearFill { get; init; }
     public float SelfShadow { get; init; }
     public float SkyContrast { get; init; } = .25f;
     public float OcclusionStrength { get; init; } = .25f;
@@ -98,6 +99,7 @@ public sealed record MeshUnitProfile
                 CultureInfo.InvariantCulture, out var steps) && steps is >= 1 and <= 8 ? steps : 6,
             SurfaceMap = section.ReadBool("SurfaceMap"),
             NaturalLight = section.ReadBool("NaturalLight"),
+            GearFill = Number("GearFill", 0f, 0f, 1f),
             SelfShadow = Number("SelfShadow", 0, 0, 1),
             SkyContrast = Number("SkyContrast", .25f, 0f, 1f),
             OcclusionStrength = Number("OcclusionStrength", .25f, 0f, 1f),
@@ -141,10 +143,12 @@ public sealed record MeshUnitProfile
                 ramp[i] = new Vector3(r,g,b) / 255f;
             }
         }
+        bool gear = NaturalLight && GearFill > 0f && SurfaceMap && surface.HasValue && direction.Z > 0f && mask.HasValue;
         return new MeshShading(direction, half, FillLight, KeyLight, Gloss, cast,
-            (ramp != null || UnlitMask) ? mask : null, ramp, UnlitMask)
+            (ramp != null || UnlitMask || gear) ? mask : null, ramp, UnlitMask)
         {
             NaturalLight = NaturalLight,
+            GearFill = gear ? GearFill : 0f,
             Surface = SurfaceMap && direction.Z > 0f ? surface : null,
             SelfShadow = SelfShadow, SkyContrast = SkyContrast,
             OcclusionStrength = OcclusionStrength
@@ -260,6 +264,7 @@ public readonly record struct MeshShading(Vector3 Sun, Vector3 Half, float FillL
 {
     public DecodedImage? Surface { get; init; }
     public bool NaturalLight { get; init; }
+    public float GearFill { get; init; }
     public float SelfShadow { get; init; }
     public float SkyContrast { get; init; }
     public float OcclusionStrength { get; init; }

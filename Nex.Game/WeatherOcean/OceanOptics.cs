@@ -18,6 +18,9 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
     internal SurfProfile Surf { get; init; } = SurfProfile.Default;
     internal float ShoreFilm { get; init; } = 1;
     internal float ShoreLight { get; init; } = 1;
+    internal float ShelfRelief { get; init; } = 1;
+    internal float WadingStrand { get; init; } = 1;
+    internal float SandTransmission { get; init; } = 1;
     internal float FoamLace { get; init; } = 1;
     internal static OceanOptics Config { get; set; } = Default;
     internal OceanOptics Read(Dictionary<string, Dictionary<string,string>> sections)
@@ -40,6 +43,9 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
             Surf=new(period,Amount("ShoreVariation",Surf.Variation,0,1),Amount("ShoreOverlap",Surf.Overlap,0,1),
                 Amount("ShoreReach",Surf.Reach),MathF.Min(period*3,Amount("ShoreWetSeconds",Surf.WetSeconds,0,36))),
             ShoreFilm=Amount("ShoreFilm",ShoreFilm,0,1), ShoreLight=Amount("ShoreLight",ShoreLight),
+            ShelfRelief=Amount("ShelfRelief",ShelfRelief,0,1),
+            WadingStrand=Amount("WadingStrand",WadingStrand,0,1),
+            SandTransmission=Amount("SandTransmission",SandTransmission,0,1),
             FoamLace=Amount("FoamLace",FoamLace,0,1)
         };
     }

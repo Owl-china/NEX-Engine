@@ -71,6 +71,7 @@ internal partial class Editor
         if(f.File.Name=="CommandInterface.ini")
         {
             if(f.Section=="CampaignSides")return k=="TRN"?"训练任务阵营":"任务阵营 · "+k;
+            if(f.Section=="CampaignPhotos")return "任务照片编号 · "+k;
             if(f.Section=="CampaignLayout"&&k=="Style")return "战役页面默认样式";
             if(f.Section=="CampaignSites"&&k.LastIndexOf('.') is int split && split>=0)
                 return "战役地点 "+k[(split+1)..];

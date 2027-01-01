@@ -21,7 +21,9 @@ internal sealed partial class OceanMesh
         internal readonly SeafloorVertex[] Vertices = new SeafloorVertex[MaxPoints];
         internal readonly List<WeatherOceanSite> Active=new();
         private readonly Dictionary<int,(Texture Art,int Frame)> _maps=new();
-        private readonly ShelfHabitats _gardens=ShelfHabitats.Capture(OceanOptics.Config);
+        // The large opaque atlas spans many depth bands. Only add living
+        // coral in the shallow-cell mesh, never bake it into this backdrop.
+        private readonly ShelfHabitats _gardens=ShelfHabitats.Capture(OceanOptics.Config) with {Reefs=0};
         internal readonly float ReefWeight, RidgeWeight;
         private sealed class PendingMap(int stage, bool far, bool caustics, ShelfHabitats gardens)
         {

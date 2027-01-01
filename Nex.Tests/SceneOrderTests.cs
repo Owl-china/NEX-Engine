@@ -38,6 +38,48 @@ internal static class SceneOrderTests
         face.Clip(clips,-1.5f,.25f,1.5f,4,0,8,6);
         t.Check(clips.Count==1 && clips[0]==new System.Numerics.Vector4(4,3,2,2),
             "岩面按像素中心随镜头移动和缩放，只在物件范围内生效");
+        byte[] terrain=CliffPixels.Allocate(256,4,true);
+        terrain[2*256+2]=CliffPixels.Face;
+        terrain[2*256+3]=6;
+        terrain[2*256+5]=CliffPixels.Face;
+        var heights=CliffPixels.Heights(terrain,256*4);
+        // The same upright at two adjacent rows has one camera depth.
+        terrain[256+2]=CliffPixels.Face;
+        heights[256+2]=32;
+        heights[2*256+2]=31;
+        var contour=new CliffPixels(terrain,256,4);
+        bool Occludes(int px,int ground,float depth)
+        {
+            clips.Clear();
+            contour.Clip(clips,0,0,1,px,2,px+1,3,ground,depth);
+            return clips.Count>0;
+        }
+        t.Check(Occludes(2,6,100) && Occludes(5,2,94) && !Occludes(4,0,0),
+            "建筑让出完整实体岩面，崖间空隙保持开通");
+        t.Check(Occludes(3,2,92) && !Occludes(3,2,93) && !Occludes(3,6,90),
+            "只在高台实际投影内遮住后面的低地物件，台面与前方可见");
+        foreach(float zoom in new[]{.75f,1f,1.65f,3.2f})
+        {
+            // Align the one-row fallback sample with a pixel centre, even below 1x.
+            float origin=15.5f;
+            int Covered(float at,int x)
+            {
+                clips.Clear();
+                contour.Clip(clips,-x*zoom,origin,zoom,0,0,(int)System.MathF.Ceiling(zoom-.5f),64,
+                    0,origin+at*zoom,unit:true);
+                return clips.Count;
+            }
+            t.Check(Covered(32,2)>0 && Covered(32.5f,2)==0 && Covered(33,2)==0,
+                $"灰熊跨过崖脚后同一直立岩面整体让出，缩放 {zoom}");
+            t.Check(Covered(100,5)>0,$"深度缺失时保留原有遮挡 {zoom}");
+            if(zoom==.75f)
+            {
+                origin=15.25f;
+                t.Check(Covered(100,5)==0,"缩小后未覆盖像素中心的单行不能遮住相邻像素");
+            }
+        }
+        t.Check(Occludes(3,0,float.NegativeInfinity) && !Occludes(3,6,float.NegativeInfinity)
+            && Occludes(2,0,float.NegativeInfinity),"车辙按落地高度让出崖顶，顶面同高的雪印保留");
         var dem = new byte[256*256*2];
         for(int i=127;i<=128;++i) dem[(130*256+i)*2+1]=32;
         var ridge = new TerrainCover.Ridge(dem);

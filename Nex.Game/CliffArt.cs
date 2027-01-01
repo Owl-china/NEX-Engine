@@ -27,6 +27,7 @@ internal sealed record CliffArt
     internal int Definition { get; init; } = 100;
     internal bool PinCliffDetail { get; init; } = true;
     internal bool FieldModels { get; init; } = true;
+    internal bool SolidContours { get; init; } = true;
     internal static char Choice(string? text,char fallback)
     {
         string? s=text?.Trim().ToUpperInvariant();
@@ -48,7 +49,8 @@ internal sealed record CliffArt
             ModelStrength=Math.Min(100,Percent(nameof(ModelStrength),ModelStrength)),
             Definition=Math.Min(100,Percent(nameof(Definition),Definition)),
             PinCliffDetail=Percent(nameof(PinCliffDetail),PinCliffDetail?1:0)>0,
-            FieldModels=Percent(nameof(FieldModels),FieldModels?1:0)>0
+            FieldModels=Percent(nameof(FieldModels),FieldModels?1:0)>0,
+            SolidContours=Percent(nameof(SolidContours),SolidContours?1:0)>0
         };
     }
     internal static CliffKit? Begin(GraphicsQuality q,string climate)
@@ -115,12 +117,12 @@ internal sealed class CliffKit
             "cliff" or "cliffa" or "cliffc" or "mclif" or "mclifa" or "mclifc" or "dcliff"=>baseWall,
             "wcliff" or "wclifa" or "wclifb" or "wclifc" or "mwclif" or "mwclfa" or "mwclfb" =>baseWall|b,
             "wcave" or "mwcave"=>baseWall|b|CliffTag.Fissure,
-            "ramp"=>baseWall|CliffTag.Ramp,
+            "ramp" or "mram"=>baseWall|CliffTag.Ramp,
             "clifx" or "mclfx" or "clifxl"=>i,
             "cliffx" or "mclifx"=>r,
             "wclifx" or "mwclfx"=>(city?r:i)|b,
             "rmpx"=>i|CliffTag.Ramp,
-            "rampx"=>r|CliffTag.Ramp,
+            "rampx" or "mramx"=>r|CliffTag.Ramp,
             "crevas"=>i|CliffTag.Fissure,
             "w-a-" or "w-b-" or "w-c-" or "w-d-"=>r|b|CliffTag.Cascade,
             _=>CliffTag.Skip
@@ -133,9 +135,9 @@ internal sealed class CliffKit
     internal static (string Name,TmpFile Tile) DisplayTemplate(TileSetCatalog catalog,string family,int index,TmpFile original)
     {
         string? real=family switch {
-            "mclif"=>"cliff","mwclif"=>"wcliff","mwcave"=>"wcave","mclfx"=>"clifx",
+            "mram"=>"ramp","mclif"=>"cliff","mwclif"=>"wcliff","mwcave"=>"wcave","mclfx"=>"clifx",
             "mclifa"=>"cliffa","mclifc"=>"cliffc","mwclfa"=>"wclifa","mwclfb"=>"wclifb",
-            "mclifx"=>"cliffx","mwclfx"=>"wclifx",_=>null
+            "mclifx"=>"cliffx","mwclfx"=>"wclifx","mramx"=>"rampx",_=>null
         };
         if(real==null)return (family,original);
         foreach(var set in catalog.Sets)

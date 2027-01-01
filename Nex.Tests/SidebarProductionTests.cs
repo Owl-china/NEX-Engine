@@ -8,6 +8,27 @@ internal static class SidebarProductionTests
 {
     public static void Run(TestRunner t)
     {
+        var exits=new GameWorld(60,60);
+        exits.PlaceStructure(BuildingCatalog.ConstructionYard,0,2,2,4,4,0);
+        exits.PlaceStructure(BuildingCatalog.PowerPlant,0,7,2,2,2,0);
+        var west=exits.PlaceStructure(BuildingCatalog.Barracks,0,3,12,3,2,0)!;
+        var east=exits.PlaceStructure(BuildingCatalog.Barracks,0,43,12,3,2,0)!;
+        var vehicles=exits.PlaceStructure(BuildingCatalog.WarFactory,0,23,22,5,4,0)!;
+        var enemy=exits.PlaceStructure(BuildingCatalog.Barracks,1,33,42,3,2,0)!;
+        t.Check(exits.SetPrimaryExit(west) && exits.QueueSidebarUnit(west,"gi"),"主兵营开始生产");
+        exits.Update(2);
+        var bill=exits.ActiveBill(0,"gi")!;
+        float progress=bill.Progress;
+        t.Check(exits.SetPrimaryExit(east) && exits.SetPrimaryExit(vehicles) && !exits.SetPrimaryExit(enemy)
+            && east.PrimaryExit && vehicles.PrimaryExit && !west.PrimaryExit && progress>0 &&
+            exits.ActiveBill(0,"gi")==bill && bill.Progress==progress,"切换主厂不变更进度、其他类别和敌方");
+        for(int i=0;i<600 && exits.Units.Count==0;i++)exits.Update(.1f);
+        t.Check(exits.Units.Count==1 && exits.Units[0].X>35,"在产步兵改从新主兵营出厂");
+        east.Capture(1);
+        t.Check(!east.PrimaryExit && exits.QueueSidebarUnit(west,"gi"),"易主清除主厂");
+        for(int i=0;i<600 && exits.Units.Count==1;i++)exits.Update(.1f);
+        t.Check(exits.Units.Count==2 && exits.Units[1].X<15,"失去主厂恢复原出口");
+
         var w = new GameWorld(40, 40);
         foreach (string type in new[] { BuildingCatalog.PowerPlant, BuildingCatalog.SovietPowerPlant })
         {

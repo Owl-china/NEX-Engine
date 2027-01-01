@@ -149,11 +149,7 @@ internal sealed partial class WeatherOverlay
         if (world is null) return;
         if (_primary.Formed) DrawVortexWake(_primary,r,world);
         if (_secondary.Formed) DrawVortexWake(_secondary,r,world);
-        if (_wet < .005f && _cover < .005f && _poolLevel < .02f)
-        {
-            DrawTracks(r,width,height);
-            return;
-        }
+        if (_wet < .005f && _cover < .005f && _poolLevel < .02f) return;
         float w = SpanX * _zoom, h = SpanY * _zoom;
         float left = -_originX/w, top = -_originY/h, right = left+width/w, bottom = top+height/h+.5f*_maxLevel;
         int x0 = Math.Max(0,(int)MathF.Floor(top+left)-2), y0 = Math.Max(0,(int)MathF.Floor(top-right)-2);
@@ -203,7 +199,6 @@ internal sealed partial class WeatherOverlay
                     if (phases[pass]>0) DrawLayer(r,_snowLayers[pass],phases[pass],false);
             }
         }
-        DrawTracks(r, width, height);
     }
 
 }

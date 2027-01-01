@@ -9,6 +9,67 @@ internal sealed partial class TemperateHd
     public sealed partial class Chunk
     {
         internal SkirmishLandscape? Geography;
+        // Project the protected mixed-map districts in the same frame as the
+        // ash deposit. Leave a soft margin outside their entire footprint.
+        internal static float MeadowExtent(float x,float y)
+        {
+            var city=FrontierMap.City;
+            float cityEdge=MathF.Abs(x-(city.X-city.Y)*30)+MathF.Abs(y-(city.X+city.Y)*30)
+                -(FrontierCity.Radius+2)*60;
+            var vent=FrontierMap.Volcano;
+            float u=x-(vent.X-vent.Y)*30, v=y-(vent.X+vent.Y)*30;
+            const float outer=FrontierMap.AshEdge+180;
+            return Smooth(0,150,cityEdge)*Smooth(outer*outer,(outer+160)*(outer+160),u*u+v*v);
+        }
+
+        // The soil mask is a guide to coverage, not a solid diamond of pigment.
+        // Use the same regional field and grain on either side of a tile edge.
+        Vector4 BrokenCover(Vector4 a,Vector4 z,Vector3 n,float amount)
+        {
+            float patch=.42f*z.X-.36f*z.Y+.53f*z.Z+.27f*n.X-.21f*n.Y;
+            float meadow=Clamp(1-arid-ice);
+            patch=float.Lerp(patch,.65f*z.X-.59f*z.Y+.30f*z.Z+.16f*n.X-.11f*n.Y-.12f,meadow);
+            float exposed=Smooth(-.38f,.52f,patch);
+            float open=1-Clamp(a.X+a.Y+a.Z);
+            var target=new Vector4(a.X*(.17f+.71f*exposed),
+                a.Y*(.20f+.60f*(1-exposed)),
+                a.Z*(.13f+.72f*exposed)+open*.32f*Smooth(.31f,.86f,patch),a.W);
+            return Vector4.Lerp(a,target,amount);
+        }
+
+        // Warm straw and shaded olive crowns share one exposure field. On
+        // bare sand and snow the existing wind field orders grit and powder.
+        Vector3 SurfaceTones(Vector3 c,Vector4 a,Vector4 z,Vector3 n,Vector4 site)
+        {
+            float grain=.46f*n.X-.28f*n.Y+.26f*n.Z;
+            float light=.49f*z.X-.37f*z.Y+.32f*z.Z+.22f*grain;
+            float ridge=site.W+.18f*z.Z+.085f*grain;
+            var shift=Vector3.Zero;
+            float meadow=Clamp(1-arid-ice);
+            if(meadow>0)
+            {
+                float straw=Smooth(-.17f,.55f,light+.34f*a.Z-.24f*site.Y);
+                float roots=Smooth(-.08f,.68f,-light+.19f*site.X);
+                float turf=Clamp(1-.83f*a.X-.71f*a.Z);
+                shift+=meadow*(new Vector3(5,5,4)+turf*(
+                    new Vector3(16,12,7)*straw-new Vector3(18,13,10)*roots+
+                    new Vector3(10,10,7)*(grain+.32f*z.Z-.42f*z.Y)));
+            }
+            if(arid>0)
+            {
+                float crust=Smooth(-.19f,.57f,light-.63f*ridge+.28f*a.Y);
+                shift+=arid*(new Vector3(12,14,14)-new Vector3(23,23,18)*crust
+                    +new Vector3(22,20,15)*ridge+new Vector3(10,9,7)*grain*crust);
+            }
+            if(ice>0)
+            {
+                float hollow=Smooth(-.13f,.52f,-ridge-.39f*light+.14f*site.X);
+                shift+=ice*(new Vector3(9,11,14)-new Vector3(34,22,8)*hollow
+                    +new Vector3(14,12,9)*ridge+new Vector3(5,5,4)*grain);
+            }
+            return c+shift;
+        }
+
         // World-space grain cuts small islands from the same broad material field at every zoom.
         Vector3 WeatheredSoil(Vector3 grass,Vector4 a,Vector4 z,Vector3 n,float wobble,int t)
         {

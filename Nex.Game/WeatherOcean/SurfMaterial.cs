@@ -36,6 +36,35 @@ internal sealed partial class OceanMesh
         return baseFilm*(1-taper*(.31f+.44f*front.Drain));
     }
 
+    // One swash front for natural sand. The receding sheet changes opacity
+    // through ThinFilm instead of lighting a second parallel crest.
+    internal static float SwashLip(float reach,float pulse,float pore,float surf,float pressure,float drain)
+    {
+        float broken=Smooth(.67f+.56f*pore+.21f*pulse+.16f*surf);
+        float axis=reach-.152f+.047f*pore+.022f*pulse;
+        float edge=Smooth(1.16f-MathF.Abs(axis)*(7.4f-1.5f*pressure));
+        return edge*(.42f+.58f*broken)*(1-.31f*drain);
+    }
+
+    // Crest and weaker returning foam share the moving shoreline.
+    private void BeachLace(ref float wash,ref float opacity,float reach,float weight,
+        Shoreline.Point edge,float grain,float surf,float pulse,in SeaWaves.Breaker front,int tx,int ty)
+    {
+        if(weight<=0 || reach<-.22f || reach>.78f || _surf.Lace<=0)return;
+        float exposed=weight*(.62f+.38f*Saturate(edge.Exposure))*Saturate(_surf.Lace)*(1-ShoreSnow);
+        if(basinMap?.VolcanicSoil!=null)
+            exposed*=TemperateHd.Chunk.MeadowExtent((tx-ty)*30,(tx+ty)*30);
+        float r=reach+.065f*grain+.034f*pulse;
+        float lip=Smooth(1-MathF.Abs(r-.18f)*4.6f);
+        float trailing=Smooth(1-MathF.Abs(r-.43f)*5f);
+        float openings=Smooth(.60f+1.45f*grain+.46f*surf+.25f*pulse);
+        float lace=lip*(.39f+.89f*openings)*(1-.44f*front.Drain)
+            +trailing*openings*(.29f+.36f*front.Drain);
+        float ink=Saturate(lace*exposed*1.48f);
+        wash+=ink*(1-wash);
+        opacity=MathF.Max(opacity,253f*ink);
+    }
+
     private float FilmLight(in SeaWaves.Breaker w,Shoreline.Point edge,float reach,
         int x,int y,float time,float rough,float noise,ref float u,ref float v,ref float foamU,ref float foamV)
     {

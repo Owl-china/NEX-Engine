@@ -43,7 +43,7 @@ internal sealed partial class OceanMesh
         _seabedTask=Task.Run(()=>
         {
             var (reef,grass)=SeabedArt.Build();
-            gardens.ExistingBeds(reef,grass);
+            gardens.ExistingBeds(reef);
             return (reef,grass,needCliff?BuildCliff():Array.Empty<byte>());
         });
     }
@@ -67,18 +67,34 @@ internal sealed partial class OceanMesh
     }
 
     private readonly record struct Habitat(int Flags,Vector2 NW,Vector2 N,Vector2 NE,Vector2 W,Vector2 C,
-        Vector2 E,Vector2 SW,Vector2 S,Vector2 SE,Vector2[]? Cliff,DeepOpening? Opening);
+        Vector2 E,Vector2 SW,Vector2 S,Vector2 SE,Vector2[]? Cliff,DeepOpening? Opening,byte ReefEdges);
     private Habitat HabitatAt(int x,int y)
     {
         if(Floor==null)return default;
         int mask=0;
+        bool shallow=Floor.KindAt(x,y)==WaterKind.Shallow;
+        float colonies=shallow ? OceanOptics.Config.ReefCover : 0;
         Vector2 Cover(int a,int b)
         {
             if(Floor.KindAt(a,b)==WaterKind.None)return default;
             switch(Floor[a,b].Bed)
             {
-                case Seabed.Coral:mask|=1;return Vector2.UnitX;
-                case Seabed.Grass:mask|=2;return Vector2.UnitY;
+                case Seabed.Coral when shallow && Floor.KindAt(a,b)==WaterKind.Shallow:
+                    mask|=1;return Vector2.UnitX;
+                case Seabed.Grass:
+                    mask|=2;
+                    // Mixed colonies are decoration, never new obstructions.
+                    // Keep their coral component on the clipped reef plane.
+                    if(colonies>0 && Floor.KindAt(a,b)==WaterKind.Shallow)
+                    {
+                        float living=Smooth((Floor[a,b].Depth(.5f,.5f)-1.5f)*.62f)*colonies;
+                        if(living>0)
+                        {
+                            mask|=1;
+                            return new Vector2(.82f*living,1-.43f*living);
+                        }
+                    }
+                    return Vector2.UnitY;
                 case Seabed.Trench:mask|=4;break;
             }
             return default;
@@ -89,7 +105,17 @@ internal sealed partial class OceanMesh
         var cliff=(mask&4)==0 ? null : _wallCache.GetOrAdd((x,y),static (k,map)=>WallPatch(map,k.X,k.Y),Floor);
         var opening=Floor.OpeningAt(x,y);
         if(opening!=null)mask|=8;
-        return new(mask,nw,n,ne,w,c,e,sw,s,se,cliff,opening);
+        // Cache only the edges bordering other depth classes. Never submit a
+        // coral patch on a wading tile, even when its neighbour is all reef.
+        byte edges=0;
+        if((mask&1)!=0)
+        {
+            if(Floor.KindAt(x-1,y)!=WaterKind.Shallow)edges|=1;
+            if(Floor.KindAt(x+1,y)!=WaterKind.Shallow)edges|=2;
+            if(Floor.KindAt(x,y-1)!=WaterKind.Shallow)edges|=4;
+            if(Floor.KindAt(x,y+1)!=WaterKind.Shallow)edges|=8;
+        }
+        return new(mask,nw,n,ne,w,c,e,sw,s,se,cliff,opening,edges);
     }
 
     private void ApplyHabitat(in Habitat h,int vertex,int x,int y,float u,float v,float depth,
@@ -120,6 +146,15 @@ internal sealed partial class OceanMesh
         float light=(1-Saturate(cap))*(1-.32f*storm)*Smooth(depth);
         float edge=.42f*grain;
         float reef=Smooth(cover.X*(1.46f+edge)-.13f)*light;
+        if(h.ReefEdges!=0)
+        {
+            float clearance=1;
+            if((h.ReefEdges&1)!=0)clearance=u;
+            if((h.ReefEdges&2)!=0)clearance=MathF.Min(clearance,1-u);
+            if((h.ReefEdges&4)!=0)clearance=MathF.Min(clearance,v);
+            if((h.ReefEdges&8)!=0)clearance=MathF.Min(clearance,1-v);
+            reef*=Smooth(clearance*4f-.16f);
+        }
         float grass=Smooth(cover.Y*(1.53f+edge)-.15f)*light;
         float sway=grass*.053f*MathF.Sin(time*1.35f+.065f*x-.031f*y+grain);
         _groundLayer[vertex]=new Vector4(((x-y)/(float)Steps+.18f*ripple+.13f*grain+sway)/10f,

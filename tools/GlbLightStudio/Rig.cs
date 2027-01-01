@@ -27,7 +27,7 @@ internal sealed class Rig
     public readonly ProfileFile Config;
     public readonly MeshScene Scene;
     public readonly DecodedImage? Mask,Surface;
-    public readonly bool HasBody,HasHead,HasBarrel,HasSeat,HasUV;
+    public readonly bool HasBody,HasHead,HasBarrel,HasSeat,HasUV,HasGear;
     public readonly MeshBounds BodyBounds;
     public readonly Vector3? Seat;
     public readonly int NormalCount,Triangles;
@@ -58,6 +58,11 @@ internal sealed class Rig
         Scene=scene;
         HasUV=Scene.Parts.Any(p=>p.Uvs.Length==p.VertexCount*2 && p.Material.Texture.HasValue);
         Mask=Match(".mask.png"); Surface=Match(".orm.png");
+        if(Mask is {} channels){
+            var pixels=channels.Rgba;
+            for(int i=2;i<pixels.Length;i+=4)
+                if(pixels[i]>0 && pixels[i-1]!=255 && pixels[i-2]!=255){HasGear=true;break;}
+        }
         var hull=Scene.Parts.Where(p=>Profile.IsBody(p)).ToList();
         HasBody=hull.Count!=0;
         HasHead=Scene.Parts.Any(p=>Profile.IsTurret(p));
@@ -73,6 +78,7 @@ internal sealed class Rig
         else if(NormalCount!=Scene.Parts.Count)Warnings.Add("部分部件用几何法线");
         if(!Mask.HasValue&&(Config.Original.TeamMask||Config.Original.UnlitMask))Warnings.Add("未找到匹配的蒙版");
         if(!Surface.HasValue&&Config.Original.SurfaceMap)Warnings.Add("未找到匹配的 ORM");
+        if(!HasGear && Config.Original.GearFill>0)Warnings.Add("缺少行走机构蒙版");
         extents=scene.Parts.Where(p=>p.VertexCount>0).Select(p=>{
             float x0=float.MaxValue,y0=x0,x1=float.MinValue,y1=x1,z1=x1;
             var v=p.Positions;for(int i=0;i<v.Length;i+=3){

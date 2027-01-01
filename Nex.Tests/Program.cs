@@ -22,6 +22,7 @@ internal static class Program
             RunSuite(runner,"出售",EconomyTests.Run);
             RunSuite(runner,"结算",SkirmishOutcomeTests.Run);
             RunSuite(runner,"五境前哨·建筑双模式",FrontierAiTrials.RunBuildingChoice);
+            RunSuite(runner,"五境前哨·步兵战位",FrontierAiTrials.RunInfantryPosts);
             RunSuite(runner,"生产提示",ProductionExperienceTests.Run);
             return runner.Report();
         }
@@ -55,6 +56,13 @@ internal static class Program
             RunSuite(runner, "环境天气与强度过渡", WeatherTests.Run);
             RunSuite(runner, "地形、时钟与伴随天气", WeatherClimateTests.Run);
             RunSuite(runner, "天气持续声与循环接缝", WeatherAudioTests.Run);
+            return runner.Report();
+        }
+        if (Array.IndexOf(args, "--coast-check") >= 0)
+        {
+            RunSuite(runner,"五境前哨",FrontierTests.Run);
+            RunSuite(runner,"遭遇战海床",SkirmishOceanTests.Run);
+            RunSuite(runner,"画质分级与配置迁移",GraphicsQualityTests.Run);
             return runner.Report();
         }
         if (Array.IndexOf(args, "--quality") >= 0)

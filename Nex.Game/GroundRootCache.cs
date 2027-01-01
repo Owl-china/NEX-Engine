@@ -233,7 +233,7 @@ internal sealed partial class TemperateView
                 if(side==W)roots[i]=Small.Rent(W*H*4);
                 else if(id!=null)roots[i]=new byte[side*side*4];
                 if(soil)masks[i]=new byte[64*64*4];
-                if(_cliffs!=null && _wideCliffs.Contains(keys[i]))faces[i]=new byte[W*H/8];
+                if(_cliffs!=null && _wideCliffs.Contains(keys[i]))faces[i]=CliffPixels.Allocate(W,H,_cliffs.Settings.SolidContours);
             }
             return (roots,masks,faces,id!=null && disk!.Read(id,roots,masks,soil,side,eligible,faces));
         }
@@ -246,7 +246,7 @@ internal sealed partial class TemperateView
         h.AppendData([1]);
         ReadOnlySpan<int> settings=[art.Style,art.Relief,art.Shade,art.Margins,art.Debris,
             art.Sandstone,art.SnowLedges,art.Temperate,art.Glacier,art.ModelStrength,
-            art.Definition,art.PinCliffDetail?1:0,art.FieldModels?1:0];
+            art.Definition,art.PinCliffDetail?1:0,art.FieldModels?1:0,art.SolidContours?1:0];
         h.AppendData(MemoryMarshal.AsBytes(settings));
     }
 
@@ -254,7 +254,8 @@ internal sealed partial class TemperateView
     {
         using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         h.AppendData(shared);
-        h.AppendData(Encoding.UTF8.GetBytes($"{_atlas!.Climate}|{_quality.Level}|{side}|{soil}|{_atlas.HasDetailSet}|{_shore!=null}"));
+        h.AppendData(BitConverter.GetBytes(StrandMaterial.Strength));
+        h.AppendData(Encoding.UTF8.GetBytes($"{_atlas!.Climate}|{_quality.Level}|{side}|{soil}|{_atlas.HasDetailSet}|{_shore!=null}|{RepairGround}"));
         ReadOnlySpan<int> options=[_quality.CoverPercent,_quality.TerrainFactor,
             _quality.FieldDetail?1:0,_quality.MountainShadows?1:0,_quality.VolcanicAshDetail?1:0,
             transition?.West??int.MinValue,transition?.East??int.MinValue];
@@ -314,13 +315,16 @@ internal sealed partial class TemperateView
     {
         using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         h.AppendData(stamp);
-        // Only cliff batches carry the extra bit plane. Older colour-only pages cannot supply it.
-        if(_cliffs!=null && Array.Exists(batch,_wideCliffs.Contains))h.AppendData("rock-face-v1"u8);
+        // Cliff batches also carry the native face and shelf plane.
+        if(_cliffs!=null && Array.Exists(batch,_wideCliffs.Contains))h.AppendData("rock-face-v5"u8);
         h.AppendData(BitConverter.GetBytes(eligible));
         h.AppendData(MemoryMarshal.AsBytes(batch.AsSpan()));
         foreach(var key in batch)
         {
             h.AppendData(BitConverter.GetBytes(_wideCliffs.Contains(key)));
+            var holes=gaps.GetValueOrDefault(key);
+            h.AppendData(BitConverter.GetBytes(holes?.Count??0));
+            if(holes!=null)h.AppendData(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(holes)));
             var tiles=_tiles[key];
             h.AppendData(BitConverter.GetBytes(tiles.Count));
             h.AppendData(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(tiles)));

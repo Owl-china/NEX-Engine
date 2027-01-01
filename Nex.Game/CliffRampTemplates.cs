@@ -44,6 +44,16 @@ internal sealed class CliffRampTemplates
         return null; // 纯收头没有独立坡向
     }
 
+    // A walkable landing or a side tile running across the four-step lane
+    // can own a vertical extra image. The through lane itself never occludes.
+    internal static bool HasReturn(TmpFile tmp,TmpImage part)
+    {
+        if(part.TerrainType!=Passage)return false;
+        if(part.RampType==0)return part.Height==TerrainHeight.CliffRise;
+        var (dx,dy)=CliffRamp.Downhill((Gate)part.RampType);
+        return (dx!=0 || dy!=0) && Profile(tmp) is {} p && dx*p.Ramp.DX+dy*p.Ramp.DY==0;
+    }
+
     // 地类和通行性由 CliffTerrainRules 统一判定。这里只记录模板在地图上的位置。
     internal void Register(TmpFile tmp,MapTileEntry tile)
     {

@@ -78,10 +78,17 @@ internal sealed partial class OceanMesh
     // The last vertex of a mixed strip is also the first one of a pure river.
     // Both paths must agree on UVs, wall coverage and wake lighting there.
     private WaterVertex FreshVertex(bool enhanced,bool dry,float time,float run,int x,int y,
-        float xx,float yy,float z,float glimmer,float damp,float wall,float d,Vector4 flow,uint alpha,uint crest)
+        float xx,float yy,float z,float glimmer,float damp,float wall,float d,Vector4 flow,uint alpha,uint crest,float cover)
     {
-        if(enhanced)return new(xx,yy,z,glimmer*damp,wall,alpha,d,flow.Z,PackCurrent(flow,crest));
+        int p=SeaWaves.Index(x,y);
+        // B remains zero, the existing marker for pure inland vertices.
+        if(enhanced)
+        {
+            uint bed=cover>0 ? Channel(255*cover)|(Channel(128+87*BedRelief(p))<<8) : 0;
+            return new(xx,yy,z,glimmer*damp,wall,alpha|bed,d,flow.Z,PackCurrent(flow,crest));
+        }
         uint rgb=BaseFresh(d,flow.Z,dry,_bed[SeaWaves.Index(x,y)]+glimmer,_visibleFresh?.Urban==true);
+        if(cover>0)rgb=SandLight(rgb,cover,BedRelief(p),glimmer*18,optics.Cold);
         float u=((x-y)*2.5f-run*flow.X)/DetailSize;
         float v=((x+y)*1.25f-.5f*run*flow.Y-.72f*time)/DetailSize;
         return new(xx,yy,z,u,v,rgb|alpha,u,v,0x00fff8e4u|(crest<<24));
@@ -89,7 +96,7 @@ internal sealed partial class OceanMesh
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ProjectFresh(int slot,in PatchInput input,in InlandField.Reach reach,
-        ReadOnlySpan<int> nearby,WakeField.Patch? wake)
+        ReadOnlySpan<int> nearby,WakeField.Patch? wake,Vector4 sandCorners)
     {
         var lab=Laboratory;
         var (sea,tx,ty,topX,topY,size,tile,shore)=input;
@@ -145,7 +152,7 @@ internal sealed partial class OceanMesh
                 uint alpha=Channel(wet*255f)<<24;
                 uint crest=Channel(foam*damp*wet*255f);
                 _vertices[vertex++]=FreshVertex(enhanced,dry,sea.Time,run,x,y,xx,level-lift,z,
-                    glimmer,damp,edge.Wall,d,flow,alpha,crest);
+                    glimmer,damp,edge.Wall,d,flow,alpha,crest,LakeWeight(sandCorners,a,b)*(1-edge.Wall));
                 cap|=!enhanced && crest!=0;
             }
         }
@@ -159,7 +166,7 @@ internal sealed partial class OceanMesh
     // Only the small brackish strip needs both projection models. The endpoint
     // follows the sea exactly, including Z, surf, light, local wakes and coast masks.
     private void MixEstuary(int slot,in PatchInput input,in InlandField.Reach reach,WakeField.Patch? wake,
-        ReadOnlySpan<int> nearby)
+        ReadOnlySpan<int> nearby,Vector4 sandCorners)
     {
         int n=_resolution,step=Steps/n,k=slot*_grid.VerticesPerTile;
         var lab=Laboratory;
@@ -191,7 +198,7 @@ internal sealed partial class OceanMesh
             {
                 v=FreshVertex(enhanced,dry,sea.Time,run,tx*Steps+i*step,ty*Steps+j*step,
                     topX+(i-j)*(size/n),level-lift,(level+lift/3-_center)/(_center+2048),
-                    glimmer,damp,edge.Wall,d,flow,alpha<<24,cap);
+                    glimmer,damp,edge.Wall,d,flow,alpha<<24,cap,LakeWeight(sandCorners,a,b)*(1-edge.Wall));
             }
             else
             {
@@ -199,6 +206,8 @@ internal sealed partial class OceanMesh
                 if(!enhanced)
                 {
                     var c=BaseFresh(d,flow.Z,dry,_bed[p]+glimmer,_visibleFresh?.Urban==true);
+                    float cover=LakeWeight(sandCorners,a,b)*(1-edge.Wall);
+                    if(cover>0)c=SandLight(c,cover,BedRelief(p),glimmer*18,optics.Cold);
                     color=Pack(float.Lerp(color&255,c&255,m),float.Lerp((color>>8)&255,(c>>8)&255,m),
                         float.Lerp(color>>16,c>>16,m));
                 }

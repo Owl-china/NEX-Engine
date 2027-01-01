@@ -51,7 +51,7 @@ internal sealed class SnowImprints(SnowTrackStyle style)
             return new(outer,tire);
         }
     }
-    internal readonly record struct Mark(Vector2 A,Vector2 B,Vector2 SideA,Vector2 SideB,Wheels Size,float Born);
+    internal readonly record struct Mark(Vector2 A,Vector2 B,Vector2 SideA,Vector2 SideB,Wheels Size,float Born,float Lift);
     struct Contact
     {
         internal int Id;
@@ -119,11 +119,12 @@ internal sealed class SnowImprints(SnowTrackStyle style)
         float d=step-c.Carry;
         for(;d<=length;d+=step)
         {
-            var end=c.Last+d*dir-Vector2.UnitY*float.Lerp(c.Lift,lift,d/length);
+            float contactLift=float.Lerp(c.Lift,lift,d/length);
+            var end=c.Last+d*dir-Vector2.UnitY*contactLift;
             if(foot)
             {
                 var stamp=end+new Vector2(-dir.Y,dir.X)*(c.Foot*style.FootOffset);
-                marks[next]=new(stamp,stamp,default,default,default,age);
+                marks[next]=new(stamp,stamp,default,default,default,age,contactLift);
                 c.Foot=-c.Foot;
             }
             else
@@ -139,7 +140,7 @@ internal sealed class SnowImprints(SnowTrackStyle style)
                     var (sine,cosine)=MathF.SinCos(MathF.CopySign(arc,Vector2.Dot(tangent,edge)));
                     edge=c.StartSide*cosine+tangent*sine;
                 }
-                marks[next]=new(c.Start,end,c.StartSide,edge,size,age);
+                marks[next]=new(c.Start,end,c.StartSide,edge,size,age,contactLift);
                 c.Start=end;c.StartSide=edge;
             }
             next=(next+1)%marks.Length;

@@ -8,7 +8,7 @@ namespace Nex.App;
 internal sealed partial class OceanMesh
 {
     internal WaterDepthMap? Floor;
-    private readonly record struct Bottom(Vector4 A,Vector4 B,Vector4 C,Vector4 D)
+    private readonly record struct Bottom(Vector4 A,Vector4 B,Vector4 C,Vector4 D,Vector4 Sand)
     {
         public bool Active => A!=default || B!=default || C!=default || D!=default;
         public Vector4 At(float u,float v)=>Vector4.Lerp(Vector4.Lerp(A,B,u),Vector4.Lerp(C,D,u),v);
@@ -45,11 +45,143 @@ internal sealed partial class OceanMesh
             Seabed.Grass => new(-10,2,-18,0),
             Seabed.Estuary => new(24,1,-17,0),
             Seabed.Reef => new(-10,-25,-30,1),
-            Seabed.Coral => new(0,22,9,.48f),
+            // Coral colour is confined to ApplyHabitat, outside the shared corner tint.
+            Seabed.Coral => default,
             Seabed.Trench => new(-3,-5,3,0),
             _=>default
         };
     }
+    // Use the classified wading rows: bathymetric depth alone can already
+    // read as deep water on the outside row. Shared corners cross tile seams.
+    internal static float SandCover(WaterKind kind,int row) => kind switch
+    {
+        WaterKind.Beach => 1f-.20f*Smooth((row-1f)/(WaterDepthMap.BeachWidth-1)),
+        WaterKind.Shallow => .64f,
+        _ => 0
+    };
+
+    // Same 1024x512 unsigned depth plane as the basin assets. Tile across
+    // world vertices, including the wrap at the last pixel on both axes.
+    private static readonly byte[]? ShelfBars=ReadShelf("ShelfBars");
+    private static readonly byte[]? ShelfRipples=ReadShelf("ShelfRipples");
+    internal static bool ShelfReady => ShelfBars!=null && ShelfRipples!=null;
+    private static byte[]? ReadShelf(string name)
+    {
+        try
+        {
+            var path=System.IO.Path.Combine(AppContext.BaseDirectory,"Assets","WeatherOcean",name+".depth");
+            var field=System.IO.File.ReadAllBytes(path);
+            return field.Length==1024*512 ? field : null;
+        }
+        catch(System.IO.IOException){return null;}
+        catch(UnauthorizedAccessException){return null;}
+    }
+    private static float SampleShelf(byte[]? plane,int x,int y) =>
+        plane==null ? 0 : plane[((y&511)<<10)+(x&1023)]*(2f/255f)-1;
+
+    // World-space shoals and tidal cuts. Evaluate only on a bed-cache miss.
+    internal static float ShelfCover(WaterTile tile,int i,int j,float relief)
+    {
+        float cover=SandCover(tile.Kind,tile.BeachRow);
+        if(ShelfBars==null || tile.Pond || relief<=0 || tile.Kind is not (WaterKind.Beach or WaterKind.Shallow or WaterKind.Coastal))
+            return cover;
+        float crest=Smooth(.50f+.65f*SampleShelf(ShelfBars,i*Steps+Steps/2,j*Steps+Steps/2));
+        float sand=tile.Kind switch
+        {
+            WaterKind.Coastal => .52f*crest*(1-Smooth((tile.Depth(.5f,.5f)-3f)*.34f)),
+            WaterKind.Shallow => .43f+.39f*crest,
+            _ => cover*(.82f+.18f*crest)
+        };
+        return float.Lerp(cover,sand,relief);
+    }
+
+    internal static Vector4 SandCorners(WaterDepthMap floor,int x,int y,Vector4 mask,float relief=0)
+    {
+        if(mask==Vector4.Zero)return default;
+        float At(int i,int j)
+        {
+            var k=floor.KindAt(i,j);
+            return k==WaterKind.None ? 0 : ShelfCover(floor[i,j],i,j,relief);
+        }
+        float a=At(x-1,y-1),b=At(x,y-1),c=At(x+1,y-1);
+        float d=At(x-1,y),e=At(x,y),f=At(x+1,y);
+        float g=At(x-1,y+1),h=At(x,y+1),i=At(x+1,y+1);
+        return new Vector4(a+b+d+e,b+c+e+f,d+e+g+h,e+f+h+i)*mask*.25f;
+    }
+
+    // A small amount of fine sand relief disappears at distance before
+    // its wavelength falls below the spacing of the water mesh.
+    private float sandDetail;
+    private float[]? strandRidges;
+    private float strandStrength;
+
+    // Mesh coordinates are integer 1/16-cell vertices. Project them onto
+    // the land baker's 60x30 grid, never the displaced wave or screen UV.
+    private static float StrandGrain(int x,int y) =>
+        StrandMaterial.Grain(((x-y)*30)>>4,((x+y)*15)>>4);
+
+    // Start at warm wet sand, then attenuate red faster than blue in the
+    // water column. Only additive light moves. The existing water supplies
+    // cloud, hull, reflection and storm response as the sand falls away.
+    internal static uint TransmittedSand(uint water,float depth,float density,float ridge,
+        float grains,float light,float bars)
+        => SandColumn(water,depth,density,ridge,grains,light,bars,0);
+
+    private static uint SandColumn(uint water,float depth,float density,float ridge,
+        float grains,float light,float bars,float cold)
+    {
+        float column=MathF.Max(0,depth-.20f*bars-.045f*grains);
+        float wet=Smooth((column+1.23f)*.181f);
+        float outer=Smooth((column-2.7f)*.217f);
+        float exposure=Smooth(density*(2.12f-.80f*density))*(.87f-.23f*outer);
+        float contrast=(.52f+.48f*Smooth(column*1.14f))*(1f-.64f*outer);
+        float irradiance=(ridge*22f+grains*2.8f+bars*4f)*contrast+light*.29f;
+        float r=194-72*wet-79*outer+irradiance;
+        float g=174-14*wet-47*outer+irradiance*.92f;
+        float b=140-8*wet-16*outer+irradiance*.69f;
+        // Cool the sediment alone. As coverage falls to zero the water must
+        // match its neighbouring open-water vertex exactly, even in snow.
+        if(cold>0)
+        {
+            float luma=.26f*r+.57f*g+.17f*b;
+            r=float.Lerp(r,.55f*luma,cold);
+            g=float.Lerp(g,.87f*luma,cold);
+            b=float.Lerp(b,.90f*luma+6,cold);
+        }
+        return Pack(float.Lerp(water&255,r,exposure),
+            float.Lerp((water>>8)&255,g,exposure),float.Lerp(water>>16,b,exposure));
+    }
+
+    // Wavelengths are integral on the wrapping grid. The bed stays still;
+    // only the light projected through the short waves moves.
+    private static readonly float[] SandRidges=BuildSandRidges();
+    private static float[] BuildSandRidges()
+    {
+        var map=new float[SeaWaves.Grid*SeaWaves.Grid];
+        for(int y=0;y<SeaWaves.Grid;y++)
+        for(int x=0;x<SeaWaves.Grid;x++)
+        {
+            float a=x*(MathF.Tau/SeaWaves.Grid),b=y*(MathF.Tau/SeaWaves.Grid);
+            float bend=1.7f*MathF.Sin(4*a-3*b)+.72f*MathF.Sin(7*b+2*a);
+            float wave=MathF.Sin(22*a+11*b+bend+1.1f*MathF.Sin(5*a+7*b));
+            map[SeaWaves.Index(x,y)]=wave*(.72f+.28f*MathF.Sin(3*b-a))+.22f*MathF.Sin(17*b-9*a+bend);
+        }
+        return map;
+    }
+    private float BedRelief(int p) => _bed[p]*.79f+
+        sandDetail*SandRidges[p]*.51f;
+    internal static uint SandLight(uint surface,float cover,float grain,float glint,float cold)
+    {
+        if(cover<=0)return surface;
+        float through=Smooth(cover+.11f*grain);
+        float tone=grain*28+glint;
+        float r=surface&255,g=(surface>>8)&255,b=(surface>>16)&255;
+        float a=cover*(.78f-.27f*Saturate((g-165)/80));
+        return Pack(float.Lerp(r,85+106*through+tone-12*cold,a),
+                    float.Lerp(g,166+26*through+.94f*tone,a),
+                    float.Lerp(b,162-11*through+.78f*tone+13*cold,a));
+    }
+
     private Bottom FloorPatch(int x,int y,WaterTile tile)
     {
         if(Floor==null)return default;
@@ -57,7 +189,8 @@ internal sealed partial class OceanMesh
         var a=Tint(x-1,y-1);var b=Tint(x,y-1);var c=Tint(x+1,y-1);
         var d=Tint(x-1,y);var e=Tint(x,y);var f=Tint(x+1,y);
         var g=Tint(x-1,y+1);var h=Tint(x,y+1);var i=Tint(x+1,y+1);
-        return new((a+b+d+e)*.25f,(b+c+e+f)*.25f,(d+e+g+h)*.25f,(e+f+h+i)*.25f);
+        return new((a+b+d+e)*.25f,(b+c+e+f)*.25f,(d+e+g+h)*.25f,(e+f+h+i)*.25f,
+            SandCorners(Floor,x,y,MarineSky(x,y),OceanOptics.Config.ShelfRelief));
     }
     private static uint BedColor(in Bottom bed,bool active,float u,float v,uint color,float depth,float grain,float ripple,ref float foam)
     {

@@ -495,8 +495,9 @@ public sealed partial class MeshModel
                         var v = w0 * part.Uvs[i0 * 2 + 1] + w1 * part.Uvs[i1 * 2 + 1] + w2 * part.Uvs[i2 * 2 + 1];
                         if (material.Texture is { } texture)
                             SampleTexture(texture, u, v, out red, out green, out blue);
+                        float gear = 0f;
                         float unlit = Shading.Mask is { } mask && material.Texture.HasValue
-                            ? ShadeMask(mask, u, v, ref red, ref green, ref blue) : 0f;
+                            ? ShadeMask(mask, u, v, ref red, ref green, ref blue, out gear) : 0f;
                         if (Shading.Surface is { } surface && bump != 0f && material.NormalTexture is { } map)
                         {
                             SampleTexture(map, u, v, out float mx, out float my, out float mz);
@@ -504,7 +505,7 @@ public sealed partial class MeshModel
                             var color = new Vector3(red,green,blue);
                             light = SurfaceLight(part, i0, i1, i2, w0, w1, w2, cos, sin,
                                 new Vector3(mx, my, mz), bump, light, ao, roughness, metal,
-                                sunlight, (left + sampleX) / scale, (top + sampleY) / scale, pixelDepth, ref color, unlit);
+                                sunlight, (left + sampleX) / scale, (top + sampleY) / scale, pixelDepth, ref color, unlit, gear);
                             red=color.X;green=color.Y;blue=color.Z;
                         }
                         else if (bump != 0f && material.NormalTexture is { } normal)
@@ -620,9 +621,11 @@ public sealed partial class MeshModel
             : Math.Clamp(baseline + change, .28f, 1.18f);
     }
 
-    private float ShadeMask(DecodedImage mask, float u, float v, ref float red, ref float green, ref float blue)
+    private float ShadeMask(DecodedImage mask, float u, float v, ref float red, ref float green, ref float blue, out float gear)
     {
-        SampleTexture(mask, u, v, out float team, out float unlit, out _);
+        SampleTexture(mask, u, v, out float team, out float unlit, out gear);
+        // 同一份蒙版只采一次。边缘插值时所属色和免光件优先。
+        gear *= 1f - MathF.Max(team, unlit);
         if (team > 0f && Shading.TeamRamp is { Length: > 0 } colors)
         {
             float value = Math.Clamp(MathF.Max(red, MathF.Max(green,blue)), 0f, 1f);

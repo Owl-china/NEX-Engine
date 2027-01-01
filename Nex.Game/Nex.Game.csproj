@@ -40,6 +40,8 @@
              Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Nex.NativeGround" />
     <Content Include="Assets\GroundV3\**\*.dds;Assets\GroundV4\**\*.dds" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\GroundV4\Coast\WadingBeach*.depth;Assets\GroundV4\Coast\SandRipples*.png"
+             Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\GroundV4\CliffFaces\Relief\*_Profile.png" Condition="'$(Configuration)' == 'Beta'" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\Nex.Core\Nex.Core.csproj" />
     <ProjectReference Include="..\Nex.Engine\Nex.Engine.csproj" />

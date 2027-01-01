@@ -46,19 +46,41 @@ public sealed class IsoTileSurface
     /// <summary>逐像素地形高度，供需要贴地支点的逻辑使用。</summary>
     public int[] HeightBuffer { get; }
 
+    // Optional caller-defined label of the winning native tile sample. Unlabelled
+    // terrain must replace the previous label under the very same depth test.
+    public ushort[]? TileLabels { get; private set; }
+
+    public void DrawLabeledTile(TmpFile tmp, int imageIndex, int screenX, int screenY,
+        int gridDepth, int height, Palette palette, ushort label, bool materialMask = false)
+    {
+        if (label != 0) TileLabels ??= new ushort[Width * Height];
+        DrawRows(tmp, imageIndex, screenX, screenY, gridDepth, height, palette, 1, 0, Height, materialMask, label);
+    }
+
 #if NEX_BETA
     public readonly record struct TileDraw(TmpFile Template, int Image, int X, int Y,
-        int Depth, int Level, Palette Colors);
+        int Depth, int Level, Palette Colors, ushort Label = 0);
+
+    // A later surface may win at the same Z without having a material pass.
+    // Invalidate on the actual write, including extra pixels and unlabelled tiles.
+    private short[]? MaterialDepth;
+    public void TrackMaterialDepth(short[] depth)
+    {
+        if(depth.Length!=ZBuffer.Length || ReferenceEquals(depth,ZBuffer))
+            throw new ArgumentException(nameof(depth));
+        MaterialDepth=depth;
+    }
 
     // 仅在整张地图的素材和调色板都已确定后使用。按目标行分工，
     // 每条带仍按原顺序覆盖，包括跨带的崖壁、无 Z 地块和缩小后重合的像素。
     public void DrawTiles(System.Collections.Generic.List<TileDraw> tiles, float scale)
     {
+        if (tiles.Exists(t=>t.Label!=0)) TileLabels ??= new ushort[Width * Height];
         int workers = Math.Clamp(Environment.ProcessorCount - 1, 1, 6);
         if (tiles.Count < 1024 || workers == 1)
         {
             foreach (var t in tiles)
-                DrawTile(t.Template, t.Image, t.X, t.Y, t.Depth, t.Level, t.Colors, scale);
+                DrawRows(t.Template, t.Image, t.X, t.Y, t.Depth, t.Level, t.Colors, scale, 0, Height, label:t.Label);
             return;
         }
         int bands = workers * 2;
@@ -82,7 +104,7 @@ public sealed class IsoTileSurface
                     }
                     else if (y >= bottom + OffsetY || y + tmp.BlockHeight <= top + OffsetY) continue;
                 }
-                DrawRows(tmp, t.Image, t.X, t.Y, t.Depth, t.Level, t.Colors, scale, top, bottom);
+                DrawRows(tmp, t.Image, t.X, t.Y, t.Depth, t.Level, t.Colors, scale, top, bottom, label:t.Label);
             }
         });
     }
@@ -108,7 +130,7 @@ public sealed class IsoTileSurface
         => DrawRows(tmp, imageIndex, screenX, screenY, gridDepth, height, mask, 1, 0, Height, true);
 
     private void DrawRows(TmpFile tmp, int imageIndex, int screenX, int screenY,
-        int gridDepth, int height, Palette palette, float scale, int top, int heightLimit, bool mask = false)
+        int gridDepth, int height, Palette palette, float scale, int top, int heightLimit, bool mask = false, ushort label = 0)
     {
         if (imageIndex < 0 || imageIndex >= tmp.Images.Count)
             return;
@@ -119,7 +141,7 @@ public sealed class IsoTileSurface
 
         if (scale < 0.999f)
         {
-            DrawTileScaled(tmp, image, screenX, screenY, gridDepth, height, palette, scale, top, heightLimit);
+            DrawTileScaled(tmp, image, screenX, screenY, gridDepth, height, palette, scale, top, heightLimit, label);
             return;
         }
 
@@ -173,6 +195,10 @@ public sealed class IsoTileSurface
                         if (organicZ)
                             zBuffer[index] = zValue;
                         heightBuffer[index] = heightValue;
+                        if (TileLabels != null) TileLabels[index] = label;
+#if NEX_BETA
+                        if (MaterialDepth != null) MaterialDepth[index] = short.MinValue;
+#endif
                     }
                 }
 
@@ -204,6 +230,10 @@ public sealed class IsoTileSurface
                         if (organicZ)
                             zBuffer[index] = zValue;
                         heightBuffer[index] = heightValue;
+                        if (TileLabels != null) TileLabels[index] = label;
+#if NEX_BETA
+                        if (MaterialDepth != null) MaterialDepth[index] = short.MinValue;
+#endif
                     }
                 }
 
@@ -250,6 +280,10 @@ public sealed class IsoTileSurface
                         if (extraZ)
                             zBuffer[index] = zValue;
                         heightBuffer[index] = image.ExtraHeight - y + heightValue;
+                        if (TileLabels != null) TileLabels[index] = label;
+#if NEX_BETA
+                        if (MaterialDepth != null) MaterialDepth[index] = short.MinValue;
+#endif
                     }
                 }
 
@@ -269,7 +303,7 @@ public sealed class IsoTileSurface
     /// 目标像素上，相邻地块的边界自然贴在一起，缝隙消失，格线也对齐了。
     /// </summary>
     private void DrawTileScaled(TmpFile tmp, TmpImage image, int screenX, int screenY,
-        int gridDepth, int height, Palette palette, float scale, int top, int canvasHeight)
+        int gridDepth, int height, Palette palette, float scale, int top, int canvasHeight, ushort label)
     {
         var blockWidth = tmp.BlockWidth;
         var blockHeight = tmp.BlockHeight;
@@ -342,6 +376,7 @@ public sealed class IsoTileSurface
                     if (organicZ)
                         zBuffer[index] = zValue;
                     heightBuffer[index] = heightValue;
+                    if (TileLabels != null) TileLabels[index] = label;
                 }
             }
         }
@@ -389,6 +424,7 @@ public sealed class IsoTileSurface
                     if (extraZ)
                         zBuffer[index] = zValue;
                     heightBuffer[index] = image.ExtraHeight - y + heightValue;
+                    if (TileLabels != null) TileLabels[index] = label;
                 }
             }
         }

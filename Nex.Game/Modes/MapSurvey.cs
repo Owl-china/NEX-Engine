@@ -174,6 +174,10 @@ internal sealed partial class MapCatalog
         }
         foreach(var s in map.Structures)
         {
+            // The briefing adds disclosed targets separately. Never expose
+            // undiscovered bases through the terrain layer beneath those pins.
+            if(entry.Campaign&&!s.Owner.StartsWith("Civ",StringComparison.OrdinalIgnoreCase)&&
+               !s.Owner.Equals("Neutral",StringComparison.OrdinalIgnoreCase))continue;
             int cx=(s.X-s.Y-bounds.West+1)*scale,cy=(s.X+s.Y-bounds.North+1)*scale;
             for(int y=-scale;y<=scale;y++)
             for(int x=-scale;x<=scale;x++)

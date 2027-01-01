@@ -297,12 +297,12 @@ public sealed partial class Ra2Game
         UiText.Draw(Renderer,text,left+12,top+5,16,(209,240,236));
     }
 
-    private void DrawWashMarks()
+    private void DrawWashMarks(bool mud)
     {
-        DrawFootWaves();
         for(int i=_washMarks.Count-1;i>=0;i--)
         {
             var mark=_washMarks[i];
+            if(mark.Mud!=mud)continue;
             float t=(_elapsed-mark.Time)/(mark.Mud?2.8f:1.35f);
             if(t>=1){_washMarks.RemoveAt(i);continue;}
             var p=GroundPointOf(mark.X,mark.Y);

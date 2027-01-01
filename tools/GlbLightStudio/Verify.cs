@@ -43,7 +43,7 @@ public partial class MainWindow
         var hashes=paths.Select(Digest).ToArray();
         await Idle();
         Assert(rig!.Asset==paths[0]&&rig.Joint&&rig.NormalCount==3&&current.CenterBody&&!Dirty,"V9 centered");
-        Assert(sliders.All(x=>x.Slider.IsEnabled&&x.Row.Opacity==1)&&Faction.IsEnabled&&Faction.Content.ToString()!.Contains("蓝队"),"initial control states");
+        Assert(sliders.All(x=>x.Slider.IsEnabled==x.Active(rig!,current))&&Faction.IsEnabled&&Faction.Content.ToString()!.Contains("蓝队"),"initial control states");
         var prep=Stopwatch.StartNew();
         await turnTask!;
         prep.Stop();
@@ -93,6 +93,7 @@ public partial class MainWindow
         var first=rig.Render(Saved,pose);
         Sun.Set(new Point(133,76));sliders[0].Slider.Value=1.034;
         foreach(var entry in sliders){
+            if(!entry.Slider.IsEnabled)continue;
             var old=entry.Slider.Value;entry.Slider.Value=.713*entry.Slider.Maximum;
             Assert(Math.Abs(entry.Read(current)-entry.Slider.Value)<.0001,"slider "+events.Count);
             entry.Slider.Value=old;

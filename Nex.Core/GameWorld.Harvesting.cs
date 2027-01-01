@@ -75,7 +75,7 @@ public sealed partial class GameWorld
         public bool Paused;
         public bool NewOrder, Claimed, Driving, Exiting, SearchingOuter;
         public bool ManualMine, WaitingForSafety;
-        public float SafetyAt;
+        public float SafetyAt, MiningStarted;
         public readonly List<MineDanger> Danger = new();
         public readonly List<Structure> ReturnSites = new();
         public float RetryAt, Deadline, LastProgress, LastX, LastY;
@@ -255,6 +255,10 @@ public sealed partial class GameWorld
         return MatchSeconds < d.LastProgress + p.Blocked;
     }
 
+    // The extraction timer resets on every portion. Keep a continuous clock for the current stop.
+    public float? MiningAge(Unit truck) => IsMining(truck)
+        ? MatchSeconds - _jobs[truck.Id].Dispatch.MiningStarted : null;
+
     private void WorkMine(Unit truck, HarvestJob job, MiningSettings p, float dt)
     {
         var d = job.Dispatch;
@@ -274,6 +278,7 @@ public sealed partial class GameWorld
             {
                 if (d.Driving) truck.Stop();
                 d.Driving = false;
+                if (job.Phase != HarvestPhase.Mining) d.MiningStarted = MatchSeconds;
                 job.Phase = HarvestPhase.Mining;
                 job.Timer += dt;
                 if (job.Timer < p.Mine) return;

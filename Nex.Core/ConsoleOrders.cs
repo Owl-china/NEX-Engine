@@ -65,7 +65,7 @@ public sealed partial class GameWorld
         Math.Clamp(1-s.Hp/s.MaxHp,0,1)*RepairSeconds;
 
     public (int X,int Y)? ProductionExit(Structure s,string type) =>
-        FindDoorCell(s,UnitRules.Get(type)?.Naval==true);
+        FindDoorCell(ExitFactory(s,type),UnitRules.Get(type)?.Naval==true);
 
     public void ChronoPreview(Structure source,List<Unit> units) => CollectChronoUnits(source,units);
     public (float X,float Y) ChronoLanding(int index,float x,float y) => ChronoPoint(index,x,y);

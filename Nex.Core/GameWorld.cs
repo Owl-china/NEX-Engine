@@ -3630,7 +3630,11 @@ public sealed partial class GameWorld
 
             // 追击单位由 UpdateChasing 定期重算路线（那里会硬避让同伴），不参与地面交通调度；
             // 尤其不能把它们当成「卡住」而调用 Stop，否则会误清掉攻击指令
-            if (unit.State != UnitState.Moving)
+            if (unit.State != UnitState.Moving
+#if NEX_BETA
+                || unit.SeekingPost
+#endif
+                )
             {
                 state.Failures = 0;
                 state.Cooldown = 0;
@@ -4482,8 +4486,7 @@ public sealed partial class GameWorld
                     continue;
 
 #if NEX_BETA
-                if (_reservations.TryGetValue((sx, sy), out int taken) &&
-                    (taken > 1 || unit.SlotChanges != _slotChanges || unit.LastReservation != (sx, sy))) continue;
+                if (ReservedByOther(unit, (sx, sy))) continue;
 #else
                 if (HasInfantryAtSubCell(sx, sy) && (sx != ownX || sy != ownY))
                     continue;
@@ -4530,6 +4533,7 @@ public sealed partial class GameWorld
     private static (int X, int Y)? Reservation(Unit u)
     {
         if (u.IsDead || u.IsLoaded || u.HasJetpack) return null;
+        if (u.SeekingPost) return u.PostGoal is {} goal ? SubCell(goal.X, goal.Y) : null;
         if (u.State == UnitState.Moving) return SubCell(u.GoalX, u.GoalY);
         return u.IsTrafficMoving ? null : SubCell(u.X, u.Y);
     }
@@ -4605,13 +4609,13 @@ public sealed partial class GameWorld
         }
         if (!needsSpace) return;
         foreach (var u in Candidates(UnitWork.Infantry))
-            if (!u.IsVehicle && !u.IsDead && !u.IsLoaded && u.State == UnitState.Moving)
-                _infantrySlots.Add(SubCell(u.GoalX, u.GoalY));
+            if (!u.IsVehicle && (u.State == UnitState.Moving || u.SeekingPost) && Reservation(u) is {} goal)
+                _infantrySlots.Add(goal);
 
         foreach (var u in _waitingForSlot)
         {
             if (!u.NeedsInfantrySlot) continue;
-            var path = _infantryPathfinder.FindInfantryStop(u, _infantrySlots);
+            var path = _infantryPathfinder.FindInfantryStop(u, (x, y) => !_infantrySlots.Contains((x, y)));
             if (path is null) continue;
             _infantrySlots.Add(path[^1]);
             // 用八向步法入位，沿用地形和载具检查，不瞬移或挤开邻兵。
@@ -7600,6 +7604,9 @@ public sealed partial class GameWorld
                 continue;
 
             // 船只只能从水面出厂；飞机停在机场或航母的固定机位；其余单位从普通空地出厂
+#if NEX_BETA
+            if(structure!=null)structure=ExitFactory(structure,job.UnitType);
+#endif
             var naval = UnitRules.Get(job.UnitType)?.Naval == true;
             var aircraft = ProductCatalog.NeedsBerth(job.UnitType);
 
@@ -10272,7 +10279,7 @@ public sealed partial class GameWorld
                 Retire(UnitWork.Chase, i);
                 continue;
             }
-            if (unit.IsDead || unit.Target is null || unit.IsAirTarget)
+            if (unit.IsDead || unit.SeekingPost || unit.Target is null || unit.IsAirTarget)
 #else
         foreach (var unit in _units)
         {

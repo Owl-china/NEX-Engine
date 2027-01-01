@@ -133,6 +133,9 @@ public sealed class BattleRules
     public RuleRow Training { get; }
     internal RankSteps Promotions { get; }
     internal bool InfantryGuardLeash { get; }
+    internal bool InfantryExclusivePosts { get; }
+    internal float InfantryPostRetry { get; }
+    internal int InfantryPostSearch { get; }
     public RuleRow Service { get; }
     public RuleRow Field { get; }
     internal float GuardThreshold {get;}
@@ -184,6 +187,9 @@ public sealed class BattleRules
         Service=Row("NexService");
         Field=Row("NexCombat");
         InfantryGuardLeash=Field.Has("InfantryGuardLeash",true);
+        InfantryExclusivePosts=Field.Has("InfantryExclusivePosts",true);
+        InfantryPostRetry=(float)Field.Number("InfantryPostRetry",.35,.05,10);
+        InfantryPostSearch=(int)Field.Number("InfantryPostSearch",1024,1,65536);
         GuardThreshold=Field.Value("GuardMinimumRatio",.02f,0,100);
         ReturnFireThreshold=Field.Value("RetaliateMinimumRatio",.01f,0,100);
         Intel=Row("NexIntel");

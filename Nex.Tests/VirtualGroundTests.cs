@@ -42,6 +42,7 @@ internal static class VirtualGroundTests
         t.Check(key.SequenceEqual(Signature(new CliffArt())) && !key.SequenceEqual(Signature(null)) &&
             !key.SequenceEqual(Signature(settings with { Relief=80 })) &&
             !key.SequenceEqual(Signature(settings with { FieldModels=false })) &&
+            !key.SequenceEqual(Signature(settings with { SolidContours=false })) &&
             !key.SequenceEqual(Signature(settings with { Style='B' })),
             "按本局崖面参数分隔缓存，缺图回退与配置变化不会复用旧外观");
     }
@@ -95,6 +96,13 @@ internal static class VirtualGroundTests
                 disk.Read(key,dst,flags,true,faces:[null,restored]) &&
                 ledge.SequenceEqual(restored) && flags[0][17]==103,
                 "命中缓存时岩面优先级与地表一同还原，未带岩面数据的布局不可混用");
+            var surfaces=CliffPixels.Allocate(256,256,true);
+            surfaces[0]=6;surfaces[^1]=CliffPixels.Face;
+            var loaded=new byte[surfaces.Length];
+            disk.Write(key,src,mask,true,faces:[null,surfaces]);
+            t.Check(!disk.Read(key,dst,flags,true,faces:[null,restored]) &&
+                disk.Read(key,dst,flags,true,faces:[null,loaded]) && loaded.SequenceEqual(surfaces),
+                "高台层级与实体轮廓冷暖缓存一致，旧位图不能误命中");
             disk.Trim(0);
             t.Check(!disk.Read(key,dst,[],false),"常驻页磁盘预算独立淘汰");
         }

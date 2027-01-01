@@ -48,6 +48,8 @@ internal static class SnowTrackTests
         slope.Record(1,default,side,small);
         slope.Record(1,20*along,side,small,12);
         t.Check(slope.Count==a.Count&&slope.At(0).B==new Vector2(20,-12),"坡地按水平距离采样，落点贴合高程");
+        t.Check(slope.At(0).Lift==12 && Math.Abs(slope.At(4).Lift-2.4f)<.0001f,
+            "升坡前留下的车辙保留各段接地高度，不随当前车身升高");
         var turn=Vector2.Normalize(new Vector2(-1,1));
         a.Record(1,new(24,4),turn,small);
         t.Check(a.Count==6&&a.At(0).A==a.At(1).B&&a.At(0).SideA==a.At(1).SideB&&
@@ -67,6 +69,10 @@ internal static class SnowTrackTests
         var feet=new SnowImprints(setup);
         feet.Record(2,default,default,default);
         feet.Record(2,new(11,0),default,default);
+        var trail=new SnowImprints(setup);
+        trail.Record(2,default,default,default,15);
+        trail.Record(2,10*along,default,default,0);
+        t.Check(trail.At(0).Lift==0 && trail.At(1).Lift==7.5f,"步兵脚印独立保存坡上高度");
         t.Check(feet.Count==2&&feet.At(0).A==new Vector2(10,-setup.FootOffset)&&
             feet.At(1).A==new Vector2(5,setup.FootOffset)&&feet.At(0).Size==default,"左右脚按配置步距交替落圆点");
         for(int i=3;i<150;i++)feet.Record(2,new(i*5,0),default,default);

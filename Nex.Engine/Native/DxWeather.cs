@@ -94,7 +94,7 @@ namespace Nex.Engine.Native
         {
             Flush();
             // t2 is shared with the inland material. Rebind it after other scene passes.
-            if (effect == WeatherEffect.Fall)
+            if (effect is WeatherEffect.Fall or WeatherEffect.GroundAir)
                 _cmd.SetGraphicsRootDescriptorTable(5, _images[regionMap ?? id].View);
             else if (effect is WeatherEffect.Column or WeatherEffect.Canopy or WeatherEffect.Lens)
                 _cmd.SetGraphicsRootDescriptorTable(5, _windReady ? _windSurface!.View : _images[id].View);
@@ -916,7 +916,27 @@ namespace Nex.Engine.Native
                 float heat=kind==7 ? 1 : 0;
                 col=lerp(float3(1,.847,.586),float3(.98,.981,.891),water);
                 float glints=1-light.z*saturate((1-land.g)*(255.0/55.0));
-                opacity=water*glints*(.93*flares+.084*shimmer)*(.16+.88*low)
+                float reflection=glints*(.93*flares+.084*shimmer);
+                [branch] if(light.y>=1 && water>0) {
+                    // RG is weighted by water coverage just like land.g.
+                    // Normalize at the wet edge so broad white highlights do
+                    // not leak back through the dry side of a bilinear sample.
+                    float2 mask=sceneWind.SampleLevel(wrapLinear,
+                        clamp(cell,.5,medium.zw-.5)*medium.xy,0);
+                    float marine=saturate(mask.x/max(.001,land.g));
+                    float shoal=saturate(mask.y/max(.001,mask.x))*light.w;
+                    // Reuse the moving, world-locked slope and solar envelope.
+                    // Only overlapping short facets make a bright reflection.
+                    float2 drift=world-.17*shape.xy;
+                    float slope=reliefNoise(drift*float2(.049,.24)+float2(.67*band,.57*shimmer-.44*t));
+                    float facet=smoothstep(.835,.978,.63*shimmer+.37*micro);
+                    float peak=facet*facet*smoothstep(.31,.78,.68*slope+.32*micro);
+                    float ripple=smoothstep(.53,.91,slope)*shimmer;
+                    float broken=(.55+.09*heat)*peak+.027*ripple;
+                    float specular=broken*(light.y-1)*(1-.81*shoal)*water;
+                    reflection=lerp(reflection,specular,marine);
+                }
+                opacity=water*reflection*(.16+.88*low)
                     +(1-water)*(.029+heat*.062)*low;
                 opacity*=strength*sun;
             } else if(kind==8) {

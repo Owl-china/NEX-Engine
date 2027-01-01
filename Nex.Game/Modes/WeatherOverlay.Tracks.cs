@@ -1,6 +1,8 @@
 #if NEX_BETA
 using System;
 using System.Numerics;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Nex.Core;
 using Nex.Engine;
 using static Nex.Engine.SpriteRenderer;
@@ -51,8 +53,16 @@ internal sealed partial class WeatherOverlay
         return tracks??=new(style);
     }
 
-    private void DrawTracks(SpriteRenderer r,int width,int height)
+    private readonly List<Vector4> _trackSpans=new();
+    private readonly List<(int Index,int Level,Vector2 Point)> _trackBatch=new();
+
+    // Group visible imprints by contact level, never by the unit's current location.
+    // One stencil pass per occupied level, restricted to that batch's screen bounds.
+    internal void DrawTracks(SpriteRenderer r,int width,int height,List<(CliffPixels Page,float X,float Y)> faces)
     {
+        if(_surfaceWorld==null)return;
+        bool cliffs=false;
+        foreach(var face in faces)if(face.Page.Solid){cliffs=true;break;}
         var style=SnowTrackStyle.Active;
         if(_areas==null)Draw(_plainTracks,style.Cover(SnowTerrain,_cover));
         else foreach(var area in _areas)Draw(area.Tracks,style.Cover(area.Region.Climate==WeatherClimate.Snow,area.Soil.Cover));
@@ -63,12 +73,48 @@ internal sealed partial class WeatherOverlay
             var quality=GraphicsQuality.Active;
             bool rim=quality.SnowRims,detail=quality.SnowTread;
             float radius=style.FootRadius*_zoom;
+            _trackBatch.Clear();
+            int next=int.MaxValue;
+            float left=width,top=height,right=0,bottom=0;
             for(int i=0;i<tracks.Count;i++)
             {
                 ref readonly var mark=ref tracks.At(i);
                 var point=ProjectTrack(mark.A);
                 float margin=(mark.Size.Outer*.6f+style.Pitch+style.FootRadius)*_zoom;
                 if(point.X< -margin||point.X>width+margin||point.Y< -margin||point.Y>height+margin)continue;
+                if(!cliffs){Stamp(mark,point);continue;}
+                int level=(int)MathF.Floor(mark.Lift/SpanY);
+                next=Math.Min(next,level);
+                _trackBatch.Add((i,level,point));
+                left=Math.Min(left,point.X-margin);right=Math.Max(right,point.X+margin);
+                top=Math.Min(top,point.Y-margin);bottom=Math.Max(bottom,point.Y+margin);
+            }
+            while(next<int.MaxValue)
+            {
+                int level=next;
+                next=int.MaxValue;
+                _trackSpans.Clear();
+                foreach(var face in faces)
+                    if(face.Page.Solid)
+                        face.Page.Clip(_trackSpans,face.X,face.Y,_zoom,
+                            Math.Max(0,(int)MathF.Floor(left)),Math.Max(0,(int)MathF.Floor(top)),
+                            Math.Min(width,(int)MathF.Ceiling(right)),Math.Min(height,(int)MathF.Ceiling(bottom)),
+                            level,float.NegativeInfinity);
+                bool clip=_trackSpans.Count>0;
+                if(clip)r.BeginOcclusion(CollectionsMarshal.AsSpan(_trackSpans));
+                try
+                {
+                    foreach(var entry in _trackBatch)
+                    {
+                        if(entry.Level==level)Stamp(tracks.At(entry.Index),entry.Point);
+                        else if(entry.Level>level)next=Math.Min(next,entry.Level);
+                    }
+                }
+                finally {if(clip)r.EndOcclusion();}
+            }
+
+            void Stamp(in SnowImprints.Mark mark,Vector2 point)
+            {
                 float alpha=cover*tracks.Fade(mark.Born)*style.Opacity;
                 if(mark.Size==default)
                 {
@@ -76,7 +122,7 @@ internal sealed partial class WeatherOverlay
                     if(rim)r.FillGlow(point.X,point.Y+radius*.57f,radius*1.32f,radius*1.32f,.96f,.98f,1,alpha*.53f,12);
                     r.AddCircle(point.X,point.Y,radius,radius,.21f,.30f,.39f,alpha*.48f,16);
                     if(rim)r.FillGlow(point.X,point.Y-radius*.18f,radius,radius,.13f,.20f,.28f,alpha*.43f,12);
-                    continue;
+                    return;
                 }
                 TirePair(r,mark,point,ProjectTrack(mark.B),alpha,rim,detail);
             }

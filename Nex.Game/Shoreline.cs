@@ -508,10 +508,17 @@ internal sealed class Shoreline
         (byte)Math.Clamp(float.Lerp(from, to, amount), 0, 255);
 
     // 在场景物件绘制前烘焙湿沙、潮痕和沙粒。按缩放画布的像素中心反投影，避免重复写边。
+    // Adjacent cells must be distinguishable even after projection and downsampling.
+    // Only shore tiles carry a nonzero tag. A period of 255 exceeds the maximum
+    // same-level diamond overlap, with zero reserved for every other template.
+    internal static ushort Owner(int x,int y)=>(ushort)(1+(x%255)+255*(y%255));
+
     public void Bake(IsoTileSurface surface, int x, int y, int sx, int sy, float scale, bool snow)
     {
         var patch = Patch(x, y);
         if (patch == null) return;
+        var owners=surface.TileLabels;
+        ushort owner=Owner(x,y);
         var left = Math.Max(surface.OffsetX, (int)(sx * scale));
         var right = Math.Min(surface.OffsetX + surface.Width, (int)MathF.Ceiling((sx + 60) * scale));
         var top = Math.Max(surface.OffsetY, (int)(sy * scale));
@@ -521,15 +528,25 @@ internal sealed class Shoreline
         for (var px = left; px < right; px++)
         {
             var dx = ((px + 0.5f) / scale - sx - 30) / 60;
-            var dy = ((py + 0.5f) / scale - sy) / 30;
+            // The first TMP row is four pixels wide. Its centre lies at
+            // y+1 in continuous diamond coordinates, as in UrbanSurface.ParkBank.
+            var dy = ((py + 0.5f) / scale - sy + (owners==null?0:.5f)) / 30;
             var u = (dy + dx) * N;
             var v = (dy - dx) * N;
-            if (u < 0 || v < 0 || u >= N || v >= N) continue;
+            int pixel=(py-surface.OffsetY)*surface.Width+px-surface.OffsetX;
+            if(owners!=null)
+            {
+                if(owners[pixel]!=owner)continue;
+                // At reduced scale the centre may fall just outside the winning diamond.
+                u=Math.Clamp(u,0,MathF.BitDecrement((float)N));
+                v=Math.Clamp(v,0,MathF.BitDecrement((float)N));
+            }
+            else if (u < 0 || v < 0 || u >= N || v >= N) continue;
             var i = (int)v * (N+1) + (int)u;
             var dist = Bilinear(patch[i].Distance, patch[i+1].Distance,
                 patch[i+N+1].Distance, patch[i+N+2].Distance, u % 1, v % 1);
             if (dist < -1.08f) continue;
-            var k = (py - surface.OffsetY) * surface.Width + px - surface.OffsetX;
+            var k = pixel;
             if (surface.HeightBuffer[k] != _levels[y * _size + x] * 15) continue;
             k *= 4;
             var grain = Hash(px, py);

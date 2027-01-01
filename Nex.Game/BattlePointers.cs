@@ -15,7 +15,9 @@ internal enum BattlePointer
     Enter=89, NoEnter=99, Unload=110, NoUnload=119, Sell=129, NoSell=149,
     Repair=150, NoRepair=190, Disguise=199, Mind=209, Spy=224, SpyPower=229,
     Rally=269, Storm=279, Demolish=309, Nuke=319, Iron=346, Chrono=357,
-    Denied=384, NoRally=431
+    Denied=384, NoRally=431,
+    // 与下车共用原版部署帧，但不套用指挥台的载客箭头。
+    PrimaryExit=-1
 }
 
 internal enum RouteIntent { None, Plan, Escort, AttackMove, ForceMove }
@@ -33,8 +35,13 @@ internal static class PointerRules
             if (u.Owner==owner && GameWorld.CanGuard(u,target)) return true;
         return false;
     }
+    public static BattlePointer? Factory(SkillCatalog rules,GameWorld world,Structure? site) =>
+        rules.PrimaryExitCursor && site!=null && site==world.SelectedStructure &&
+        world.CanSetPrimaryExit(site) ? BattlePointer.PrimaryExit : null;
+
     public static int Frame(BattlePointer pointer, float seconds)
     {
+        if(pointer==BattlePointer.PrimaryExit)pointer=BattlePointer.Unload;
         int count = pointer switch
         {
             BattlePointer.Select => 13,
@@ -259,6 +266,8 @@ public sealed partial class Ra2Game
         if (_skillTarget == null && !force && Input.IsKeyDown(Key.Shift)) return select;
         if (!HasOwnSelectedUnits())
         {
+            if (!force && _skillTarget==null && !enemy &&
+                PointerRules.Factory(_skills,_world,building) is {} primary) return primary;
             if (!selectable && _world.SelectedStructure is {} factory && factory.Owner == PlayerOwner)
             {
                 if (BuildingCatalog.IsConstructionYard(factory.Type))

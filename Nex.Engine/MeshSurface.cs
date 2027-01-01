@@ -37,7 +37,7 @@ public sealed partial class MeshModel
 
     private float SurfaceLight(MeshPart part, int i0, int i1, int i2, float w0, float w1, float w2,
         float cos, float sin, Vector3 rgb, float strength, float fallback, float ao, float roughness, float metal,
-        SurfaceDepth? sunlight, float x, float y, float depth, ref Vector3 color, float unlit)
+        SurfaceDepth? sunlight, float x, float y, float depth, ref Vector3 color, float unlit, float gear)
     {
         if (!TryMappedNormal(part, i0, i1, i2, w0, w1, w2, rgb, strength,
             out var geom, out var p, out _)) return fallback;
@@ -55,7 +55,7 @@ public sealed partial class MeshModel
         if (Shading.NaturalLight)
         {
             if (unlit < 1f)
-                color = Vector3.Lerp(Daylight(Shading, color, n, key, visible, ao, roughness, metal),color,unlit);
+                color = Vector3.Lerp(Daylight(Shading, color, n, key, visible, ao, roughness, metal, gear),color,unlit);
             return 1f;
         }
         if (key <= 0f) return ambient;
@@ -101,7 +101,7 @@ public sealed partial class MeshModel
     // 方向帧烘焙使用固定的正交视线。天空补光随法线方向变化，直射沿用建筑主光。
     // GGX 分布使用 Smith 遮蔽，粗糙度下限和有限光源避免微小零件闪烁。
     internal static Vector3 Daylight(MeshShading light,Vector3 color,Vector3 normal,
-        float cosine,float visible,float ao,float roughness,float metal)
+        float cosine,float visible,float ao,float roughness,float metal,float gear=0f)
     {
         var albedo=SurfaceColor.Linear(color);
         float sky=Math.Clamp(normal.Z,-1f,1f);
@@ -113,6 +113,19 @@ public sealed partial class MeshModel
         float bounce=light.FillLight*light.FillLight*occlusion;
         var ambient=Vector3.Lerp(new Vector3(1.025f,.985f,.925f),new Vector3(.845f,.946f,1.088f),sky*.5f+.5f);
         var radiance=albedo*ambient*(bounce*(1f+sky*light.SkyContrast)*(1f-.46f*metal));
+
+        // 蒙版 B 标记靠近地面的行走机构。地表漫反射随入射光、朝向和遮蔽变化。
+        // 保留接缝，向阳面少补，补光不参与高光、轮廓、阴影或炮组深度计算。
+        if (gear > 0f && light.GearFill > 0f)
+        {
+            float incident = .80f * light.FillLight * light.FillLight
+                + .80f * light.KeyLight * light.KeyLight * MathF.Max(0f,light.Sun.Z);
+            float hemisphere = Math.Clamp(1f - .82f * sky, .18f, 1.20f);
+            float shade = 1f - .70f * cosine * visible;
+            float diffuse = gear * light.GearFill * incident * hemisphere * shade * occlusion
+                * (.55f + .45f * ao) * (1f - .34f * metal);
+            radiance += albedo * new Vector3(1.015f, .99f, .955f) * diffuse;
+        }
 
         // 金属表面反射环境，粗糙表面看到更宽、更暗的天空。
         float reflectedElevation=2f*nv*sky-ViewDirection.Z;

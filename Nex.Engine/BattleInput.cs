@@ -14,6 +14,19 @@ public sealed partial class InputState
     private readonly List<Edge> _edges = new(16);
     private Edge? _replaying;
 
+    // Non-consuming pointer boundary for menus. Coalesced WM_MOUSEMOVE can
+    // already be outside the pressed object by the time a frame is rendered.
+    public (int X,int Y)? PointerEdge(BattleButton button)
+    {
+        for(int i=_edges.Count-1;i>=0;i--)
+        {
+            var e=_edges[i];
+            if(e.Button==BattleButton.Cancel)break;
+            if(e.Button==button)return (e.X,e.Y);
+        }
+        return null;
+    }
+
     public bool BattleTextEnabled { get; set; }
     public int EventKey => _replaying?.KeyCode ?? 0;
     public int EventChord => _replaying is {} e ? Chord(e) : 0;

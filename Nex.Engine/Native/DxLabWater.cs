@@ -208,6 +208,14 @@ namespace Nex.Engine.Native
             // Transmitted light warms the submerged gravel. The bank itself stays
             // darker than the water line, particularly on the upstream side of a bend.
             float3 bottom=bed*(1-float3(.44,.32,.23)*wet)+float3(.023,.085,.096)*wet;
+            // Pure stream vertices carry sand coverage and fixed bed relief
+            // in R/G. Mixed ocean vertices retain their original RGB.
+            float sandWeight=(i.col.b<.001 && city<.5 && i.cap.b<.001) ? i.col.r : 0;
+            float sediment=(i.col.g-.502)*.29+.038*grain.x+.023*broad.y+.022*facet;
+            float3 shoalBed=lerp(float3(.34,.61,.56),float3(.685,.69,.52),
+                smoothstep(0,1,sandWeight))+sediment*float3(1,.93,.76);
+            bottom=lerp(bottom,shoalBed,sandWeight);
+            thru=lerp(thru,.78,sandWeight);
             float3 result=lerp(body,bottom,thru);
             float skyband=saturate(.47+.65*broad.y+.45*grain.y+.42*facet);
             float reflection=wet*strength*(.44+.56*deep)*(.63+.58*waves.w);

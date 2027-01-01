@@ -24,6 +24,36 @@ internal static class BattlePointerTests
         var off = new SkillCatalog("[BattlePointer]\nClickUnload=no\nSpyAppearance=no\nActionLineFrames=0");
         var on = new SkillCatalog("[BattlePointer]\nSpyAppearance=yes\nCopyFriendly=yes\nActionLineFrames=9");
         const int owner = Scenario.PlayerOwner;
+        var map=new GameWorld(40,40);
+        var first=map.PlaceStructure(BuildingCatalog.Barracks,owner,3,3,3,2,0)!;
+        var next=map.PlaceStructure(BuildingCatalog.Barracks,owner,12,3,3,2,0)!;
+        var enemyFactory=map.PlaceStructure(BuildingCatalog.Barracks,owner+1,23,3,3,2,0)!;
+        var unfinished=map.PlaceStructure(BuildingCatalog.Barracks,owner,3,16,3,2,0,complete:false)!;
+        var power=map.PlaceStructure(BuildingCatalog.PowerPlant,owner,14,16,2,2,0)!;
+        var quiet=new SkillCatalog("[BattlePointer]\nPrimaryExitCursor=no\nPrimaryExitSound=MenuClick\nPrimaryExitVolume=0");
+        t.Check(PointerRules.Factory(ini,map,first)==null,"未选中建筑保持普通选择指针");
+        map.SelectStructure(first);
+        t.Check(PointerRules.Factory(ini,map,first)==BattlePointer.PrimaryExit &&
+            PointerRules.Factory(ini,map,next)==null && PointerRules.Factory(quiet,map,first)==null,
+            "只有选中的可切换建筑显示主厂光标，指针提示可关闭");
+        t.Check(ini.PrimaryExitSound=="EVA_PrimaryBuildingSelected" && ini.PrimaryExitVolume>0 &&
+            quiet.PrimaryExitSound=="MenuClick" && quiet.PrimaryExitVolume==0,"主厂语音事件和音量可配置");
+        t.Check(map.SetPrimaryExit(first) && !map.SetPrimaryExit(first) &&
+            PointerRules.Factory(ini,map,first)==null,"当前主厂不重复触发指针或切换成功通知");
+        foreach(var site in new[]{enemyFactory,unfinished,power})
+        {
+            map.SelectStructure(site);
+            t.Check(PointerRules.Factory(ini,map,site)==null && !map.SetPrimaryExit(site),
+                "敌方、施工中或非生产建筑不能指定主厂 "+site.Id);
+        }
+        map.SelectStructure(next);
+        t.Check(PointerRules.Factory(ini,map,next)==BattlePointer.PrimaryExit && map.SetPrimaryExit(next)
+            && !first.PrimaryExit && next.PrimaryExit,"同类第二座兵营可以接替主厂");
+        t.Check(PointerRules.Frame(BattlePointer.PrimaryExit,0)==110 &&
+            PointerRules.Frame(BattlePointer.PrimaryExit,.56f)==118 &&
+            PointerRules.Frame(BattlePointer.PrimaryExit,.61f)==110 &&
+            PointerRules.ResolveFrame(BattlePointer.PrimaryExit,0,110,out _)==BattlePointer.Arrow,
+            "主厂使用部署九帧并正确回绕，缺帧回退到游戏箭头");
         var spy = new Unit(1,"spy",owner,2,2,3);
         spy.ConfigureInfiltrator(true);
         var foe = new Unit(2,"cons",owner+1,3,3,3);

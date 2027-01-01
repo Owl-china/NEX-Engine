@@ -80,6 +80,30 @@ internal sealed partial class OceanMesh
     WaterOptics optics=WaterOptics.For(null);
     SkirmishLandscape? basinMap;
 
+    // The daylight pass runs above the ocean mesh. Give it the same natural
+    // coastline and freshwater limits, even across a mixed estuary.
+    internal bool HasMarineLight => basinMap!=null && Laboratory==null && Floor!=null && Fresh?.Urban!=true;
+    internal float MarineShare(int x,int y)
+    {
+        if(!HasMarineLight || Floor!.KindAt(x,y)==Nex.Core.WaterKind.None)return 0;
+        var sky=MarineSky(x,y);
+        if(sky==Vector4.Zero)return 0;
+        var pools=basinMap!.BasinCorners(x,y);
+        float fresh=Fresh?.Get(x,y).Sample(.5f,.5f).W ?? 0;
+        return LakeWeight(sky,.5f,.5f)*(1-MathF.Max(fresh,LakeWeight(pools,.5f,.5f)));
+    }
+
+    // One RG pair per map texel. The GPU interpolates the two weights, not
+    // discrete water kinds. Bake the actual bed material, not a screen mask.
+    internal void WriteMarineLight(Span<byte> texel,int x,int y,byte coverage)
+    {
+        float marine=MarineShare(x,y);
+        if(marine<=0)return;
+        float sand=ShelfCover(Floor![x,y],x,y,OceanOptics.Config.ShelfRelief);
+        texel[0]=(byte)(coverage*marine+.5f);
+        texel[1]=(byte)(coverage*marine*sand+.5f);
+    }
+
     internal void SetWaterOptics(SkirmishLandscape? geography,string extension)
     {
         ReleaseProjectionCache();

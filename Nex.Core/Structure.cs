@@ -23,6 +23,9 @@ public sealed class Structure : IDamageable
     public string Type { get; }
 
     public int Owner { get; private set; }
+#if NEX_BETA
+    public bool PrimaryExit { get; internal set; }
+#endif
 
     /// <summary>
     /// 工程师进入敌方建筑后转移归属。集结点属于原主人，一并清掉；
@@ -33,6 +36,7 @@ public sealed class Structure : IDamageable
         Owner = owner;
         HasRally = false;
 #if NEX_BETA
+        PrimaryExit = false;
         LastAim = -100;
 #endif
         RallyX = 0f;

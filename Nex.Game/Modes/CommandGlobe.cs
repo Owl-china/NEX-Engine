@@ -43,6 +43,10 @@ internal sealed class CommandGlobe
         var world=Vector3.TransformNormal(new Vector3(u,v,Sqrt(1-d)),Matrix4x4.Transpose(Basis(lon,lat)));
         return new SurfacePick(world,lon,lat);
     }
+    // Also suppress the menu fill in the umbra. The silhouette remains opaque.
+    internal static float LunarBrightness(float day,Vector3 normal,OrbitalShadow shadow)=>
+        (16+239*day)*shadow.Transmission(normal);
+
     private static byte B(float f)=>(byte)Math.Clamp(f,0,255);
     private static uint Pack(float r,float g,float b,float a=255)=>
         (uint)B(r)|(uint)B(g)<<8|(uint)B(b)<<16|(uint)B(a)<<24;
@@ -100,7 +104,8 @@ internal sealed class CommandGlobe
     }
 
     internal void Draw(OpsCanvas g,float x,float y,float r,float lon,float lat,float time,
-        bool lunar=false,Vector3? sunlight=null,GlobeWindow window=default,float detail=0,Quaternion? attitude=null)
+        bool lunar=false,Vector3? sunlight=null,GlobeWindow window=default,float detail=0,Quaternion? attitude=null,
+        OrbitalShadow shadow=default)
     {
         float radius=r*g.S;
         if(radius<1||x+r<0||x-r>g.W||y+r<0||y-r>g.H)return;
@@ -111,7 +116,7 @@ internal sealed class CommandGlobe
         float coverage=config.CloudOpacity+(Min(config.CloudOpacity,config.CloseClouds)-config.CloudOpacity)*Sat(detail);
         var basis=attitude is {} q?Matrix4x4.CreateFromQuaternion(q):Basis(lon,lat);
         mesh.Project(x*g.S,y*g.S,radius,basis,viewport);
-        mesh.Illuminate(lunar,sun,coverage,detail);
+        mesh.Illuminate(lunar,sun,coverage,detail,shadow);
         if((lunar?moon.Value:earth.Value) is {} surface)mesh.Submit(g.R,surface);
         if(lunar)return;
         mesh.Decorate(g.R,cities.Value,coverage>0?clouds.Value:null,time*config.CloudDrift/360);
@@ -138,7 +143,7 @@ internal sealed class CommandGlobe
         private readonly uint[] light,polarLight,air,night,polarNight,vapor,polarVapor;
         private int count,flatCount,capCount,used;
         private (float X,float Y,float R,Matrix4x4 Basis,GlobeWindow Box) camera;
-        private (bool Lunar,Vector3 Sun,float Cloud,float Detail)? illumination;
+        private (bool Lunar,Vector3 Sun,float Cloud,float Detail,OrbitalShadow Shadow)? illumination;
         private float previousWind=float.NaN;
         internal Mesh(int columns)
         {
@@ -263,9 +268,9 @@ internal sealed class CommandGlobe
         }
 
         private static uint Opacity(uint rgb,float f)=>(rgb&0x00ffffff)|((uint)B(255*f)<<24);
-        internal void Illuminate(bool lunar,Vector3 sun,float opacity,float detail)
+        internal void Illuminate(bool lunar,Vector3 sun,float opacity,float detail,OrbitalShadow shadow)
         {
-            var key=(lunar,sun,opacity,detail);
+            var key=(lunar,sun,opacity,detail,shadow);
             if(illumination==key)return;
             illumination=key;
             for(int i=0;i<used;i++)
@@ -273,7 +278,7 @@ internal sealed class CommandGlobe
                 var n=normal[i];
                 float dot=Vector3.Dot(n,sun);
                 float day=Sqrt(Sat(dot*1.24f+.025f));
-                float l=lunar?16+239*day:23+232*day;
+                float l=lunar?LunarBrightness(day,n,shadow):23+232*day;
                 float t=weight[i];
                 light[i]=Pack(l,l,l);
                 polarLight[i]=Opacity(light[i],t);

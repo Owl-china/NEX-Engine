@@ -351,6 +351,19 @@ internal sealed partial class TemperateHd
                 }
                 bool stonesHere=species>=Sprig.Frost;
                 uint style=DressingSeed(i,j,1277);
+                // Break up the continuous row of tufts on the wet strand.
+                // Keep small groups of shingle without changing the seed sequence.
+                if(bank>0)
+                {
+                    float lake=source.snow ? Geography!.BankAt(x+.5f,baseY+.5f) : fresh;
+                    float strand=Smooth(0,.23f,bank)*Smooth(.25f,0,lake);
+                    if(Geography!.VolcanicSoil!=null)
+                        strand*=MeadowExtent(x+.5f,2*(baseY+.5f));
+                    float keep=stonesHere ? .12f+.37f*clump*clump : .02f+.06f*stand;
+                    float rank=((style>>22)&1023)/1024f;
+                    if(rank<strand*(1-keep))continue;
+                    alpha*=1-strand*(stonesHere?.20f:.53f);
+                }
                 float light=.84f+.24f*((style>>13)&255)/255f+.07f*z.Y;
                 if(stonesHere && source.snow)light=.95f+.071f*((style>>13)&255)/255f;
                 float pixelFade=stonesHere?.25f:.19f;

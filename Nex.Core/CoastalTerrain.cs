@@ -83,6 +83,7 @@ public sealed partial class WaterDepthMap
         ref var tile=ref _tiles[y*_width+x];
         int row=(int)MathF.Ceiling(tile.Depth(.5f,.5f))+1;
         tile=tile with {Kind=WaterKind.Beach,Pond=true,
+            Bed=tile.Bed==Seabed.Coral ? Seabed.Sand : tile.Bed,
             BeachRow=tile.OnBank?(byte)0:(byte)Math.Clamp(row,1,BeachWidth)};
         _pondSpeed=speed;
     }
@@ -322,7 +323,8 @@ public sealed partial class WaterDepthMap
             float g=Geology(x,y);
             if(d>1.7f && g<-.32f && CanPlaceReef(x,y))
             {
-                bool coral=MathF.Sin(.16f*x-.13f*y)>-.34f && TemperateShelf(x,y);
+                // Keep the existing obstruction and ship speed outside the living zone.
+                bool coral=t.Kind==WaterKind.Shallow && TemperateShelf(x,y);
                 t=t with {Bed=coral ? Seabed.Coral : Seabed.Reef};
             }
             else if(d>.85f && .63f*MathF.Cos(.21f*x-.31f*y)+.37f*MathF.Sin(.32f*x+.22f*y)>.08f

@@ -8,6 +8,21 @@ internal sealed partial class TemperateHd
 {
     public sealed partial class Chunk
     {
+        // Three cells inland moisture is .49. Vary the deposit by ground
+        // grain, thinning at trees and enclosed basins.
+        Vector3 DryStrand(Vector3 c,Vector3 sand,Vector4 z,Vector3 n,Vector4 site,float weight)
+        {
+            float grain=.48f*n.X+.36f*n.Y+.16f*n.Z;
+            float contour=.10f*z.X+.08f*z.Y+.047f*z.Z+.037f*grain;
+            float drift=Smooth(.40f,.75f,site.Y+contour*(1-site.X)-.14f*site.X);
+            float mask=weight*drift*Smooth(.39f,.55f,site.Y)*Smooth(.25f,0,site.Z)*(1-.68f*site.X)*(1-ice);
+            var cream=new Vector3(225,205,165)+new Vector3(14*grain+8*z.Z+5*n.Y);
+            if(!source.snow && mask>0)
+                cream=Mix(cream,new Vector3(232,201,151)+new Vector3(8*grain+4*z.Z),
+                    StrandMaterial.Strength);
+            return Mix(c,Mix(sand,cream,.66f),mask*.94f);
+        }
+
         // d is the original signed shoreline distance in cells. Irregular stripes
         // merge back into the neighbouring soil before the last registered cell.
         Vector3 Sediment(Vector3 c,Vector3 n,Vector4 z,Vector4 field,float d,float x,float y)
@@ -59,6 +74,26 @@ internal sealed partial class TemperateHd
                 float verge=Smooth(-1.22f,-.86f,d+ripple)*Smooth(-.01f,-.45f,d+ripple);
                 float live=Smooth(-.31f,.39f,.4f*z.Z+.31f*n.Y+.24f*n.X);
                 c=Mix(c,new Vector3(64,74,41)+new Vector3(noise*.75f),plants*verge*(.41f+.56f*live));
+            }
+            // Join dry sand and wet sediment without hiding shingle.
+            if(Geography!=null && lake<1 && ice<1)
+            {
+                float marine=Smooth(.25f,0,lake)*(1-ice);
+                if(Geography.VolcanicSoil!=null) marine*=MeadowExtent(x,y);
+                float limit=Smooth(-1.48f,-1.14f,d+.5f*ripple)*Smooth(.43f,.14f,d);
+                float damp=Smooth(-.88f,-.14f,d+ripple*.85f);
+                float line=Smooth(.064f,.009f,MathF.Abs(d+.68f+1.08f*ripple));
+                var sandTone=new Vector3(224,203,163)-new Vector3(65,55,38)*damp;
+                sandTone+=new Vector3(.83f*noise-5*line+7*z.X);
+                if(!source.snow && marine*limit>0 && StrandMaterial.Strength>0)
+                {
+                    float pore=StrandMaterial.Grain((int)MathF.Floor(x),(int)MathF.Floor(y*.5f));
+                    float swale=Smooth(-.60f,-.18f,d+.48f*ripple-.03f*pore);
+                    var clean=new Vector3(231,197,148)-new Vector3(62,55,37)*swale;
+                    clean+=new Vector3(8*pore+.25f*noise+3*z.X-2*line);
+                    sandTone=Mix(sandTone,clean,StrandMaterial.Strength);
+                }
+                c=Mix(c,sandTone,marine*limit*(.89f+.08f*fine));
             }
             float gravel=fringe*Smooth(.06f,.71f,z.Y+.34f*n.X)*(.18f+.20f*wet);
             if(gravel>.04f)c=ShingleStones(c,x,y,gravel,grains,wet);

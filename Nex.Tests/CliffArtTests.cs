@@ -179,6 +179,11 @@ internal static class CliffArtTests
             changed.Relief==79 && changed.Debris==67 && changed.Margins==110,"悬崖规则叠加、范围及坏值回退");
         t.Check(CliffArt.Choice("0",'B')=='0' && CliffArt.Choice(" A ",'C')=='A' &&
             CliffArt.Choice("Other",'D')=='D',"悬崖原版开关和单局选择");
+        var legacy=options.Apply(UnitRules.ParseSections("[CliffArt]\nSolidContours=0"));
+        t.Check(options.SolidContours && !legacy.SolidContours &&
+            !legacy.Apply(UnitRules.ParseSections("[CliffArt]\nSolidContours=abc")).SolidContours &&
+            legacy.Apply(UnitRules.ParseSections("[CliffArt]\nSolidContours=1")).SolidContours,
+            "实体轮廓默认开启，支持逐层关闭、无效值回退和重新开启");
         var q=GraphicsQuality.Resolve(QualityLevel.Ultra,0,1920,1080);
         string missing=Path.Combine(AppContext.BaseDirectory,"cliff-test-without-assets");
         CliffKit Kit(string name,char style='A')=>new(new CliffArt{Style=style},q,name,missing);
@@ -202,12 +207,15 @@ internal static class CliffArtTests
         t.Check(snow.Stone(CliffTag.Ice)==null && city.Stone(CliffTag.Wall)==null &&
             moon.Stone(CliffTag.Moon)==null,"悬崖纹理缺失时使用程序材质");
 
+        t.Check(new CliffTerrainRules().CliffSets.All(name=>CliffKit.Family(name)!=CliffTag.Skip) &&
+            city.Family("mramx")==city.Family("rampx") && Kit("des").Family("mram")==Kit("des").Family("ramp"),
+            "全部规则崖族及同形坡口可参与轮廓生成");
         CheckIceSheet(t,snow);
         CheckProjection(t,q,city);
         CheckTerraces(t,missing);
         const int x0=-37,y0=-23,w=68,h=44;
         bool intact=true;
-        byte[] Paint(CliffKit kit,CliffTag face,int x,int y,int width,int height,int f)
+        byte[] Paint(CliffKit kit,CliffTag face,int x,int y,int width,int height,int f,byte[]? faces=null)
         {
             const int pad=CliffKit.Border;
             int stride=width+2*pad;
@@ -223,6 +231,9 @@ internal static class CliffArtTests
                 int k=j*stride+i;
                 bool wall=wy>=cut && wy<cut+23+(wx/6)%2;
                 tags[k]=wx is 11 or 12 ? CliffTag.Skip : wall?face:CliffTag.Soil;
+                // A light vein and a material hole inside the vertical face.
+                if(faces!=null && wx is >=-15 and <=-7 && wy is >=-4 and <=-2 &&
+                    face is CliffTag.Rock or CliffTag.Ice)tags[k]=CliffTag.Soil;
                 if(face is CliffTag.Rock or CliffTag.Ice && wx is not (11 or 12))
                     relative[k]=(byte)(1+Math.Clamp(3*(cut+21-wy),0,CliffSurface.FaceRise));
                 src.ZBuffer[k]=(short)(wall?cut+60:wy);
@@ -239,7 +250,7 @@ internal static class CliffArtTests
             }
             var depth=(short[])src.ZBuffer.Clone();
             var levels=src.HeightBuffer.ToArray();
-            CliffSurface.Paint(src,tags,rgba,x,y,f,pad,kit,1,null,null,levels:relative);
+            CliffSurface.Paint(src,tags,rgba,x,y,f,pad,kit,1,null,null,levels:relative,faces:faces);
             intact &= depth.SequenceEqual(src.ZBuffer) && levels.SequenceEqual(src.HeightBuffer);
             for(int j=0;j<height*f;j++)
             for(int i=0;i<width*f;i++)
@@ -253,19 +264,34 @@ internal static class CliffArtTests
         }
         bool Continuous(CliffKit kit,CliffTag type,int f)
         {
-            var whole=Paint(kit,type,x0,y0,w,h,f);
+            byte[] outline=CliffPixels.Allocate(w,h,true);
+            var whole=Paint(kit,type,x0,y0,w,h,f,outline);
+            if(!outline.Contains(CliffPixels.Face))return false;
+            for(int j=0;j<h;j++)
+                if(outline[j*w+11-x0]!=0 || outline[j*w+12-x0]!=0)return false;
+            if(type is CliffTag.Rock or CliffTag.Ice && outline[(-3-y0)*w-10-x0]!=CliffPixels.Face)return false;
             if(!whole.Where((b,n)=>n%4==0).Any(v=>v!=112))return false;
             for(int a=0;a<2;a++)
             for(int b=0;b<2;b++)
             {
                 int x=a*w/2,y=b*h/2;
-                var part=Paint(kit,type,x0+x,y0+y,w/2,h/2,f);
+                var quadrant=CliffPixels.Allocate(w/2,h/2,true);
+                var part=Paint(kit,type,x0+x,y0+y,w/2,h/2,f,quadrant);
+                for(int j=0;j<h/2;j++)
+                    if(!quadrant.AsSpan(j*w/2,w/2).SequenceEqual(outline.AsSpan((y+j)*w+x,w/2)))return false;
+                var localHeight=CliffPixels.Heights(quadrant,w*h/4);
+                var wholeHeight=CliffPixels.Heights(outline,w*h);
+                for(int j=0;j<h/2;j++)
+                    if(!localHeight.Slice(j*w/2,w/2).SequenceEqual(wholeHeight.Slice((y+j)*w+x,w/2)))return false;
                 int stride=4*(w/2)*f;
                 for(int j=0;j<h*f/2;j++)
                     if(!part.AsSpan(j*stride,stride).SequenceEqual(
                         whole.AsSpan(4*((y*f+j)*w*f+x*f),stride)))return false;
             }
-            return whole.SequenceEqual(Paint(kit,type,x0,y0,w,h,f));
+            byte[] other=CliffPixels.Allocate(w,h,true);
+            Paint(kit,type,x0,y0,w,h,f==1?2:1,other);
+            if(!outline.SequenceEqual(other))return false;
+            return whole.SequenceEqual(Paint(kit,type,x0,y0,w,h,f,other));
         }
         for(int tier=1;tier<=5;tier++)
         {
@@ -280,6 +306,11 @@ internal static class CliffArtTests
         }
         t.Check(Continuous(snow,CliffTag.Ice,4) && Continuous(moon,CliffTag.Moon|CliffTag.Fissure,2),
             "冰川与月面边界拼缝和折返");
+        t.Check(Continuous(Kit("des"),CliffTag.Rock,1) &&
+            Continuous(snow,CliffTag.Ice|CliffTag.Fissure,1) &&
+            Continuous(Kit("tem"),CliffTag.Rock|CliffTag.Bank|CliffTag.Fissure,2) &&
+            Continuous(Kit("tem"),CliffTag.Rock|CliffTag.Bank|CliffTag.Cascade,1),
+            "沙漠、冰裂隙、洞岸和瀑布岩岸的实体轮廓跨页且不依赖采样级别");
         foreach(int tier in new[]{1,5})
         {
             var quality=GraphicsQuality.Resolve((QualityLevel)tier,0,1920,1080);

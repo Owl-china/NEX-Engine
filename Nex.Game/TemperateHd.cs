@@ -221,6 +221,7 @@ internal sealed partial class TemperateHd
             if(incline!=null) Array.Clear(incline);
             Array.Fill(src.ZBuffer,short.MinValue);
             Array.Clear(src.HeightBuffer);
+            if(src.TileLabels!=null)Array.Clear(src.TileLabels);
             Array.Clear(land);Array.Clear(detail);
             Array.Clear(slopeShade);Array.Clear(rock);
             hasCliffs=false;
@@ -263,11 +264,13 @@ internal sealed partial class TemperateHd
         {
             family=family.ToLowerInvariant();
             x-=left;y-=top;
-            src.DrawTile(tmp,sub,x,y,gridDepth,level,pal);
+            var cliffKind=Cliffs?.Family(family)??CliffTag.Skip;
+            ushort label=FaceBits!=null && cliffKind!=CliffTag.Skip && Cliffs!.Settings.SolidContours && sub<tmp.Images.Count
+                ? CliffSurface.Label(cliffKind,level,tmp,sub) : (ushort)0;
+            src.DrawLabeledTile(tmp,sub,x,y,gridDepth,level,pal,label);
             var feature=source.detailSet==null ? Feature.None : Category(family);
             hasDirt |= RoadSurvey.Dirt(family);
             hasWays |= feature==Feature.Asphalt || hasDirt;
-            var cliffKind=Cliffs?.Family(family)??CliffTag.Skip;
             if(cliffKind is CliffTag.Rock or CliffTag.Ice)cliffZ??=new byte[w*h];
             if(cliffKind!=CliffTag.Skip)cliffTags??=new CliffTag[w*h];
             // 雪崖和坡道沿用同一套积雪顶面判定，避免旧图亮雪在平地上形成方块。
@@ -667,6 +670,9 @@ internal sealed partial class TemperateHd
             bool dress=hasDressing && fourth && !hasRelief;
             if(dress) PrepareDressing();
             int width=(w-2*Pad)*factor,height=(h-2*Pad)*factor,tw=512*factor;
+            var pasture=fourth && lab==null && (zones!=null || source.Climate=="tem") ? Pasture.At(factor) : null;
+            var tuftMasks=pasture==null ? null : Pasture.TuftsAt(factor);
+            var meadowSource=(zones?.Meadow ?? source).detailSet;
             // 每条像素分支都覆盖 RGBA 四个通道，不依赖旧缓冲中的值。
             var rgba=output ?? new byte[width*height*4];
             if (rgba.Length != width*height*4) throw new ArgumentException(nameof(output));
@@ -780,6 +786,18 @@ internal sealed partial class TemperateHd
                         wobble+=.08f*zone.Z+.045f*n.X;
                     }
                     Vector3 color=Tex(0,t);
+                    var site=climateField!=null ? Sample(climateField,p-bandBase,fx,fy) : default;
+                    float bank = shore==null ? 0f : Sample(shore,p,fx,fy).W;
+                    float soilExposure=0, strandExposure=0, turfCover=0;
+                    if(fourth && lab==null && rock[k]==0 && d.Z<.02f && d.X<.16f &&
+                        (features==null || features[k]==Feature.None))
+                    {
+                        strandExposure=Smooth(.16f,.01f,d.X);
+                        if(zones!=null)strandExposure*=MeadowExtent((X+.5f)/factor,2*(Y+.5f)/factor);
+                        soilExposure=strandExposure*Smooth(-.94f,-1.53f,d.Z);
+                        if(pasture!=null && soilExposure>0)turfCover=TurfCover(a,d.Z,bank);
+                        if(soilExposure>0)a=BrokenCover(a,zone,n,soilExposure);
+                    }
                     // Capture the same projected weights as the resident 1x page.
                     // Raw TMP pixels, roads and cliffs have no soil contribution.
                     if(control!=null && (i&3)==2 && (j&3)==2 && rock[k]==0 &&
@@ -848,9 +866,17 @@ internal sealed partial class TemperateHd
                         color=EcoSurface(color,Sample(land,p,fx,fy),d,a,t,n.X,ecology.Strength);
                     if(fourth)
                         color=Soil(color,zone,n,a,profile)*(1+.043f*n.Z+.034f*n.X);
-                    var site=climateField!=null ? Sample(climateField,p-bandBase,fx,fy) : default;
                     if(fourth && lab==null && d.Z<.02f && rock[k]==0)
                         color=OpenGround(color,a,zone,n,site);
+                    if(soilExposure>0)color=Mix(color,SurfaceTones(color,a,zone,n,site),soilExposure);
+                    if(turfCover>0)
+                    {
+                        float cover=turfCover*soilExposure;
+                        color=PastureColor(color,pasture!,t,cover);
+                        if(tuftMasks!=null)color=TuftColor(color,meadowSource!,tuftMasks,cover);
+                    }
+                    if(strandExposure>0 && site.Y>.39f && site.Z<1)
+                        color=DryStrand(color,Tex(3,t),zone,n,site,strandExposure);
                     if(source.desert && ecology?.VolcanicSoil is {} ash)
                     {
                         var vent=FrontierMap.Volcano;
@@ -903,7 +929,6 @@ internal sealed partial class TemperateHd
                         color+=zone.Y*(source.snow?new Vector3(4,1,-3):new Vector3(6,2,-2));
                     }
                     color*=1f+slopeShade[k];
-                    float bank = shore==null ? 0f : Sample(shore,p,fx,fy).W;
                     if(d.Z>-1.32f || bank>.015f){
                         // 这里只有陆地和水下砾床。水色与泡沫由 OceanMesh 逐帧绘制。
                         float z=shore==null ? r.Z/Math.Max(.01f,r.W) : 2.15f*bank-.98f+.48f*wobble;
@@ -970,7 +995,7 @@ internal sealed partial class TemperateHd
                     if(!Face(k)) labels[k]=SoilAt(k) && detail[k].Z< -1.4f ? CliffTag.Soil : CliffTag.Skip;
                     if(cliffZ!=null && (labels[k]==CliffTag.Skip || depth[k]!=src.ZBuffer[k]))cliffZ[k]=0;
                 }
-                CliffSurface.Paint(src,labels,rgba,left+Pad,top+Pad,factor,Pad,kit,_castOpacity,Mountains,lab,levels:cliffZ,cover:CliffCover,generated:GeneratedRelief,faces:FaceBits);
+                CliffSurface.Paint(src,labels,rgba,left+Pad,top+Pad,factor,Pad,kit,_castOpacity,Mountains,lab,levels:cliffZ,cover:CliffCover,generated:GeneratedRelief,faces:FaceBits,slopeLift:slopeLift);
             }
             else if(cliffs)
             {

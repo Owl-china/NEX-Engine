@@ -290,6 +290,34 @@ internal static class MeshUnitProfileTests
         t.Check(Enumerable.Range(0,untouched.Pixels.Length/4).Any(i=>untouched.Pixels[4*i+3]==255 &&
             untouched.Pixels[4*i]==77 && untouched.Pixels[4*i+1]==143 && untouched.Pixels[4*i+2]==208),
             "自然光的绿色自发光区域保留原始颜色");
+        var fill=MeshUnitProfile.Parse(IniFile.ParseText(
+            "[Mesh]\nNaturalLight=yes\nSurfaceMap=yes\nBuildingLight=yes\nGearFill=0.42\nNormalStrength=1"));
+        DecodedImage GearMask(byte r,byte g,byte b)=>new(1,1,new byte[]{r,g,b,255});
+        var gear=fill.Shading(Vector3.UnitZ,GearMask(0,0,255),surface:bright);
+        var flatGear=gear with{GearFill=0};
+        t.Check(gear.Mask.HasValue && gear.GearFill==.42f && day.GearFill==0 && !fill.TeamMask && !fill.UnlitMask,
+            "蓝通道可独立使用，默认不启用行走机构补光");
+        t.Check(new[]{"-0.01","1.1","NaN","bad"}.All(v=>MeshUnitProfile.Parse(IniFile.ParseText("[Mesh]\nGearFill="+v)).GearFill==0),
+            "行走机构补光无效或越界时禁用");
+        var plainGear=Sample(flatGear);var filledGear=Sample(gear);
+        t.Check(filledGear.Pixels.Where((_,i)=>i%4!=3).Sum(x=>(int)x)>plainGear.Pixels.Where((_,i)=>i%4!=3).Sum(x=>(int)x),
+            "蓝通道有效时增加行走机构受光");
+        t.Check(filledGear.Pixels.Where((_,i)=>i%4==3).SequenceEqual(plainGear.Pixels.Where((_,i)=>i%4==3)),
+            "局部补光不改变透明度");
+        t.Check(new[]{GearMask(0,0,0),GearMask(255,0,255),GearMask(0,255,255)}.All(m=>
+            Sample(gear with{Mask=m}).Pixels.SequenceEqual(plainGear.Pixels)),"未标记区域、阵营色与免光件不额外补光");
+        t.Check(Sample(gear with{Mask=null}).Pixels.SequenceEqual(plainGear.Pixels) &&
+            fill.Shading(lamp,surface:bright).GearFill==0 && fill.Shading(lamp,GearMask(0,0,255)).GearFill==0,
+            "缺少蓝蒙版或 ORM 沿用原受光");
+        Vector3 Bounce(Vector3 n,float occlusion,float mask,MeshShading lampProfile)
+            => MeshModel.Daylight(lampProfile,new Vector3(.3f),n,0,1,occlusion,.8f,.25f,mask);
+        float Lift(Vector3 n,float occlusion)=>Bounce(n,occlusion,1,gear).Length()-Bounce(n,occlusion,0,gear).Length();
+        t.Check(Lift(Vector3.UnitX,1)>Lift(Vector3.UnitZ,1) && Lift(Vector3.UnitX,.1f)<Lift(Vector3.UnitX,1),
+            "侧面比顶面多接收地表反光，接缝保持遮蔽");
+        t.Check(Bounce(Vector3.UnitX,1,1,gear with{KeyLight=0,FillLight=0})==Vector3.Zero,
+            "关掉主光和补光时轮组不会自发光");
+        t.Check(Sample(gear with{NaturalLight=false}).Pixels.SequenceEqual(Sample(flatGear with{NaturalLight=false}).Pixels),
+            "旧受光不受蓝色通道影响");
         var fallback=calibrated.Shading(lamp);
         t.Check(Sample(fallback).Pixels.SequenceEqual(Sample(fallback with{NaturalLight=false}).Pixels),
             "自然光缺少 ORM 时回退相同底色和法线");

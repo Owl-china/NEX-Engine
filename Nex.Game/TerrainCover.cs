@@ -112,7 +112,7 @@ public sealed partial class Ra2Game
         TerrainCover.Ridge Profile, CalderaLandscape? Caldera);
     private readonly List<VisibleRidge> _ridges = new();
     private readonly List<Vector4> _terrainSpans = new();
-    private readonly Dictionary<int,List<(int Depth,int Level)>> _rockColumns = new();
+    private readonly Dictionary<int,List<(int Depth,int Level,bool Contoured)>> _rockColumns = new();
     private byte[]? _indexedLevels;
     private float _terrainX,_terrainY;
     private int[] _cliffTop = [];
@@ -146,7 +146,12 @@ public sealed partial class Ra2Game
             if (h<=0 || _world.TerrainAt(x,y)!=TerrainType.Rock || CellSurface(x,y).Mask!=0) continue;
             if (!_rockColumns.TryGetValue(x-y,out var list))
                 _rockColumns.Add(x-y,list=new());
-            list.Add((x+y,h));
+            // Only replace the coarse lip for a cell registered by this map's cliff renderer.
+            bool contoured=_temperateView?.Contoured(x,y)==true;
+            if(MixedGround && !contoured)
+                foreach(var view in _groundViews)
+                    if(view?.Contoured(x,y)==true){contoured=true;break;}
+            list.Add((x+y,h,contoured));
         }
         foreach (var list in _rockColumns.Values)
             list.Sort(static (a,b)=>a.Depth.CompareTo(b.Depth));
@@ -171,7 +176,7 @@ public sealed partial class Ra2Game
         _terrainSpans.Add(new(x,y,w,h));
     }
 
-    private void CliffSpans(float x,float y,float ground,int left,int right,int top,int bottom)
+    private void CliffSpans(float x,float y,float ground,int left,int right,int top,int bottom,bool contours)
     {
         if (_rockColumns.Count==0 || ground>=_maxTileLevel) return;
         float z=Zoom, unit=x+y, step=30*z;
@@ -192,9 +197,9 @@ public sealed partial class Ra2Game
             }
             for(int k=first;k<edges.Count;k++)
             {
-                var (depth,height)=edges[k];
+                var (depth,height,contoured)=edges[k];
                 if(depth>=limit+_maxTileLevel)break;
-                if (height<=ground || depth-height>=limit)continue;
+                if (height<=ground || depth-height>=limit || (contours && contoured))continue;
                 if (tops.IsEmpty)
                 {
                     if (_cliffTop.Length < right-left) _cliffTop = new int[Width];
@@ -236,11 +241,12 @@ public sealed partial class Ra2Game
         }
         if (right<=left || bottom<=top)return false;
         _terrainSpans.Clear();
-        // 实际岩面在所有地面物件之上，包含越出格边的崖脚。旧纵深裁切仍负责崖后及山脊。
-        if(actor is not Unit { IsAirborne:true } and not Unit { ExternallyLifted:true })
+        // 地面物件共用岩壁与台面轮廓。保留未登记地形、旧样式和空中物件的原有纵深判断。
+        bool grounded=actor is not Unit { IsAirborne:true } and not Unit { ExternallyLifted:true };
+        if(grounded)
             foreach(var face in _visibleFaces)
-                face.Page.Clip(_terrainSpans,face.X,face.Y,z,left,top,right,bottom);
-        CliffSpans(x,y,ground,left,right,top,bottom);
+                face.Page.Clip(_terrainSpans,face.X,face.Y,z,left,top,right,bottom,ground,_terrainY+15*z*(x+y),unit:actor is Unit);
+        CliffSpans(x,y,ground,left,right,top,bottom,grounded);
         foreach(var ridge in _ridges)
         {
             float d=(x+y-ridge.Depth)*15;

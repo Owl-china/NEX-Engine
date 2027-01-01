@@ -58,7 +58,7 @@ internal sealed partial class TemperateView
     }
     private static float Clamp01(float v)=>Math.Clamp(v,0,1);
 
-    private void PaintCurtains(byte[] output,int left,int top,int factor)
+    private void PaintCurtains(byte[]? output,int left,int top,int factor,byte[]? faces)
     {
         static float Smooth(float a,float b,float v)
         {
@@ -76,7 +76,7 @@ internal sealed partial class TemperateView
             for(int i=l*factor;i<r*factor;i++)
             {
                 int p=(j*W*factor+i)*4;
-                if(output[p+3]==0)continue;
+                if(output!=null && output[p+3]==0)continue;
                 float x=left+(i+.5f)/factor,y=top+(j+.5f)/factor;
                 float v=y-cy-(x-cx)*pitch;
                 float progress=Clamp01((v+13)/(drop+26));
@@ -93,7 +93,8 @@ internal sealed partial class TemperateView
                 float cover=run*Smooth(width+3.5f,width-2.5f,Abs(u)+stria);
                 float pool=(v-drop-13)/10.5f,side=u/(span+4.5f);
                 float splash=Smooth(2.2f,.24f,side*side+pool*pool-.78f*foam-.24f*glint);
-                if(cover+splash<.001f)continue;
+                if(faces!=null && (cover>=.5f || splash>=.5f))faces[j*W+i]=0;
+                if(output==null || cover+splash<.001f)continue;
                 cover*=.38f+.62f*Smooth(-.65f,.24f,stria*.47f+wave*.71f+drag*.35f+.28f);
                 float jets=Smooth(-.56f,.77f,.88f*stria+.56f*drag+.19f*glint);
                 float crest=Smooth(8,-1,Abs(v+10)+1.5f*foam);

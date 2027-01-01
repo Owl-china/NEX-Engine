@@ -155,7 +155,7 @@ internal sealed class Library
     {
         var item=JsonSerializer.Deserialize<Preset>(File.ReadAllText(path),JsonOpts)??throw new InvalidDataException("无法识别预设");
         if(string.IsNullOrWhiteSpace(item.Name)||item.Name.Length>64||item.Sun is {Length:not 3}||
-            item.Direct is <0 or >2||item.Normal is <0 or >2||new[]{item.Gloss,item.Fill,item.Contrast,item.Occlusion,item.Shade,item.Length}.Any(x=>x<0||x>1||!float.IsFinite(x)))throw new InvalidDataException("预设数据超出引擎范围。");
+            item.Direct is <0 or >2||item.Normal is <0 or >2||new[]{item.GearFill,item.Gloss,item.Fill,item.Contrast,item.Occlusion,item.Shade,item.Length}.Any(x=>x<0||x>1||!float.IsFinite(x)))throw new InvalidDataException("预设数据超出引擎范围。");
         if(item.Sun is {} v && !(System.Numerics.Vector3.Normalize(new(v[0],v[1],v[2])).Z>=.32f))throw new InvalidDataException("预设光源角度超出引擎范围。");
         return item;
     }

@@ -24,6 +24,12 @@ internal sealed class CampaignRoutes
     private readonly string[] codes;
     private readonly List<Group> groups=new();
     internal IReadOnlyList<Group> Groups=>groups;
+    internal bool Available(Chapter chapter,Faction? side=null)
+    {
+        for(int i=0;i<chapters.Length;i++)
+            if(chapters[i]==chapter&&(side==null||sides[i]==null||sides[i]==side))return true;
+        return false;
+    }
     internal Faction? Side(int id)=>sides[id];
 
     internal static Faction? Resolve(ConsoleProfile profile,string key)

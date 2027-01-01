@@ -32,87 +32,36 @@ internal readonly record struct DeploymentLayout(float W,float H,bool Campaign,f
     internal Cell Row(int i)=>new(Left,RowY+i*71,302,71);
     internal Cell Page(bool next)=>new(next?272:56,RowY+435,88,39);
 
-    internal Cell Side(int i)=>new(Directory.X,Directory.Y+i*84,Directory.W,76);
-    internal CampaignLanes Routes(IReadOnlyList<CampaignRoutes.Group> chapters)=>new(this,chapters);
-
-    // One left-to-right run per row. Read chapter sizes from the same routes
-    // that drive input, so that a side without training uses all the space.
-    internal readonly struct CampaignLanes
+    internal Cell Edition(int i,int count=3)=>new(Directory.X+i*Directory.W/count,Directory.Y,Directory.W/count,42);
+    internal Cell Side(int i)=>new(Directory.X+i*129,Directory.Y+50,123,58);
+    internal Cell RowsArea=>new(Directory.X,Directory.Y+120,Directory.W,476);
+    internal Cell Overview=>new(Directory.X,Directory.Y+606,76,46);
+    internal Cell Timeline=>new(Directory.X+78,Directory.Y+606,120,46);
+    internal Cell Segment(int i,int count)=>new(Timeline.X+i*Timeline.W/count,Timeline.Y,Timeline.W/count,Timeline.H);
+    internal static float CompactHeight(int count)=>Math.Min(52,476f/count);
+    internal Cell CompactRow(int i,int count)
     {
-        private readonly Cell area;
-        private readonly IReadOnlyList<CampaignRoutes.Group> chapters;
-        private readonly float header,gap,pitch,gutter;
-        private const int Columns=4;
-        private static int Rows(int count)=>(count+Columns-1)/Columns;
-
-        internal CampaignLanes(DeploymentLayout layout,IReadOnlyList<CampaignRoutes.Group> chapters)
-        {
-            this.chapters=chapters;
-            var box=layout.Directory;
-            float y=layout.Side(1).Y+layout.Side(1).H+15;
-            area=new(box.X,y,box.W,layout.RouteCaption.Y-13-y);
-            int rows=0;
-            for(int i=0;i<chapters.Count;i++)rows+=Rows(chapters[i].Count);
-            int n=chapters.Count;
-            header=n<=2?39:n==3?33:28;
-            gap=n<=2?26:n==3?18:9;
-            pitch=Math.Min(60,(area.H-n*header-Math.Max(0,n-1)*gap+6)/Math.Max(1,rows));
-            gutter=Math.Min(6,pitch*.18f);
-        }
-
-        internal Cell Chapter(int i)
-        {
-            float top=area.Y;
-            for(int k=0;k<i;k++)top+=header+Rows(chapters[k].Count)*pitch+gap;
-            return new(area.X,top,area.W,header);
-        }
-
-        internal Cell Slot(int group,int number)
-        {
-            var title=Chapter(group);
-            int row=number/Columns,col=number%Columns;
-            int span=Math.Min(Columns,chapters[group].Count-row*Columns);
-            float width=title.W/span;
-            return new(title.X+width*col,title.Y+header+row*pitch,width,pitch-gutter);
-        }
-
-        internal static float Tip(Cell cell)=>Math.Min(8,cell.H*.21f);
-        internal int Hit(OpsCanvas g)
-        {
-            if(!area.Hit(g))return -1;
-            for(int k=0;k<chapters.Count;k++)
-            {
-                var section=chapters[k];
-                for(int j=0;j<section.Count;j++)
-                {
-                    var cell=Slot(k,j);
-                    float v=(g.Y-cell.Y)/cell.H;
-                    if(v<0||v>=1)continue;
-                    // Hit half the gap on either side, following the actual sloping edges.
-                    float inset=Tip(cell)*(.5f-Math.Abs(2*v-1));
-                    float left=cell.X+(First(j)?0:inset);
-                    float right=cell.X+cell.W+(Last(j,section.Count)?0:inset);
-                    if(g.X>=left&&g.X<right)return section.Start+j;
-                }
-            }
-            return -1;
-        }
-
-        internal static bool First(int j)=>j%Columns==0;
-        internal static bool Last(int j,int count)=>j==count-1||First(j+1);
+        float h=CompactHeight(count);
+        return new(RowsArea.X,RowsArea.Y+h*i,RowsArea.W,h);
     }
-    internal Cell Step(bool next)=>new(Directory.X+(next?210:0),Directory.Y+582,42,60);
-    internal Cell RouteCaption=>new(Directory.X+43,Directory.Y+580,166,66);
     internal float Right=>Brief.X+(Campaign?17:28);
     internal float Inner=>Campaign?Brief.W-34:317;
     private float Top=>Campaign?Brief.Y:H*.5f-297;
-    internal Cell Preview=>new(Right,Top+17,Inner,248);
-    internal float TitleY=>Top+279;
-    internal Cell Narrative=>new(Right,Top+359,Inner,198);
-    internal Cell Tab(int i)=>new(Right+76*i,Narrative.Y,72,33);
+    internal Cell Hero=>new(Brief.X,Top,Brief.W,226);
+    internal Cell Preview=>Campaign?new(Brief.X,Top,Brief.W,181):new(Right,Top+17,Inner,248);
+    internal float TitleY=>Top+(Campaign?182:279);
+    internal Cell PhotoButton(int i,int count)=>new(Right+Inner-28-(count-i)*24,TitleY+1,24,36);
+    internal Cell PhotoPause=>new(Right+Inner-27,TitleY+1,27,36);
+    internal Cell Narrative=>new(Right,Top+226,Inner,238);
+    internal Cell Tab(int i)=>new(Right+59*i,Narrative.Y,46,36);
+    internal Cell Atlas=>new(Right,Top+466,Inner,74);
+    internal Cell Miniature=>new(Right+1,Atlas.Y+7,54,60);
+    internal Cell Chart=>new(Right+4,Top+69,Inner-8,420);
+    internal Cell Dismiss=>new(Right+Inner-42,Top+10,42,42);
+    internal Cell Legend(int i,int count)=>new(Right+Inner*i/count,Top+502,Inner/count,39);
     internal Cell TextPage(bool next)=>new(Right+(next?Inner-34:Inner-127),Narrative.Y,34,33);
     internal Cell Faction(int i)=>new(Right+i*160,Top+370,156,44);
-    internal Cell Difficulty(int i)=>Campaign?new(Right+54+i*71,Top+571,67,40):new(Right+i*80,Top+458,77,44);
+    internal Cell Difficulty(int i)=>Campaign?new(Right+42+i*74,Top+552,70,39):new(Right+i*80,Top+458,77,44);
     internal Cell Deploy=>new(Right,Top+(Campaign?630:545),Inner,54);
 }
 #endif
