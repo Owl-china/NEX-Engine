@@ -128,7 +128,7 @@ internal sealed partial class OceanMesh
         => SandColumn(water,depth,density,ridge,grains,light,bars,0);
 
     private static uint SandColumn(uint water,float depth,float density,float ridge,
-        float grains,float light,float bars,float cold)
+        float grains,float light,float bars,float cold,float window=0)
     {
         // A submerged sand crest stays anchored to the bed. Its relief
         // disappears before the reflected sky and moving caustics do.
@@ -141,6 +141,17 @@ internal sealed partial class OceanMesh
         float r=203-85*wet-75*outer+irradiance;
         float g=185-20*wet-49*outer+irradiance*.94f;
         float b=151-19*wet-25*outer+irradiance*.78f;
+        // A warm waterline transitions through a desaturated sand apron into
+        // green water. The static bar relief changes the optical path only.
+        if(window>0)
+        {
+            float cover=Smooth((column-.05f)*.46f);
+            float jade=Smooth((column-1.4f)*.28f);
+            float basin=cover*(1-jade);
+            r+=window*(5-11*cover-24*jade+4*bars);
+            g+=window*(4-8*cover-12*jade-5*basin);
+            b+=window*(-3+5*cover+6*jade-6*basin);
+        }
         // Cool the sediment alone. As coverage falls to zero the water must
         // match its neighbouring open-water vertex exactly, even in snow.
         if(cold>0)

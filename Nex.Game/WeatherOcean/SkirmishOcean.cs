@@ -113,6 +113,7 @@ internal sealed partial class OceanMesh
     {
         // Follow the linked ground atlases even on maps without a PolarSea.
         internal readonly int? SnowEdge=snowEdge;
+        internal readonly float Lagoon=climate=="tem" && snowEdge==null ? OceanOptics.Config.LagoonLight : 0;
         internal readonly bool Optics=SkirmishOceanLayout.UseOptics(GraphicsQuality.Active);
         internal readonly Dictionary<int,(Texture Image,bool UseDepth)> Art=new();
         internal readonly List<SkirmishOceanLayout.Site> Sites=new();

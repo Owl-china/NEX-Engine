@@ -136,17 +136,26 @@ internal sealed partial class OceanMesh
         }
     }
 
+    private float _lagoon;
     private void UploadPatterns()
     {
         UploadSeabed();
         SelectFoamPattern(_surf.Lace);
+        float lagoon=basinMap!=null ? _matchSea?.Lagoon ?? 0 : 0;
+        if(lagoon!=_lagoon)
+        {
+            _lagoon=lagoon;
+            _shortWaves?.Dispose(); _shortWaves=null;
+            _surfaceMap?.Dispose(); _surfaceMap=null;
+        }
         bool combined = Laboratory is {Style.Stage: > 0} || Laboratory==null && Fresh!=null;
         if (_shortWaves != null && _spindrift != null && (!combined || _surfaceMap != null)) return;
         var (detail, foam, optics) = _patterns != null
             ? _patterns.GetAwaiter().GetResult() : BuildPatterns(combined,_surf.Lace);
+        if(combined && optics==null) (_,_,optics)=BuildPatterns(true,_surf.Lace);
+        if(_lagoon>0) ShapeWavelets(detail,optics,_lagoon);
         if (combined)
         {
-            if (optics == null) (_,_,optics) = BuildPatterns(true,_surf.Lace);
             _surfaceMap ??= Texture.FromTiledPixels(FoamSize, FoamSize, optics!);
         }
         _shortWaves ??= Texture.FromTiledPixels(DetailSize, DetailSize, detail);
@@ -533,6 +542,10 @@ internal sealed partial class OceanMesh
         float stretch=Fresh?.Urban==true ? 0 : 1.36f*strandStrength;
         float? polarLimit=snowEdge*(Steps/30f);
         float clarity=1f-.72f*sea.Strength;
+        // A single phase basis for the whole map. Never multiply an absolute
+        // world coordinate by a local depth, tide or camera-dependent weight.
+        float lagoon=_lagoon;
+        float transmitted=lagoon*clarity*OceanOptics.Config.MarineTint;
         // A single curvature lookup supplies both the legacy bed and the
         // clear coastal shelf. Keep sky, foam and the hull wash independent.
         float causticGain=SunStrength*_surf.Light*clarity*sandDetail;
@@ -628,8 +641,18 @@ internal sealed partial class OceanMesh
                     breaker.Lift*(1-exposed)*Saturate(.89f+.27f*sample.Surf+.38f*_bed[p])) * size;
                 var offset = h[SeaWaves.Index(x + 9, y)];
                 float phase=ShortWavePhase(x-y,stretch*oceanShare,polarLimit);
-                var u = (phase + offset * warp) / DetailSize;
-                var v = ((x + y) * 1.25f + height * warp - _drift) / DetailSize;
+                float along=(x+y)*1.25f;
+                float driftWarp=warp;
+                if(lagoon>0)
+                {
+                    // Oblique packets follow the low-frequency wave. Their speed
+                    // is shared with the existing wrapped drift and foam clock.
+                    along+=lagoon*(-.29f*(x+y)+.128f*(x-y));
+                    phase-=.12f*lagoon*(x-y);
+                    driftWarp*=1-.40f*lagoon;
+                }
+                var u = (phase + offset * driftWarp) / DetailSize;
+                var v = (along + height * driftWarp - _drift) / DetailSize;
                 // 漂沫独立采样，保留浪尖破碎后的尺寸、流速和消散时间。
                 var foamU = ((x - y) * 4f + offset * foamWarp) / FoamSize;
                 var foamV = ((x + y) * 2f + height * foamWarp - _foamDrift) / FoamSize;
@@ -923,7 +946,7 @@ internal sealed partial class OceanMesh
                         // One continuous lens lookup even at a mixed shoreline.
                         float beam=WaterLens.Trace(_filmPattern,x*.52f+.91f*sea.Time+1.6f*offset,
                             y*.52f-.53f*sea.Time+1.6f*height);
-                        light+=(beam-.10f)*(41+13*strandMix)*causticGain;
+                        light+=(beam-.10f)*(41+13*strandMix+52*lagoon*strandMix)*causticGain;
                     }
                     float clear=strandMix*(1-Saturate(cap+churn+air+MathF.Abs(bow.Z)*4));
                     uint water=color;
@@ -947,12 +970,14 @@ internal sealed partial class OceanMesh
                         float film=surfaceWeight*uncovered*(1-edge.Wall);
                         float ridge=sandDetail*SandRay(strandRidges,x,y,facet,film*finish.Bend);
                         ridge*=1-.25f*film*finish.Bend;
+                        float window=transmitted*film*(1-snowMix);
+                        ridge*=1+window*(.26f+1.04f*barHeight);
                         // Keep the pressure trough visible under a translucent
                         // shelf even when a cloud covers the refracted sunlight.
                         light+=film*(finish.Focus*(28*(facet.Light-.19f)+6*facet.Face)
                             +145*shortWave*finish.Detail);
                         uint clean=SandColumn(water,rawDepth,cover*(1-.36f*sea.Strength),
-                            ridge,StrandGrain(x,y),light,barHeight*reliefGain,snowMix);
+                            ridge,StrandGrain(x,y),light,barHeight*reliefGain,snowMix,window);
                         if(shortWave!=0)
                             clean=RefractWash(clean,shortWave,cover*film*finish.Detail);
                         color=clear>=1 ? clean : Pack(float.Lerp(color&255,clean&255,clear),
@@ -1001,7 +1026,7 @@ internal sealed partial class OceanMesh
                     color = Pack(float.Lerp(color & 255, r, mix), float.Lerp((color >> 8) & 255, g, mix),
                         float.Lerp(color >> 16, b, mix));
                     u = float.Lerp(u, phase / DetailSize, mix);
-                    v = float.Lerp(v, ((x+y)*1.25f - _drift) / DetailSize, mix);
+                    v = float.Lerp(v, (along - _drift) / DetailSize, mix);
                 }
                 if (Clouds != null && exposed < .99f)
                 {

@@ -75,6 +75,31 @@ internal sealed partial class OceanMesh
         return Pack(c.X,c.Y,c.Z);
     }
 
+    // DxLabWater packs sand in RG only on the pure freshwater side. Blend
+    // that contribution back to the ordinary lake bed at a mixed boundary.
+    // Use distance to the neighbouring cell, not a per-cell corner average:
+    // even a one-cell sand bar keeps its original centre at every mesh LOD.
+    private int LakeBoundary(in PatchInput input,in InlandField.Reach reach,bool enhanced,Vector4 sand)
+    {
+        if(!enhanced || sand==Vector4.Zero || Laboratory!=null || input.QuaySlant!=0 ||
+           _visibleFresh is not { Urban:false } field || !reach.Active || !InlandField.Still(reach))return 0;
+        return field.MixedBanks(input.X,input.Y);
+    }
+
+    private static float LakeSand(int banks,float u,float v,float wall)
+    {
+        if(banks==0 || wall>0)return 1;
+        // Three rows of three bits, centred on this tile. For a mixed tile
+        // only its fully fresh endpoints reach this helper.
+        int col=u<.5f ? 0 : 2, row=v<.5f ? 0 : 6;
+        float x=MathF.Abs(2*u-1), y=MathF.Abs(2*v-1);
+        float fade=(banks & (1<<4))!=0 ? 1 : 0;
+        if((banks & (1<<(3+col)))!=0)fade=MathF.Max(fade,x);
+        if((banks & (1<<(row+1)))!=0)fade=MathF.Max(fade,y);
+        if((banks & (1<<(row+col)))!=0)fade=MathF.Max(fade,MathF.Min(x,y));
+        return Smooth(1-fade);
+    }
+
     // The last vertex of a mixed strip is also the first one of a pure river.
     // Both paths must agree on UVs, wall coverage and wake lighting there.
     private WaterVertex FreshVertex(bool enhanced,bool dry,float time,float run,int x,int y,
@@ -106,6 +131,7 @@ internal sealed partial class OceanMesh
         _offshore[slot]=false;
         _groundVisible[slot]=false;
         bool enhanced=CombinedWater,cap=false;
+        int banks=LakeBoundary(input,reach,enhanced,sandCorners);
         float inv=1f/n,scale=size*inv,invZ=1/(_center+2048f);
         // The two-layer fallback has a single UV set. Limit local shear
         // even after long sessions and let the constant drift wrap naturally.
@@ -152,7 +178,8 @@ internal sealed partial class OceanMesh
                 uint alpha=Channel(wet*255f)<<24;
                 uint crest=Channel(foam*damp*wet*255f);
                 _vertices[vertex++]=FreshVertex(enhanced,dry,sea.Time,run,x,y,xx,level-lift,z,
-                    glimmer,damp,edge.Wall,d,flow,alpha,crest,LakeWeight(sandCorners,a,b)*(1-edge.Wall));
+                    glimmer,damp,edge.Wall,d,flow,alpha,crest,
+                    LakeWeight(sandCorners,a,b)*(1-edge.Wall)*LakeSand(banks,a,b,edge.Wall));
                 cap|=!enhanced && crest!=0;
             }
         }
@@ -173,6 +200,7 @@ internal sealed partial class OceanMesh
         bool enhanced=CombinedWater;
         var (sea,tx,ty,topX,topY,size,tile,shore)=input;
         int habitat=_habitats[slot];
+        int banks=LakeBoundary(input,reach,enhanced,sandCorners);
         float run=enhanced ? 0 : 5f*MathF.Sin(sea.Time*1.8f);
         bool dry=lab!=null ? tx-ty<=WeatherLabMap.West : _visibleFresh?.Desert==true;
         for(int j=0;j<=n;j++)
@@ -198,7 +226,8 @@ internal sealed partial class OceanMesh
             {
                 v=FreshVertex(enhanced,dry,sea.Time,run,tx*Steps+i*step,ty*Steps+j*step,
                     topX+(i-j)*(size/n),level-lift,(level+lift/3-_center)/(_center+2048),
-                    glimmer,damp,edge.Wall,d,flow,alpha<<24,cap,LakeWeight(sandCorners,a,b)*(1-edge.Wall));
+                    glimmer,damp,edge.Wall,d,flow,alpha<<24,cap,
+                    LakeWeight(sandCorners,a,b)*(1-edge.Wall)*LakeSand(banks,a,b,edge.Wall));
             }
             else
             {
@@ -227,6 +256,26 @@ internal sealed partial class OceanMesh
             if ((habitat&8)!=0) _openingLayer[k].Z*=1-m;
             if ((habitat&16)!=0) _iceLayer[k].Z*=1-m;
         }
+    }
+}
+
+internal sealed partial class InlandField
+{
+    // Drainage assigns type zero to still basins and a positive type to rivers.
+    internal static bool Still(in Reach r) => r.A.Z==0 && r.B.Z==0 && r.C.Z==0 && r.D.Z==0;
+
+    internal int MixedBanks(int x,int y)
+    {
+        if(!_mixed)return 0;
+        int mask=0;
+        for(int j=0;j<3;j++)
+        for(int i=0;i<3;i++)
+        {
+            int u=x+i-1,v=y+j-1;
+            if((uint)u<_size && (uint)v<_size && Get(u,v) is { Active:true, Full:false } r && Still(r))
+                mask|=1<<(3*j+i);
+        }
+        return mask;
     }
 }
 #endif

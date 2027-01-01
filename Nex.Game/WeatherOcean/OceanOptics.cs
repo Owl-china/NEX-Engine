@@ -23,6 +23,8 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
     internal float SandTransmission { get; init; } = 1;
     internal float FoamLace { get; init; } = 1;
     internal float MarineTint { get; init; } = 1;
+    internal float LagoonLight { get; init; } = 1;
+    internal float ReefMosaic { get; init; } = 1;
     internal float HullContact { get; init; } = 1.25f;
     internal float CushionSpray { get; init; } = .22f;
     internal float CushionFroth { get; init; } = .5f;
@@ -52,6 +54,8 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
             SandTransmission=Amount("SandTransmission",SandTransmission,0,1),
             FoamLace=Amount("FoamLace",FoamLace,0,1),
             MarineTint=Amount("MarineTint",MarineTint,0,1),
+            LagoonLight=Amount("LagoonLight",LagoonLight,0,1),
+            ReefMosaic=Amount("ReefMosaic",ReefMosaic,0,1),
             HullContact=Amount("HullContact",HullContact),
             CushionSpray=Amount("CushionSpray",CushionSpray),
             CushionFroth=Amount("CushionFroth",CushionFroth)

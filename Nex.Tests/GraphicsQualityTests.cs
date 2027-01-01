@@ -158,8 +158,43 @@ internal static class GraphicsQualityTests
         }
     }
 
+    private static void CheckShelfArt(TestRunner t)
+    {
+        var opt=OceanOptics.Default.Read(UnitRules.ParseSections(
+            "[OceanOptics]\nLagoonLight=2\nReefMosaic=-.2"));
+        var stable=opt.Read(UnitRules.ParseSections(
+            "[OceanOptics]\nLagoonLight=NaN\nReefMosaic=Infinity"));
+        t.Check(opt.LagoonLight==1 && opt.ReefMosaic==0 && stable==opt,
+            "海湾透光和礁床独立限幅，非法值沿用上一层");
+        string path=System.IO.Path.Combine(System.AppContext.BaseDirectory,"Assets","WeatherOcean","ReefLedge.dds");
+        int bytes=SeabedArt.Width*SeabedArt.Height*4;
+        byte[] reef=new byte[bytes],meadow=new byte[bytes];
+        t.Check(SeabedArt.BlendLedge(path,reef,meadow,0)==0 &&
+            SeabedArt.BlendLedge(path+".absent.dds",reef,meadow,1)==0 &&
+            !reef.Any(v=>v!=0) && !meadow.Any(v=>v!=0),"关闭和缺图均保留原海床像素");
+        if(System.IO.File.Exists(path))
+        {
+            t.Check(SeabedArt.BlendLedge(path,reef,meadow,1)==1 &&
+                reef.Where((_,i)=>i%4==3).All(a=>a==0) && meadow[3]>0 &&
+                !reef.SequenceEqual(meadow),"海草和活礁保持独立，活礁不改原透明度");
+        }
+        byte[] field=Enumerable.Repeat((byte)218,256*256*4).ToArray();
+        byte[] repeat=(byte[])field.Clone(), atlas=new byte[512*512*4];
+        OceanMesh.ShapeWavelets(field,atlas,1);
+        OceanMesh.ShapeWavelets(repeat,null,1);
+        bool wrapped=field.SequenceEqual(repeat) && field.Any(v=>v!=218);
+        for(int y=0;y<512;y++)
+        for(int x=0;x<512;x++){
+            int k=4*(x+512*y);
+            wrapped &= atlas[k+2]==field[4*SeaWaves.Index(x,y)] &&
+                (atlas[k]|atlas[k+1]|atlas[k+3])==0;
+        }
+        t.Check(wrapped,"独立海面和混合水域取样一致，折返重建不改泡沫与法线");
+    }
+
     private static void CheckWater(TestRunner t)
     {
+        CheckShelfArt(t);
         OceanSurfaceTests.Run(t);
         var optics=OceanOptics.Default;
         for(int i=1;i<=5;i++)

@@ -56,6 +56,33 @@ internal sealed partial class OceanMesh
             2.3f*Cross+2.6f*Face+fine*(2.6f*Tip+7.8f*(Light-.19f));
     }
 
+    // Shape two overlapping wave trains in the existing tile. Integer harmonics
+    // keep the slope continuous at both wraps. Applied once on material upload.
+    internal static void ShapeWavelets(byte[] detail,byte[]? combined,float amount)
+    {
+        for(int j=0;j<DetailSize;j++)
+        for(int i=0;i<DetailSize;i++)
+        {
+            float x=i*(MathF.Tau/DetailSize),y=j*(MathF.Tau/DetailSize);
+            float bend=MathF.Sin(4*x-3*y)+.54f*MathF.Sin(9*x+7*y)+.34f*MathF.Sin(15*x-8*y);
+            float a=43*y+4*x+2.4f*bend+1.06f*MathF.Sin(5*x+9*y);
+            float b=32*y-9*x+1.73f*MathF.Sin(5*x-4*y)-1.28f*bend;
+            float w=.53f+.24f*MathF.Sin(3*y-2*x)+.17f*MathF.Sin(6*x+3*y);
+            float crest=float.Lerp(MathF.Sin(b),MathF.Sin(a),w);
+            float line=Smooth((crest-.18f)*1.32f);
+            int p=(i+j*DetailSize)*4;
+            float grain=detail[p]-DetailMean;
+            float focus=.76f+.24f*MathF.Sin(x+5*y+1.7f*bend);
+            float value=DetailMean+grain*.32f+6*crest+focus*40*(line*line-.22f);
+            byte shade=(byte)Channel(float.Lerp(detail[p],value,amount));
+            detail[p]=detail[p+1]=detail[p+2]=shade;
+        }
+        if(combined==null)return;
+        for(int j=0;j<FoamSize;j++)
+        for(int i=0;i<FoamSize;i++)
+            combined[4*(i+j*FoamSize)+2]=detail[4*SeaWaves.Index(i,j)];
+    }
+
     // Scattering and bottom absorption are separate from the specular lobe.
     // Keep the existing climate, depth attenuation, habitat and local shadows.
     private static uint MarineReflection(uint bed,float depth,float water,float sand,in SeaFinish style,

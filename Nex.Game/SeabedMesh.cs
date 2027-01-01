@@ -10,7 +10,7 @@ namespace Nex.App;
 internal sealed partial class OceanMesh
 {
     private const int MaxPoints=BatchSize*(Steps+1)*(Steps+1);
-    private Task<(byte[] Reef,byte[] Grass,byte[] Cliff)>? _seabedTask;
+    private Task<(byte[] Reef,byte[] Grass,byte[] Cliff,float Ledge)>? _seabedTask;
     private Texture? _reefArt,_grassArt,_cliffArt;
     private Task<byte[]>? _openingTask;
     private Texture? _openingArt;
@@ -29,14 +29,17 @@ internal sealed partial class OceanMesh
     private WaterLink[]? _groundLinks;
     private readonly WaterOverlayVertex[] _groundPoints=new WaterOverlayVertex[MaxPoints];
 
-    private float _seabedCover;
+    private float _seabedCover,_ledgeRequest,_ledge;
     private void PrepareSeabed()
     {
         if(_openingArt==null)_openingTask??=Task.Run(DeepOpeningArt.Build);
         var gardens=ShelfHabitats.Capture(OceanOptics.Config);
-        if((_reefArt!=null||_seabedTask!=null) && _seabedCover==gardens.Reefs)return;
+        float ledge=OceanOptics.Config.ReefMosaic*Saturate(gardens.Reefs);
+        if((_reefArt!=null||_seabedTask!=null) && _seabedCover==gardens.Reefs && _ledgeRequest==ledge)return;
         // Rules can be reloaded between matches on the same mesh.
         _seabedCover=gardens.Reefs;
+        _ledgeRequest=ledge;
+        ReleaseProjectionCache();
         _reefArt?.Dispose(); _reefArt=null;
         _grassArt?.Dispose(); _grassArt=null;
         bool needCliff=_cliffArt==null;
@@ -44,7 +47,9 @@ internal sealed partial class OceanMesh
         {
             var (reef,grass)=SeabedArt.Build();
             gardens.ExistingBeds(reef);
-            return (reef,grass,needCliff?BuildCliff():Array.Empty<byte>());
+            var path=System.IO.Path.Combine(AppContext.BaseDirectory,"Assets","WeatherOcean","ReefLedge.dds");
+            float mix=SeabedArt.BlendLedge(path,reef,grass,ledge);
+            return (reef,grass,needCliff?BuildCliff():Array.Empty<byte>(),mix);
         });
     }
     private void UploadSeabed()
@@ -56,7 +61,8 @@ internal sealed partial class OceanMesh
         }
         if(_reefArt!=null)return;
         PrepareSeabed();
-        var (reef,grass,cliff)=_seabedTask!.GetAwaiter().GetResult();
+        var (reef,grass,cliff,ledge)=_seabedTask!.GetAwaiter().GetResult();
+        _ledge=ledge;
         _reefArt=Texture.FromTiledPixels(SeabedArt.Width,SeabedArt.Height,reef);
         _grassArt=Texture.FromTiledPixels(SeabedArt.Width,SeabedArt.Height,grass);
         _cliffArt??=Texture.FromTiledPixels(CliffWidth,CliffHeight,cliff);
@@ -150,8 +156,10 @@ internal sealed partial class OceanMesh
         var cover=top?Vector2.Lerp(Vector2.Lerp(left?h.NW:h.N,left?h.N:h.NE,a),m,b)
             :Vector2.Lerp(m,Vector2.Lerp(left?h.SW:h.S,left?h.S:h.SE,a),b);
         float light=(1-Saturate(cap))*(1-.32f*storm)*Smooth(depth);
-        float edge=.71f*grain;
-        float reef=Smooth(cover.X*(1.46f+edge)-.13f)*light;
+        float relief=_ledge;
+        float spur=relief>0 ? relief*(1.25f*grain+1.04f*_bed[SeaWaves.Index(2*x+y,x-2*y)]) : 0;
+        float edge=.71f*grain+spur;
+        float reef=Smooth(cover.X*(1.46f+edge+.62f*relief)-.13f+.085f*relief)*light;
         if(h.ReefEdges!=0)
         {
             float clearance=1;
@@ -161,14 +169,19 @@ internal sealed partial class OceanMesh
             if((h.ReefEdges&8)!=0)clearance=MathF.Min(clearance,1-v);
             if(h.ReefEdges>=16 && (h.ReefEdges&(top ? left?16:32 : left?64:128))!=0)
                 clearance=MathF.Min(clearance,(left?u:1-u)+(top?v:1-v));
-            reef*=Smooth(clearance*MathF.Max(2.45f,3.75f+1.95f*grain)-.19f);
+            reef*=Smooth(clearance*MathF.Max(2.45f,3.75f+1.95f*grain+1.2f*relief+2*spur)-.19f);
         }
         // At the boundary use the clipped coverage, not the per-cell
         // classification: the same seagrass weight meets both sides.
-        float grass=Smooth(cover.Y*(1.39f+edge)-.17f)*light*(1-.78f*reef);
+        float grass=Smooth(cover.Y*(1.39f+edge+.35f*relief)-.17f+.10f*relief)*light*(1-.78f*reef);
+        // Attenuate the deep end without moving the roots or the navigable boundary.
+        float falloff=Smooth((depth-5.2f)*.18f)*relief;
+        grass*=1-.60f*falloff;
+        reef*=1-.48f*falloff;
         float sway=grass*.035f*MathF.Sin(time*1.35f+.065f*x-.031f*y+grain);
-        _groundLayer[vertex]=new Vector4(((x-y)/(float)Steps+.18f*ripple+.13f*grain+sway)/10f,
-            ((x+y)/(float)Steps+.15f*wave+.1f*grain)/10f,reef,grass);
+        float span=10+.65f*relief;
+        _groundLayer[vertex]=new Vector4(((x-y)/(float)Steps+.18f*ripple+.13f*grain+sway)/span,
+            ((x+y)/(float)Steps+.15f*wave+.1f*grain)/span,reef,grass);
     }
 
     // 同一海面深度测试，保留白沫和舰艇尾迹。只提交有群落的格子。
@@ -177,7 +190,8 @@ internal sealed partial class OceanMesh
         int active = 0;
         for (int k=0; k<count; k++) active |= _habitats[batchStart+k];
         if (active == 0) return;
-        float reefOpacity=.61f+.21f*Saturate(_seabedCover);
+        float reefOpacity=.61f+.21f*Saturate(_seabedCover)+.09f*_ledge;
+        float grassOpacity=.85f+.13f*_ledge;
         for(int bit=1;bit<=(ShelfIce==null?8:16);bit*=2)
         {
             if ((active & bit) == 0) continue;
@@ -196,7 +210,7 @@ internal sealed partial class OceanMesh
                     int source=batchStart*_grid.VerticesPerTile+j;
                     ref readonly var p=ref _vertices[source];
                     var layer=bit==16?_iceLayer[source]:bit==8?_openingLayer[source]:bit==4?_wallLayer[source]:_groundLayer[source];
-                    float alpha=bit>=4?layer.Z:bit==1?layer.Z*reefOpacity:layer.W*.85f;
+                    float alpha=bit>=4?layer.Z:bit==1?layer.Z*reefOpacity:layer.W*grassOpacity;
                     uint value=bit>=4?Channel(layer.W):Channel(112+.96f*((p.Color>>8)&255));
                     // 岸冰坐落在潮线上。覆盖率取自岸距，退潮时不随水膜一起消失。
                     uint opacity=Channel(alpha*(bit==16 && _shoreIce>0 ? 255u : p.Color>>24));
