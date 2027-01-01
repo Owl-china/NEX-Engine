@@ -10,7 +10,7 @@ namespace Nex.App;
 // 停靠物沿用母体占地，只在同一落点内提高顺序。
 internal readonly record struct SceneItem(
     float X, float Y, float W, float H, Structure? Structure, Unit? Unit,
-    int Decoration, int Scenery = -1, float Bias = 0, int DrawSlot = 0)
+    int Decoration, int Scenery = -1, float Bias = 0, int DrawSlot = 0, int DeckLevel = -1)
 {
     public static SceneItem Building(Structure s, Unit? occupant = null) =>
         new(s.X, s.Y, s.Width, s.Height, occupant == null ? s : null, occupant, -1);
@@ -59,6 +59,20 @@ internal readonly record struct SceneItem(
 
     public static int Relation(in SceneItem a, in SceneItem b)
     {
+#if NEX_BETA
+        // A bridge and a boat occupy the same XY footprint. Enforce the vertical
+        // order in the existing graph, preserving pixel-accurate pick covers.
+        if (a.DeckLevel >= 0 && a.Scenery >= 0 && b.Unit != null)
+        {
+            bool above = b.DeckLevel >= a.DeckLevel;
+            // The nose of a vehicle already overlaps the next mesh at a section join.
+            float pad = above ? 1f : 0f;
+            if (b.X >= a.X-pad && b.X < a.X+a.W+pad && b.Y >= a.Y-pad && b.Y < a.Y+a.H+pad)
+                return above ? -1 : 1;
+        }
+        else if (b.DeckLevel >= 0 && b.Scenery >= 0 && a.Unit != null)
+            return -Relation(b, a);
+#endif
         bool behind = EndsBefore(a.X, a.W, b.X) || EndsBefore(a.Y, a.H, b.Y);
         bool ahead = EndsBefore(b.X, b.W, a.X) || EndsBefore(b.Y, b.H, a.Y);
         // 左右错开的对角物件互不遮挡。重合时也交给稳定的基础顺序。

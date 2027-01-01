@@ -12,7 +12,7 @@ public sealed partial class GameWorld
         if(!Vortex.OnMap(this,at) || !CanStandAt(u,at.X,at.Y))return false;
         // 正常行走允许涉浅滩，空投陆地车辆时不把水格选作停放点。
         return !u.IsVehicle || u.IsNaval || u.IsHovering || AccessOf(u)==MarineAccess.Amphibious ||
-            TerrainAt((int)at.X,(int)at.Y)!=TerrainType.Water;
+            TerrainAt((int)at.X,(int)at.Y)!=TerrainType.Water || BridgeAt((int)at.X,(int)at.Y) is { Intact: true };
     }
 
     // 风柱与技能共用落点规则。若被挡，在落点和起点附近选最近的空地。
@@ -82,7 +82,9 @@ public sealed partial class GameWorld
     private bool TryPlaceGroundStep(Unit u,Vector2 from,Vector2 q)
     {
         if(!Vortex.OnMap(this,q) || !CanStandAt(u,q.X,q.Y) || OverlapsOtherUnit(u,q.X,q.Y) ||
-            !CanStep((int)from.X,(int)from.Y,(int)q.X,(int)q.Y))return false;
+            !(GroundNodeCount>0 && u.IsVehicle && !UsesUnderpass(u)
+                ? DriveEdge((int)from.X,(int)from.Y,u.BelowSpan!=null,(int)q.X,(int)q.Y,u.CanCrushDecorations,out _)
+                : CanStep((int)from.X,(int)from.Y,(int)q.X,(int)q.Y,UsesUnderpass(u))))return false;
         u.SetPosition(q.X,q.Y);
         return true;
     }

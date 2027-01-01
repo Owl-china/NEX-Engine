@@ -316,7 +316,7 @@ internal sealed partial class TemperateView
         using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         h.AppendData(stamp);
         // Cliff batches also carry the native face and shelf plane.
-        if(_cliffs!=null && Array.Exists(batch,_wideCliffs.Contains))h.AppendData("rock-face-v5"u8);
+        if(_cliffs!=null && Array.Exists(batch,_wideCliffs.Contains))h.AppendData("rock-face-v6"u8);
         h.AppendData(BitConverter.GetBytes(eligible));
         h.AppendData(MemoryMarshal.AsBytes(batch.AsSpan()));
         foreach(var key in batch)

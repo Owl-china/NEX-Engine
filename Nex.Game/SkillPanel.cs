@@ -309,6 +309,7 @@ public sealed partial class Ra2Game
         {
             var units = SkillActors(cmd);
             if (units.Count == 0) return;
+            if(cmd==Capture && target==null && TryBridgeOrder(units,x,y)){_skillTarget=null;return;}
             if (cmd == MotionSkill)
             {
                 bool cast = false;

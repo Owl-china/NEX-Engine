@@ -35,7 +35,7 @@ public sealed partial class Ra2Game
         }
         feet = FlatFeet(unit, position.X, position.Y);
         if (!UnitXInView(feet.X)) return false;
-        feet.Y -= GroundLift(position.X, position.Y);
+        feet.Y -= UnitSurfaceLift(unit, position.X, position.Y);
         return UnitYInView(unit, feet.Y);
     }
 

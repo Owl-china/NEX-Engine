@@ -181,7 +181,7 @@ public sealed partial class Ra2Game
 
     private bool? FrontierTree(int x,int y)
     {
-        if(FrontierMap.KeepClear(x,y) || FrontierMap.DistanceFromVent(x,y)<20 || InVolcanoApron(x,y))return null;
+        if(_inlet?.Reserved(x,y)==true || FrontierMap.KeepClear(x,y) || FrontierMap.DistanceFromVent(x,y)<20 || InVolcanoApron(x,y))return null;
         float chance=TerrainZoneAt(x,y) switch
         {
             ZoneDesert => FrontierMap.Shore(x-y,x+y-2*FrontierMap.Center)<9 ? .32f : .064f,
@@ -204,7 +204,7 @@ public sealed partial class Ra2Game
         }
         var (_,x,y)=_frontierViews[_frontierView];
         // 看全十字街区和屋顶轮廓，山体上方保留烟柱空间。
-        float span=_frontierView switch { 3=>1880, 4=>_frontierCaldera==null?1500:Math.Max(1580,1550*_frontierCaldera.Anchor.Scale), 2=>1430, 8=>890, >=6=>1050, _=>1250 };
+        float span=_frontierView switch { 3=>1880, 4=>_frontierCaldera==null?1500:Math.Max(1580,1550*_frontierCaldera.Anchor.Scale), 2=>1430, 8=>890, 9=>1300, >=6=>1050, _=>1250 };
         _zoom=Math.Clamp(Math.Min(SidebarLeft/span,Height/(span*.6f)),.55f,_frontierView==8?2f:1.7f);
         FocusPosition(x,y,SidebarLeft*.50f);
         if(_frontierView==4 && _frontierCaldera is {} land)

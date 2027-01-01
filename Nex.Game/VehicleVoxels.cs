@@ -70,7 +70,7 @@ public sealed partial class Ra2Game
         }
         else
         {
-            if (_maxTileLevel > 0)
+            if (_maxTileLevel > 0 && !_world.OnBridge(unit,x,y))
             {
                 var (sin, cos) = MathF.SinCos(unit.BodyAngle);
                 float Level(float forward, float right)
@@ -78,7 +78,7 @@ public sealed partial class Ra2Game
                     float px = x + forward * cos - right * sin, py = y + forward * sin + right * cos;
                     // 车轮探到相邻崖面时不能把整车抬起。车身中心已在 RawFeetPosition 贴地。
                     return _world.TerrainAt((int)MathF.Floor(px),(int)MathF.Floor(py)) == TerrainType.Rock
-                        ? GroundLevel(x,y) : GroundLevel(px,py);
+                        ? GroundLevel(x,y) : UnitSurfaceLevel(unit,px,py);
                 }
 
                 float Slope(float a, float b) => Math.Clamp((a - b) * 0.31f, -0.28f, 0.28f);
@@ -120,6 +120,12 @@ public sealed partial class Ra2Game
                 lift += wind.Contact * (bottom - support) * VoxelSurface.Vertical * scale * Zoom;
         }
         var anchor = new Vector3(feet.X + jolt.X, feet.Y - lift + jolt.Y, feet.Y + lift / 3f);
+        // A sprite between two voxel draws does not clear the shared depth buffer.
+        // Account for the raised road in depth as well as in screen Y.
+        int deckLevel = UnitDeckLevel(unit,x,y);
+        if (deckLevel>=0)
+            anchor.Z += (deckLevel-GroundLevel(x,y)) * TileHeight*.5f*Zoom *
+                (1f + .5f / (VoxelSurface.Vertical * VoxelSurface.Vertical));
 
         // 起飞时逻辑层立即释放机位。短暂保存离舰前的局部位置，只用于显示。
         if (unit.IsAircraft && unit.HomeCarrierId is int id && !unit.IsCrashing && unit.Altitude < 1.25f
@@ -211,10 +217,16 @@ public sealed partial class Ra2Game
 
     private void DrawNavalContact(VoxelSprite mask,(float X,float Y) anchor,float alpha,float squash=1)
     {
-        float sy=Zoom*squash;
-        Renderer.Draw(mask.Shadow,anchor.X-mask.AnchorX*Zoom+ShadowOffsetX,
-            anchor.Y-mask.AnchorY*sy+ShadowOffsetY,mask.Shadow.Width*Zoom,mask.Shadow.Height*sy,
-            alpha*ObjectShadowAt(anchor.X,anchor.Y)*.36f);
+        // The existing soft contact mask is also the shallow-water cast.
+        // One submission per visible hull, with no extra set of unit poses.
+        var shade=CoastalContact(anchor);
+        if(shade.Opacity*alpha<.003f)return;
+        var (du,dv)=shade.SunOffset(_sunLow,UseSun?_sunDawn*2-1:0);
+        float sx=Zoom*shade.Scale,sy=sx*squash;
+        float x=anchor.X+TileHeight*Zoom*du,y=anchor.Y+.5f*TileHeight*Zoom*dv;
+        Renderer.Draw(mask.Shadow,x-mask.AnchorX*sx+ShadowOffsetX,
+            y-mask.AnchorY*sy+ShadowOffsetY,mask.Shadow.Width*sx,mask.Shadow.Height*sy,
+            alpha*ObjectShadowAt(anchor.X,anchor.Y)*shade.Opacity);
     }
 
     private void DrawContactShadow(Unit unit, VoxelUnitArt art, float alpha, int slot)
@@ -234,7 +246,7 @@ public sealed partial class Ra2Game
             ? _unitRows[slot].Feet : SurfaceFeetPosition(unit);
         if (_maxTileLevel > 0 && _lunarGround == null && CliffTerrainRules.Active.ConformVehicleShadows &&
             !unit.IsAircraft && !unit.IsNaval && !unit.IsHovering && !unit.ExternallyLifted && !unit.RightingAfterVortex &&
-            DrawSlopeShadow(unit, art, slot, shadow, anchor, alpha)) return;
+            !_world.OnBridge(unit) && DrawSlopeShadow(unit, art, slot, shadow, anchor, alpha)) return;
         var fraction = unit.IsAircraft ? Math.Clamp(unit.Altitude / MathF.Max(unit.FlightAltitude, .01f), 0, 1) : 0f;
         var scale = !unit.IsAircraft ? Zoom : Zoom * (unit.IsHelicopter ? AircraftHelicopterShadowScale
             : float.Lerp(AircraftDockedShadowScale, AircraftCruiseShadowScale, fraction));

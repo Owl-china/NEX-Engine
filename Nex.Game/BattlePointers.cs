@@ -141,6 +141,7 @@ public sealed partial class Ra2Game
 
         var pointer = !battle || SkillModal || IsPointerOverInterface() || (_weatherLab && OverLabToggle)
             ? BattlePointer.Arrow : PointerAt(x,y);
+        if(battle && !SkillModal)DrawBridgeHint(x,y);
         if (pointer != _lastPointer)
         {
             _lastPointer = pointer;
@@ -244,6 +245,10 @@ public sealed partial class Ra2Game
                     intent==RouteIntent.Plan ? BattlePointer.Rally : move;
             }
         }
+        if(!force && !selectable && _skillTarget is null or SkillCommand.Capture && _world.Bridges.Count>0 &&
+            RepairPoint(x,y,mx,my)!=null)
+            foreach(var u in selected)
+                if(u.Owner==PlayerOwner && _world.BridgeEngineer(u))return BattlePointer.Repair;
         switch (_skillTarget)
         {
             case SkillCommand.Capture when building is {IsUnderConstruction:false} && building.Owner==PlayerOwner:
@@ -377,7 +382,7 @@ public sealed partial class Ra2Game
         {
             if (unit.Owner != PlayerOwner || !PointerRules.ShowLine(unit,age,_skills.ActionLineFrames)) continue;
             var a = OrderAnchor(unit);
-            var b = GroundPointOf(unit.GoalX,unit.GoalY);
+            var b = UnitSurfacePoint(unit,unit.GoalX,unit.GoalY);
             if (!batch) { Renderer.BeginLineBatch(); batch = true; }
             Renderer.AddLine(a.X,a.Y,b.X,b.Y,1,0,1,0,1);
             Renderer.AddLine(a.X-1.5f,a.Y,a.X+1.5f,a.Y,3,0,1,0,1);

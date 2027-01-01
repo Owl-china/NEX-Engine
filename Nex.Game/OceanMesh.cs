@@ -441,7 +441,7 @@ internal sealed partial class OceanMesh
     // The bed can absorb transmitted light, but must not extinguish sky
     // reflected above it. Reuse the unattenuated normal and wave envelope.
     private static uint MarineReflection(uint bed,in Sample normal,float depth,float open,
-        float group,float ripple,float clarity,float sunlight,float resolution)
+        float group,float ripple,float clarity,float sunlight,float resolution,float strand)
     {
         float water=Smooth(depth*1.32f)*open;
         if (water<=0) return bed;
@@ -457,12 +457,29 @@ internal sealed partial class OceanMesh
         float veil=glancing*glancing*(.26f+.74f*train)*sunlight*clarity;
         float shine=flash+veil*(21f+rough*14f)+ripple*rough*42f;
         float scatter=.26f+.29f*ocean;
-        float grey=sky*.67f+13f;
-        float green=grey+31f;
-        float blue=grey+47f;
-        return Pack(r+water*((grey-r)*scatter+9f+shine),
-                    g+water*((green-g)*scatter+12f+shelf*18f*clarity+shine*.98f),
-                    b+water*((blue-b)*scatter+12f+shelf*12f*clarity+shine*.92f));
+        // Keep the same sun highlights as the open water. In clear
+        // shelf water the diffuse sky veil thins before the bed fades.
+        float veilLoss=strand*(1-shelf)*Saturate((18f-depth)*.19f);
+        float grey=sky*.67f+13f-veilLoss*(14f+19f*ocean);
+        float green=grey+31f+veilLoss*6;
+        float blue=grey+47f+veilLoss*10;
+        return Pack(r+water*((grey-r)*scatter+9f-veilLoss*10+shine),
+                    g+water*((green-g)*scatter+12f-veilLoss*6+shelf*18f*clarity+shine*.98f),
+                    b+water*((blue-b)*scatter+12f-veilLoss*6+shelf*12f*clarity+shine*.92f));
+    }
+
+    // Integrate the change of wavelength towards the polar edge. Both
+    // phase and slope meet the original ice water there. Using the world
+    // diagonal keeps adjacent tiles and different mesh resolutions aligned.
+    private static float ShortWavePhase(float across,float stretch,float? polarLimit)
+    {
+        float phase=across*2.5f;
+        if(stretch<=0)return phase;
+        if(polarLimit is not float east)return across*(2.5f-stretch);
+        const float width=4*Steps;
+        float d=east-across;
+        if(d<=0)return phase;
+        return phase+stretch*(d>=width ? d-width*.5f : d*d*(.5f/width));
     }
 
     internal static float SurfWeight(Vector4 coast,float u,float v) =>
@@ -536,10 +553,18 @@ internal sealed partial class OceanMesh
         var skyCorners=MarineSky(tx,ty);
         var sandCorners=floor.Sand*OceanOptics.Config.SandTransmission;
         float reliefGain=ShelfBars==null ? 0 : OceanOptics.Config.ShelfRelief;
-        float strand=skyCorners!=Vector4.Zero && !iceBank && !cold && !frozen &&
-            (shore!=null || sandCorners!=Vector4.Zero) ? strandStrength : 0;
-        int? snowEdge=strand>0 ? _matchSea?.SnowEdge : null;
+        float coastClarity=skyCorners!=Vector4.Zero && !iceBank && !cold && !frozen ? strandStrength : 0;
+        float strand=shore!=null || sandCorners!=Vector4.Zero ? coastClarity : 0;
+        int? snowEdge=strandStrength>0 ? _matchSea?.SnowEdge : null;
+        // Stretch the short wind streaks horizontally on natural water.
+        // Anchor the phase at the existing ice boundary. A river mouth
+        // keeps its marine endpoint until MixEstuary takes over.
+        float stretch=Fresh?.Urban==true ? 0 : 1.36f*strandStrength;
+        float? polarLimit=snowEdge*(Steps/30f);
         float clarity=1f-.72f*sea.Strength;
+        // A single curvature lookup supplies both the legacy bed and the
+        // clear coastal shelf. Keep sky, foam and the hull wash independent.
+        float causticGain=SunStrength*_surf.Light*clarity*sandDetail;
         float resolution=n/(float)Steps;
         var pools=plain ? default : basinMap?.BasinCorners(tx,ty) ?? default;
         int cacheIndex = 0;
@@ -566,8 +591,10 @@ internal sealed partial class OceanMesh
                 float shelf = reuse ? stored.Shelf : bedActive ? floor.Shelf(fracX,fracY) : 0;
                 var damp = (offshore ? 1f : Saturate(depth * 1.65f))*(1-.54f*shelf);
                 var edge = shore == null ? default : shore[(j * step) * (Steps + 1) + i * step];
-                float marineArea=(reliefGain>0 || strand>0) && skyCorners!=Vector4.Zero && (shore!=null || sandCorners!=Vector4.Zero)
-                    ? LakeWeight(skyCorners,fracX,fracY)*(1-LakeWeight(pools,fracX,fracY)) : 0;
+                float skyWeight=LakeWeight(skyCorners,fracX,fracY);
+                float pool=LakeWeight(pools,fracX,fracY);
+                float oceanShare=skyWeight*(1-pool);
+                float marineArea=(shore!=null || sandCorners!=Vector4.Zero) ? oceanShare : 0;
                 float marineWeight=marineArea*reliefGain;
                 float strandMix=edge.Wall==0 ? strand*marineArea : 0;
                 float snowMix=strandMix>0 && snowEdge is int east
@@ -629,7 +656,8 @@ internal sealed partial class OceanMesh
                 var lift = (height * SeaWaves.HeightScale * damp + bow.Z +
                     breaker.Lift*(1-exposed)*Saturate(.89f+.27f*sample.Surf+.38f*_bed[p])) * size;
                 var offset = h[SeaWaves.Index(x + 9, y)];
-                var u = ((x - y) * 2.5f + offset * warp) / DetailSize;
+                float phase=ShortWavePhase(x-y,stretch*oceanShare,polarLimit);
+                var u = (phase + offset * warp) / DetailSize;
                 var v = ((x + y) * 1.25f + height * warp - _drift) / DetailSize;
                 // 漂沫独立采样，保留浪尖破碎后的尺寸、流速和消散时间。
                 var foamU = ((x - y) * 4f + offset * foamWarp) / FoamSize;
@@ -688,7 +716,6 @@ internal sealed partial class OceanMesh
                     var visibility = t * t * (2.5f - 1.5f * t);
                     var sand = Saturate(1f - depth * 0.61f);
                     sand *= sand * sample.Sand;
-                    float pool=LakeWeight(pools,fracX,fracY);
                     sand*=1-.52f*pool;
                     var r = float.Lerp(color & 255, sample.R, visibility) + optics.Sand.X*sand;
                     var g = float.Lerp((color >> 8) & 255, sample.G, visibility) + optics.Sand.Y*sand;
@@ -893,9 +920,9 @@ internal sealed partial class OceanMesh
                         sea.Time,cap,sea.Strength,ref color);
                 if (skyCorners!=Vector4.Zero)
                 {
-                    float open=surfOpen*(1-Saturate(cap+churn+air))*(1-LakeWeight(pools,fracX,fracY))*LakeWeight(skyCorners,fracX,fracY);
+                    float open=surfOpen*(1-Saturate(cap+churn+air))*oceanShare;
                     color=MarineReflection(color,sample,depth,open,layer.Group,layer.Ripple,
-                        clarity,SunStrength,resolution);
+                        clarity,SunStrength,resolution,coastClarity);
                 }
                 if(sandCorners!=Vector4.Zero && surfOpen>0)
                 {
@@ -904,9 +931,10 @@ internal sealed partial class OceanMesh
                     float light=sample.Specular*.78f+11*sample.Surf+layer.Ripple*21;
                     if(cover>0 && _filmPattern!=null && sandDetail>0)
                     {
+                        // One continuous lens lookup even at a mixed shoreline.
                         float beam=WaterLens.Trace(_filmPattern,x*.52f+.91f*sea.Time+1.6f*offset,
                             y*.52f-.53f*sea.Time+1.6f*height);
-                        light+=(beam-.10f)*41*SunStrength*_surf.Light*clarity*sandDetail;
+                        light+=(beam-.10f)*(41+13*strandMix)*causticGain;
                     }
                     float clear=strandMix*(1-Saturate(cap+churn+air+MathF.Abs(bow.Z)*4));
                     uint water=color;
@@ -962,12 +990,12 @@ internal sealed partial class OceanMesh
                     if(strandMix>0)
                     {
                         float pore=StrandGrain(x,y);
-                        float stain=Smooth((swash.Reach+.50f-.032f*pore)*2.8f);
-                        float tone=8*pore+3*_bed[p];
+                        float stain=Smooth((swash.Reach+.46f-.048f*pore)*2.7f);
+                        float tone=6*pore+2*_bed[p];
                         float dampEdge=stain*strandMix;
                         beach=float.Lerp(beach,exposed,dampEdge*.72f);
-                        r=float.Lerp(r,222-55*stain+tone-51*snowMix,strandMix);
-                        g=float.Lerp(g,187-50*stain+tone-15*snowMix,strandMix);
+                        r=float.Lerp(r,224-52*stain+tone-53*snowMix,strandMix);
+                        g=float.Lerp(g,193-52*stain+tone-18*snowMix,strandMix);
                         b=float.Lerp(b,142-34*stain+tone+20*snowMix,strandMix);
                     }
                     float water = opacity * (1f - exposed);
@@ -976,7 +1004,7 @@ internal sealed partial class OceanMesh
                     float mix = sand / MathF.Max(1f, opacity);
                     color = Pack(float.Lerp(color & 255, r, mix), float.Lerp((color >> 8) & 255, g, mix),
                         float.Lerp(color >> 16, b, mix));
-                    u = float.Lerp(u, (x-y)*2.5f / DetailSize, mix);
+                    u = float.Lerp(u, phase / DetailSize, mix);
                     v = float.Lerp(v, ((x+y)*1.25f - _drift) / DetailSize, mix);
                     alpha = Channel(alpha * (1f - exposed));
                 }

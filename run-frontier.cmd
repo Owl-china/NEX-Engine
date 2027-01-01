@@ -9,7 +9,7 @@ if not exist "%RA2_DIR%\ra2.mix" (
     exit /b 1
 )
 set "site="
-for %%i in (1 2 3 4 5 6 7 8) do if "%~1"=="%%i" set "site=%%i"
+for %%i in (1 2 3 4 5 6 7 8 9) do if "%~1"=="%%i" set "site=%%i"
 if not exist "%game%\Nex.exe" goto build
 if not exist "%game%\Assets\WeatherOcean\StoneGardens.coverage" goto build
 if not exist "%game%\Assets\LabMountains\0.small.dds" goto build

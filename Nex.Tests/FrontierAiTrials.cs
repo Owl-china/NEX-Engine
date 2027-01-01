@@ -62,6 +62,7 @@ internal static partial class FrontierAiTrials
             Ra2Game.LoadRules(library,sections=>cfg=cfg.Apply(sections));
             if(BattleRules.Active==null)throw new InvalidOperationException("Missing Beta rules.");
             var w=Terrain(library,root,cfg);
+            FrontierBridge.Read()?.Place(w);
             var sides=new[]{enemy==Faction.Allied?Faction.Soviet:Faction.Allied,enemy};
             FrontierMap.Deploy(w,sides[0],cfg with {Base=false,Tanks=0,Fleet=false,Credits=credits});
             w.AddCredits(1,credits-w.CreditsFor(1));
@@ -775,7 +776,7 @@ internal static partial class FrontierAiTrials
         throw new InvalidOperationException($"No playable starting spot near {x},{y}.");
     }
 
-    private static GameWorld Terrain(Ra2AssetLibrary library,string root,FrontierRules cfg)
+    internal static GameWorld Terrain(Ra2AssetLibrary library,string root,FrontierRules cfg)
     {
         TileSetCatalog Load(string ini,string ext)=>TileSetCatalog.Load(library,ini,ext)
             ??TileSetCatalog.Load(library,"temperat.ini",ext)??throw new InvalidDataException(ini);
@@ -799,7 +800,7 @@ internal static partial class FrontierAiTrials
             if(land==TerrainType.Clear)
             {
                 var image=catalog.GetTileVariant(set,variant,0)?.Images[c.SubTileIndex];
-                if(image is {IsEmpty:false,TerrainType:15} && CliffTerrainRules.Active.IsCliffSet(catalog.GetSet(set)?.FileName))
+                if(image is {IsEmpty:false,TerrainType:15} && (CliffTerrainRules.Active.IsCliffSet(catalog.GetSet(set)?.FileName) || BridgeApproach.IsSupport(catalog.GetSet(set)?.FileName)))
                     land=TerrainType.Rock;
                 if(set==catalog.RampBase || image is {RampType:>0})foundation[k]=FoundationKind.Slope;
             }

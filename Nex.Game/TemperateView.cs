@@ -140,7 +140,7 @@ internal sealed partial class TemperateView : IDisposable
             right=Math.Max(right,ex+Math.Abs(image.ExtraWidth));
             bottom=Math.Max(bottom,ey+Math.Abs(image.ExtraHeight));
         }
-        if ((GeneratedCorners ?? LabSurface?.Corners) is {} h && family is ("cliff" or "clifx"))
+        if ((GeneratedCorners ?? LabSurface?.Corners) is {} h && family is ("cliff" or "clifx" or "ovrps" or "ovrpsb" or "prslpe"))
         {
             int baseY=t.Y-15*WeatherLabSlope.At(h,tile.X,tile.Y).Level;
             top=Math.Min(top,baseY-15);
@@ -318,7 +318,7 @@ internal sealed partial class TemperateView : IDisposable
             // 沿用常规剧场的后续材质、坡面光照和模板深度测试。
             if (GeneratedCorners is {} relief)
             foreach (var t in _tiles[(left/W,top/H)])
-                if (_templates[t.Art].Item1 is "cliff" or "clifx" or "slope")
+                if (_templates[t.Art].Item1 is "cliff" or "clifx" or "slope" or "ovrps" or "ovrpsb" or "prslpe")
                     chunk.DrawSlope(WeatherLabSlope.At(relief,t.Col,t.Row),t.X,t.Y);
             List<Tile>? walls=null;
             foreach (var t in _tiles[(left/W,top/H)])

@@ -122,6 +122,23 @@ internal static class SceneOrderTests
         var squad = new GameWorld(120, 120);
         var tank = squad.Spawn("prism", 0, 92.625f, 89.5f, 2);
         SceneItem Layer(Unit u) => new(u.X, u.Y, 0, 0, null, u, -1);
+        var ship=new Unit(500,"dest",0,92.625f,89.5f,2);
+        foreach(bool alongX in new[]{true,false})
+        {
+            var bridge=new SceneItem(92,89,alongX?7:3,alongX?3:7,null,null,-1,0,DeckLevel:4);
+            var over=Layer(tank) with { DeckLevel=4 };
+            var under=Layer(ship) with { X=bridge.X+bridge.W-.1f, Y=bridge.Y+bridge.H-.1f };
+            Before(bridge,over,"远端上桥的坦克压在桥面之上");
+            Before(under,bridge,"近端舰艇进入桥下，不能反盖桥面");
+            items.Clear();
+            items.Add(over);
+            items.Add(bridge);
+            items.Add(Layer(ship));
+            sorter.Sort(items);
+            t.Check(items[0].Unit==ship && items[1]==bridge && items[2].Unit==tank,
+                "同一格的绘制和选取顺序为舰艇、桥面、陆军");
+            Before(bridge,under with { Y=bridge.Y+bridge.H+.1f },"驶出桥下后恢复地面纵深");
+        }
         var behind = Layer(tank);
         for (int i = 0; i < 4; i++)
         {

@@ -135,7 +135,7 @@ public sealed partial class Ra2Game
         if(Input.IsKeyDown(Key.Shift)&&BuildType==null&&!CursorModeActive)DrawDeckRoutes(g);
         if(!FieldArt&&_moveFlashLeft>0&&CommandSettings.Motion)
         {
-            var p=GroundPointOf(_moveFlashX,_moveFlashY);
+            var p=MoveFlashPoint(_moveFlashX,_moveFlashY);
             float t=Math.Clamp(1-_moveFlashLeft/MoveFlashSeconds,0,1);
             g.Ring(p.X,p.Y,11+23*t,6+12*t,Ice,1-t,24);
         }
@@ -214,7 +214,7 @@ public sealed partial class Ra2Game
                 var q=waypoints[i];float dx=from.X-q.X,dy=from.Y-q.Y;
                 length+=MathF.Sqrt(dx*dx+dy*dy);from=q;
                 if(i<waypoints.Count-1 && ++step*DeckRules.RoutePoints<waypoints.Count-first)continue;
-                var b=GroundPointOf(q.X,q.Y);
+                var b=UnitSurfacePoint(u,q.X,q.Y);
                 g.Line(a.X,a.Y,b.X,b.Y,Frost,.85f,1.4f);g.Dot(b.X,b.Y,2.6f,Ice);a=b;step=0;
             }
             if(count==0)DeckLabel(g,a.X,a.Y-14,$"预计 {length/u.Speed:0.0} s",Ice);

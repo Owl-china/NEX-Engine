@@ -222,11 +222,11 @@ public sealed partial class Ra2Game
         return (left,top,right,bottom);
     }
 
-    private bool ClipTerrain(float x,float y,float radius,float above,float below, IDamageable? actor=null)
+    private bool ClipTerrain(float x,float y,float radius,float above,float below, IDamageable? actor=null,int deckLevel=-1)
     {
         if (!HasTerrainCover) return false;
-        float z=Zoom,ground=actor is Structure s
-            ? StructureLevel(s.X,s.Y,s.Width,s.Height) : GroundLevel(x,y);
+        float z=Zoom,ground=deckLevel>=0 ? deckLevel : actor is Structure s
+            ? StructureLevel(s.X,s.Y,s.Width,s.Height) : actor is Unit u ? UnitSurfaceLevel(u,x,y) : GroundLevel(x,y);
         float cx=_terrainX+30*z*(x-y),cy=_terrainY+15*z*(x+y-ground);
         int left=Math.Max(0,(int)Floor(cx-radius*z)),right=Math.Min(Width,(int)Ceiling(cx+radius*z));
         int top=Math.Max(0,(int)Floor(cy-above*z)),bottom=Math.Min(Height,(int)Ceiling(cy+below*z));
@@ -282,7 +282,7 @@ public sealed partial class Ra2Game
         if (!HasTerrainCover) return false;
         float radius = (item.W+item.H+2)*30;
         return ClipTerrain(item.X+item.W*.5f,item.Y+item.H*.5f,radius,
-            radius+120,radius,item.Structure);
+            radius+120,radius,item.Structure,item.DeckLevel);
     }
 
     // 统一在地面层准备裁切。主体稍后按场景顺序复用，避免重复搜索、错层或遗漏施工地基。

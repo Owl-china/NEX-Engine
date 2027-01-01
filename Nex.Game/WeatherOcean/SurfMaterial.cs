@@ -40,10 +40,10 @@ internal sealed partial class OceanMesh
     // through ThinFilm instead of lighting a second parallel crest.
     internal static float SwashLip(float reach,float pulse,float pore,float surf,float pressure,float drain)
     {
-        float broken=Smooth(.67f+.56f*pore+.21f*pulse+.16f*surf);
+        float broken=Smooth(.55f+.76f*pore+.28f*pulse+.23f*surf);
         float axis=reach-.152f+.047f*pore+.022f*pulse;
-        float edge=Smooth(1.16f-MathF.Abs(axis)*(7.4f-1.5f*pressure));
-        return edge*(.42f+.58f*broken)*(1-.31f*drain);
+        float edge=Smooth(1.08f-MathF.Abs(axis)*(7.7f-1.5f*pressure));
+        return edge*(.24f+.76f*broken)*(1-.31f*drain);
     }
 
     // Crest and weaker returning foam share the moving shoreline.

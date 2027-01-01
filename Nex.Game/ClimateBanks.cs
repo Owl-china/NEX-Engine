@@ -89,8 +89,8 @@ internal sealed partial class TemperateHd
                 {
                     float pore=StrandMaterial.Grain((int)MathF.Floor(x),(int)MathF.Floor(y*.5f));
                     float swale=Smooth(-.60f,-.18f,d+.48f*ripple-.03f*pore);
-                    var clean=new Vector3(231,197,148)-new Vector3(62,55,37)*swale;
-                    clean+=new Vector3(8*pore+.25f*noise+3*z.X-2*line);
+                    var clean=new Vector3(237,204,153)-new Vector3(66,58,40)*swale;
+                    clean+=new Vector3(6*pore+.21f*noise+3*z.X-1.5f*line);
                     sandTone=Mix(sandTone,clean,StrandMaterial.Strength);
                 }
                 c=Mix(c,sandTone,marine*limit*(.89f+.08f*fine));

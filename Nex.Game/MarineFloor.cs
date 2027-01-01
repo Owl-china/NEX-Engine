@@ -130,15 +130,17 @@ internal sealed partial class OceanMesh
     private static uint SandColumn(uint water,float depth,float density,float ridge,
         float grains,float light,float bars,float cold)
     {
-        float column=MathF.Max(0,depth-.20f*bars-.045f*grains);
-        float wet=Smooth((column+1.23f)*.181f);
-        float outer=Smooth((column-2.7f)*.217f);
-        float exposure=Smooth(density*(2.12f-.80f*density))*(.87f-.23f*outer);
-        float contrast=(.52f+.48f*Smooth(column*1.14f))*(1f-.64f*outer);
-        float irradiance=(ridge*22f+grains*2.8f+bars*4f)*contrast+light*.29f;
-        float r=194-72*wet-79*outer+irradiance;
-        float g=174-14*wet-47*outer+irradiance*.92f;
-        float b=140-8*wet-16*outer+irradiance*.69f;
+        // A submerged sand crest stays anchored to the bed. Its relief
+        // disappears before the reflected sky and moving caustics do.
+        float column=MathF.Max(0,depth-.16f*bars-.035f*grains);
+        float wet=Smooth((column+1.10f)*.221f);
+        float outer=Smooth((column-2.18f)*.247f);
+        float exposure=Smooth(density*(2.06f-.76f*density))*(.86f-.26f*outer);
+        float relief=(.44f+.56f*Smooth(column*1.08f))*(1-.79f*outer);
+        float irradiance=(ridge*19.5f+grains*1.1f+bars*2.5f)*relief+light*.47f;
+        float r=203-85*wet-75*outer+irradiance;
+        float g=185-20*wet-49*outer+irradiance*.94f;
+        float b=151-19*wet-25*outer+irradiance*.78f;
         // Cool the sediment alone. As coverage falls to zero the water must
         // match its neighbouring open-water vertex exactly, even in snow.
         if(cold>0)

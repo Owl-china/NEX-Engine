@@ -2501,6 +2501,7 @@ public sealed partial class Ra2Game : GameHost
             {
                 MarkMapTerrain(library);
 #if NEX_BETA
+                RestoreBridges(library);
                 if (battleLayout!=null) PrepareFrontierRanges();
                 if (InFrontier) PopulateFrontier();
                 else if (lunarLab || volcanoDemo || _launchMode=="citygallery") _world.PlayerFaction = _playerFaction;
@@ -2710,6 +2711,7 @@ public sealed partial class Ra2Game : GameHost
             if (InFrontier)
                 _frontierViews=layout!=null ? Array.ConvertAll(layout.Looks,v=>(v.Label,v.X,v.Y))
                     : FrontierMap.PrepareViews(_world,_frontierRules,(x,y)=>_oceanMesh.Fresh?.Get(x,y).Active==true);
+            if(InFrontier && layout==null)SetBridgeView();
             if (_waterCells.Length>0 && !volcanic && !lunarLab && !_flatPerf)
                 gyreMap=provingGround;
             _weatherOverlay.ReliefBasins=_oceanMesh.Fresh;
@@ -5871,6 +5873,9 @@ public sealed partial class Ra2Game : GameHost
             if (!_world.IsInside(tile.X, tile.Y))
                 return;
 
+#if NEX_BETA
+            if(TryBridgeOrder(units,tile.X,tile.Y))return;
+#endif
             // 选中的全是矿车时保留自动采矿：点到哪格矿就去采那格，采满自动回矿场；
             // 点别处则打断采矿先执行移动，几秒后矿车会自己回去接着采
             var allHarvesters = true;
@@ -6003,6 +6008,9 @@ public sealed partial class Ra2Game : GameHost
     /// <summary>记下移动指令的落点并重置白框动画，让玩家看到指令确实收到了。</summary>
     private void FlashMoveTarget(float x, float y, bool smallCell = false)
     {
+#if NEX_BETA
+        _moveFlashDeck = AimAtDeck();
+#endif
         _lastOrderSeconds = _elapsed;
         _moveFlashX = x;
         _moveFlashY = y;
@@ -6508,7 +6516,11 @@ public sealed partial class Ra2Game : GameHost
         var (x, y) = (unit.X, unit.Y);
 #endif
         var flat = FlatFeet(unit, x, y);
+#if NEX_BETA
+        return (flat.X, flat.Y - UnitSurfaceLift(unit, x, y));
+#else
         return (flat.X, flat.Y - GroundLift(x, y));
+#endif
     }
 
     private (float X, float Y) FlatFeet(Unit unit, float x, float y)
@@ -6943,30 +6955,38 @@ public sealed partial class Ra2Game : GameHost
     {
         if (_weatherOverlay.HeatGlintFilter is not {} sea)
             return WeatherTerrainAt(screenX, screenY) == TerrainType.Water;
-        var point=SurfacePointAt(screenX,screenY);
+        var point=SurfacePointAt(screenX,screenY,terrainOnly:true);
         int x=(int)MathF.Floor(point.X),y=(int)MathF.Floor(point.Y);
         return _world.TerrainAt(x,y)==TerrainType.Water && sea.MarineShare(x,y)<=0;
     }
 
     private TerrainType WeatherTerrainAt(float screenX, float screenY)
     {
-        var point = SurfacePointAt(screenX,screenY);
+        var point = SurfacePointAt(screenX,screenY,terrainOnly:true);
         return _world.TerrainAt((int)MathF.Floor(point.X),(int)MathF.Floor(point.Y));
     }
 
-    private (float X,float Y) SurfacePointAt(float screenX, float screenY)
+    private (float X,float Y) SurfacePointAt(float screenX, float screenY,bool terrainOnly=false)
     {
         var (tileX, tileY) = ScreenToTile(screenX - TileWidth * Zoom / 2f, screenY);
-        if (_maxTileLevel==0) return (tileX,tileY);
+        bool decks=!terrainOnly && _bridgeTop>0 && AimAtDeck();
+        int top=decks ? Math.Max(_maxTileLevel,_bridgeTop) : _maxTileLevel;
+        if (top==0) return (tileX,tileY);
         // 从最高处向后逐格穿过视线。一级坡的交点可以是小数，不能只试整数高度。
-        int x=(int)MathF.Floor(tileX+.5f*_maxTileLevel);
-        int y=(int)MathF.Floor(tileY+.5f*_maxTileLevel);
+        int x=(int)MathF.Floor(tileX+.5f*top);
+        int y=(int)MathF.Floor(tileY+.5f*top);
         (float X,float Y)? wall=null;
         while (x+1>tileX && y+1>tileY)
         {
             float u=tileX-x,v=tileY-y;
             if (_world.IsInside(x,y))
             {
+                // The severed deck keeps its command plane for engineers.
+                if (decks && _world.BridgeAt(x,y) is {} span)
+                {
+                    float h=span.Level*.5f;
+                    if (u+h>=0 && u+h<1 && v+h>=0 && v+h<1)return (tileX+h,tileY+h);
+                }
                 // 垂直崖面没有水平交点，未命中任何平台时光标应落在岩地。
                 if (wall==null && _world.TerrainAt(x,y)==TerrainType.Rock) wall=(x+.5f,y+.5f);
                 float lift=CellSurface(x,y).RayLift(u,v);
@@ -10175,9 +10195,15 @@ public sealed partial class Ra2Game : GameHost
             return;
 
         // 小格闪框按世界点精确落位；整格闪框对齐点击处的格子中心，避免偏半个格子
+#if NEX_BETA
+        var center = _moveFlashSmallCell
+            ? MoveFlashPoint(_moveFlashX, _moveFlashY)
+            : MoveFlashPoint(MathF.Floor(_moveFlashX)+.5f, MathF.Floor(_moveFlashY)+.5f);
+#else
         var center = _moveFlashSmallCell
             ? GroundPointOf(_moveFlashX, _moveFlashY)
             : GroundPointOf(MathF.Floor(_moveFlashX)+.5f, MathF.Floor(_moveFlashY)+.5f);
+#endif
         var centerX = center.X;
         var centerY = center.Y;
 
@@ -10407,8 +10433,9 @@ public sealed partial class Ra2Game : GameHost
         DrawFootWaves();
         DrawWashMarks(mud:false);
         DrawDecalList(_mapStamps);
-        foreach (var shadow in _deckShadows)
-            if (SceneryVisible(shadow)) DrawScenery(shadow);
+        RefreshBridgeDecks();
+        foreach (var (shadow,owner) in _deckShadows)
+            if (owner?.Intact!=false && SceneryVisible(shadow)) DrawScenery(shadow);
 #endif
 
         // 树木与石头的影子在运行时绘制；本体放在场景队列里，按纵深和单位、建筑一起排序
@@ -10626,7 +10653,7 @@ public sealed partial class Ra2Game : GameHost
                         ? tmp.Images[tile.SubTileIndex] : null;
                     // 同一坡口模板同时包含可走的路面和不可走的侧壁。只认当前子格。
                     if (image is { IsEmpty:false, TerrainType:15 }
-                        && CliffTerrainRules.Active.IsCliffSet(catalog.GetSet(setNumber)?.FileName))
+                        && (CliffTerrainRules.Active.IsCliffSet(catalog.GetSet(setNumber)?.FileName) || BridgeApproach.IsSupport(catalog.GetSet(setNumber)?.FileName)))
                         terrain = TerrainType.Rock;
                     byte ramp = image?.RampType ?? 0;
                     int cell = tile.Y * _mapSize + tile.X;
@@ -10940,7 +10967,33 @@ public sealed partial class Ra2Game : GameHost
                 && setNumber != catalog.ShorePieces && setNumber != catalog.WaterSet)
                 _shoreline.RegisterInset(tile, tmp.Images[tile.SubTileIndex], family, _world);
             // 同一模板提供 BC7 颜色、岸线分类与高清材质控制。
+            if(InFrontier && _labCorners is {} relief && BridgeApproach.IsSupport(family) &&
+               tmp.Images[tile.SubTileIndex].TerrainType==15)
+            {
+                // Back the vertical parts with the same continuous embankment as the adjoining bank.
+                var slope=WeatherLabSlope.At(relief,tile.X,tile.Y);
+                int ramp=WeatherLabSlope.Templates[slope.Mask];
+                if(catalog.GetTileVariant(ramp>0?catalog.RampBase:catalog.ClearTile,Math.Max(0,ramp-1),0) is {} backing)
+                {
+                    view?.Register(ramp>0?"slope":"clear",backing,new MapTileEntry { X=tile.X,Y=tile.Y,Level=(byte)slope.Level });
+                    ground.Add(new(backing,0,nativeX,nativeY,tile.X+tile.Y-1,slope.Level,palette));
+                }
+            }
             view?.Register(family,tmp,tile,indexInSet);
+            if(InFrontier && family is "proad" or "p_end" or "prslpe")
+            {
+                // Adjacent TMP subtiles overlap. Keep the full road in both climate caches at a seam.
+                for(int offset=-2;offset<=2;offset++)
+                {
+                    int neighbor=TerrainZoneAt(tile.X+offset,tile.Y);
+                    if(zone==neighbor || _groundViews[neighbor] is not {} other || _zoneCatalogs[neighbor] is not {} cat)continue;
+                    int start=cat.FindFamily(family,indexInSet+1);
+                    if(start>=0 && cat.TryResolveTile(start+indexInSet,out int set,out int part) &&
+                       cat.GetTileVariant(set,part,0) is {} road && tile.SubTileIndex<road.Images.Count)
+                        other.Register(family,road,tile,indexInSet);
+                    break;
+                }
+            }
             if (pack != null) tilePalette = palette;
             else if(view?.UseCliffTemplate(family)==true && family.StartsWith("wclif",StringComparison.Ordinal))
                 tilePalette=shorePalette;
@@ -11009,6 +11062,10 @@ public sealed partial class Ra2Game : GameHost
         if (InFrontier) BakeFrontierCity(surface,scale);
 #endif
         if (!MixedGround) BakeMapScenery(surface, library, palette, scale);
+#if NEX_BETA
+        UrbanDecks(surface,scale);
+        PlaceBridgeHuts(surface,scale,library);
+#endif
 
         // 原版地图保留自己的水面底图，水格仅用于浪面叠加，按原图高度投影。
 #if NEX_BETA
@@ -11142,6 +11199,7 @@ public sealed partial class Ra2Game : GameHost
 
 #if NEX_BETA
             string type=structure.Type;
+            if(type.Equals(BridgeHutType,StringComparison.OrdinalIgnoreCase) && LinkedHut(structure.X,structure.Y))continue;
             if(type.Length==8 && type.StartsWith("CAPOWR",StringComparison.OrdinalIgnoreCase) &&
                 (type[6]=='0' && type[7] is >= '1' and <= '8' || type[6]=='A' && type[7] is >= 'A' and <= 'D' ||
                  type[6]=='T' && type[7] is >= 'A' and <= 'F') &&
@@ -11155,7 +11213,6 @@ public sealed partial class Ra2Game : GameHost
 
 #if NEX_BETA
         if (_launchMode=="citygallery")GalleryItems(items);
-        UrbanDecks(surface,scale);
         var civic=PrepareCivic(System.Linq.Enumerable.Select(
             System.Linq.Enumerable.Where(items,i=>i.Building),i=>i.Type));
 #endif
@@ -12619,7 +12676,11 @@ public sealed partial class Ra2Game : GameHost
                     refinery.Contains((int)MathF.Floor(x), (int)MathF.Floor(y)))
                     return SceneItem.Building(refinery, unit);
 
+#if NEX_BETA
+        return new SceneItem(x, y, 0, 0, null, unit, -1, Bias: bias, DeckLevel: UnitDeckOrder(anchor,x,y));
+#else
         return new SceneItem(x, y, 0, 0, null, unit, -1, Bias: bias);
+#endif
     }
 
 #if NEX_BETA
@@ -12735,7 +12796,8 @@ public sealed partial class Ra2Game : GameHost
         foreach (var item in _drawOrder)
             if (item.Unit is {} actor)
 #if NEX_BETA
-                DrawTerrainUnit(actor, item.DrawSlot, true);
+                // Deck shadows land on the span itself, after the water and hull pass.
+                if (item.DeckLevel < 0) DrawTerrainUnit(actor, item.DrawSlot, true);
 #else
                 DrawUnitShadow(actor, item.DrawSlot);
 #endif
@@ -12773,7 +12835,10 @@ public sealed partial class Ra2Game : GameHost
             {
                 if (!item.Air)
 #if NEX_BETA
+                {
+                    if (item.DeckLevel >= 0) DrawTerrainUnit(item.Unit, item.DrawSlot, true);
                     DrawTerrainUnit(item.Unit, item.DrawSlot, false);
+                }
 #else
                     DrawUnit(item.Unit, item.DrawSlot);
 #endif

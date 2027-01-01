@@ -82,6 +82,9 @@ public sealed partial class Ra2Game
         _scenery.Clear();
 #if NEX_BETA
         _deckShadows.Clear();
+        _bridgePieces.Clear();
+        _bridgeMesh.Clear();
+        _bridgeTop = 0;
 #endif
     }
 }

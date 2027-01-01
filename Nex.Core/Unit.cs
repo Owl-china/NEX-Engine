@@ -1870,6 +1870,7 @@ public sealed partial class Unit : IDamageable
     internal void EnterCargo(float x,float y)
     {
         ActiveMotion = null;
+        BridgeWork=null;
 #else
     public void EnterTransport(Unit transport)
     {
@@ -2349,6 +2350,9 @@ public sealed partial class Unit : IDamageable
 
     public void SetPosition(float x, float y)
     {
+#if NEX_BETA
+        if ((int)X!=(int)x || (int)Y!=(int)y) EnterBridgeCell((int)x,(int)y);
+#endif
         X = x;
         Y = y;
     }
@@ -2461,6 +2465,7 @@ public sealed partial class Unit : IDamageable
         {
 #if NEX_BETA
             _movingTarget = null;
+            BridgeWork=null;
             _stayOnGuard=false;
             CashRaid=false;
             ScanDelay = 0f;
@@ -2542,6 +2547,9 @@ public sealed partial class Unit : IDamageable
         if (IsDead)
             return;
 
+#if NEX_BETA
+        BelowSpan=null;
+#endif
         X = x;
         Y = y;
         Stop();
@@ -2699,6 +2707,7 @@ public sealed partial class Unit : IDamageable
 #if NEX_BETA
         ReleaseDrive();
         RepairDestination=null;
+        BridgeWork=null;
         _movingTarget = null;
         _pivoting = false;
 #endif

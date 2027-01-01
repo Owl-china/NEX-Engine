@@ -71,6 +71,37 @@ internal static class NativeTileTests
         test.Check(tiled.TileLabels![13*88+12]==marker.Label && tiled.TileLabels[13*88+26]==0,
             "缩小分带绘制保留岸线所有权，前景覆盖后清除标签");
 
+        // Both pale wall pixels and level snow can belong to the same TMP.
+        // The left shoulder is in the preceding page. The right tip is exposed.
+        {
+            const int border=CliffKit.Border,snowSide=2*border+8;
+            var bank=new IsoTileSurface(snowSide,snowSide);
+            bank.DrawLabeledTile(tile,0,border-30,border-14,4,0,neutralGround,
+                CliffSurface.Label(CliffTag.Rock,0,tile,0));
+            var surface=new CliffTag[snowSide*snowSide];
+            var levels=new byte[snowSide*snowSide];
+            for(int x=-2;x<8;x++)
+            {
+                int k=border*snowSide+border+x;
+                surface[k]=CliffTag.Soil;
+                levels[k]=(byte)(x is -2 or 4?CliffSurface.FaceRise:CliffSurface.FaceRise+1);
+                bank.ZBuffer[k]=(short)(levels[k]-15);
+            }
+            var before=bank.ZBuffer.ToArray();
+            byte[] Bake(string climate)
+            {
+                var snowKit=new CliffKit(new CliffArt(),GraphicsQuality.Resolve(QualityLevel.VeryLow,0,1280,720),climate);
+                var mask=CliffPixels.Allocate(8,8,true);
+                CliffSurface.Paint(bank,surface,new byte[4*8*8],0,0,1,border,snowKit,1,null,null,levels:levels,faces:mask);
+                return mask;
+            }
+            var snow=Bake("sno");
+            test.Check(snow[0]==4 && snow[3]==4 && snow[4]==CliffPixels.Face,
+                "跨页的两段雪崖之间保留高台遮挡，浅色岩壁仍是实体");
+            test.Check(snow[5]==0 && snow[7]==0 && Bake("tem")[7]==4 && bank.ZBuffer.SequenceEqual(before),
+                "伸出雪崖的平雪不裁切单位，不修改地形深度或常温遮挡");
+        }
+
         if(Ra2AssetLibrary.FindGameDirectory() is not {} path)return;
         using var lib=Ra2AssetLibrary.Open(path);
         int total=0,subtiles=0;

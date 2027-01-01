@@ -40,14 +40,20 @@ internal sealed partial class CliffSurface
         var samples=ArrayPool<byte>.Shared.Rent(count);
         try
         {
-            // Look one pixel past the page. Never feed a repaired pixel into another repair.
-            for(int j=pad-1;j<=h-pad;j++)
-            for(int i=pad-1;i<=w-pad;i++)
+            // Include the preceding tile for slope continuity. For snow, sample
+            // the original ridge on both sides, even across page boundaries.
+            int reach=Math.Min(30,pad-1);
+            int radius=art.Snow && src.TileLabels!=null ? reach : 0;
+            int side=Math.Max(1,radius);
+            int rise=Math.Min(radius/2,pad-reach);
+            for(int j=pad-Math.Max(1,reach+rise);j<=h-pad;j++)
+            for(int i=pad-side;i<w-pad+side;i++)
             {
                 int k=j*w+i;
                 samples[k]=SampleCover(k,top+j,levels?[k]??0);
             }
-            ContinueShelf(samples,levels,slopeLift);
+            if(radius>0)SeparateSnow(samples,src.TileLabels!,radius,rise);
+            ContinueShelf(samples,slopeLift,reach);
             var heights=CliffPixels.Heights(output,(w-2*pad)*(h-2*pad));
             int at=0;
             for(int j=pad;j<h-pad;j++)
@@ -69,19 +75,56 @@ internal sealed partial class CliffSurface
         finally { ArrayPool<byte>.Shared.Return(samples); }
     }
 
+    // A snowy cliff template contains both the rock and a flat snow diamond.
+    // Only snow enclosed by the projected ridge can hide lower ground. A column
+    // at an exposed end must taper with the rock, not follow the diamond tip.
+    void SeparateSnow(byte[] samples,ushort[] labels,int radius,int rise)
+    {
+        int start=pad-radius;
+        Span<int> ridge=stackalloc int[w];
+        ridge.Fill(-1);
+        for(int j=start-rise;j<h-pad;j++)
+        {
+            for(int i=pad-radius;i<w-pad+radius;i++)
+            {
+                int k=j*w+i;
+                if((labels[k]&127)==(int)CliffTag.Rock && samples[k]==CliffPixels.Face)
+                    ridge[i]=j;
+            }
+            if(j<start)continue;
+            for(int i=pad;i<w-pad;i++)
+            {
+                int k=j*w+i;
+                if(samples[k] is 0 or CliffPixels.Face || (labels[k]&127)!=(int)CliffTag.Rock)continue;
+                if(!Supported(ridge,i,j,-1,radius,rise) || !Supported(ridge,i,j,1,radius,rise))
+                    samples[k]=0;
+            }
+        }
+        // Search at most half a diamond in either direction. A lower row
+        // requires more inset at each end (one column per two native rows).
+        static bool Supported(ReadOnlySpan<int> ridge,int i,int y,int step,int radius,int rise)
+        {
+            for(int d=1;d<=radius;d++)
+            {
+                int row=ridge[i+d*step];
+                if(row>=0 && y-row<=Math.Min(rise,d*2))return true;
+            }
+            return false;
+        }
+    }
+
     // The inside edge of a rear-facing cliff often ends on the tip of a diamond.
     // Follow the adjoining high ground for at most one tile, across page seams.
     // A painted slope supplies its actual height even where there is no TMP underneath.
-    void ContinueShelf(byte[] samples,byte[]? levels,float[]? slopeLift)
+    void ContinueShelf(byte[] samples,float[]? slopeLift,int reach)
     {
-        int reach=Math.Min(30,pad-1);
         for(int i=pad;i<w-pad;i++)
         {
             int last=-1,crest=0;
             for(int j=pad-reach;j<h-pad;j++)
             {
                 int k=j*w+i;
-                byte value=j<pad-1?SampleCover(k,top+j,levels?[k]??0):samples[k];
+                byte value=samples[k];
                 if(value!=0)
                 {
                     last=j;

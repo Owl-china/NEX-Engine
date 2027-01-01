@@ -39,6 +39,12 @@ public sealed partial class Ra2Game
         return sprite;
     }
 
+    // 雪堆覆盖近一整格。仅在本格有岸线曲面时检查四角，避免邻格的水面误伤干地。
+    private static bool WetBankDrift(NatureKind kind, bool shore, Shoreline? bank, int x, int y) =>
+        kind == NatureKind.Drift && shore && bank?.Patch(x,y) != null &&
+        (bank.WetCorner(x,y) > 0 || bank.WetCorner(x+1,y) > 0 ||
+         bank.WetCorner(x,y+1) > 0 || bank.WetCorner(x+1,y+1) > 0);
+
     private void ScatterNature(PlantingMap zones, VegetationNeighborhood? habitat)
     {
         foreach (var d in _decorations)
@@ -153,7 +159,8 @@ public sealed partial class Ra2Game
             if (!CanDecorate(x,y) || _world.OreAt(x-1,y)>0 || _world.OreAt(x+1,y)>0 ||
                 _world.OreAt(x,y-1)>0 || _world.OreAt(x,y+1)>0) continue;
             if (NatureSprite(kind, Hash01(x*59+313,y*37+11) < .5f) is not { } sprite) continue;
-            AddGroundDetail(sprite,x,y,u,v);
+            if (!WetBankDrift(kind,shore,_shoreline,x,y))
+                AddGroundDetail(sprite,x,y,u,v);
             // 只占用本次撒点的空位，不修改通行、建造、资源或原有树木的阻挡格。
             zones.Reserve(x,y,0);
         }

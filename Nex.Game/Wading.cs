@@ -13,6 +13,7 @@ public sealed partial class Ra2Game
     {
         if(unit.IsNaval || (unit.IsHovering && !BattleMedia.Has("SwimTypes",unit.Type)) || unit.IsAircraft || unit.IsDead || _world.Sea==null) return 0;
         var (x,y)=unit.RenderPosition(_battleClock.Fraction);
+        if(_world.OnBridge(unit,x,y)) return 0;
         return ImmersionAt(x,y);
     }
 

@@ -7,7 +7,7 @@ namespace Nex.Core;
 /// 网格寻路（A*）。支持 8 方向移动，禁止斜切建筑拐角，
 /// 通行判定完全交给 GameWorld，不涉及任何渲染逻辑。
 /// </summary>
-public sealed class Pathfinder
+public sealed partial class Pathfinder
 {
     private const float Diagonal = 1.4142135f;
 
@@ -30,10 +30,10 @@ public sealed class Pathfinder
 
     private readonly int _width;
     private readonly int _height;
-    private readonly float[] _cost;
-    private readonly int[] _parent;
+    private float[] _cost;
+    private int[] _parent;
     // 正数为已入队，负数为已展开。新一轮 A* 不必清空整张地图。
-    private readonly int[] _seen;
+    private int[] _seen;
     private int _search;
     // 同一批指令的地形、建筑、占格一致。新指令（包括平滑）重新采集。
     private readonly int[] _walkable;
@@ -42,13 +42,14 @@ public sealed class Pathfinder
     private bool _terrainOnly;
 
     /// <summary>「到队形区域」的距离场，由一次多源 Dijkstra 算出，作为 A* 的可采纳启发式。</summary>
-    private readonly float[] _hint;
-    private readonly int[] _next;
+    private float[] _hint;
+    private int[] _next;
 
     private readonly PriorityQueue<int, float> _open = new();
 
 #if NEX_BETA
     private long _barrierRequest = -1, _barrierBuilt = -1;
+    private int _barrierBridges, _routeBridges;
     private int[]? _regions;
 
     // 只在同一份占格上遇到昂贵的失败搜索后才建表。忽略水深、坡度、建筑等限制，
@@ -56,13 +57,17 @@ public sealed class Pathfinder
     private bool Disconnected(int start, int goal)
     {
         if (_barrierRequest != _world.VehicleBarrierRevision) return false;
-        if (_barrierBuilt != _barrierRequest)
+        if (_barrierBuilt != _barrierRequest || _barrierBridges != _world.BridgeVersion)
         {
             _regions ??= new int[_width * _height];
             for (int y = 0, k = 0; y < _height; y++)
             for (int x = 0; x < _width; x++, k++)
-                _regions[k] = _world.TerrainAt(x, y) == TerrainType.Rock ||
-                    _world.HasInfantryInBigCell(x, y) ? -1 : 0;
+                // A wall in one plane may be open in the other. This cache is
+                // shared across profiles, so only mark barriers common to both.
+                _regions[k] = (_world.TerrainAt(x, y) == TerrainType.Rock ||
+                    _world.HasInfantryInBigCell(x, y)) &&
+                    (_world.BridgeVersion == 0 || _world.BridgeAt(x, y) == null) ? -1 : 0;
+            _barrierBridges = _world.BridgeVersion;
             LabelRegions(_regions, _width);
             _barrierBuilt = _barrierRequest;
         }
@@ -105,6 +110,7 @@ public sealed class Pathfinder
     internal void UseMover(Unit u)
     {
         _access=GameWorld.AccessOf(u);
+        _startsBelow=u.BelowSpan!=null;
         _avoidRadiusSquared=0;
         if (u.ApproachObstacle is not { } area) return;
         (_avoidX,_avoidY,float radius)=area;
@@ -115,21 +121,26 @@ public sealed class Pathfinder
     internal float SpeedHere(Unit u) => _world.SurfaceSpeed(u);
     private MarineAccess Profile => _access ?? (_crossWater ? MarineAccess.Hover :
         _waterOnly ? MarineAccess.Ship : _resolution==2 ? MarineAccess.Foot : MarineAccess.Track);
+    private bool Underpass => _world.BridgeVersion != 0 && GameWorld.UsesUnderpass(Profile);
+
     private float TravelCost(int x,int y)
     {
         if (_world.Sea is not {} sea) return 1f;
+        if (_world.BridgeVersion != 0 && !Underpass &&
+            _world.BridgeAt(MapCell(x), MapCell(y)) is { Intact: true }) return 1f;
         float speed=sea.Speed(MapCell(x),MapCell(y),Profile);
         return speed>0 ? 1f/speed : float.PositiveInfinity;
     }
+#else
+    private const bool Underpass = false;
 #endif
     private bool OpenCell(int x,int y)
     {
 #if NEX_BETA
-        if(_world.Sea is {} sea && sea.KindAt(x,y)!=WaterKind.None)
-            return sea.Speed(x,y,Profile)>0 && _world.IsPassable(x,y,_crushDecorations,
-                _crossWater || Profile==MarineAccess.Amphibious,_waterOnly);
-#endif
+        return _world.SurfaceCell(x, y, _crushDecorations, _crossWater, _waterOnly, Profile);
+#else
         return _world.IsPassable(x,y,_crushDecorations,_crossWater,_waterOnly);
+#endif
     }
 
     // 大格与步兵小格是常用分辨率，其他网格仍支持任意正整数倍率。
@@ -141,7 +152,10 @@ public sealed class Pathfinder
     };
 
     private bool CanStepOnMap(int x, int y, int nx, int ny) =>
-        _world.TileLevels is null || _world.CanStep(MapCell(x), MapCell(y), MapCell(nx), MapCell(ny));
+#if NEX_BETA
+        _world.BridgeVersion == 0 &&
+#endif
+        _world.TileLevels is null || _world.CanStep(MapCell(x), MapCell(y), MapCell(nx), MapCell(ny), Underpass);
 
     private bool CheckWalkable(int x, int y)
     {
@@ -159,19 +173,22 @@ public sealed class Pathfinder
 
         // 小格模式：大格里有地面载具时步兵不能走进去——载具会直接从他们身上压过去
         if (_resolution > 1)
-            return _terrainOnly || !_world.HasVehicleAt(bigX, bigY);
+            return _terrainOnly || !_world.RouteVehicleAt(bigX, bigY);
 
         // 大格模式（载具/船只）：只要这格里有步兵，整格都不可通行，
         // 车体不会从站了人的格子里挤过去，也不会把步兵压在车下
-        if (!_terrainOnly && _world.HasInfantryInBigCell(bigX, bigY))
+        if (!_terrainOnly && _world.RouteInfantryAt(bigX, bigY, Underpass))
             return false;
 
         // 宽车在格心需要两侧的净空。长而窄的车仍可纵向通过窄路。
         if (_clearance > 0)
             for (int dy = -_clearance; dy <= _clearance; dy++)
                 for (int dx = -_clearance; dx <= _clearance; dx++)
-                    if (!OpenCell(x+dx,y+dy)
-                        || !_world.CanStep(x, y, x + dx, y + dy))
+                    if (
+#if NEX_BETA
+                        !(_driveBelow && _world.SideClearance(x,y,x+dx,y+dy,_crushDecorations)) &&
+#endif
+                        (!OpenCell(x+dx,y+dy) || !_world.CanStep(x, y, x + dx, y + dy, Underpass)))
                         return false;
         return true;
     }
@@ -189,10 +206,10 @@ public sealed class Pathfinder
     /// 本网格里某个格子是否已有单位站着：
     /// 载具网格避让地面载具，步兵小格的通行和最终站位分开判断。
     /// </summary>
-    private bool IsCellOccupied(int x, int y)
+    private bool IsCellOccupied(int x, int y, bool below = false)
     {
         if (_resolution == 1)
-            return _world.HasVehicleAt(x, y);
+            return _world.RouteVehicleAt(x, y, below || Underpass);
 
 #if NEX_BETA
         // 小格只分配停靠位置。步兵在途中互穿，不阻挡 A*、共享距离场或视线简化。
@@ -287,7 +304,8 @@ public sealed class Pathfinder
         IReadOnlyList<(int X, int Y)>? exempt, bool smooth, long batch, RouteRegions? regions = null,
         List<(int X, int Y)>? buffer = null)
     {
-        if (_routeBatch != batch || batch == 0 || _avoidRadiusSquared > 0 || unit.ApproachObstacle != null ||
+        if (_routeBatch != batch || batch == 0 || _routeBridges != _world.BridgeVersion ||
+            _avoidRadiusSquared > 0 || unit.ApproachObstacle != null ||
             _access != GameWorld.AccessOf(unit) ||
             _crushDecorations != unit.CanCrushDecorations || _crossWater != unit.IsHovering ||
             _waterOnly != unit.IsNaval || _clearance != unit.PathClearance)
@@ -295,10 +313,12 @@ public sealed class Pathfinder
             UseMover(unit);
             SetMoveProfile(unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, unit.PathClearance);
             _routeBatch = batch;
+            _routeBridges = _world.BridgeVersion;
         }
 
+        _startsBelow=unit.BelowSpan!=null;
         int x = ToGrid(unit.X), y = ToGrid(unit.Y);
-        if (regions?.Matches(unit) != true) regions = null;
+        if (regions?.Matches(unit) != true || _driveBelow) regions = null;
         buffer?.Clear();
         var cells = Search(x, y, goalX, goalY, false, true, exempt, regions, buffer: buffer);
         bool avoid = cells != null;
@@ -323,6 +343,9 @@ public sealed class Pathfinder
         _crushDecorations = canCrushDecorations;
         _crossWater = canCrossWater;
         _waterOnly = waterOnly;
+#if NEX_BETA
+        PrepareGroundNodes();
+#endif
     }
 
     private static void NextStamp(ref int stamp, int[] table)
@@ -418,6 +441,11 @@ public sealed class Pathfinder
     // 若总成本超过下界的 115%，或两段相接需要折返，就回到完整 A*。
     private List<(int X, int Y)>? TrySharedDetour((int X, int Y) start, (int X, int Y) goal)
     {
+#if NEX_BETA
+        // A shared prefix may end inside a second surface. The full A* below
+        // keeps its node identity and still uses the shared reverse distances.
+        if (_driveBelow) return null;
+#endif
         if (!IsWalkable(start.X, start.Y) || !IsWalkable(goal.X, goal.Y))
             return null;
         var source = start.Y * _width + start.X;
@@ -439,7 +467,7 @@ public sealed class Pathfinder
             if (_seen[node] == -_search && tail.Contains((node % _width, node / _width)))
                 return null;
             node = _next[node];
-            path.Add((node % _width, node / _width));
+            path.Add(PositionOf(node));
         }
         path.AddRange(tail);
         return path;
@@ -479,14 +507,18 @@ public sealed class Pathfinder
                 var (x, y) = starts[i];
                 if (!IsWalkable(x, y))
                     continue;
+#if NEX_BETA
+                var node = StartNode(x,y);
+#else
                 var node = y * _width + x;
+#endif
                 if (_hint[node] == float.MaxValue)
                     continue;
                 var path = new List<(int X, int Y)>();
                 while (node != goal)
                 {
                     node = _next[node];
-                    path.Add((node % _width, node / _width));
+                    path.Add(PositionOf(node));
                 }
                 paths[i] = path;
             }
@@ -532,19 +564,18 @@ public sealed class Pathfinder
                 continue;
 
             _seen[current] = -_search;
-            var cx = current % _width;
-            var cy = current / _width;
+            var (cx,cy) = PositionOf(current);
             // 反向边 neighbour → current 按进入 current 收费。
-            var occupied = IsCellOccupied(cx, cy);
+            var occupied = IsCellOccupied(cx, cy, current >= _walkable.Length);
             if (_resolution > 1 && occupied && _hint[current] != 0f)
                 continue;
 #if NEX_BETA
-            var entryCost = TravelCost(cx, cy);
+            var entryCost = RoadCost(cx, cy, current >= _walkable.Length);
 #endif
 
             for (var direction = 0; direction < 8; direction++)
             {
-                if (!TryStep(cx, cy, direction, out _, out _, out var neighbour, -_search))
+                if (!TryStep(cx, cy, direction, out _, out _, out var neighbour, -_search, current))
                     continue;
 
                 var stepCost = direction >= 4 ? Diagonal : 1f;
@@ -593,7 +624,11 @@ public sealed class Pathfinder
             goalY = adjusted.Value.Y;
         }
 
+#if NEX_BETA
+        var start=StartNode(startX,startY);
+#else
         var start = startY * _width + startX;
+#endif
         var goal = goalY * _width + goalX;
 
         if (start == goal)
@@ -606,10 +641,10 @@ public sealed class Pathfinder
             if (regions.Disconnected(MapCell(startX), MapCell(startY), MapCell(goalX), MapCell(goalY), _world.Width))
                 return null;
         }
-        else if (_resolution == 1 && !_terrainOnly && Disconnected(start, goal)) return null;
+        else if (_resolution == 1 && !_terrainOnly && Disconnected(startY*_width+startX, goal)) return null;
         // 回退时仍可能被地形或步兵围死。重新按软避让规则检查，车辆只加代价，不封路。
         bool hard = avoidUnits || _resolution > 1;
-        if ((hard || probeSoftGoal) && IsSealedGoal(start, goal, hard, exempt))
+        if (start<_walkable.Length && (hard || probeSoftGoal) && IsSealedGoal(start, goal, hard, exempt))
             return null;
 #endif
         NextStamp(ref _search, _seen);
@@ -622,7 +657,7 @@ public sealed class Pathfinder
         _seen[start] = _search;
         _cost[start] = 0f;
         _parent[start] = -1;
-        _open.Enqueue(start, Estimate(startX, startY, goalX, goalY, useHint));
+        _open.Enqueue(start, Estimate(startX, startY, goalX, goalY, useHint,start));
 
         while (_open.Count > 0)
         {
@@ -637,16 +672,15 @@ public sealed class Pathfinder
             expanded++;
 #endif
 
-            var cx = current % _width;
-            var cy = current / _width;
+            var (cx,cy) = PositionOf(current);
 
             for (var direction = 0; direction < 8; direction++)
             {
-                if (!TryStep(cx, cy, direction, out var nx, out var ny, out var neighbour, -_search))
+                if (!TryStep(cx, cy, direction, out var nx, out var ny, out var neighbour, -_search, current))
                     continue;
 
                 // 硬避让：别人站着的格直接不能走；自身占地格不算障碍，不能把自己封死。
-                var occupied = IsCellOccupied(nx, ny);
+                var occupied = IsCellOccupied(nx, ny, neighbour >= _walkable.Length);
                 if (occupied && (avoidUnits || _resolution > 1) && neighbour != goal
                     && !IsExemptCell(exempt, nx, ny))
                 {
@@ -655,7 +689,7 @@ public sealed class Pathfinder
 
                 var stepCost = direction >= 4 ? Diagonal : 1f;
 #if NEX_BETA
-                stepCost *= TravelCost(nx,ny);
+                stepCost *= RoadCost(nx,ny,neighbour >= _walkable.Length);
 #endif
                 if (occupied)
                     stepCost += OccupiedCellPenalty;
@@ -667,7 +701,7 @@ public sealed class Pathfinder
                 _seen[neighbour] = _search;
                 _cost[neighbour] = cost;
                 _parent[neighbour] = current;
-                _open.Enqueue(neighbour, cost + Estimate(nx, ny, goalX, goalY, useHint));
+                _open.Enqueue(neighbour, cost + Estimate(nx, ny, goalX, goalY, useHint,neighbour));
             }
         }
 
@@ -756,6 +790,7 @@ public sealed class Pathfinder
         for (int head = 0; head < count; head++)
         {
             int cx = fringe[head] % _width, cy = fringe[head] / _width;
+            if (_driveBelow && _world.NearGround(cx,cy)) return false;
             for (int d = 0; d < 8; d++)
             {
                 int x = cx + DirX[d], y = cy + DirY[d];
@@ -781,11 +816,20 @@ public sealed class Pathfinder
 
     /// <summary>判断一步是否可以走：在界内、可通行，斜走时两个正交格也必须能走。</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private bool TryStep(int cx, int cy, int direction, out int nx, out int ny, out int neighbour, int closed = 0)
+    private bool TryStep(int cx, int cy, int direction, out int nx, out int ny, out int neighbour, int closed = 0, int fromNode = -1)
     {
         nx = cx + DirX[direction];
         ny = cy + DirY[direction];
         neighbour = ny * _width + nx;
+#if NEX_BETA
+        if (_driveBelow && _world.NearGround(cx,cy))
+        {
+            if (!IsInsideGrid(nx,ny) || !CrossStep(cx,cy,fromNode>=_walkable.Length,nx,ny,out var lower))
+                return false;
+            if (lower) neighbour=FloorNode(nx,ny);
+            return closed==0 || _seen[neighbour]!=closed;
+        }
+#endif
 
         // 正向搜索已关闭的节点不会再次入队，不必重复校验拐角和坡度。
         if (!IsInsideGrid(nx, ny) || (closed != 0 && _seen[neighbour] == closed) || !IsWalkableAt(nx, ny, neighbour))
@@ -806,13 +850,13 @@ public sealed class Pathfinder
     }
 
     /// <summary>启发式：取「对角距离」与「队形距离场」的较大值，两者都是可采纳且一致的。</summary>
-    private float Estimate(int x, int y, int goalX, int goalY, bool useHint)
+    private float Estimate(int x, int y, int goalX, int goalY, bool useHint,int node)
     {
         var octile = Heuristic(x, y, goalX, goalY);
         if (!useHint)
             return octile;
 
-        var hint = _hint[y * _width + x];
+        var hint = _hint[node];
         return hint == float.MaxValue ? octile : MathF.Max(octile, hint);
     }
 
@@ -863,8 +907,16 @@ public sealed class Pathfinder
         {
             var furthest = index;
             var limit = Math.Min(cells.Count - 1, index + SmoothingLookahead - 1);
+#if NEX_BETA
+            // Preserve an intermediate vertex inside a span when the shortcut
+            // cannot leave the crossing on the same continuous surface.
+            if (_driveBelow && _world.BridgeAt((int)anchorX,(int)anchorY)!=null) limit=index;
+#endif
             for (var probe = limit; probe > index; probe--)
             {
+#if NEX_BETA
+                if (_driveBelow && _world.BridgeAt(cells[probe].X,cells[probe].Y)!=null) continue;
+#endif
                 var endX = CellCenter(cells[probe].X);
                 var endY = CellCenter(cells[probe].Y);
 #if NEX_BETA
@@ -937,6 +989,9 @@ public sealed class Pathfinder
         var dy = Math.Abs((double)(toY - fromY) * _resolution);
         var edgeX = Math.Abs(x + (stepX > 0 ? 1 : 0) - fromX * _resolution);
         var edgeY = Math.Abs(y + (stepY > 0 ? 1 : 0) - fromY * _resolution);
+#if NEX_BETA
+        bool lower=_driveBelow && _startsBelow && _world.BridgeAt(x,y) is {GroundOffset:>=0};
+#endif
         while (x != endX || y != endY)
         {
             var crossX = x == endX ? double.PositiveInfinity : edgeX * dy;
@@ -944,10 +999,22 @@ public sealed class Pathfinder
             var nx = crossX <= crossY ? x + stepX : x;
             var ny = crossY <= crossX ? y + stepY : y;
 #if NEX_BETA
-            // 平滑只合并同速区间，不能把已经绕开的慢速滩头重新拉回直线。
-            if (preferDry && _world.Sea!=null && TravelCost(x,y)!=TravelCost(nx,ny)) return false;
+            if (_driveBelow && _world.NearGround(x,y))
+            {
+                if (!CrossStep(x,y,lower,nx,ny,out bool next) ||
+                    (preferDry && RoadCost(x,y,lower)!=RoadCost(nx,ny,next)) ||
+                    (!_terrainOnly && avoidUnits && IsCellOccupied(nx,ny,next) && !IsExemptCell(exempt,nx,ny)))
+                    return false;
+                lower=next;
+            }
+            else
 #endif
-            if (!IsWalkable(nx, ny)
+            if (
+#if NEX_BETA
+                // 平滑只合并同速区间，不能把已经绕开的慢速滩头重新拉回直线。
+                (preferDry && _world.Sea!=null && TravelCost(x,y)!=TravelCost(nx,ny)) ||
+#endif
+                !IsWalkable(nx, ny)
                 || (nx != x && ny != y && (!IsWalkable(nx, y) || !IsWalkable(x, ny)))
                 || !CanStepOnMap(x, y, nx, ny)
                 || (!_terrainOnly && (avoidUnits || _resolution > 1) && IsCellOccupied(nx, ny)
@@ -958,6 +1025,9 @@ public sealed class Pathfinder
             x = nx;
             y = ny;
         }
+#if NEX_BETA
+        if (lower && preferDry) return false;
+#endif
         return true;
     }
 
@@ -965,14 +1035,14 @@ public sealed class Pathfinder
 
     private List<(int X, int Y)> BuildPath(int goal, int start, List<(int X, int Y)>? buffer = null)
     {
-        int steps = Math.Max(Math.Abs(goal % _width - start % _width),
-            Math.Abs(goal / _width - start / _width));
+        var first=PositionOf(start);
+        int steps = Math.Max(Math.Abs(goal % _width - first.X),Math.Abs(goal / _width - first.Y));
         var cells = buffer ?? new List<(int X, int Y)>();
         cells.EnsureCapacity(Math.Min(steps, RouteBufferLimit));
         var node = goal;
         while (node != -1 && node != start)
         {
-            cells.Add((node % _width, node / _width));
+            cells.Add(PositionOf(node));
             node = _parent[node];
         }
 

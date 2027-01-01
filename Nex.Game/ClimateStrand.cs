@@ -100,14 +100,23 @@ internal static class StrandMaterial
         for(int x=0;x<side;x++)
         {
             float u=x*(MathF.Tau/side),v=y*(MathF.Tau/side);
-            float trough=MathF.Sin(3*u-v)+.65f*MathF.Sin(5*u+2*v);
-            float phase=y+4.3f*trough+2.0f*MathF.Sin(2*u+3*v);
+            // Refract the sediment crests in overlapping, periodic packets.
+            // The longer bend gives the exposed face room to taper into flat sand.
+            float bend=MathF.Sin(2*u-v)+.51f*MathF.Sin(4*u+v);
+            float phase=y+6.25f*bend+.98f*MathF.Sin(7*u-2*v);
             int j=(int)MathF.Floor(phase);
             float t=phase-j;
             int a=x+(j&255)*side,b=x+((j+1)&255)*side;
             float z=float.Lerp(field[a],field[b],t);
-            float packet=.81f+.23f*MathF.Sin(2*v-u)+.14f*MathF.Sin(3*u+v);
-            ripples[y*side+x]=z*packet;
+            // A pair of sand-wave trains split and rejoin. Bend their phase
+            // with the print and taper each group out into undisturbed sand.
+            float lobe=MathF.Sin(2*v-u)+.59f*MathF.Sin(3*u+v);
+            float drift=MathF.Sin(6*u+3*v);
+            float angle=phase*(22*MathF.Tau/side)+.47f*drift+.11f*z;
+            float shoal=.69f*MathF.Sin(angle)+.16f*MathF.Sin(2*angle-.71f);
+            float crossing=MathF.Sin(17*v-3*u+1.65f*bend+.74f*drift);
+            float train=shoal*(.72f+.41f*lobe)+crossing*(.35f-.19f*lobe);
+            ripples[y*side+x]=z*(.51f+.16f*lobe)+train;
         }
         // Orthographic height field. Smooth along the sand crest, then
         // differentiate in the water grid basis (u=x-y, v=2x+y). Heights
@@ -116,7 +125,11 @@ internal static class StrandMaterial
         for(int x=0;x<side;x++)
         {
             int k=y*side+x;
-            field[k]=.5f*ripples[k]+.25f*(ripples[y*side+((x-1)&255)]+ripples[y*side+((x+1)&255)]);
+            float ridge=.30f*ripples[k]+.225f*(ripples[y*side+((x-1)&255)]+ripples[y*side+((x+1)&255)])
+                +.125f*(ripples[y*side+((x-2)&255)]+ripples[y*side+((x+2)&255)]);
+            // Filter photographic sand grain before evaluating the light. This
+            // is done once at load, with no additional lookups in ProjectGrid.
+            field[k]=.58f*ridge+.21f*(ripples[((y-1)&255)*side+x]+ripples[((y+1)&255)*side+x]);
         }
         float At(int x,int y)=>field[(y&255)*side+(x&255)];
         for(int y=0;y<side;y++)
@@ -128,7 +141,7 @@ internal static class StrandMaterial
             // catches a thin strip of refracted light above the darker trough.
             float sun=(.37f+.24f*dx+.89f*dy)/MathF.Sqrt(1f+dx*dx+dy*dy);
             float focus=MathF.Max(0,sun-.42f);
-            float tone=.60f*At(x,y)+2.8f*(sun-.37f)+7f*focus*focus;
+            float tone=.46f*At(x,y)+2.35f*(sun-.37f)+9.3f*focus*focus;
             ripples[y*side+x]=Math.Clamp(tone,-1.48f,2.1f);
         }
         return ripples;

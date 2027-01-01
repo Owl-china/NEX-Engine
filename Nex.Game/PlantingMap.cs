@@ -135,7 +135,7 @@ public sealed partial class Ra2Game
             }
             if (InFrontier)
             {
-                if (FrontierMap.AtBase(x,y) || FrontierMap.Downtown(x,y) ||
+                if (_inlet?.Reserved(x,y)==true || FrontierMap.AtBase(x,y) || FrontierMap.Downtown(x,y) ||
                     FrontierMap.DistanceFromVent(x,y)<19 || _world.TerrainAt(x,y)!=TerrainType.Clear)
                     zones.Reserve(x,y,0);
                 else if (WaterNeighborMask(x,y)!=0) zones.Beach(x,y);

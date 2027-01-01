@@ -185,7 +185,7 @@ internal sealed partial class TemperateHd
             "pave" or "plat" or "pvclr"=>Feature.Slabs,
             "rough"=>Feature.Farm,
             "wbrdge"=>Feature.Ford,
-            "ovrps" or "tunnel" or "tunnex" or "dtunn"=>Feature.Structure,
+            "ovrps" or "ovrpsb" or "tunnel" or "tunnex" or "dtunn"=>Feature.Structure,
             "plane" or "ariz" or "mex" or "mobil" or "farm"=>Feature.Rubble,
             "wcliff" or "dcliff" or "wcave" or "ramp"=>Feature.BankRock,
             "w-a-" or "w-b-" or "w-c-" or "w-d-"=>Feature.Falls,

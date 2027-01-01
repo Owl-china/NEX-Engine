@@ -11,6 +11,15 @@ public sealed partial class Unit
         float goalX, float goalY, float dt, out Unit? blocker)
     {
 #if NEX_BETA
+        // A span may have changed after straight waypoints were queued.
+        // Infantry and curved steering already validate each crossed edge.
+        if (TerrainProbe is { } route && route.World.BridgeVersion != 0 &&
+            ((int)X != (int)(X + delta.X) || (int)Y != (int)(Y + delta.Y)) &&
+            !route.ClearFrom(this, X, Y, X + delta.X, Y + delta.Y))
+        {
+            blocker = null;
+            return true;
+        }
         if (Gliding && step < distance && dt > 0)
         {
             var arc = SurfaceGlide(delta, bearing, distance, step, goalX, goalY, dt);

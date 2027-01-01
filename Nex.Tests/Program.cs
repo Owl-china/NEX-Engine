@@ -8,6 +8,11 @@ internal static class Program
     {
         var runner = new TestRunner();
 #if NEX_BETA
+        if(Array.IndexOf(args,"--bridges")>=0)
+        {
+            RunSuite(runner,"五境前哨桥梁",BridgeTests.Run);
+            return runner.Report();
+        }
         if (Array.IndexOf(args, "--player-ux") >= 0)
         {
             RunSuite(runner,"指挥与引导",PlayerExperienceTests.Run);

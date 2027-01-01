@@ -671,8 +671,7 @@ internal sealed partial class TemperateHd
             if(dress) PrepareDressing();
             int width=(w-2*Pad)*factor,height=(h-2*Pad)*factor,tw=512*factor;
             var pasture=fourth && lab==null && (zones!=null || source.Climate=="tem") ? Pasture.At(factor) : null;
-            var tuftMasks=pasture==null ? null : Pasture.TuftsAt(factor);
-            var meadowSource=(zones?.Meadow ?? source).detailSet;
+            var crowns=pasture==null ? null : Pasture.TuftsAt(factor);
             // 每条像素分支都覆盖 RGBA 四个通道，不依赖旧缓冲中的值。
             var rgba=output ?? new byte[width*height*4];
             if (rgba.Length != width*height*4) throw new ArgumentException(nameof(output));
@@ -873,7 +872,7 @@ internal sealed partial class TemperateHd
                     {
                         float cover=turfCover*soilExposure;
                         color=PastureColor(color,pasture!,t,cover);
-                        if(tuftMasks!=null)color=TuftColor(color,meadowSource!,tuftMasks,cover);
+                        if(crowns!=null)color=TuftColor(color,crowns,cover);
                     }
                     if(strandExposure>0 && site.Y>.39f && site.Z<1)
                         color=DryStrand(color,Tex(3,t),zone,n,site,strandExposure);

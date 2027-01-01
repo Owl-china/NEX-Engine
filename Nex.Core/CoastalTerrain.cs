@@ -48,7 +48,7 @@ public sealed partial class GameWorld
     public float SurfaceSpeed(Unit unit)
     {
         if(GroundSpeedFactor is {} factor && !unit.IsAircraft && !unit.IsNaval) return factor(unit);
-        if(Sea==null || unit.IsAircraft)return 1f;
+        if(Sea==null || unit.IsAircraft || OnBridge(unit))return 1f;
         int x=(int)unit.X,y=(int)unit.Y;
         if(Sea.KindAt(x,y)==WaterKind.None)return 1f;
         var access=AccessOf(unit);

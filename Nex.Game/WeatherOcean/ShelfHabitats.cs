@@ -92,14 +92,14 @@ internal readonly record struct ShelfHabitats(float Reefs,float Ridges)
     {
         if(Reefs<=0 || !Available)return;
         const int w=SeabedArt.Width,h=SeabedArt.Height;
-        Paint(reef,w,0,h,0,274,171,528,Reefs);
-        Paint(reef,w,0,h,3,797,121,469,Reefs*.94f);
-        Paint(reef,w,0,h,5,640,366,636,Reefs*.95f);
-        Paint(reef,w,0,h,2,193,389,399,Reefs*.89f);
-        // The seagrass plane extends into deeper water. Keep all coloured
-        // colonies on the independently clipped reef texture.
-        Paint(reef,w,0,h,4,321,254,420,Reefs*.73f);
-        Paint(reef,w,0,h,6,800,364,368,Reefs*.68f);
+        // Keep coral and grass in different textures. A mix of sponges,
+        // sea fans and plates grows on the lit flanks of the same outcrop.
+        Paint(reef,w,0,h,0,258,146,586,Reefs);
+        Paint(reef,w,0,h,3,812,113,510,Reefs*.95f);
+        Paint(reef,w,0,h,5,683,383,601,Reefs*.91f);
+        Paint(reef,w,0,h,2,185,388,412,Reefs*.87f);
+        Paint(reef,w,0,h,7,361,300,570,Reefs);
+        Paint(reef,w,0,h,1,716,131,485,Reefs*.94f);
     }
 
     private readonly record struct Patch(int Art, float U,float V,float Span,float Strength);
@@ -163,8 +163,13 @@ internal readonly record struct ShelfHabitats(float Reefs,float Ridges)
         float pixel=span/Width,scale=pixel*art.Step;
         float yAspect=w==256?1.36f:1;
         float startX=x+pixel*(art.X-Width*.5f),startY=y+pixel*yAspect*(art.Y-Height*.5f);
-        int x0=Math.Max(0,(int)Ceiling(startX-.5f)),x1=Math.Min(w,(int)(startX+scale*art.W));
-        int y0=Math.Max(0,(int)Ceiling(startY-.5f)),y1=Math.Min(h,(int)(startY+scale*yAspect*art.H));
+        bool repeat=region==null && w==SeabedArt.Width && h==SeabedArt.Height;
+        int x0=(int)Ceiling(startX-.5f),x1=(int)(startX+scale*art.W);
+        int y0=(int)Ceiling(startY-.5f),y1=(int)(startY+scale*yAspect*art.H);
+        if(!repeat){
+            x0=Math.Max(0,x0);x1=Math.Min(w,x1);
+            y0=Math.Max(0,y0);y1=Math.Min(h,y1);
+        }
         if(x0>=x1||y0>=y1)return;
         bool shallow=kind<8;
         var src=art.Pixels;
@@ -183,7 +188,9 @@ internal readonly record struct ShelfHabitats(float Reefs,float Ridges)
                 int sx=Math.Clamp((int)((i+.5f-startX)/scale),0,art.W-1);
                 int p=4*(sy*art.W+sx);
                 if(src[p+3]==0)continue;
-                int q=4*((row+j)*w+i);
+                // A fragment leaving the tile continues on the opposite
+                // edge. Fixed atlas panels keep their original clipping.
+                int q=repeat ? 4*((j&(h-1))*w+(i&(w-1))) : 4*((row+j)*w+i);
                 float a=src[p+3]*(amount/255);
                 if(region!=null){
                     float u=(i+.5f)*unit-32;
@@ -207,13 +214,28 @@ internal readonly record struct ShelfHabitats(float Reefs,float Ridges)
                 if(w==256)luma*=1.10f;
                 else if(shallow)luma*=.94f;
                 a=Min(1,a);
+                if(repeat)
+                {
+                    // Warm tops catch the sun; submerged bases keep the
+                    // blue-green of the limestone. Leave coverage untouched.
+                    float red=src[p],green=src[p+1],blue=src[p+2];
+                    float chroma=Max(0,red-blue);
+                    float amber=Max(0,blue-Max(red,green)-9);
+                    float sun=Min(1,(chroma+amber)*.026f);
+                    float shade=Min(red,Min(green,blue))*.19f;
+                    float lit=1.23f*luma;
+                    target[q]=Blend(target[q],Min(255,Max(0,red*1.16f+amber*1.85f+20*sun-shade)),a,lit);
+                    target[q+1]=Blend(target[q+1],Min(255,Max(0,green*1.08f+amber*.71f-shade)),a,lit);
+                    target[q+2]=Blend(target[q+2],Min(255,Max(0,blue*.96f-amber*1.27f-shade)),a,lit);
+                    continue;
+                }
                 target[q]=Blend(target[q],src[p],a,luma);
                 target[q+1]=Blend(target[q+1],src[p+1],a,luma);
                 target[q+2]=Blend(target[q+2],src[p+2],a,luma);
             }
         }
     }
-    private static byte Blend(byte bed,byte rgb,float a,float gain)=>
+    private static byte Blend(byte bed,float rgb,float a,float gain)=>
         (byte)Min(255,.5f+bed+a*(rgb*gain-bed));
 }
 #endif

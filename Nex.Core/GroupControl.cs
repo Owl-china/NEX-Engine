@@ -108,7 +108,8 @@ public sealed partial class GameWorld
         foreach (var leader in _unitBuckets[j * _bucketColumns + i])
         {
             if (leader == u || leader.MovePriority != u.MovePriority || leader.State != UnitState.Moving ||
-                leader.Owner != u.Owner || leader.IsAircraft || !leader.IsVehicle) continue;
+                leader.Owner != u.Owner || leader.IsAircraft || !leader.IsVehicle ||
+                SeparateLevels(u, u.X, u.Y, leader)) continue;
             var lx = leader.X - u.X;
             var ly = leader.Y - u.Y;
             var gap = lx*x + ly*y;

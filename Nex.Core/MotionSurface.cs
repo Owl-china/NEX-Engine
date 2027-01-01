@@ -184,8 +184,7 @@ public sealed partial class Unit
         if (distance <= 0.01f)
 #endif
         {
-            X = TargetX;
-            Y = TargetY;
+            SetPosition(TargetX, TargetY);
             AdvanceWaypoint();
             return;
         }
@@ -240,8 +239,7 @@ public sealed partial class Unit
             AnimTime += dt;
             if (step >= distance)
             {
-                X = TargetX;
-                Y = TargetY;
+                SetPosition(TargetX, TargetY);
                 AdvanceWaypoint();
             }
             else

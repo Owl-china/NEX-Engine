@@ -8,6 +8,23 @@ using static System.MathF;
 namespace Nex.App;
 public readonly record struct MarineShadow(float Scale,float Opacity,float Offset,float Softness)
 {
+    internal static readonly MarineShadow Contact=new(1,.36f,0,0);
+    // The same projected sun axis is used for the existing contact mask
+    // in a match and for the laboratory's separate bed projection.
+    internal (float U,float V) SunOffset(float low,float east) =>
+        (Offset*(.29f+east*(.08f+.2f*low)),Offset*(1+.32f*low));
+
+    internal static MarineShadow OnShelf(float depth,float clarity)
+    {
+        // Blend into the original wet or dry footprint as the skirt beaches.
+        float t=Math.Clamp(clarity,0,1)*OceanRegion.Ease(depth*1.7f);
+        if(t<=0)return Contact;
+        var bed=At((depth-.72f)*.055f);
+        float travel=.11f+.37f*OceanRegion.Ease((depth-1.75f)*.24f);
+        return new(float.Lerp(Contact.Scale,bed.Scale,t),
+            float.Lerp(Contact.Opacity,bed.Opacity,t),travel*bed.Offset*t,bed.Softness*t);
+    }
+
     // Visual depth, independent of the navigation cost and of the camera zoom.
     public static MarineShadow At(float level)
     {
@@ -59,6 +76,20 @@ public sealed partial class Ra2Game
                 new(shape.Length,shape.Beam,speed,surface)));
         }
     }
+    // Use the same world point for VXL and sprite hulls. ScreenToTile
+    // expects the diamond origin; the sprite anchor is half a tile to its right.
+    private MarineShadow CoastalContact((float X,float Y) anchor)
+    {
+        float clarity=OceanOptics.Config.Clarity;
+        if(!_oceanMesh.HasMarineLight || _waterDepth==null || clarity<=0 || !_optical)
+            return MarineShadow.Contact;
+        var (x,y)=ScreenToTile(anchor.X-TileWidth*Zoom*.5f,anchor.Y);
+        float d=_waterDepth.DepthAt(x,y);
+        if(d<=0 || _waterDepth.Ice?.Blocked((int)x,(int)y)==true)return MarineShadow.Contact;
+        float share=_oceanMesh.MarineShare((int)x,(int)y);
+        return MarineShadow.OnShelf(d,share*clarity);
+    }
+
     private const int ShadeX=26,ShadeY=14,ShadePoints=(ShadeX+1)*(ShadeY+1);
     private readonly float[] _shadeXY=new float[2*ShadePoints];
     private readonly uint[] _shadeColor=new uint[ShadePoints];
@@ -99,8 +130,7 @@ public sealed partial class Ra2Game
         float x=pos.X,y=pos.Y,unit=30*Zoom;
         float alpha=shade.Opacity*dims.W*Limit(light.X)*Ease(water*1.7f);
         if(alpha<.004f)return;
-        float duLight=shade.Offset*(.29f+light.Z*(.08f+.2f*light.Y));
-        float dvLight=shade.Offset*(1+.32f*light.Y);
+        var (duLight,dvLight)=shade.SunOffset(light.Y,light.Z);
         float centerX=anchor.X+unit*duLight,centerY=anchor.Y+.5f*unit*dvLight;
         float shiftX=mallard?.5f*(dvLight+duLight):.65f*shade.Offset;
         float shiftY=mallard?.5f*(dvLight-duLight):.35f*shade.Offset;

@@ -25,7 +25,7 @@ internal sealed class SeabedArt
         var reef=art.Finish();
         art.Base(false);
         art.Meadow();
-        return (reef,art.Finish());
+        return (reef,art.Finish(meadow:true));
     }
     private void Base(bool reef)
     {
@@ -46,7 +46,7 @@ internal sealed class SeabedArt
             _field[Index(x,y)]=Vector3.Lerp(new(14,69,75),reef?new(109,174,159):new(83,140,124),Clamp(relief));
         }
     }
-    private byte[] Finish()
+    private byte[] Finish(bool meadow=false)
     {
         var pixels=new byte[Width*Height*4];
         for(int i=0;i<_field.Length;i++)
@@ -56,7 +56,11 @@ internal sealed class SeabedArt
             pixels[i*4]=(byte)rgb.X;
             pixels[i*4+1]=(byte)rgb.Y;
             pixels[i*4+2]=(byte)rgb.Z;
-            pixels[i*4+3]=255;
+            // Leave the sediment between individual shoots visible. Green
+            // blade edges and their cool contact shadows have distinct opacity.
+            float blade=meadow ? Clamp((rgb.Y-rgb.Z-8)*.035f) : 1;
+            float contact=meadow ? Clamp((85-rgb.Z)*.021f) : 0;
+            pixels[i*4+3]=(byte)(26+229*Clamp(blade+.83f*contact));
         }
         return pixels;
     }
@@ -129,30 +133,52 @@ internal sealed class SeabedArt
                 Antler(x+Signed()*6,y+4,j*.68f,7+Next()*10,3,tips);
         }
     }
+    // Bake a bent ribbon with a narrow sunward edge. The same projected
+    // root feeds the blade and its shadow on the sand, including at a wrap.
+    private void Blade(float rootX,float rootY,float length,float lean,float current,
+        float width,Vector3 tip)
+    {
+        float curve=lean*-.28f+current;
+        float height=1.02f-.21f*MathF.Abs(lean);
+        int steps=(int)length+1;
+        for(int p=0;p<=steps;p++)
+        {
+            float t=p/(float)steps;
+            float a=t*length;
+            float x=rootX+a*(lean+curve*t);
+            float y=rootY-a*(height-.23f*t*t);
+            float radius=.49f+width*(1-t)*(.57f+2.3f*t);
+            float exposure=t*(1.7f-.72f*t);
+            var hue=Vector3.Lerp(new(12,50,46),tip,exposure);
+            Dab(x,y,radius,hue*.77f,.94f);
+            if((p&1)==0)Dab(x-.47f*radius,y-.24f*radius,.50f*radius,hue*1.25f,.81f);
+        }
+    }
+
     private void Meadow()
     {
-        for(int i=0;i<175;i++)
+        for(int i=0;i<145;i++)
         {
             int x=_random.Next(Width),y=_random.Next(Height);
-            int radius=18+_random.Next(45);
-            Mound(x,y,radius,new(19,72,65),false);
-            float flow=.38f+.32f*MathF.Sin(x*MathF.Tau/Width*3+y*MathF.Tau/Height);
-            for(int j=0;j<38;j++)
+            int radius=14+_random.Next(31);
+            Mound(x,y,radius,new(21,66,57),false);
+            float flow=.25f+.42f*MathF.Sin(x*MathF.Tau/Width*3+y*MathF.Tau/Height);
+            int shoots=5+_random.Next(8);
+            for(int j=0;j<shoots;j++)
             {
-                float a=x+Signed()*radius,b=y+Signed()*radius*.56f;
-                float length=11+Next()*28;
-                float green=Next();
-                for(int k=0;k<8;k++)
+                int a=x+(int)(Signed()*radius),b=y+(int)(Signed()*radius*.56f);
+                float length=12+Next()*27;
+                float hue=Next();
+                // Fewer distinct clumps than fine hairs. Their overlap
+                // alternates with passages of visible sand at battle zoom.
+                Mound(a+4,b+2,(int)(.62f*length),new(14,50,49),false);
+                int leaves=4+_random.Next(4);
+                for(int k=0;k<leaves;k++)
                 {
-                    float h=length*(.53f+.59f*Next()),lean=Signed()*.64f;
-                    var tip=Vector3.Lerp(new(38,96,71),new(131,153,78),green)*(.66f+.44f*Next());
-                    for(int p=0;p<=h;p++)
-                    {
-                        float t=p/h;
-                        float u=a+p*(lean+flow*t),v=b-p*(.88f-.28f*t);
-                        var hue=Vector3.Lerp(new(8,49,45),tip,t);
-                        Dab(u,v,1.55f-1.28f*t,hue,.88f);
-                    }
+                    float spread=(2f*k/(leaves-1)-1)*1.15f+.16f*Signed();
+                    float h=length*(.77f+.43f*Next())*(1-.22f*MathF.Abs(spread));
+                    var tip=Vector3.Lerp(new(44,124,83),new(182,169,75),hue)*(.67f+.49f*Next());
+                    Blade(a+spread*3,b,h,spread,flow,2.15f+Next()*2.54f,tip);
                 }
             }
         }

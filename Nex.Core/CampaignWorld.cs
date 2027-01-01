@@ -72,6 +72,7 @@ public sealed partial class GameWorld
     public void CampaignStrike(int x,int y,bool lightning,float damage)
     {
         if(!IsInside(x,y))return;
+        if(BridgeVersion!=0 && BridgeRules.Has("DamageFromCampaign",true))DamageBridge(x,y,damage);
         if(damage>0)CampaignImpact?.Invoke(x,y,damage);
         float tx=x+.5f,ty=y+.5f;
         _effects.Add(new Effect(lightning?EffectKind.Lightning:EffectKind.Explosion,tx,ty,1f,.4f));

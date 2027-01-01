@@ -92,6 +92,8 @@ internal static class FrontierMap
         for(int x=0;x<=Width;x++)
             h[x,y]=Height(x-y,x+y-2*Center-1);
 
+        var bridge=FrontierBridge.Read();
+        bridge?.Grade(h);
         var ground=new double[Width*Size];
         for(int row=0,k=0;row<Size;row++)
         for(int col=0;col<Width;col++,k++)
@@ -113,7 +115,7 @@ internal static class FrontierMap
             var slope=WeatherLabSlope.At(h,x,y);
             double d=ground[k],patch=WeatherLabMap.Patch(x+rules.Seed%4096,y);
             double ash=DistanceFromVent(x,y)+patch*1.45;
-            byte sub=0;
+            byte sub=0,level=(byte)slope.Level;
             int tile;
             if(d<0) tile=set.Water;
             else if(slope.Mask!=0) tile=set.Ramp[slope.Mask];
@@ -123,7 +125,8 @@ internal static class FrontierMap
             else if(patch< -1.33 || slope.Level==TerrainHeight.CliffRise) tile=set.Rough;
             else if(zone==0 ? d<8 : patch>.55) tile=set.Lush;
             else tile=set.Clear;
-            tiles.Add(new MapTileEntry { X=(short)x,Y=(short)y,TileIndex=tile,SubTileIndex=sub,Level=(byte)slope.Level });
+            if(d>=0)bridge?.TryPave(catalogs[zone],x,y,slope,ref tile,ref sub,ref level);
+            tiles.Add(new MapTileEntry { X=(short)x,Y=(short)y,TileIndex=tile,SubTileIndex=sub,Level=level });
         }
         terrain.Apply(tiles);
         return MapFile.CreateTerrain(DisplayName,"TEMPERATE",Size,Size,tiles);

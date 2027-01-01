@@ -2248,7 +2248,7 @@ public sealed partial class GameWorld
 
     public bool CanTargetCell(Unit unit,float x,float y) => IsInside(x,y) &&
         !unit.AirTargetsOnly && !unit.TargetsInfantryOnly && !unit.AntiSubOnly &&
-        !unit.ParasiteAttack && unit.PermitsSurface(IsWaterTargetCell(x,y));
+        !unit.ParasiteAttack && unit.PermitsSurface(BridgeAt((int)x,(int)y) is not {Intact:true} && IsWaterTargetCell(x,y));
 #endif
 
     /// <summary>目标当前的闪烁强度（0~1）：1 表示刚被指定为攻击目标，0 表示没在闪。</summary>
@@ -2419,7 +2419,8 @@ public sealed partial class GameWorld
             for (var tx = x; tx < x + width; tx++)
             {
 #if NEX_BETA
-                if (IsBeach(tx, ty) || Sea?.Ice?.Blocked(tx,ty)==true)
+                if (IsBeach(tx, ty) || Sea?.Ice?.Blocked(tx,ty)==true ||
+                    BridgeVersion != 0 && BridgeAt(tx, ty) != null)
                     return BuildSiteStatus.Terrain;
 #endif
                 var terrain = TerrainAt(tx, ty);
@@ -2835,8 +2836,14 @@ public sealed partial class GameWorld
     /// 能否从一格踏上相邻格：原版里地面单位只能顺着坡道一级一级上下，
     /// 高差超过一级就是崖壁，走不过去（崖壁本身也多半是岩地，这里再兜一层）。
     /// </summary>
-    public bool CanStep(int fromX, int fromY, int toX, int toY)
+    public bool CanStep(int fromX, int fromY, int toX, int toY) =>
+        CanStep(fromX, fromY, toX, toY, false);
+
+    internal bool CanStep(int fromX, int fromY, int toX, int toY, bool underpass)
     {
+#if NEX_BETA
+        if (BridgeVersion != 0 && !underpass) return DeckStep(fromX, fromY, toX, toY);
+#endif
         if (TileLevels is null)
             return true;
 
@@ -2864,6 +2871,12 @@ public sealed partial class GameWorld
         var terrain = TerrainAt(x, y);
 
 #if NEX_BETA
+        if (BridgeVersion != 0 && BridgeAt(x, y) is {} span)
+        {
+            // A missing deck stays impassable even above a normally wadeable bank.
+            if (!canCrossWater && !waterOnly) return span.Intact;
+            if (span.Intact && !span.AllowUnderpass) return false;
+        }
         if (Sea?.Ice?.Blocked(x,y)==true)return false;
         if (terrain is TerrainType.Clear or TerrainType.Water && IsBeach(x,y))
             return !waterOnly || canCrossWater;
@@ -2972,12 +2985,16 @@ public sealed partial class GameWorld
     }
 
     // 外接圆都不相交时，省去两组旋转和分离轴测试。
-    private static bool WithinCollisionRange(Unit a, float x, float y, Unit b)
+    private bool WithinCollisionRange(Unit a, float x, float y, Unit b)
     {
         var dx = x - b.X;
         var dy = y - b.Y;
         var r = a.BodyRadius + b.BodyRadius;
-        return dx * dx + dy * dy <= r * r;
+        if (dx * dx + dy * dy > r * r) return false;
+#if NEX_BETA
+        if (SeparateLevels(a, x, y, b)) return false;
+#endif
+        return true;
     }
 
     /// <summary>两个占地矩形是否相交：分离轴判定，四条候选轴（各自朝长、朝宽）。</summary>
@@ -3049,7 +3066,7 @@ public sealed partial class GameWorld
     }
 
     /// <summary>在大格里找一个步兵（wantInfantry=true）或载具（false），用来报告挡路的单位。</summary>
-    private Unit? FindUnitInCell(int cellX, int cellY, bool wantInfantry)
+    private Unit? FindUnitInCell(int cellX, int cellY, bool wantInfantry, bool underpass = false)
     {
         var centerX = cellX + 0.5f;
         var centerY = cellY + 0.5f;
@@ -3068,6 +3085,14 @@ public sealed partial class GameWorld
                     if (unit.IsVehicle == wantInfantry)
                         continue;
 
+#if NEX_BETA
+                    if (BridgeVersion != 0 && BridgeAt(cellX, cellY) is { Intact: true })
+                    {
+                        if (LowerAt(unit, cellX, cellY) != underpass) continue;
+                        // MarkUnitCell registers the centre even if no cell centre falls in the hull.
+                        if ((int)unit.X == cellX && (int)unit.Y == cellY) return unit;
+                    }
+#endif
                     if (wantInfantry)
                     {
                         if ((int)MathF.Floor(unit.X) == cellX && (int)MathF.Floor(unit.Y) == cellY)
@@ -3105,13 +3130,13 @@ public sealed partial class GameWorld
         {
             if (!self.IsVehicle)
             {
-                if (HasVehicleAt(cellX, cellY))
+                if (RouteVehicleAt(cellX, cellY))
                 {
                     blocker = FindUnitInCell(cellX, cellY, wantInfantry: false);
                     return true;
                 }
             }
-            else if (HasInfantryInBigCell(cellX, cellY))
+            else if (RouteInfantryAt(cellX, cellY, self))
             {
                 blocker = FindUnitInCell(cellX, cellY, wantInfantry: true);
                 return true;
@@ -3221,7 +3246,7 @@ public sealed partial class GameWorld
         foreach (var unit in _units)
         {
 #if NEX_BETA
-            if (unit.ExternallyLifted) continue;
+            if (unit.ExternallyLifted || OnBridge(unit)) continue;
 #endif
             if (unit.IsDead || !unit.CanCrushDecorations)
                 continue;
@@ -3499,6 +3524,15 @@ public sealed partial class GameWorld
     }
 #endif
 
+    private bool CanPushTo(Unit unit, float x, float y)
+    {
+#if NEX_BETA
+        if (BridgeVersion != 0 && ((int)unit.X != (int)x || (int)unit.Y != (int)y) &&
+            !PathfinderFor(unit).CanSlide(unit, x, y, terrainOnly: true)) return false;
+#endif
+        return CanStandAt(unit, x, y);
+    }
+
     /// <summary>
     /// 把单位挪到推挤算出的位置：优先选既不进地形、也不压到其他单位的位置，
     /// 四周都被占满时才退回「只查地形」的推挤，先把重叠拆开再说。
@@ -3514,26 +3548,26 @@ public sealed partial class GameWorld
         if (TryFreeSpot(unit, unit.X, y))
             return;
 
-        if (CanStandAt(unit, x, y))
+        if (CanPushTo(unit, x, y))
         {
             unit.SetPosition(x, y);
             return;
         }
 
-        if (CanStandAt(unit, x, unit.Y))
+        if (CanPushTo(unit, x, unit.Y))
         {
             unit.SetPosition(x, unit.Y);
             return;
         }
 
-        if (CanStandAt(unit, unit.X, y))
+        if (CanPushTo(unit, unit.X, y))
             unit.SetPosition(unit.X, y);
     }
 
     /// <summary>候选落点可行且不会压到其他单位时直接挪过去。</summary>
     private bool TryFreeSpot(Unit unit, float x, float y)
     {
-        if (!CanStandAt(unit, x, y) || OverlapsOtherUnit(unit, x, y))
+        if (!CanPushTo(unit, x, y) || OverlapsOtherUnit(unit, x, y))
             return false;
 
         unit.SetPosition(x, y);
@@ -3981,6 +4015,8 @@ public sealed partial class GameWorld
     private bool AllowsMover(int x,int y,Unit? unit)
     {
 #if NEX_BETA
+        if (BridgeVersion != 0 && unit != null && !unit.IsAircraft && BridgeAt(x, y) != null)
+            return SurfaceCell(x, y, unit.CanCrushDecorations, unit.IsHovering, unit.IsNaval, AccessOf(unit));
         if (Sea!=null && unit!=null && !unit.IsAircraft && Sea.KindAt(x,y)!=WaterKind.None)
             return !IsBlockedByStructure(x,y) && Sea.Speed(x,y,AccessOf(unit))>0;
 #endif
@@ -4013,7 +4049,11 @@ public sealed partial class GameWorld
             foreach (var other in _unitBuckets[bucket])
             {
                 if (other != unit && !other.IsDead && !other.IsLoaded && !other.IsAirborne
-                    && (int)MathF.Floor(other.X) == cell.X && (int)MathF.Floor(other.Y) == cell.Y)
+                    && (int)MathF.Floor(other.X) == cell.X && (int)MathF.Floor(other.Y) == cell.Y
+#if NEX_BETA
+                    && !SeparateLevels(unit, unit.X, unit.Y, other)
+#endif
+                    )
                 {
                     shared = true;
                     break;
@@ -4061,10 +4101,22 @@ public sealed partial class GameWorld
     private bool CanOccupyTerrain(Unit unit, int x, int y)
     {
         var r = unit.PathClearance;
+#if NEX_BETA
+        if (GroundNodeCount!=0 && unit.IsVehicle && !UsesUnderpass(unit) &&
+            BridgeAt(x,y) is {} crossing && OnLowerSurface(unit,crossing))
+            return _pathfinder.GroundFits(x,y,r,unit.CanCrushDecorations,AccessOf(unit));
+        bool underpass = BridgeVersion != 0 && LowerAt(unit,x,y);
+#else
+        const bool underpass = false;
+#endif
         for (var cy = y - r; cy <= y + r; cy++)
             for (var cx = x - r; cx <= x + r; cx++)
-                if (!AllowsMover(cx, cy, unit)
-                    || !CanStep(x, y, cx, cy))
+                if (
+#if NEX_BETA
+                    !(GroundNodeCount!=0 && unit.IsVehicle && !underpass &&
+                        SideClearance(x,y,cx,cy,unit.CanCrushDecorations)) &&
+#endif
+                    (!AllowsMover(cx, cy, unit) || !CanStep(x, y, cx, cy, underpass)))
                     return false;
         return true;
     }
@@ -4103,6 +4155,35 @@ public sealed partial class GameWorld
     /// <summary>该大格是否有非步兵的地面单位（载具、船只）；步兵不能走进这些格。</summary>
     public bool HasVehicleAt(int x, int y) =>
         IsInside(x, y) && (_unitCells[y * Width + x] & VehicleCell) != 0;
+
+    // Keep aggregate occupancy for generic queries. Only a contested bridge
+    // cell needs a second look in the existing spatial bucket.
+    internal bool RouteVehicleAt(int x, int y, bool underpass = false)
+    {
+        if (!HasVehicleAt(x, y)) return false;
+#if NEX_BETA
+        if (BridgeVersion != 0 && BridgeAt(x, y) is { Intact: true })
+            return FindUnitInCell(x, y, false, underpass) != null;
+#endif
+        return true;
+    }
+
+    internal bool RouteInfantryAt(int x, int y, bool underpass)
+    {
+        if (!HasInfantryInBigCell(x, y)) return false;
+#if NEX_BETA
+        if (underpass && BridgeVersion != 0 && BridgeAt(x, y) is { Intact: true }) return false;
+#endif
+        return true;
+    }
+
+    private bool RouteInfantryAt(int x, int y, Unit? mover)
+    {
+#if NEX_BETA
+        if (BridgeVersion != 0 && mover != null) return RouteInfantryAt(x, y, LowerAt(mover,x,y));
+#endif
+        return HasInfantryInBigCell(x, y);
+    }
 
     /// <summary>该小格是否已有步兵；每个小格最多站一个。</summary>
     public bool HasInfantryAtSubCell(int x, int y)
@@ -4388,7 +4469,11 @@ public sealed partial class GameWorld
         var goalTolerance = isInfantry ? 0.3f : 0.75f;
         if (unit.State == UnitState.Moving
             && MathF.Abs(unit.GoalX - x) < goalTolerance
-            && MathF.Abs(unit.GoalY - y) < goalTolerance)
+            && MathF.Abs(unit.GoalY - y) < goalTolerance
+#if NEX_BETA
+            && (BridgeVersion == 0 || unit.IsAircraft || unit.RouteIsOpen(PathfinderFor(unit)))
+#endif
+            )
         {
             return;
         }
@@ -4479,7 +4564,7 @@ public sealed partial class GameWorld
 
                 var bigX = sx / 2;
                 var bigY = sy / 2;
-                if (HasVehicleAt(bigX, bigY))
+                if (RouteVehicleAt(bigX, bigY))
                     continue;
 
                 if (!AllowsMover(bigX, bigY, unit))
@@ -4804,15 +4889,17 @@ public sealed partial class GameWorld
         MoveToSlots(alive, slots, ++_moveOrderSequence);
     }
 
-    private readonly record struct MovementKey(int Grid, bool Crush, bool Hover, bool Naval, int Clearance, int Surface);
+    private readonly record struct MovementKey(int Grid, bool Crush, bool Hover, bool Naval, int Clearance, int Surface, bool Below);
 
     private MovementKey MovementProfile(Unit u)
     {
         int surface=0;
+        bool below=false;
 #if NEX_BETA
-        if(Sea!=null) surface=(int)AccessOf(u);
+        if(Sea!=null || GroundNodeCount!=0) surface=(int)AccessOf(u);
+        below=u.BelowSpan!=null;
 #endif
-        return new(PathResolution(u), u.CanCrushDecorations, u.IsHovering, u.IsNaval, u.PathClearance, surface);
+        return new(PathResolution(u), u.CanCrushDecorations, u.IsHovering, u.IsNaval, u.PathClearance, surface, below);
     }
 
     private void MoveToSlots(List<Unit> members, List<(int X, int Y)> slots, int priority)
@@ -4911,7 +4998,7 @@ public sealed partial class GameWorld
                             && reservedVehicleCells[bigY * Width + bigX])
                             continue;
 
-                        if (HasVehicleAt(bigX, bigY))
+                        if (RouteVehicleAt(bigX, bigY))
                             continue;
 
                         if (!AllowsMover(bigX, bigY, unit))
@@ -5255,7 +5342,7 @@ public sealed partial class GameWorld
 
                         var bigX = sx / 2;
                         var bigY = sy / 2;
-                        if (HasVehicleAt(bigX, bigY)
+                        if (RouteVehicleAt(bigX, bigY)
                             || !AllowsMover(bigX, bigY, passenger))
                             continue;
 
@@ -5549,7 +5636,7 @@ public sealed partial class GameWorld
                     return false;
 
                 var index = row + x;
-                if (reserved[index] || HasInfantryInBigCell(x, y)
+                if (reserved[index] || RouteInfantryAt(x, y, mover)
                     || !AllowsMover(x, y, mover))
                     return false;
             }
@@ -6470,6 +6557,8 @@ public sealed partial class GameWorld
             var target = shell.Target;
 #if NEX_BETA
             if (!shell.DeathShot && shell.FiredWeapon=="RedEye2" && !AirborneTarget(target)) continue;
+            if(BridgeVersion!=0 && target is GroundTarget && BridgeRules.Has("DamageFromGroundFire",true))
+                DamageBridge((int)shell.TargetX,(int)shell.TargetY,shell.Damage);
             if(CampaignImpact!=null && shell.Damage>0 && shell.Warhead is {CellSpread:>0})
                 CampaignImpact((int)shell.TargetX,(int)shell.TargetY,shell.Damage);
             if (shell.FiredWeapon=="GrandCannonWeapon")
@@ -9600,7 +9689,7 @@ public sealed partial class GameWorld
     /// <summary>这个大方格里是否还有空着的小格（步兵可以站进去）。</summary>
     private bool HasFreeInfantrySubCell(int bigX, int bigY)
     {
-        if (!IsInside(bigX, bigY) || HasVehicleAt(bigX, bigY))
+        if (!IsInside(bigX, bigY) || RouteVehicleAt(bigX, bigY))
             return false;
 
         for (var sy = bigY * 2; sy < bigY * 2 + 2; sy++)
@@ -9968,6 +10057,7 @@ public sealed partial class GameWorld
                 continue;
 #if NEX_BETA
             if (unit.IsLoaded || unit.Suspended) continue;
+            if (AdvanceBridgeWork(unit,ref consumed)) continue;
             if (TryDisarm(unit)) continue;
             if (unit.CanRepairBuilding && unit.Target is Structure home && home.Owner==unit.Owner)
             {

@@ -91,7 +91,7 @@ internal sealed partial class OceanMesh
                         if(living>0)
                         {
                             mask|=1;
-                            return new Vector2(.82f*living,1-.43f*living);
+                            return new Vector2(living,1);
                         }
                     }
                     return Vector2.UnitY;
@@ -114,6 +114,12 @@ internal sealed partial class OceanMesh
             if(Floor.KindAt(x+1,y)!=WaterKind.Shallow)edges|=2;
             if(Floor.KindAt(x,y-1)!=WaterKind.Shallow)edges|=4;
             if(Floor.KindAt(x,y+1)!=WaterKind.Shallow)edges|=8;
+            // At concave corners the diagonal dry cell touches two
+            // shallow edges. Both sides must fade to the same endpoint.
+            if((edges&5)==0 && Floor.KindAt(x-1,y-1)!=WaterKind.Shallow)edges|=16;
+            if((edges&6)==0 && Floor.KindAt(x+1,y-1)!=WaterKind.Shallow)edges|=32;
+            if((edges&9)==0 && Floor.KindAt(x-1,y+1)!=WaterKind.Shallow)edges|=64;
+            if((edges&10)==0 && Floor.KindAt(x+1,y+1)!=WaterKind.Shallow)edges|=128;
         }
         return new(mask,nw,n,ne,w,c,e,sw,s,se,cliff,opening,edges);
     }
@@ -144,7 +150,7 @@ internal sealed partial class OceanMesh
         var cover=top?Vector2.Lerp(Vector2.Lerp(left?h.NW:h.N,left?h.N:h.NE,a),m,b)
             :Vector2.Lerp(m,Vector2.Lerp(left?h.SW:h.S,left?h.S:h.SE,a),b);
         float light=(1-Saturate(cap))*(1-.32f*storm)*Smooth(depth);
-        float edge=.42f*grain;
+        float edge=.71f*grain;
         float reef=Smooth(cover.X*(1.46f+edge)-.13f)*light;
         if(h.ReefEdges!=0)
         {
@@ -153,10 +159,14 @@ internal sealed partial class OceanMesh
             if((h.ReefEdges&2)!=0)clearance=MathF.Min(clearance,1-u);
             if((h.ReefEdges&4)!=0)clearance=MathF.Min(clearance,v);
             if((h.ReefEdges&8)!=0)clearance=MathF.Min(clearance,1-v);
-            reef*=Smooth(clearance*4f-.16f);
+            if(h.ReefEdges>=16 && (h.ReefEdges&(top ? left?16:32 : left?64:128))!=0)
+                clearance=MathF.Min(clearance,(left?u:1-u)+(top?v:1-v));
+            reef*=Smooth(clearance*MathF.Max(2.45f,3.75f+1.95f*grain)-.19f);
         }
-        float grass=Smooth(cover.Y*(1.53f+edge)-.15f)*light;
-        float sway=grass*.053f*MathF.Sin(time*1.35f+.065f*x-.031f*y+grain);
+        // At the boundary use the clipped coverage, not the per-cell
+        // classification: the same seagrass weight meets both sides.
+        float grass=Smooth(cover.Y*(1.39f+edge)-.17f)*light*(1-.78f*reef);
+        float sway=grass*.035f*MathF.Sin(time*1.35f+.065f*x-.031f*y+grain);
         _groundLayer[vertex]=new Vector4(((x-y)/(float)Steps+.18f*ripple+.13f*grain+sway)/10f,
             ((x+y)/(float)Steps+.15f*wave+.1f*grain)/10f,reef,grass);
     }
@@ -167,6 +177,7 @@ internal sealed partial class OceanMesh
         int active = 0;
         for (int k=0; k<count; k++) active |= _habitats[batchStart+k];
         if (active == 0) return;
+        float reefOpacity=.61f+.21f*Saturate(_seabedCover);
         for(int bit=1;bit<=(ShelfIce==null?8:16);bit*=2)
         {
             if ((active & bit) == 0) continue;
@@ -185,8 +196,8 @@ internal sealed partial class OceanMesh
                     int source=batchStart*_grid.VerticesPerTile+j;
                     ref readonly var p=ref _vertices[source];
                     var layer=bit==16?_iceLayer[source]:bit==8?_openingLayer[source]:bit==4?_wallLayer[source]:_groundLayer[source];
-                    float alpha=bit>=4?layer.Z:bit==1?layer.Z*.61f:layer.W*.67f;
-                    uint value=bit>=4?Channel(layer.W):Channel(158+.86f*((p.Color>>8)&255));
+                    float alpha=bit>=4?layer.Z:bit==1?layer.Z*reefOpacity:layer.W*.85f;
+                    uint value=bit>=4?Channel(layer.W):Channel(112+.96f*((p.Color>>8)&255));
                     // 岸冰坐落在潮线上。覆盖率取自岸距，退潮时不随水膜一起消失。
                     uint opacity=Channel(alpha*(bit==16 && _shoreIce>0 ? 255u : p.Color>>24));
                     visible |= opacity;

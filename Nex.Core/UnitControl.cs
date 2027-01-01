@@ -57,6 +57,7 @@ public sealed partial class Unit
 
     private void BeginDrive()
     {
+        BridgeWork=null;
         EndPostSearch();
         if (_drive != null) _drive.Extending = _drive.Sliding = false;
         _pivoting = false;

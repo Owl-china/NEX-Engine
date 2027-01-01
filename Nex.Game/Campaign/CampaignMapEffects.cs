@@ -49,6 +49,14 @@ internal sealed partial class CampaignSession
         foreach(var (tag,count) in bridges)
         {
             if(count>=threshold || !cells[tag].Any(p=>Math.Abs(p.X-x)<=r && Math.Abs(p.Y-y)<=r))continue;
+            // Real crossings report destruction only once their load-bearing surface is gone.
+            if(world.BridgeAt(x,y) is {} span)
+            {
+                if(span.Intact)continue;
+                bridges[tag]=threshold;
+                brokenNow.Add(tag);
+                continue;
+            }
             bridges[tag]=count+1;
             if(count+1>=threshold)brokenNow.Add(tag);
         }

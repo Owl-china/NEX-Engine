@@ -115,17 +115,7 @@ internal sealed class FrontierCity
         }
 
         // Look up families by name. The global tile numbers differ between MIX versions.
-        int Find(string name,int count)
-        {
-            int start=0;
-            foreach(var set in temperate.Sets)
-            {
-                if (set.FileName.Equals(name,StringComparison.OrdinalIgnoreCase) && set.TilesInSet>=count)
-                    return start;
-                start+=set.TilesInSet;
-            }
-            return -1;
-        }
+        int Find(string name,int count)=>temperate.FindFamily(name,count);
         int slab=Find("Pvclr",1), edge=Find("plat",16);
         int road=Find("Proad",9), end=Find("p_end",4);
         void Stamp(int x,int y,int tile,int sub)
