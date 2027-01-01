@@ -10,17 +10,34 @@ internal sealed partial class TemperateHd
     {
         // Three cells inland moisture is .49. Vary the deposit by ground
         // grain, thinning at trees and enclosed basins.
-        Vector3 DryStrand(Vector3 c,Vector3 sand,Vector4 z,Vector3 n,Vector4 site,float weight)
+        float DryCoverage(Vector4 z,Vector3 n,Vector4 site,float weight,float width)
         {
             float grain=.48f*n.X+.36f*n.Y+.16f*n.Z;
             float contour=.10f*z.X+.08f*z.Y+.047f*z.Z+.037f*grain;
-            float drift=Smooth(.40f,.75f,site.Y+contour*(1-site.X)-.14f*site.X);
-            float mask=weight*drift*Smooth(.39f,.55f,site.Y)*Smooth(.25f,0,site.Z)*(1-.68f*site.X)*(1-ice);
+            // Move only the dry margin up the existing coastal moisture slope.
+            // The road, vegetation, basin and frozen-ground masks still apply.
+            float moisture=site.Y+contour*(1-site.X)*(1-.24f*width)-.14f*site.X;
+            float drift=Smooth(.40f-.15f*width,.75f-.246f*width,moisture);
+            return weight*drift*Smooth(.39f-.15f*width,.55f-.167f*width,site.Y)*Smooth(.25f,0,site.Z)*(1-.68f*site.X)*(1-ice);
+        }
+
+        Vector3 DryStrand(Vector3 c,Vector3 sand,Vector4 z,Vector3 n,float mask,float width,float x,float y)
+        {
+            float grain=.48f*n.X+.36f*n.Y+.16f*n.Z;
             var cream=new Vector3(225,205,165)+new Vector3(14*grain+8*z.Z+5*n.Y);
-            if(!source.snow && mask>0)
+            if(!source.snow)
                 cream=Mix(cream,new Vector3(232,201,151)+new Vector3(8*grain+4*z.Z),
                     StrandMaterial.Strength);
-            return Mix(c,Mix(sand,cream,.66f),mask*.94f);
+            if(width>0 && mask>0)
+            {
+                float grains=StrandMaterial.Grain((int)MathF.Floor(x),(int)MathF.Floor(y));
+                cream+=width*(new Vector3(8*grains+6*n.Z+4*z.X)-new Vector3(12,14,12));
+                // Small shell and shingle deposits break up the smooth sand.
+                // Reuse the contact shadows and scale of the adjacent shore.
+                float chips=Smooth(.065f,.47f,.52f*z.Z+.34f*z.Y+.21f*grain);
+                if(chips>.045f) cream=ShingleStones(cream,x,2*y,.26f*width*chips,grain,0);
+            }
+            return Mix(c,Mix(sand,cream,.66f+.12f*width),mask*(.94f+.045f*width));
         }
 
         // d is the original signed shoreline distance in cells. Irregular stripes
@@ -91,6 +108,7 @@ internal sealed partial class TemperateHd
                     float swale=Smooth(-.60f,-.18f,d+.48f*ripple-.03f*pore);
                     var clean=new Vector3(237,204,153)-new Vector3(66,58,40)*swale;
                     clean+=new Vector3(6*pore+.21f*noise+3*z.X-1.5f*line);
+                    clean+=OceanOptics.Config.BeachWidth*(new Vector3(.15f*noise)-new Vector3(10,12,12)*(1-swale));
                     sandTone=Mix(sandTone,clean,StrandMaterial.Strength);
                 }
                 c=Mix(c,sandTone,marine*limit*(.89f+.08f*fine));

@@ -160,6 +160,13 @@ internal static class GraphicsQualityTests
 
     private static void CheckShelfArt(TestRunner t)
     {
+        var strand=OceanOptics.Default.Read(UnitRules.ParseSections(
+            "[OceanOptics]\nBeachWidth=2\nEbbDetail=-.6\nPeacockBand=.46"));
+        var inherited=strand.Read(UnitRules.ParseSections(
+            "[OceanOptics]\nBeachWidth=NaN\nEbbDetail=invalid\nPeacockBand=Infinity"));
+        t.Check(strand.BeachWidth==1 && strand.EbbDetail==0 && strand.PeacockBand==.46f &&
+            inherited==strand && OceanOptics.Default is {BeachWidth:1,EbbDetail:1,PeacockBand:1},
+            "自然海滩、潮间带和孔雀绿水域分开限幅与回退");
         var underwater=OceanOptics.Default.Read(UnitRules.ParseSections(
             "[OceanOptics]\nWaveScale=0\nWaveContrast=3\nRockRelief=.37\nLagoonLight=.75"));
         var invalid=underwater.Read(UnitRules.ParseSections(
@@ -188,6 +195,20 @@ internal static class GraphicsQualityTests
                 System.MathF.Abs((code&255)/255f-t0)<.0021f;
         }
         t.Check(disjoint,"水深、浪缘、入海口流速和泡沫透明度互不串值");
+        bool retained=true;
+        for(int n=0;n<=100;n++)
+        {
+            float value=.01f*n;
+            uint bare=OceanMesh.PackEbb(value,1-value,0,0,63);
+            uint lip=OceanMesh.PackEbb(value,1-value,value-.5f,.5f+.5f*value,207);
+            retained &= (bare>>24)==63 && ((bare>>8)&255)==240 &&
+                (lip>>24)==207 && ((lip>>8)&255) is >=241 and <=247 &&
+                System.MathF.Abs(((bare>>16)&255)/255f-value)<.0021f &&
+                System.MathF.Abs(((lip>>16)&255)/255f-value)<.0021f &&
+                System.MathF.Abs((bare&255)/255f-(1-value))<.0021f &&
+                System.MathF.Abs((lip&255)/255f-value)<.0021f;
+        }
+        t.Check(retained,"湿沙保留沙面覆盖、退水湿度、泡沫透明度和浪缘位置，标签在普通泡沫之前");
         uint shelf=OceanMesh.PackColumn(.8f,.72f,94);
         foreach(float pressure in new[]{-1f,-.1f,0,.08f,1f})
         {
@@ -201,22 +222,24 @@ internal static class GraphicsQualityTests
         byte[] first=new byte[side*side*4],second=new byte[first.Length];
         new System.Random(584).NextBytes(first);
         new System.Random(854).NextBytes(second);
-        var combined=OceanPrint.Compose(first,second);
+        var third=OceanPrint.MakeStrand(null);
+        var combined=OceanPrint.Compose(first,second,null,third);
         bool intact=true;
-        for(int panel=0;panel<2;panel++)
+        for(int panel=0;panel<3;panel++)
         for(int y=0;y<pitch;y++)
         for(int x=0;x<pitch;x++)
         {
             int src=4*(((x-1)&(side-1))+side*((y-1)&(side-1)));
             int dst=4*(panel*pitch+x+OceanPrint.Width*y);
-            var material=panel==0 ? first : second;
+            var material=panel==0 ? first : panel==1 ? second : third;
             for(int c=0;c<4;c++) intact &= material[src+c]==combined[dst+c];
         }
-        t.Check(intact && combined.SequenceEqual(OceanPrint.Compose(first,second)),
-            "原水流、浪花和海面纹理四边及四角独立回卷，平移折返重建一致");
+        t.Check(intact && OceanPrint.Width==3*pitch &&
+            combined.SequenceEqual(OceanPrint.Compose(first,second,null,OceanPrint.MakeStrand(null))),
+            "水流浪花、海面和退潮沙纹四边及四角独立回卷，缺少沙纹时重建一致");
         var bottom=new float[WaterLens.Side*WaterLens.Side];
         for(int p=0;p<bottom.Length;p++) bottom[p]=(p%29-14)/14f;
-        var sandAtlas=OceanPrint.Compose(first,second,bottom);
+        var sandAtlas=OceanPrint.Compose(first,second,bottom,third);
         bool stableSand=true;
         for(int y=0;y<pitch;y++)
         for(int x=0;x<pitch;x++)
@@ -226,11 +249,15 @@ internal static class GraphicsQualityTests
             byte ridge=(byte)(128+60*WaterLens.Trace(bottom,u*.5f,v*.5f));
             stableSand &= sandAtlas[right+3]==ridge;
             for(int c=0;c<4;c++) stableSand &= sandAtlas[left+c]==combined[left+c];
+            for(int c=0;c<4;c++) stableSand &= sandAtlas[right+4*pitch+c]==combined[right+4*pitch+c];
             for(int c=0;c<3;c++) stableSand &= sandAtlas[right+c]==combined[right+c];
         }
         t.Check(stableSand,"透沙层在四边独立平铺，只使用海面材质的第四通道");
         static string Material(string name) =>
             System.IO.Path.Combine(System.AppContext.BaseDirectory,"Assets","WeatherOcean",name);
+        if(System.IO.File.Exists(Material("EbbSand.dds")))
+            t.Check(OceanPrint.Ebb.Length==first.Length && !third.SequenceEqual(OceanPrint.Ebb) &&
+                OceanPrint.Load("EbbSand.dds",384,384)==null,"潮滩素材必须为原尺寸并能恢复独立的砂脊与颗粒");
         if(System.IO.File.Exists(Material("SeaBrush.dds")))
             t.Check(OceanPrint.Relief?.Length==first.Length && OceanPrint.Relief.Any(v=>v>200) &&
                 OceanPrint.Load("SeaBrush.dds",384,384)==null,"海面笔触按原尺寸读取，错误尺寸回退");

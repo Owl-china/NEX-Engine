@@ -142,6 +142,16 @@ internal sealed partial class OceanMesh
         Channel(255*Saturate(axis+.5f)+.5f) | ((192+Channel(47*Saturate(exposure)+.5f))<<8) |
         0x00ff0000u | (foam<<24);
 
+    // Exposed sand uses the spare tags below normal foam (G=248). For a
+    // breaking lip retain its sub-cell axis and derive wetness from it.
+    // A stays untouched. B holds sand coverage only on exposed vertices.
+    internal static uint PackEbb(float amount,float wet,float axis,float lip,uint foam)
+    {
+        uint tag=lip>0 ? 241+Channel(6*Saturate(lip)+.5f) : 240;
+        return Channel(255*Saturate(lip>0 ? axis+.5f : wet)+.5f) |
+            (tag<<8) | (Channel(255*Saturate(amount)+.5f)<<16) | (foam<<24);
+    }
+
     // Use the blue byte only on the two tagged salt formats. A normal foam
     // vertex keeps B=255. The VS restores B=255 before mixing with currents.
     internal static uint PackPressure(uint salt,float ripple) =>

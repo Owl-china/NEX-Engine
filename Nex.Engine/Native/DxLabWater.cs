@@ -26,7 +26,7 @@ namespace Nex.Engine.Native
             float4 waterfront; // diagonal to map UV
             float4 district;   // sediment, reflected environment, wave height, clarity
             float4 marine;     // print weight, sampling tier, caustics, refraction
-            float4 brush;      // world scale, contrast, marine tint, cold climate
+            float4 brush;      // world scale, contrast, marine tint, jade strength (-1: cold)
         };
         Texture2D atlas : register(t0);
         Texture2D alluvium : register(t2);
@@ -38,16 +38,28 @@ namespace Nex.Engine.Native
             float4 uv:TEXCOORD0;
             float4 film:TEXCOORD1;
             float pressure:TEXCOORD2;
+            float2 ebb:TEXCOORD3; // sand weight, premultiplied moisture
         };
         Wave BreakerVS(float3 p:POSITION, float2 uv:TEXCOORD0, float4 c:COLOR0,
                        float2 foam:TEXCOORD1, float4 cap:COLOR1) {
             Wave i;
             i.pos=float4(p.xy * viewport.xy + float2(-1,1), .5 - p.z * .5, 1);
-            i.film=0; i.pressure=0;
+            i.film=0; i.pressure=0; i.ebb=0;
             // Restore the constant salt foam before interpolating velocities
             // at an estuary. G below 64 is outside the signed current range.
-            bool lip=cap.g>.751 && cap.g<.94;
-            if(setting.w>0 && marine.x>0 && (cap.g<.25 || lip)) {
+            float tag=round(255*cap.g);
+            bool lip=tag>=192 && tag<=239;
+            if(setting.w>0 && marine.x>0 && tag>=240 && tag<=247) {
+                float weight=tag-240;
+                float wet=cap.r;
+                if(weight>.5) {
+                    float w=saturate((weight-1)/6);
+                    i.film=float4(max(0,cap.r-.348),w*smoothstep(.36,.67,cap.r),(cap.r-.5)*w,w);
+                    wet=.78+.22*smoothstep(0,.31,cap.r);
+                }
+                i.ebb=cap.b*float2(1,wet);
+                cap.rgb=float3(228,248,255)/255;
+            } else if(setting.w>0 && marine.x>0 && (cap.g<.25 || lip)) {
                 if(lip) {
                     float w=saturate((cap.g*255-192)/47);
                     i.film=float4(max(0,cap.r-.348),w*smoothstep(.36,.67,cap.r),(cap.r-.5)*w,w);
@@ -276,6 +288,10 @@ namespace Nex.Engine.Native
                 [branch] if(marine.x>0 && weather.x>0 && i.film.y>0) {
                     float2 world=(i.pos.xy-origin.xy)*origin.zw;
                     water=paintSea(i,world,water,i.col.rgb*(218.0/255),micro,drift,i.film.x,i.film.y);
+                }
+                [branch] if(i.ebb.x>0) {
+                    float2 world=(i.pos.xy-origin.xy)*origin.zw;
+                    water=paintStrand(i,world,water);
                 }
                 // The mesh supplies only irradiance. Evaluate narrow ray folds
                 // per pixel so they cannot trace the edges of a mesh triangle.

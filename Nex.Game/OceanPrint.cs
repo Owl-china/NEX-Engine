@@ -5,13 +5,12 @@ using Nex.Engine.Formats;
 
 namespace Nex.App;
 
-// Two independently wrapping fields in the existing surface texture. The left
-// field remains byte-for-byte the river / foam / short-wave source. The right
-// field describes wave height, broken ridges, a fixed light lens and bottom relief.
+// Three independently wrapping fields in the existing surface texture: the
+// original river/foam field, the moving water brush and the stationary strand.
 // One border texel on every side keeps bilinear footprints within a field.
 internal static class OceanPrint
 {
-    internal const int Side=512, Height=Side+2, Width=Height*2;
+    internal const int Side=512, Height=Side+2, Width=Height*3;
 
     internal static byte[]? Load(string name,int width,int height)
     {
@@ -59,9 +58,56 @@ internal static class OceanPrint
         return result;
     }
 
-    internal static byte[] Compose(byte[] field,byte[] brush,float[]? sand=null)
+    // Separate the embossed ridges from pores and shell fragments. Pack a
+    // local depression mask for thin residual water. All filters wrap on
+    // both axes, including the cheap grain-only fallback.
+    private static readonly Lazy<byte[]> Strand=new(() => MakeStrand(Load("EbbSand.dds",2*Side,2*Side)));
+    internal static byte[] Ebb => Strand.Value;
+    internal static byte[] MakeStrand(byte[]? source)
+    {
+        var pixels=new byte[4*Side*Side];
+        var height=new float[Side*Side];
+        for(int y=0;y<Side;y++)
+        for(int x=0;x<Side;x++)
+        {
+            int j=x+y*Side, i=8*(x+y*2*Side)+1;
+            float grain=StrandMaterial.Grain(x,y);
+            height[j]=source==null ? 9*grain :
+                .25f*(source[i]+source[i+4]+source[i+8*Side]+source[i+8*Side+4])-127;
+            pixels[4*j+3]=Encode(128+42*grain);
+        }
+        static byte Encode(float value)=>(byte)Math.Clamp(value+.5f,0,255);
+        float H(int x,int y)=>height[(x&(Side-1))+Side*(y&(Side-1))];
+        // Separate channels for fine grains and slow changes in relief.
+        // A grain should never form a water-filled hollow on its own.
+        var temp=new float[height.Length];
+        var shape=new float[height.Length];
+        for(int y=0;y<Side;y++)
+        for(int x=0;x<Side;x++)
+            temp[x+y*Side]=(H(x-2,y)+4*H(x-1,y)+6*H(x,y)+4*H(x+1,y)+H(x+2,y))*(1f/16);
+        float T(int x,int y)=>temp[x+Side*(y&(Side-1))];
+        for(int y=0;y<Side;y++)
+        for(int x=0;x<Side;x++)
+            shape[x+y*Side]=(T(x,y-2)+4*T(x,y-1)+6*T(x,y)+4*T(x,y+1)+T(x,y+2))*(1f/16);
+        float S(int x,int y)=>shape[(x&(Side-1))+Side*(y&(Side-1))];
+        float Around(int x,int y,int r)=>.25f*(S(x+r,y)+S(x-r,y)+S(x,y+r)+S(x,y-r));
+        for(int y=0;y<Side;y++)
+        for(int x=0;x<Side;x++)
+        {
+            int j=x+y*Side;
+            float h=height[j], low=shape[j];
+            float flat=.5f*(Around(x,y,10)+Around(x,y,18));
+            pixels[4*j]=Encode(128+3.5f*low);
+            pixels[4*j+1]=Encode(128+5*(h-low));
+            pixels[4*j+2]=Encode(118+4*(.44f*flat-low));
+        }
+        return pixels;
+    }
+
+    internal static byte[] Compose(byte[] field,byte[] brush,float[]? sand=null,byte[]? ebb=null)
     {
         if(field.Length!=4*Side*Side || brush.Length!=field.Length) throw new ArgumentException("Invalid ocean print");
+        if(ebb!=null && ebb.Length!=field.Length) throw new ArgumentException("Invalid strand print");
         var pixels=new byte[4*Width*Height];
         void Copy(byte[] src,int offset)
         {
@@ -75,6 +121,7 @@ internal static class OceanPrint
         }
         Copy(field,0);
         Copy(brush,Height);
+        if(ebb!=null) Copy(ebb,2*Height);
         if(sand!=null)
         {
             for(int y=0;y<Height;y++)

@@ -135,6 +135,7 @@ internal sealed partial class OceanMesh
                 if(ocean)
                 {
                     _=OceanPrint.Relief;
+                    if(OceanOptics.Config.EbbDetail>0)_=OceanPrint.Ebb;
                     if(material.Light>0)_=StrandMaterial.Ridges;
                 }
                 return BuildPatterns(lab || ocean,material.Lace);
@@ -176,7 +177,7 @@ internal sealed partial class OceanMesh
             _painted=brush!=null;
             var sand=brush!=null && relief ? StrandMaterial.Ridges : null;
             _surfaceMap=brush==null ? Texture.FromTiledPixels(FoamSize,FoamSize,optics!) :
-                Texture.FromTiledPixels(OceanPrint.Width,OceanPrint.Height,OceanPrint.Compose(optics!,brush,sand));
+                Texture.FromTiledPixels(OceanPrint.Width,OceanPrint.Height,OceanPrint.Compose(optics!,brush,sand,OceanPrint.Ebb));
         }
         _shortWaves ??= Texture.FromTiledPixels(DetailSize, DetailSize, detail);
         _spindrift ??= Texture.FromTiledPixels(FoamSize, FoamSize, foam);
@@ -568,6 +569,7 @@ internal sealed partial class OceanMesh
         bool painted=MappedSurface && _painted;
         float lagoon=_lagoon;
         float transmitted=lagoon*clarity*OceanOptics.Config.MarineTint;
+        float ebbDetail=painted && !tile.Pond ? lagoon*OceanOptics.Config.EbbDetail*(1-ShoreSnow) : 0;
         // A single curvature lookup supplies both the legacy bed and the
         // clear coastal shelf. Keep sky, foam and the hull wash independent.
         float causticGain=SunStrength*_surf.Light*clarity*sandDetail;
@@ -1061,6 +1063,12 @@ internal sealed partial class OceanMesh
                     float sand = 255f * beach;
                     opacity = Math.Min(255f, water + sand);
                     float mix = sand / MathF.Max(1f, opacity);
+                    if(ebbDetail>0 && strandMix>0 && snowMix<1 && mix>0)
+                    {
+                        float amount=mix*ebbDetail*strandMix*(1-snowMix);
+                        float dampness=Saturate(.71f*Smooth((swash.Reach+.98f)*1.08f)+.29f*wet);
+                        foamColor=PackEbb(amount,dampness,lipAxis,lipWeight,alpha);
+                    }
                     color = Pack(float.Lerp(color & 255, r, mix), float.Lerp((color >> 8) & 255, g, mix),
                         float.Lerp(color >> 16, b, mix));
                     u = float.Lerp(u, phase / DetailSize, mix);

@@ -644,6 +644,8 @@ internal sealed partial class TemperateHd
                 if(detail[j].W>0 && src.ZBuffer[j]!=depth[j]){detail[j]=default;land[j]=default;}
             }
             bool fourth=source.detailSet!=null;
+            float beachWidth=fourth && lab==null && !source.snow ?
+                OceanOptics.Config.BeachWidth*StrandMaterial.Strength : 0;
             local=adjacent=null;
             if(fourth && zones!=null && (zones.Desert.detailSet==null||zones.Meadow.detailSet==null||zones.Snow.detailSet==null))fourth=false;
             BuildVariation();
@@ -849,16 +851,21 @@ internal sealed partial class TemperateHd
                         if(pasture!=null && soilExposure>0)turfCover=TurfCover(a,d.Z,bank);
                         if(soilExposure>0)a=BrokenCover(a,zone,n,soilExposure);
                     }
+                    float dryCover=strandExposure>0 && site.Y>.24f && site.Z<1 ?
+                        DryCoverage(zone,n,site,strandExposure,beachWidth) : 0;
                     // Capture the same projected weights as the resident 1x page.
                     // Raw TMP pixels, roads and cliffs have no soil contribution.
                     if(control!=null && !underlay && (i&3)==2 && (j&3)==2 && rock[k]==0 &&
                         (features==null || features[k]==Feature.None))
                     {
                         int q=((j>>2)*(width>>2)+(i>>2))*4;
-                        control[q]=Byte(a.X*255);
+                        // The same strand mask selects fine sand in mixSoil.
+                        // Suppress the coarse grass mip difference over bare sand.
+                        float sandDetail=beachWidth*Smooth(.05f,.76f,dryCover);
+                        control[q]=Byte(float.Lerp(a.X,1,sandDetail)*255);
                         control[q+1]=Byte(a.Y*255);
                         control[q+2]=Byte(a.Z*255);
-                        control[q+3]=Byte(255*(1-Clamp(lab==null ? 0 : a.W)));
+                        control[q+3]=Byte(255*(1-Clamp(lab==null ? 0 : a.W))*(1-.78f*sandDetail));
                     }
                     if (lab!=null)
                     {
@@ -929,8 +936,9 @@ internal sealed partial class TemperateHd
                         color=PastureColor(color,pasture!,t,cover);
                         if(crowns!=null)color=TuftColor(color,crowns,cover);
                     }
-                    if(strandExposure>0 && site.Y>.39f && site.Z<1)
-                        color=DryStrand(color,Tex(3,t),zone,n,site,strandExposure);
+                    if(dryCover>0)
+                        color=DryStrand(color,Tex(3,t),zone,n,dryCover,beachWidth,
+                            (X+.5f)/factor,(Y+.5f)/factor);
                     if(source.desert && ecology?.VolcanicSoil is {} ash)
                     {
                         var vent=FrontierMap.Volcano;

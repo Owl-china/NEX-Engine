@@ -255,6 +255,7 @@ internal sealed partial class TemperateView
         using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         h.AppendData(shared);
         h.AppendData(BitConverter.GetBytes(StrandMaterial.Strength));
+        h.AppendData(BitConverter.GetBytes(OceanOptics.Config.BeachWidth));
         h.AppendData(Encoding.UTF8.GetBytes($"{_atlas!.Climate}|{_quality.Level}|{side}|{soil}|{_atlas.HasDetailSet}|{_shore!=null}|{RepairGround}"));
         ReadOnlySpan<int> options=[_quality.CoverPercent,_quality.TerrainFactor,
             _quality.FieldDetail?1:0,_quality.MountainShadows?1:0,_quality.VolcanicAshDetail?1:0,

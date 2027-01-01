@@ -20,6 +20,9 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
     internal float ShoreLight { get; init; } = 1;
     internal float ShelfRelief { get; init; } = 1;
     internal float WadingStrand { get; init; } = 1;
+    internal float BeachWidth { get; init; } = 1;
+    internal float EbbDetail { get; init; } = 1;
+    internal float PeacockBand { get; init; } = 1;
     internal float SandTransmission { get; init; } = 1;
     internal float FoamLace { get; init; } = 1;
     internal float MarineTint { get; init; } = 1;
@@ -54,6 +57,9 @@ internal readonly record struct OceanOptics(int Stage, float Swell, float Reflec
             ShoreFilm=Amount("ShoreFilm",ShoreFilm,0,1), ShoreLight=Amount("ShoreLight",ShoreLight),
             ShelfRelief=Amount("ShelfRelief",ShelfRelief,0,1),
             WadingStrand=Amount("WadingStrand",WadingStrand,0,1),
+            BeachWidth=Amount("BeachWidth",BeachWidth,0,1),
+            EbbDetail=Amount("EbbDetail",EbbDetail,0,1),
+            PeacockBand=Amount("PeacockBand",PeacockBand,0,1),
             SandTransmission=Amount("SandTransmission",SandTransmission,0,1),
             FoamLace=Amount("FoamLace",FoamLace,0,1),
             MarineTint=Amount("MarineTint",MarineTint,0,1),
@@ -155,7 +161,9 @@ internal sealed partial class OceanMesh
                 fresh?.UrbanWaves ?? 0,fresh?.UrbanClarity ?? 0),
             Marine = _painted ? new(_lagoon,quality.Allows(QualityLevel.High) ? 3 :
                 quality.Allows(QualityLevel.Medium) ? 2 : 1,style.Caustics*config.ShoreLight,style.Refraction) : default,
-            Brush = new(config.WaveScale,config.WaveContrast,config.MarineTint,optics.Cold)
+            // One signed climate value. Ice has no warm marine shelf.
+            Brush = new(config.WaveScale,config.WaveContrast,config.MarineTint,
+                optics.Cold>0 ? -1 : config.PeacockBand)
         };
         if(lab?.ViewStage==2)
             lab.WaterLight = new(style.Refraction,style.Caustics,showShafts ? style.Shafts : 0,style.Motes);

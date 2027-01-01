@@ -318,9 +318,12 @@ internal static class CoastMeadowQualityTests
     private static extern ref float Arid(TemperateHd.Chunk chunk);
     [UnsafeAccessor(UnsafeAccessorKind.Field,Name="ice")]
     private static extern ref float Ice(TemperateHd.Chunk chunk);
+    [UnsafeAccessor(UnsafeAccessorKind.Method,Name="DryCoverage")]
+    private static extern float DryCover(TemperateHd.Chunk chunk,Vector4 z,Vector3 noise,Vector4 site,
+        float exposure,float width);
     [UnsafeAccessor(UnsafeAccessorKind.Method,Name="DryStrand")]
     private static extern Vector3 Dry(TemperateHd.Chunk chunk,Vector3 color,Vector3 sand,Vector4 z,
-        Vector3 noise,Vector4 site,float weight);
+        Vector3 noise,float mask,float width,float x,float y);
 
     private static void CheckMasks(TestRunner t,TemperateHd.Chunk chunk)
     {
@@ -340,13 +343,24 @@ internal static class CoastMeadowQualityTests
         var previous=OceanOptics.Config;
         try
         {
-            Vector3 Shore(string value,float pond)
+            Vector3 Shore(string value,float pond,float moisture=.8f,int span=1)
             {
-                OceanOptics.Config=OceanOptics.Default.Read(UnitRules.ParseSections("[OceanOptics]\nWadingStrand="+value));
-                return Dry(chunk,new(93,84,56),new(185,161,121),default,default,new(0,.8f,pond,0),1);
+                OceanOptics.Config=OceanOptics.Default.Read(UnitRules.ParseSections(
+                    "[OceanOptics]\nWadingStrand="+value+"\nBeachWidth="+span));
+                float width=OceanOptics.Config.BeachWidth*StrandMaterial.Strength;
+                float mask=DryCover(chunk,default,default,new(0,moisture,pond,0),1,width);
+                return Dry(chunk,new(93,84,56),new(185,161,121),default,default,mask,width,19,-17);
             }
             t.Check(Shore("0",0)!=Shore("1",0) && Shore("0",1)==Shore("1",1),
                 "岸滩开关实际改变海边干沙颜色，内湖受保护");
+            t.Check(Shore("1",0,.45f).X>Shore("1",0,.45f,0).X &&
+                Shore("1",1,.45f)==Shore("1",1,.45f,0) && Shore("1",0,.19f)==Shore("1",0,.19f,0) &&
+                Shore("0",0,.45f)==Shore("0",0,.45f,0),
+                "只扩大自然海滩的干沙面，内陆、内湖和关闭涉水层时保持原色");
+            Ice(chunk)=1;
+            t.Check(DryCover(chunk,default,default,new(0,.7f,0,0),1,1)==0,
+                "冰盖挡住新增沙面");
+            Ice(chunk)=0;
         }
         finally { OceanOptics.Config=previous; }
     }
