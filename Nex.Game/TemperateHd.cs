@@ -600,6 +600,42 @@ internal sealed partial class TemperateHd
                 +new Vector3(1,4,8)*MathF.Max(0,-light);
         }
 
+        const float ClimateWidth=145f;
+        // The east boundary falls midway between the last meadow and first
+        // snow centres. The diamonds interleave across the middle 30 pixels.
+        static float LocalCover(Transition zones,float x) =>
+            Smooth(15,ClimateWidth*.5f,MathF.Abs(x-zones.East));
+
+        // Match the grass/dirt cutoffs in TurfCover, before BrokenCover.
+        static float MeadowSoil(Vector4 mix) => mix.W<=0 ? 0 :
+            Smooth(.94f,.16f,(mix.X+mix.Z)/mix.W);
+
+        // The meadow is drawn first. Two independently filtered complementary
+        // alpha masks would expose up to 25% of the original theatre below.
+        // Continue the same world-space shading under the snow filter footprint
+        // only at an actual dry, east-facing diamond edge. Never alter tile data.
+        int[] MeadowUnderlay(int center)
+        {
+            // Read raw soil before the relief and ecology passes reuse land.
+            // Filtered weights are valid only inside the output, not the pad.
+            var edge=new int[h];
+            for(int j=Pad;j<h-Pad;j++)
+            // Row 29 meets the previous diamond just before the centre.
+            for(int i=Math.Max(0,center-1-left);i<Math.Min(w,center+30-left);i++)
+            {
+                int q=j*w+i;
+                if(src.Pixels[4*q+3]==0 || (i+1<w && src.Pixels[4*q+7]!=0))continue;
+                var d=detail[q];
+                if(d.W==0 || d.Z> -1.55f || d.X>.01f || rock[q]!=0 ||
+                    land[q].X+land[q].Z+land[q].W>.16f ||
+                    (features!=null && features[q]!=Feature.None) || incline?[q]==1)continue;
+                int row=(top+j+src.HeightBuffer[q]+15-center/2)%30;
+                if(row<0)row+=30;
+                if(left+i+1==center+30-2*Math.Abs(row-14))edge[j]=i+1;
+            }
+            return edge;
+        }
+
         public byte[] Render(out int hdPixels, bool sandbox,Transition? zones,WeatherLabSurface? lab, byte[]? output = null,
             byte[]? control=null,System.Threading.CancellationToken cancel=default)
         {
@@ -658,6 +694,11 @@ internal sealed partial class TemperateHd
                 shore=new Vector4[w*h];
                 Blur(land,shore,8,4);Blur(shore,shore,3,2);
             }
+            var join=fourth && lab==null && zones!=null && (source==zones.Meadow || source==zones.Snow)
+                && left<zones.East+ClimateWidth*.5f && left+w>zones.East-ClimateWidth*.5f ? zones : null;
+            // One horizontal tap plus the two-pixel step of the adjacent row.
+            int reach=join!=null && source==join.Meadow ? Math.Min(Pad,3*(256/GraphicsQuality.Active.RootSide)) : 0;
+            var edges=reach>0 ? MeadowUnderlay(join!.East-15) : null;
             bool hasDunes=hasRelief && BuildLedges(lab!);
             bool cliffs=fourth && hasCliffs && CliffV2 && Cliffs==null;
             if(cliffs) BuildCliffFaces();
@@ -697,6 +738,9 @@ internal sealed partial class TemperateHd
                     int ox=(i/factor)+Pad,oy=(j/factor)+Pad,k=oy*w+ox;
                     int dest=(j*width+i)*4;
                     bool raw=detail[k].W==0;
+                    bool underlay=raw && edges!=null && edges[oy]>0 && (uint)(ox-edges[oy])<reach &&
+                        src.Pixels[4*k+3]==0 && MeadowExtent(left+ox+.5f,2*(top+oy+.5f))>=1;
+                    if(underlay)raw=false;
                     if(raw && (!fourth || (rock[k]==0 && (features==null || features[k]==Feature.None)) ||
                         depth[k]!=src.ZBuffer[k] || src.Pixels[4*k+3]==0)){
                         src.Pixels.AsSpan(k*4,4).CopyTo(rgba.AsSpan(dest,4));continue;
@@ -713,6 +757,7 @@ internal sealed partial class TemperateHd
                     }
                     Vector4 r=Sample(tracks,p,fx,fy);
                     d/=Math.Max(.015f,d.W);
+                    if(underlay)d=new Vector4(0,0,-1.6f,1);
                     int X=i+factor*(left+Pad),Y=j+factor*(top+Pad);
                     Vector4 profile=default;
                     if (hasRelief)
@@ -739,7 +784,7 @@ internal sealed partial class TemperateHd
                         if(MathF.Abs(distance)<radius){
                             atlas=leftHalf?west!:mid!;
                             blendB=leftHalf?mid:east;
-                            float f=lab==null ? Clamp(.5f+distance/145f+wobble*1.38f)
+                            float f=lab==null ? Clamp(.5f+distance/ClimateWidth+wobble*1.38f)
                                 : Clamp(.5f+distance/365f+wobble*.55f+variation[k].X*.10f);
                             blendWeight=f*f*(3-2*f);
                         }else{
@@ -787,19 +832,26 @@ internal sealed partial class TemperateHd
                     Vector3 color=Tex(0,t);
                     var site=climateField!=null ? Sample(climateField,p-bandBase,fx,fy) : default;
                     float bank = shore==null ? 0f : Sample(shore,p,fx,fy).W;
-                    float soilExposure=0, strandExposure=0, turfCover=0;
+                    float soilExposure=0, strandExposure=0, turfCover=0, regional=1;
                     if(fourth && lab==null && rock[k]==0 && d.Z<.02f && d.X<.16f &&
                         (features==null || features[k]==Feature.None))
                     {
                         strandExposure=Smooth(.16f,.01f,d.X);
                         if(zones!=null)strandExposure*=MeadowExtent((X+.5f)/factor,2*(Y+.5f)/factor);
                         soilExposure=strandExposure*Smooth(-.94f,-1.53f,d.Z);
+                        if(join!=null && soilExposure>0 && d.Z<=-1.32f && bank<=.015f)
+                        {
+                            float edge=1-LocalCover(join,(X+.5f)/factor);
+                            regional=1-edge*soilExposure*(underlay ? 1 : MeadowSoil(weights[k]));
+                            // Only the snow owner gets wind drift from SiteAt.
+                            site.W*=regional;
+                        }
                         if(pasture!=null && soilExposure>0)turfCover=TurfCover(a,d.Z,bank);
                         if(soilExposure>0)a=BrokenCover(a,zone,n,soilExposure);
                     }
                     // Capture the same projected weights as the resident 1x page.
                     // Raw TMP pixels, roads and cliffs have no soil contribution.
-                    if(control!=null && (i&3)==2 && (j&3)==2 && rock[k]==0 &&
+                    if(control!=null && !underlay && (i&3)==2 && (j&3)==2 && rock[k]==0 &&
                         (features==null || features[k]==Feature.None))
                     {
                         int q=((j>>2)*(width>>2)+(i>>2))*4;
@@ -862,11 +914,14 @@ internal sealed partial class TemperateHd
                         }
                     }
                     if(ecology!=null)
-                        color=EcoSurface(color,Sample(land,p,fx,fy),d,a,t,n.X,ecology.Strength);
+                        color=EcoSurface(color,Sample(land,p,fx,fy),d,a,t,n.X,ecology.Strength*regional);
                     if(fourth)
                         color=Soil(color,zone,n,a,profile)*(1+.043f*n.Z+.034f*n.X);
-                    if(fourth && lab==null && d.Z<.02f && rock[k]==0)
-                        color=OpenGround(color,a,zone,n,site);
+                    if(fourth && lab==null && d.Z<.02f && rock[k]==0 && regional>0)
+                    {
+                        var open=OpenGround(color,a,zone,n,site);
+                        color=regional==1 ? open : Mix(color,open,regional);
+                    }
                     if(soilExposure>0)color=Mix(color,SurfaceTones(color,a,zone,n,site),soilExposure);
                     if(turfCover>0)
                     {
@@ -925,7 +980,9 @@ internal sealed partial class TemperateHd
                         zone.W*=_castOpacity;
                         color*=1+density-zone.W;
                         color+=new Vector3(6,13,24)*zone.W;
-                        color+=zone.Y*(source.snow?new Vector3(4,1,-3):new Vector3(6,2,-2));
+                        var tint=source.snow?new Vector3(4,1,-3):new Vector3(6,2,-2);
+                        if(regional<1)tint=Mix(Mix(new Vector3(6,2,-2),new Vector3(4,1,-3),ice),tint,regional);
+                        color+=zone.Y*tint;
                     }
                     color*=1f+slopeShade[k];
                     if(d.Z>-1.32f || bank>.015f){
@@ -985,7 +1042,7 @@ internal sealed partial class TemperateHd
                 }
                 total+=nonempty;
             }
-            if(climateField!=null && GroundCover>0)FieldMargins(rgba,width,height);
+            if(climateField!=null && GroundCover>0)FieldMargins(rgba,width,height,join);
             if(Crown!=null)SurfaceIce(rgba,width,height,Crown.Art);
             if(Cliffs is {} kit && hasCliffs && cliffTags is {} labels)
             {

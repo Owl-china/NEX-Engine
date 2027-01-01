@@ -34,11 +34,19 @@ namespace Nex.Engine.Native
             float4 col:COLOR0;
             float4 cap:COLOR1;
             float4 uv:TEXCOORD0;
+            float2 film:TEXCOORD1;
         };
         Wave BreakerVS(float3 p:POSITION, float2 uv:TEXCOORD0, float4 c:COLOR0,
                        float2 foam:TEXCOORD1, float4 cap:COLOR1) {
             Wave i;
             i.pos=float4(p.xy * viewport.xy + float2(-1,1), .5 - p.z * .5, 1);
+            i.film=0;
+            // Restore the constant salt foam before interpolating velocities
+            // at an estuary. G below 64 is outside the signed current range.
+            if(setting.w>0 && cap.b>.9999 && cap.g<.25) {
+                i.film=float2(1.5*cap.r,255*cap.g/63);
+                cap.rg=float2(228,248)/255;
+            }
             i.col=c; i.cap=cap; i.uv=float4(uv,foam); return i;
         }
         // Two overlapping advected samples let a local current follow a bend without
@@ -250,8 +258,30 @@ namespace Nex.Engine.Native
             // The comparison view uses the original short waves and whitecaps without
             // allocating the old index buffer or compiling a pipeline on a keypress.
             [branch] if(weather.x<0 || (streams && setting.w>0 && i.cap.b>.9999)) {
-                float3 water=i.col.rgb*atlas.SampleLevel(linearWrap,i.uv.xy*.5,0).b;
-                float cap=i.cap.a*atlas.SampleLevel(linearWrap,i.uv.zw,0).a;
+                float4 micro=atlas.SampleLevel(linearWrap,i.uv.xy*.5,0);
+                float4 drift=atlas.SampleLevel(linearWrap,i.uv.zw,0);
+                float3 water=i.col.rgb*lerp(micro.b,218.0/255,.61*i.film.y);
+                // The mesh supplies only irradiance. Evaluate narrow ray folds
+                // per pixel so they cannot trace the edges of a mesh triangle.
+                // Only natural alluvium contains caustics in its blue channel.
+                [branch] if(streams && river.x>=3 && setting.x<.5 && i.film.x>0) {
+                    float2 w=(i.pos.xy-origin.xy)*origin.zw;
+                    float2 ray=float2(w.x-.21*w.y,w.y+.51*w.x)*float2(.039,.078);
+                    float2 bend=(micro.rg-.5)*float2(.027,.017)+(drift.rg-.5)*.006;
+                    float2 lens=ray+bend+motion.z*float2(.002,-.004);
+                    float beam=alluvium.SampleLevel(linearWrap,lens,0).b;
+                    [branch] if(river.x>=4) {
+                        // Filter hairline ridges across the projected short axis.
+                        // The same two slow displacements bend and break each train.
+                        beam=.5*(beam+alluvium.SampleLevel(linearWrap,lens+float2(.00054,.00155),0).b);
+                        float phase=dot(w,float2(8.3,16.7))+dot(bend,float2(161,318))-motion.z*1.17;
+                        float ridge=saturate(.53+.60*sin(phase));
+                        float packet=saturate(.5+2.8*(micro.g-drift.r));
+                        beam=beam*.69+.50*packet*(ridge*ridge*ridge-.23)+.036;
+                    }
+                    water+=float3(.202,.194,.154)*(beam-.116)*i.film.x;
+                }
+                float cap=i.cap.a*drift.a;
                 float alpha=i.col.a+(1-i.col.a)*cap;
                 return float4(lerp(water,i.cap.rgb,cap/max(alpha,.0001)),alpha);
             }

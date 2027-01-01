@@ -77,14 +77,19 @@ public sealed partial class Ra2Game
         }
         if(amount<=0)return;
         float radius=track.Shape.Length*.80f+track.Shape.Beam*.32f;
-        float gain=amount*(1-.44f*Math.Clamp(track.Speed/2,0,1));
-        _sea.Wakes.Cushion(track.Position,radius,gain,time+unit.Id*.73f);
+        float drive=Math.Clamp(track.Speed/2,0,1);
+        float gain=amount*(1-.44f*drive);
+        var optics=OceanOptics.Config;
+        float froth=optics.CushionFroth*(1+drive);
+        _sea.Wakes.Cushion(track.Position,radius,gain,time+unit.Id*.73f,froth);
         if(time<track.NextWash)return;
         track.NextWash=time+TransportSettings.Active.CushionInterval;
         track.Cycle++;
         var (s,c)=MathF.SinCos(unit.BodyAngle);
         Vector2 carry=new Vector2(c,s)*(track.Speed*.38f);
-        int count=GraphicsQuality.Active.WeatherCount(8);
+        // Let the pressure waves escape even if the spray budget is zero.
+        float spray=optics.CushionSpray*(.65f+1.35f*drive);
+        int count=(int)MathF.Ceiling(GraphicsQuality.Active.WeatherCount(8)*MathF.Min(1,spray));
         // 每次在不同方位释放三簇水花，采样方向与艇身朝向无关。
         for(int k=0;k<3;k++)
         {
@@ -93,8 +98,8 @@ public sealed partial class Ra2Game
             var (ny,nx)=MathF.SinCos(angle);
             Vector2 normal=new(nx,ny);
             float pulse=.79f+.21f*MathF.Sin(time*5.6f+seed);
-            float wet=_sea.Wakes.ReleaseCushion(track.Position+normal*radius,normal,radius,gain*pulse,time);
-            if(wet<.05f || !IsUnitInView(unit))continue;
+            float wet=_sea.Wakes.ReleaseCushion(track.Position+normal*radius,normal,radius,gain*pulse,time,froth);
+            if(count==0 || wet<.05f || !IsUnitInView(unit))continue;
             for(int i=0;i<count;i++)
             {
                 float drop=seed+i*2.4f;
@@ -104,7 +109,7 @@ public sealed partial class Ra2Game
                 if(!WaterPoint(p,out _,out float h) || _waterDepth.Ice?.Blocked((int)p.X,(int)p.Y)==true) continue;
                 var velocity=outward*(1.08f+.42f*MathF.Cos(drop*3))+carry;
                 (track.Drops??=new()).Add(new(p,velocity,_sea.SurfaceWind,h+.015f,
-                    1.16f+.38f*MathF.Sin(drop*2),time,1.32f+.38f*MathF.Cos(drop),MathF.Min(.9f,1.14f*wet),default));
+                    1.16f+.38f*MathF.Sin(drop*2),time,1.32f+.38f*MathF.Cos(drop),MathF.Min(.9f,1.14f*wet*spray),default));
             }
         }
     }

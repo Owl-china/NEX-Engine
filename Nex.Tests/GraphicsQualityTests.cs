@@ -160,6 +160,7 @@ internal static class GraphicsQualityTests
 
     private static void CheckWater(TestRunner t)
     {
+        OceanSurfaceTests.Run(t);
         var optics=OceanOptics.Default;
         for(int i=1;i<=5;i++)
         {

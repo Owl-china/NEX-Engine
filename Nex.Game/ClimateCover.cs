@@ -262,7 +262,7 @@ internal sealed partial class TemperateHd
         // The candidate lattice and its sequence are fixed to the projected map.
         // Include the neighbouring sites that can overhang this cache block. Use
         // raw data at those sites; only read filtered masks at the final pixel.
-        void FieldMargins(byte[] pixels,int width,int height)
+        void FieldMargins(byte[] pixels,int width,int height,Transition? join)
         {
             int x0=left+Pad,y0=top+Pad;
             int startX=(int)MathF.Floor((x0-8)/7f),endX=(int)MathF.Floor((x0+width/factor+8)/7f);
@@ -349,6 +349,10 @@ internal sealed partial class TemperateHd
                     }
                     else continue;
                 }
+                // Retain each selected motif and its silhouette. Only soften
+                // its contrast against the shared grass/snow colour.
+                float soften=join!=null && d.Z<=-1.32f ?
+                    .5f*(1-LocalCover(join,x+.5f))*MeadowExtent(x+.5f,2*(baseY+.5f)) : 0;
                 bool stonesHere=species>=Sprig.Frost;
                 uint style=DressingSeed(i,j,1277);
                 // Break up the continuous row of tufts on the wet strand.
@@ -380,6 +384,7 @@ internal sealed partial class TemperateHd
                     if(borders[u].X>.028f)a*=1-Smooth(.028f,pixelFade,borders[u].X);
                     if(followTurf)a*=Smooth(-21,1,pixels[p+1]-pixels[p]);
                     if(a<=.01f)continue;
+                    if(soften>0 && detail[u].Z<=-1.32f)a*=1-soften*MeadowSoil(weights[u]);
                     var old=new Vector3(pixels[p],pixels[p+1],pixels[p+2]);
                     var c=old*(1-a*dot.Alpha)+dot.Colour*(a*light);
                     pixels[p]=Byte(c.X);pixels[p+1]=Byte(c.Y);pixels[p+2]=Byte(c.Z);

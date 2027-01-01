@@ -14,7 +14,7 @@ public readonly record struct MarineShadow(float Scale,float Opacity,float Offse
     internal (float U,float V) SunOffset(float low,float east) =>
         (Offset*(.29f+east*(.08f+.2f*low)),Offset*(1+.32f*low));
 
-    internal static MarineShadow OnShelf(float depth,float clarity)
+    internal static MarineShadow OnShelf(float depth,float clarity,float gain=1)
     {
         // Blend into the original wet or dry footprint as the skirt beaches.
         float t=Math.Clamp(clarity,0,1)*OceanRegion.Ease(depth*1.7f);
@@ -22,7 +22,7 @@ public readonly record struct MarineShadow(float Scale,float Opacity,float Offse
         var bed=At((depth-.72f)*.055f);
         float travel=.11f+.37f*OceanRegion.Ease((depth-1.75f)*.24f);
         return new(float.Lerp(Contact.Scale,bed.Scale,t),
-            float.Lerp(Contact.Opacity,bed.Opacity,t),travel*bed.Offset*t,bed.Softness*t);
+            float.Lerp(Contact.Opacity,bed.Opacity*gain,t),travel*bed.Offset*t,bed.Softness*t);
     }
 
     // Visual depth, independent of the navigation cost and of the camera zoom.
@@ -87,7 +87,7 @@ public sealed partial class Ra2Game
         float d=_waterDepth.DepthAt(x,y);
         if(d<=0 || _waterDepth.Ice?.Blocked((int)x,(int)y)==true)return MarineShadow.Contact;
         float share=_oceanMesh.MarineShare((int)x,(int)y);
-        return MarineShadow.OnShelf(d,share*clarity);
+        return MarineShadow.OnShelf(d,share*clarity,OceanOptics.Config.HullContact);
     }
 
     private const int ShadeX=26,ShadeY=14,ShadePoints=(ShadeX+1)*(ShadeY+1);
