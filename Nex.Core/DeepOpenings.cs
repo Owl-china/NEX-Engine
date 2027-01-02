@@ -69,8 +69,9 @@ public sealed partial class WaterDepthMap
         }
 
         // 指定观测点也接受完整占地检查。没有足够空间时跳过大坑，绝不跨到深水。
-        if(sites is {} target)Add(target.Pit.X,target.Pit.Y,14.5f,0);
-        if(Pit==null)
+        bool pitAllowed=Bands.Allows(WaterKind.Coastal,Seabed.Sinkhole);
+        if(pitAllowed && sites is {} target)Add(target.Pit.X,target.Pit.Y,14.5f,0);
+        if(pitAllowed && Pit==null)
         {
             int midX=_width/2,midY=height/2;
             for(int r=0;r<Math.Max(midX,midY) && Pit==null;r+=5)
@@ -84,6 +85,7 @@ public sealed partial class WaterDepthMap
         }
 
         // 独立放置，不依赖沟轴。固定种子让重开和读档时海洞位置一致。
+        if(!Bands.Allows(WaterKind.Coastal,Seabed.SeaCave))return;
         int placed=0;
         bool Cave(int x,int y)
         {

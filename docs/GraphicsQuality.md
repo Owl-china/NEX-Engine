@@ -15,7 +15,7 @@ Beta 的自然海域共用海面、潮缘、海草、珊瑚和岩架材质。水
 | 中水区 | 10 格，向外到大陆架边缘 | 岩群和海床景观。火山、海沟、海洞及塌陷坑仅能落在本区，整片放不下就跳过。 |
 | 深水区 | 剩余海域 | 大陆架外仅显示海水与动态水面效果，不绘制海床、珊瑚、岩群或洞口。 |
 
-在 `rules/rulesmd.beta.ini` 的 `[SkirmishArt]` 下调整 `OceanShallowRows`、`OceanMiddleRows`、`OceanTrenches`、`OceanOpenings` 和各类生成阈值。地图层覆盖气候层，气候层覆盖通用层。SK003 的 `[SkirmishArt.003]` 禁用海沟和所有洞坑，`OceanBasins` 仅选地垒、岩岭、玄武岩和山脊。动态漩涡由海况系统单独处理。换局后生效。
+在 `rules/rulesmd.beta.ini` 的公共段 `[OceanBands]` 设置 `ShallowRows`、`MiddleRows` 及 `BeachBeds`、`ShallowBeds`、`MiddleBeds`。完整海床景观先取气候素材池，再排除不允许的主图和子素材，最后检查整片占地。地图只通过禁用名单排除指定类型。SK003 在 `NoTrenchesOn` 和 `NoOpeningsOn` 中禁用沟、洞与塌陷坑。动态漩涡由海况系统单独处理。换局后生效。详见[海洋设定](海洋设定.md)。
 
 排数与地貌不受画质、潮位和镜头影响。水柱着色按分区排数在共角连续插值，浪高、航速和单位浸水仍使用物理水深。岩石增强图缺失时保留同一遮罩的岩影。验证覆盖 `LittoralTests`、`SeaWaveTests` 和 `SkirmishOceanTests`。
 

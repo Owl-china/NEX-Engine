@@ -19,9 +19,12 @@ public static class SkirmishOceanLayout
         var sites = new List<Site>();
         if (limit <= 0) return sites;
         var stages = new List<int>();
+        // 组合图中也可能含沟洞或火山。按本局公共分类检查主图和所有子素材。
+        bool Allowed(OceanRegion region)=>floor.Bands.AllowsBasin(region.Anchor) &&
+            Array.TrueForAll(region.Parts,p=>floor.Bands.AllowsBasin(p.Art));
         foreach (string token in basins.Split(','))
             if (int.TryParse(token, out int id) && !stages.Contains(id) &&
-                Array.Exists(OceanRegion.Installed, r => r.Anchor == id)) stages.Add(id);
+                Array.Exists(OceanRegion.Installed, r => r.Anchor == id && Allowed(r))) stages.Add(id);
         if (stages.Count == 0) return sites;
         int offset=(int)((uint)seed%(uint)stages.Count);
 

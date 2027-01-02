@@ -150,8 +150,9 @@ public sealed partial class WaterDepthMap
     // 连续的地质分区在世界坐标采样，存档、重开和缩放都不改变通路。
     private static float Geology(int x,int y) => .52f*MathF.Sin(x*.149f+y*.216f)
         +.34f*MathF.Sin(x*.271f-y*.158f+1.4f)+.14f*MathF.Cos(x*.59f+y*.41f);
-    private static Seabed BankType(float g) => g switch {
-        < -.31f=>Seabed.Gravel, > .48f=>Seabed.Mud, _=>Seabed.Sand
+    private Seabed BankType(float g) => g switch {
+        < -.31f when Bands.Allows(WaterKind.Beach,Seabed.Gravel)=>Seabed.Gravel,
+        > .48f when Bands.Allows(WaterKind.Beach,Seabed.Mud)=>Seabed.Mud, _=>Seabed.Sand
     };
 
     // 格心判定声呐区域，渲染在同一距离场上细分沟壁。
@@ -256,7 +257,7 @@ public sealed partial class WaterDepthMap
             float d=t.Depth(.5f,.5f);
             if(d>=3.8f)continue;
             var g=Geology(x,y);
-            var bed=g>.52f ? Seabed.Estuary : Seabed.Sand;
+            var bed=g>.52f && Bands.Allows(WaterKind.Shallow,Seabed.Estuary) ? Seabed.Estuary : Seabed.Sand;
             if(d>=.85f){_tiles[k]=t with {Bed=bed};continue;}
             bool edge=Land(x,y,x-1,y)||Land(x,y,x+1,y)||Land(x,y,x,y-1)||Land(x,y,x,y+1);
             // 保留至少一条水路。狭水道、孤立水坑、峭壁和地图外缘不生成新渡口。
@@ -291,7 +292,8 @@ public sealed partial class WaterDepthMap
                 if(span==2*BeachWidth+1 && next.Kind!=WaterKind.Beach && outer.Bed==Seabed.Estuary)
                     next=next with {Bed=outer.Bed};
                 int a=x+dx*step,b=y+dy*step;
-                var material=bed==Seabed.Sand && MathF.Sin(.34f*a+.41f*b)+MathF.Cos(.21f*b-.47f*a)>=1.12f
+                var material=bed==Seabed.Sand && Bands.Allows(WaterKind.Beach,Seabed.Sandbar) &&
+                    MathF.Sin(.34f*a+.41f*b)+MathF.Cos(.21f*b-.47f*a)>=1.12f
                     ? Seabed.Sandbar : bed;
                 outer=outer with {Kind=WaterKind.Beach,Bed=material,BeachRow=(byte)(step+1)};
             }
@@ -318,7 +320,7 @@ public sealed partial class WaterDepthMap
             if(t.Kind==WaterKind.Coastal)
             {
                 var bed=TrenchDistanceAt(x+.5f,y+.5f)<1 ? Seabed.Trench :
-                    shelf==null && g>Bands.ShelfRockThreshold*.01f ? Seabed.Rock : Seabed.Sand;
+                    shelf==null && g>Bands.ShelfRockThreshold*.01f && Bands.Allows(t.Kind,Seabed.Rock) ? Seabed.Rock : Seabed.Sand;
                 t=t with {Bed=bed};
                 continue;
             }
@@ -326,12 +328,13 @@ public sealed partial class WaterDepthMap
             if(d>1.7f && g<-Bands.CoralThreshold*.01f && CanPlaceReef(x,y))
             {
                 bool coral=TemperateShelf(x,y);
-                t=t with {Bed=coral ? Seabed.Coral : Seabed.Reef};
+                var reef=coral ? Seabed.Coral : Seabed.Reef;
+                if(Bands.Allows(t.Kind,reef))t=t with {Bed=reef};
             }
-            else if(d>1.7f && g>Bands.ShallowRockThreshold*.01f)
+            else if(d>1.7f && g>Bands.ShallowRockThreshold*.01f && Bands.Allows(t.Kind,Seabed.Rock))
                 t=t with {Bed=Seabed.Rock};
             else if(d>.85f && .63f*MathF.Cos(.21f*x-.31f*y)+.37f*MathF.Sin(.32f*x+.22f*y)>Bands.GrassThreshold*.01f
-                && TemperateShelf(x,y))
+                && Bands.Allows(t.Kind,Seabed.Grass) && TemperateShelf(x,y))
                 t=t with {Bed=Seabed.Grass};
         }
     }

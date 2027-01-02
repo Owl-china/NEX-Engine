@@ -18,13 +18,78 @@ public sealed record OceanBands
     public int ShallowRockThreshold { get; init; }=70;
     public int ShelfRockThreshold { get; init; }=67;
     public int OpeningAttempts { get; init; }=48;
+    private readonly int beachBeds,shallowBeds,middleBeds;
+    private readonly HashSet<int> blockedBasins=new();
 
-    public OceanBands(int shallowRows=DefaultShallow,int middleRows=DefaultMiddle,bool trenches=true,bool openings=true)
+    private static int Mask(string? setting)
+    {
+        if(setting==null)return -1;
+        int mask=0;
+        foreach(var name in setting.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries))
+            if(Enum.TryParse<Seabed>(name,true,out var bed) && Enum.IsDefined(bed))mask|=1<<(int)bed;
+        return mask;
+    }
+
+    // 配置只能缩小允许范围。沙质是基础材质，深水区没有可绘制的海床。
+    public bool Allows(WaterKind band,Seabed bed)
+    {
+        if(bed==Seabed.Sand)return band is WaterKind.Beach or WaterKind.Shallow or WaterKind.Coastal;
+        int mask=band switch {
+            WaterKind.Beach when bed is Seabed.Mud or Seabed.Gravel or Seabed.Sandbar=>beachBeds,
+            WaterKind.Shallow when bed is Seabed.Coral or Seabed.Reef or Seabed.Grass or Seabed.Rock or Seabed.Estuary=>shallowBeds,
+            WaterKind.Coastal when bed==Seabed.Rock=>middleBeds,
+            WaterKind.Coastal when bed==Seabed.Trench && Trenches=>middleBeds,
+            WaterKind.Coastal when bed is Seabed.SeaCave or Seabed.Sinkhole && Openings=>middleBeds,
+            _=>0
+        };
+        return (mask&(1<<(int)bed))!=0;
+    }
+    public bool AllowsBasin(int id)=>!blockedBasins.Contains(id);
+
+    public OceanBands(int shallowRows=DefaultShallow,int middleRows=DefaultMiddle,bool trenches=true,bool openings=true,
+        string? beachBeds=null,string? shallowBeds=null,string? middleBeds=null)
     {
         ShallowRows=Math.Clamp(shallowRows,1,64);
         MiddleRows=Math.Clamp(middleRows,1,128);
-        Trenches=trenches;
-        Openings=openings;
+        this.beachBeds=Mask(beachBeds);
+        this.shallowBeds=Mask(shallowBeds);
+        this.middleBeds=Mask(middleBeds);
+        Trenches=trenches && (this.middleBeds & (1<<(int)Seabed.Trench))!=0;
+        Openings=openings && (this.middleBeds & ((1<<(int)Seabed.SeaCave)|(1<<(int)Seabed.Sinkhole)))!=0;
+    }
+
+    // 读一次公共规则。地图标识只用于排除名单，绝不作为地形、素材编号或坐标来源。
+    public static OceanBands Read(IReadOnlyDictionary<string,string>? section,string mapKey)
+    {
+        if(section==null)return new();
+        string? Value(string key)=>section.GetValueOrDefault(key);
+        int Number(string key,int fallback,int max=100)=>
+            int.TryParse(Value(key),out int n) ? Math.Clamp(n,0,max) : fallback;
+        bool Disabled(string key)=>Value(key)?.ToLowerInvariant() is "no" or "false" or "0";
+        string[] Names(string key)=>(Value(key)??"").Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        bool Excluded(string key)=>mapKey.Length!=0 && Array.Exists(Names(key),name=>
+            name.Equals(mapKey,StringComparison.OrdinalIgnoreCase) || name.Equals("SK"+mapKey,StringComparison.OrdinalIgnoreCase));
+        var defaults=new OceanBands();
+        var bands=new OceanBands(Number("ShallowRows",DefaultShallow,64),Number("MiddleRows",DefaultMiddle,128),
+            !Excluded("NoTrenchesOn"),!Excluded("NoOpeningsOn"),Value("BeachBeds"),Value("ShallowBeds"),Value("MiddleBeds"))
+        {
+            CoralThreshold=Number("CoralThreshold",defaults.CoralThreshold),
+            GrassThreshold=Number("GrassThreshold",defaults.GrassThreshold),
+            ShallowRockThreshold=Number("ShallowRockThreshold",defaults.ShallowRockThreshold),
+            ShelfRockThreshold=Number("ShelfRockThreshold",defaults.ShelfRockThreshold),
+            OpeningAttempts=Number("OpeningAttempts",defaults.OpeningAttempts,256)
+        };
+        void Exclude(string key)
+        {
+            foreach(var name in Names(key))
+                if(int.TryParse(name,out int id))bands.blockedBasins.Add(id);
+        }
+        if(!bands.Allows(WaterKind.Coastal,Seabed.Rock))Exclude("RockBasins");
+        if(!bands.Trenches)Exclude("TrenchBasins");
+        if(!bands.Allows(WaterKind.Coastal,Seabed.SeaCave))Exclude("CaveBasins");
+        if(!bands.Allows(WaterKind.Coastal,Seabed.Sinkhole))Exclude("PitBasins");
+        if(Disabled("MiddleVolcanoes"))Exclude("VolcanoBasins");
+        return bands;
     }
 }
 

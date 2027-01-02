@@ -5,19 +5,20 @@ public partial class MainWindow
         LoadMap(OriginalFile);
         var panel=(FrameworkElement)Content;var size=new Size(1420,865);
         panel.Measure(size);panel.Arrange(new Rect(size));panel.UpdateLayout();
-        void Shot(string name){
+        void Shot(string name,FrameworkElement? target=null){
             if(frames==null)return;
             Directory.CreateDirectory(frames);
-            panel.UpdateLayout();
-            var bitmap=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
-            bitmap.Render(panel);
+            var view=target??panel;
+            view.UpdateLayout();
+            var bitmap=new RenderTargetBitmap((int)view.ActualWidth,(int)view.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bitmap.Render(view);
             var encoder=new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var output=File.Create(Path.Combine(frames,name+".png"));
             encoder.Save(output);
         }
         Console.WriteLine($"map={board.Cells.Length} templates={art.Items.Count} missing={board.Missing.Count} current={View.Camera} size={View.RenderSize}");
-        Console.WriteLine($"Classic art available={art.HasClassic} active={art.Classic}");
+        Require(art.Items.ContainsKey(1),"real blank #1 available");
         Shot("01-editor");
         View.Fit();Shot("02-map");
         void Require(bool b,string what){if(!b)throw new InvalidDataException("Verify: "+what);Console.WriteLine("OK "+what);}
@@ -73,12 +74,6 @@ public partial class MainWindow
         Tap(mid);View.PointAt(Pixel(mid));
         Require(board.Changed>0,"5x5 paint");
         Shot("03-stroke");
-        if(art.HasClassic){
-            bool prior=art.Classic;var state=board.Cells.ToArray();
-            SwitchArt();Require(art.Classic!=prior&&state.SequenceEqual(board.Cells),"preview switch");
-            SwitchArt();Require(art.Classic==prior&&state.SequenceEqual(board.Cells),"preview round trip");
-            Toast.Visibility=Visibility.Collapsed;
-        }
         var shore=Array.FindIndex(board.Cells,c=>c.TileIndex==89);
         if(shore>=0){
             View.SetCamera(TileBoard.Center(board.Cells[shore]));View.PointAt(Pixel(shore));Sample(shore);
@@ -119,6 +114,41 @@ public partial class MainWindow
             try{_=new MapDocument(src[..(Array.IndexOf(src,(byte)'[',System.Text.Encoding.Latin1.GetString(src).IndexOf("[IsoMapPack5]",StringComparison.Ordinal)+1)-20)]);}
             catch(Exception e)when(e is FormatException or InvalidDataException){refused=true;}
             Require(refused,"reject truncated payload");
+            var chooser=new NewTerrain(this,assets,art.Spec);
+            var picker=(FrameworkElement)chooser.Content;
+            picker.Measure(new Size(586,double.PositiveInfinity));picker.Arrange(new Rect(0,0,586,picker.DesiredSize.Height));
+            Shot("05-new",picker);
+            int total=0;
+            foreach(var spec in TheaterSpec.All){
+                NewDraft(spec,32,28);
+                Require(draft&&board.Missing.Count==0&&board.Cells.Length==63*28&&board.Document.Map.Theater==spec.Id,
+                    spec.Id+" new document");
+                var native=new HashSet<int>();
+                int count=0;
+                foreach(var t in art.Items.Values){
+                    if(!art.Catalog.TryResolveTile(t.Id,out int set,out int index)||set!=t.Set.Number||index!=t.Index)
+                        throw new InvalidDataException("Wrong tile ID "+t.Id);
+                    for(int v=0;v<t.Variants;v++){
+                        var raw=art.Catalog.GetTileVariant(set,index,v)!;
+                        TileLibrary.RequireNative(raw);
+                        var icon=art.Preview(t,v);
+                        if(icon.PixelWidth<=0||icon.PixelHeight<=0)throw new InvalidDataException("No icon "+t.Id);
+                        native.Add(raw.GroundOffset);
+                    }
+                    count++;
+                }
+                total+=count;
+                Console.WriteLine($"{spec.Title} ids={count} unique records with variants={native.Count}");
+                var pick=art.Items.Values.First(t=>t.Id>1&&t.Group=="地表"&&t.Parts.Length==1);
+                SelectStamp(pick,pick.Parts[0]);SizeBrush(1);
+                int k=board.At(30,30);Tap(k);
+                Require(board.Changed==9&&board.Cells[k].TileIndex==pick.Id,spec.Id+" 3x3 paint");
+                var state=board.Cells.ToArray();
+                WriteMap(tmp);
+                LoadMap(tmp);
+                Require(!draft&&board.Cells.SequenceEqual(state)&&art.Spec==spec,spec.Id+" save + reopen");
+            }
+            Console.WriteLine($"NEX usable theater IDs = {total}");
         }finally{
             File.Delete(tmp);File.Delete(tmp+".bak");assets.Dispose();
         }

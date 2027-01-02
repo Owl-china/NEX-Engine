@@ -94,7 +94,7 @@ internal sealed partial class OceanMesh
         bool rock=!shallow || Stone(Floor[x,y].Bed);
         bool Allowed(int a,int b)=>Floor.KindAt(a,b)==kind && !Floor[a,b].Pond &&
             (!shallow || Stone(Floor[a,b].Bed)==rock);
-        float colonies=shallow ? OceanOptics.Config.ReefCover : 0;
+        float colonies=shallow && Floor.Bands.Allows(kind,Seabed.Coral) ? OceanOptics.Config.ReefCover : 0;
         Vector2 Cover(int a,int b)
         {
             if(!Allowed(a,b))return default;

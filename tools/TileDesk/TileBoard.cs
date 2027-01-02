@@ -75,7 +75,7 @@ internal sealed class TileBoard
         var surface=new IsoTileSurface(W,H){OffsetX=(int)page.Bounds.X,OffsetY=(int)page.Bounds.Y};
         foreach(var i in page.Indices){
             var c=Cells[i];var (tmp,sub,_)=Art.Resolve(c);
-            surface.DrawLabeledTile(tmp,sub,(c.X-c.Y)*30,(c.X+c.Y)*15,c.X+c.Y,c.Level,Art.Colors,(ushort)(i+1));
+            Art.Draw(surface,c.TileIndex,tmp,sub,(c.X-c.Y)*30,(c.X+c.Y)*15,c.X+c.Y,c.Level,(ushort)(i+1));
         }
         page.Labels=surface.TileLabels;
         var clip=Rect.Intersect(page.Bounds,Bounds);
@@ -115,11 +115,6 @@ internal sealed class TileBoard
             ctx.LineTo(new(p.X-30,p.Y),true,false);
         }
         g.Freeze();return g;
-    }
-    public void ChangeArt(bool classic){
-        Art.SetClassic(classic);pages.Clear();
-        for(int i=0;i<Cells.Length;i++)Index(Area(Cells[i],out _),i,true);
-        Flush();
     }
     public void MarkSaved(){Cells.CopyTo(saved,0);Changed=0;}
     static bool Same(Cell a,Cell b)=>a.TileIndex==b.TileIndex&&a.SubTileIndex==b.SubTileIndex&&a.Level==b.Level;

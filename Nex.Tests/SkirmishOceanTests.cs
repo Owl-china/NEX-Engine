@@ -60,14 +60,31 @@ internal static class SkirmishOceanTests
         }
         t.Check(seamless,"四级水色在岸线、陆架和图界共用连续顶点");
         var rules=new SkirmishArtRules();
-        rules.Merge(UnitRules.ParseSections("[SkirmishArt]\nOceanShallowRows=3\nOceanMiddleRows=9\n"+
-            "[SkirmishArt.tem]\nOceanMiddleRows=7\n[SkirmishArt.003]\nOceanTrenches=no\nOceanOpenings=no\n"+
-            "OceanBasins=12,26,27,14\nOceanShallowRockThreshold=100\nOceanCoralThreshold=90\nEnabled=no"));
+        rules.Merge(UnitRules.ParseSections("[OceanBands]\nShallowRows=3\nMiddleRows=9\n"+
+            "NoTrenchesOn=SK003,SK007\nNoOpeningsOn=SK003\nTrenchBasins=21,25\nCaveBasins=22\nPitBasins=30\n"+
+            "VolcanoBasins=16,17,18\nShallowRockThreshold=100\nCoralThreshold=90\n[SkirmishArt]\nEnabled=no"));
+        rules.Merge(UnitRules.ParseSections("[OceanBands]\nMiddleRows=7"));
         var match=rules.Resolve("tem","003",1);
         t.Check(!match.Enabled && match.Bands is {ShallowRows:3,MiddleRows:7,Trenches:false,Openings:false,
-            ShallowRockThreshold:100,CoralThreshold:90} && match.OceanBasins=="12,26,27,14" &&
-            rules.Resolve("tem","004",1).Bands is {Trenches:true,Openings:true,MiddleRows:7},
-            "海域规则独立于渲染开关，地图覆盖不污染同气候其他局");
+            ShallowRockThreshold:100,CoralThreshold:90} &&
+            rules.Resolve("tem","004",1).Bands is {Trenches:true,Openings:true,MiddleRows:7} &&
+            rules.Resolve("sno","007",1).Bands is {Trenches:false,Openings:true,MiddleRows:7} &&
+            rules.Resolve(null).Bands is {ShallowRows:3,MiddleRows:7,Trenches:true,Openings:true},
+            "公共设定独立于气候和美术开关，禁用名单互不干扰");
+        var filtered=new WaterDepthMap(world,mask,bands:match.Bands);
+        t.Check(SkirmishOceanLayout.Place(filtered,mask,size,4,2,"21,22,30,10,11,9").Count==0 &&
+            SkirmishOceanLayout.Place(filtered,mask,size,4,2,"12,16").Count>0,
+            "沟洞禁令覆盖组合素材中的子图，保留中水岩群及火山");
+        rules.Merge(UnitRules.ParseSections("[OceanBands]\nMiddleVolcanoes=no\nBeachBeds=Trench,Rock\n"+
+            "ShallowBeds=Rock,SeaCave\nMiddleBeds=Coral,Grass\nRockBasins=12,26,27,14"));
+        var restricted=rules.Resolve("tem","004",1).Bands;
+        var bare=new WaterDepthMap(world,mask,bands:restricted);
+        t.Check(!restricted.Allows(WaterKind.Beach,Seabed.Trench) && !restricted.Allows(WaterKind.Beach,Seabed.Rock)
+            && !restricted.Allows(WaterKind.Shallow,Seabed.SeaCave) && !restricted.Allows(WaterKind.Coastal,Seabed.Coral)
+            && !restricted.Allows(WaterKind.Ocean,Seabed.Sand) && restricted.Allows(WaterKind.Shallow,Seabed.Rock)
+            && Enumerable.Range(0,mask.Length).All(k=>bare[k%size,k/size].Bed is Seabed.Sand or Seabed.Rock)
+            && SkirmishOceanLayout.Place(bare,mask,size,4,2,"12,16,17,18").Count==0,
+            "配置不能跨区放置素材，火山和岩群独立受公共开关控制");
         var marine=new GameWorld(size,size);
         marine.FillTerrain(0,0,size,size,TerrainType.Water);
         t.Check(SkirmishOceanLayout.Place(new WaterDepthMap(marine),null,size,4,3,"16,17,22").Count==0,

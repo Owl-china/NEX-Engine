@@ -20,7 +20,7 @@ public partial class MainWindow:Window
     TileLibrary art=>board.Art;
     string file="",group="常用";
     byte[] lastRead=[];
-    bool ready;
+    bool ready,draft;
     readonly Dictionary<string,Button> tabs=new();
     readonly Dictionary<int,Button> cards=new();
     HashSet<int> used=[];
@@ -38,7 +38,8 @@ public partial class MainWindow:Window
         View.Hovered=Info; View.Sample=Sample;
         BrushBtn.Click+=(_,_)=>Mode(Tool.Paint);RestoreBtn.Click+=(_,_)=>Mode(Tool.Erase);
         PickBtn.Click+=(_,_)=>Mode(Tool.Pick);PanBtn.Click+=(_,_)=>Mode(Tool.Pan);
-        ClassicBtn.Click+=(_,_)=>SwitchArt();
+        NewFile.Click+=(_,_)=>NewMap();
+        Variants.Click+=(_,_)=>ShowVariants();
         ChosenImage.MouseDown+=(_,e)=>{
             var t=View.Stamp!;
             if(t.Parts.Length<=1)return;
@@ -84,13 +85,17 @@ public partial class MainWindow:Window
         if(Path.GetExtension(full).ToLowerInvariant() is not (".map" or ".yrm" or ".mpr")||new FileInfo(full).Length>24*1024*1024)
             throw new InvalidDataException("请选择 24 MB 以内的 .map、.yrm 或 .mpr 地图。");
         var bytes=File.ReadAllBytes(full);
-        var doc=new MapDocument(bytes);
+        LoadDocument(new MapDocument(bytes),full,bytes);
+    }
+    void LoadDocument(MapDocument doc,string full,byte[]? bytes)
+    {
         var lib=ready&&art.Theater==doc.Map.Theater?art:new TileLibrary(assets,doc.Map.Theater);
         var next=new TileBoard(doc,lib);
         if(lib.Items.Count==0)throw new InvalidDataException("剧场没有可用的地形块。");
         View.Finish();ready=false;
-        board=next;lastRead=bytes;file=full;
-        used=board.Cells.Select(c=>c.TileIndex).ToHashSet();
+        board=next;lastRead=bytes??[];file=full;draft=bytes==null;
+        CatalogTitle.Text=$"NEX  ·  {lib.Spec.Title}地形";
+
         Search.Clear();group="常用";
         Groups.Children.Clear();tabs.Clear();cards.Clear();
         foreach(var name in new[]{"常用","图内","地表","海岸","水域","坡崖","道路","过渡","其他","框架","全部"}){
@@ -105,15 +110,35 @@ public partial class MainWindow:Window
         SelectStamp(first,first.Parts[0]);
         Gallery();Refresh();
         Mark(GridBtn,View.ShowGrid);
-        ClassicBtn.IsEnabled=lib.HasClassic;Mark(ClassicBtn,lib.Classic);
-        ClassicBtn.ToolTip=lib.HasClassic?"切换原版 TMP 与 NEX 地形贴图，仅改变预览":"未找到相符的原版 TMP，使用 NEX 地形贴图";
         if(next.Missing.Count>0)Say($"{next.Missing.Count} 格缺少图像，以紫色标出，保留原编号");
     }
-    void SwitchArt(){
-        View.Finish();board.ChangeArt(!art.Classic);
-        ChosenImage.Source=art.Preview(View.Stamp!);
-        Gallery();Mark(ClassicBtn,art.Classic);Refresh();
-        Say(art.Classic?"已切换到原版贴图":"已切换到 NEX 贴图");
+    void NewMap(){
+        var chooser=new NewTerrain(this,assets,art.Spec);
+        if(chooser.ShowDialog()!=true || !Leave())return;
+        try{NewDraft(chooser.Selected,chooser.Columns,chooser.Rows);}
+        catch(Exception ex){MessageBox.Show(this,ex.Message,"新建失败");}
+    }
+    void NewDraft(TheaterSpec spec,int width,int height){
+        var doc=MapDocument.Blank(spec.Id,width,height);
+        string path=Path.Combine(ToolRoot,"Maps",$"NEX-{spec.Extension}-{width}x{height}.map");
+        LoadDocument(doc,path,null);
+        View.Fit();
+    }
+    void ShowVariants(){
+        var stamp=View.Stamp!;
+        var panel=new WrapPanel{Margin=new Thickness(12)};
+        for(int i=0;i<stamp.Variants;i++){
+            var stack=new StackPanel{Margin=new Thickness(5),Background=Ink("22313F"),Width=110};
+            stack.Children.Add(new Image{Source=art.Preview(stamp,i),Height=70,Margin=new Thickness(5)});
+            stack.Children.Add(new TextBlock{Text=stamp.Code+(i==0?"":((char)('a'+i-1)).ToString()),HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,0,0,7)});
+            panel.Children.Add(stack);
+        }
+        var win=new Window{Owner=this,Title=$"{art.Spec.Title}   /   {stamp.Name}  #{stamp.Id}     ·     变体由引擎统一选取",
+            Background=Background,Foreground=Foreground,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            Width=540,Height=Math.Min(600,92+118*Math.Ceiling(stamp.Variants/4d)),
+            Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+        win.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape)win.Close();};
+        win.ShowDialog();
     }
     void Say(string message){
         ToastText.Text=message;Toast.Visibility=Visibility.Visible;
@@ -141,14 +166,15 @@ public partial class MainWindow:Window
     void Refresh(){
         View.InvalidateVisual();Locate();
         var d=board.Document.Map;
-        string label=IsOriginal(file)?"SK003    零点阵地":Path.GetFileName(file);
-        MapName.Text=label+(board.Changed!=0?"   •":"");
+        string label=draft?"新地图":IsOriginal(file)?"SK003    零点阵地":Path.GetFileName(file);
+        MapName.Text=label+(draft||board.Changed!=0?"   •":"");
         Title="NEX 地形编辑器   /   "+MapName.Text;
-        Meta.Text=$"{d.Width} × {d.Height}   /   "+(d.Theater=="TEMPERATE"?"温带":d.Theater);
-        Status.Text=(board.Changed>0?$"{board.Changed:N0} 格未保存":IsOriginal(file)?"原图保护":"已保存")+$"     ·     {board.Cells.Length:N0} 格";
+        Meta.Text=$"{d.Width} × {d.Height}   /   "+art.Spec.Title;
+        Status.Text=(board.Changed>0?$"{board.Changed:N0} 格未保存":draft?"未保存的草稿":IsOriginal(file)?"原图保护":"已保存")+$"     ·     {board.Cells.Length:N0} 格";
         Save.Content=IsOriginal(file)?"保存副本":"保存";
         Undo.IsEnabled=board.CanUndo;Redo.IsEnabled=board.CanRedo;
         board.Flush();
+        if(group=="图内"&&Search.Text.Length==0&&!used.SetEquals(board.Cells.Select(c=>c.TileIndex)))Gallery();
         Overview.Source=board.Image;
     }
     void History(bool redo){View.Finish();board.History(redo);Refresh();}
@@ -177,6 +203,8 @@ public partial class MainWindow:Window
         ChosenImage.Source=art.Preview(stamp);
         Chosen.Text=$"{stamp.Name}   #{stamp.Id}";
         Shape.Text=$"{stamp.Tmp.Width}×{stamp.Tmp.Height} 模板    ·    子块 {sub}"+(stamp.Parts.Length>1?"   ⇄":"");
+        Variants.Visibility=stamp.Variants>1?Visibility.Visible:Visibility.Collapsed;
+        Variants.Content=stamp.Variants+" 变体";
         Whole.IsEnabled=stamp.Parts.Length>1;
         Mode(Tool.Paint);
         SizeBrush(!sample&&Whole.IsEnabled?-1:sample?0:View.Radius);
@@ -193,9 +221,10 @@ public partial class MainWindow:Window
         var query=Search.Text.Trim();bool search=query.Length!=0;
         Hint.Visibility=search?Visibility.Hidden:Visibility.Visible;
         foreach(var (s,b) in tabs)Mark(b,!search&&s==group);
+        if(group=="图内")used=board.Cells.Select(c=>c.TileIndex).ToHashSet();
         IEnumerable<Stamp> items=art.Items.Values;
         if(search)items=items.Where(t=>int.TryParse(query.TrimStart('#'),out int n)?t.Id==n:
-            $"{t.Name} {t.Group} {t.Set.FileName} {t.Set.SetName}".Contains(query,StringComparison.OrdinalIgnoreCase));
+            $"{t.Name} {t.Group} {t.Code} {t.Set.SetName}".Contains(query,StringComparison.OrdinalIgnoreCase));
         else items=group switch {
             "图内"=>items.Where(t=>used.Contains(t.Id)),
             "全部"=>items,
@@ -210,17 +239,17 @@ public partial class MainWindow:Window
             stack.Children.Add(new TextBlock{Text=t.Name,FontSize=11.5,TextAlignment=TextAlignment.Center,Width=73,TextTrimming=TextTrimming.CharacterEllipsis});
             stack.Children.Add(new TextBlock{Text="#"+t.Id,FontFamily=new FontFamily("Consolas"),FontSize=11,Foreground=Ink("ABBBD0"),HorizontalAlignment=HorizontalAlignment.Center});
             var btn=new Button{Content=stack,Width=82,Height=87,Padding=new Thickness(2),Margin=new Thickness(0,0,5,5),
-                ToolTip=$"{t.Set.SetName}   ·   {t.Set.FileName}{t.Index+1:D2}   ·   {t.Parts.Length} 格"};
+                ToolTip=$"{t.Set.SetName}   ·   {t.Code}   ·   {t.Parts.Length} 格   ·   {t.Variants} 变体"};
             btn.Click+=(_,_)=>SelectStamp(t,t.Parts[0]);
             Mark(btn,t==View.Stamp,true);Tiles.Children.Add(btn);cards.Add(t.Id,btn);
         }
-        Count.Text=$"{cards.Count} 种";Scroller.ScrollToTop();
+        Count.Text=$"{cards.Count} / {art.Items.Count}";Scroller.ScrollToTop();
         if(cards.Count==0)Tiles.Children.Add(new TextBlock{Text="没有匹配的地形块",Margin=new Thickness(5,15,0,0)});
     }
     bool Leave(){
         View.Finish();
-        if(!ready||board.Changed==0)return true;
-        var choice=MessageBox.Show(this,$"有 {board.Changed} 格未保存，是否先保存？","NEX 地形编辑器",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+        if(!ready||(!draft&&board.Changed==0))return true;
+        var choice=MessageBox.Show(this,draft?"新地图尚未保存，是否先保存？":$"有 {board.Changed} 格未保存，是否先保存？","NEX 地形编辑器",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
         return choice==MessageBoxResult.No||choice==MessageBoxResult.Yes&&SaveMap(false);
     }
     void ConfirmClose(object? sender,CancelEventArgs args){if(!Leave())args.Cancel=true;}
@@ -237,9 +266,9 @@ public partial class MainWindow:Window
     bool SaveMap(bool saveAs){
         View.Finish();
         string dest=file;
-        if(saveAs||IsOriginal(file)){
+        if(saveAs||draft||IsOriginal(file)){
             var dlg=new SaveFileDialog{Filter="地图 (*.map)|*.map|尤里的复仇 (*.yrm)|*.yrm|遭遇战 (*.mpr)|*.mpr",
-                InitialDirectory=Path.GetDirectoryName(file),FileName=Path.GetFileNameWithoutExtension(file)+"-编辑",DefaultExt=".map",OverwritePrompt=true};
+                InitialDirectory=Path.GetDirectoryName(file),FileName=Path.GetFileNameWithoutExtension(file)+(draft?"":"-编辑"),DefaultExt=".map",OverwritePrompt=true};
             if(dlg.ShowDialog(this)!=true)return false;
             dest=dlg.FileName;
         }
@@ -263,22 +292,23 @@ public partial class MainWindow:Window
             if(!File.ReadAllBytes(temp).AsSpan().SequenceEqual(data))throw new IOException("临时文件校验失败。");
             if(!adopt){File.Move(temp,dest);return;}
             if(File.Exists(dest)){
-                if(string.Equals(dest,file,StringComparison.OrdinalIgnoreCase)&&!File.ReadAllBytes(file).AsSpan().SequenceEqual(lastRead))
+                if(!draft&&string.Equals(dest,file,StringComparison.OrdinalIgnoreCase)&&!File.ReadAllBytes(file).AsSpan().SequenceEqual(lastRead))
                     throw new IOException("磁盘文件已被其他编辑器修改，请另存为新文件。");
                 File.Replace(temp,dest,dest+".bak");
             } else File.Move(temp,dest);
         }finally{if(File.Exists(temp))File.Delete(temp);}
-        file=dest;lastRead=data;board.MarkSaved();Refresh();
+        file=dest;draft=false;lastRead=data;board.MarkSaved();Refresh();
     }
     void Shortcut(object sender,KeyEventArgs e){
         bool ctrl=Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if(e.Key==Key.Escape){View.Finish();View.Focus();Mode(Tool.Paint);return;}
-        if(Search.IsKeyboardFocusWithin&&!(ctrl&&e.Key is Key.S or Key.O))return;
+        if(Search.IsKeyboardFocusWithin&&!(ctrl&&e.Key is Key.S or Key.O or Key.N))return;
         if(ctrl){
             switch(e.Key){
                 case Key.Z:History(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));break;
                 case Key.Y:History(true);break;
                 case Key.O:Open(null);break;
+                case Key.N:NewMap();break;
                 case Key.S:SaveMap(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));break;
                 case Key.F:Search.Focus();Search.SelectAll();break;
                 default:return;

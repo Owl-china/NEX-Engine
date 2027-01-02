@@ -1,5 +1,5 @@
 <Window x:Class="TileDesk.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- xmlns:local="clr-namespace:TileDesk" Title="NEX 地形编辑器" Width="1470" Height="930" MinWidth="1040" MinHeight="690"
+ xmlns:local="clr-namespace:TileDesk" Title="NEX 地形编辑器" Width="1470" Height="930" MinWidth="1080" MinHeight="690"
  Background="#0C1117" Foreground="#E2EAF3" FontFamily="Microsoft YaHei UI" FontSize="13" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" AllowDrop="True">
  <Window.Resources>
   <SolidColorBrush x:Key="Dim" Color="#94A6BB"/>
@@ -41,6 +41,7 @@
   <Border Background="#151D27" BorderBrush="#2A3744" BorderThickness="0,0,0,1">
    <DockPanel Margin="17,11">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+     <Button x:Name="NewFile" Content="新建" ToolTip="Ctrl + N　新建地形草稿"/>
      <Button x:Name="OpenFile" Content="打开地图" ToolTip="Ctrl + O　或拖入地图文件"/>
      <Button x:Name="Original" Content="原图" ToolTip="回到 SK003 原图"/>
      <Border Style="{StaticResource Sep}"/>
@@ -65,7 +66,6 @@
     <Grid.RowDefinitions><RowDefinition Height="49"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <DockPanel Background="#101720">
      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="0,7,10,7">
-      <Button x:Name="ClassicBtn" Content="原版贴图" ToolTip="切换原版 TMP 与 NEX 地形贴图，仅改变预览"/>
       <Button x:Name="GridBtn" Content="网格" ToolTip="G　显示网格"/>
       <Button x:Name="Fit" Content="全图" ToolTip="F　适应窗口"/>
      </StackPanel>
@@ -105,6 +105,7 @@
       </Border>
       <Border Background="#25313E" CornerRadius="6" Padding="9" Margin="0,0,4,10">
        <DockPanel><Image Width="73" Height="43" x:Name="ChosenImage" Cursor="Hand" ToolTip="左键下一个子块，右键上一个子块" Margin="0,0,10,0"/>
+        <Button DockPanel.Dock="Right" x:Name="Variants" ToolTip="查看可用的 NEX 图案，实际铺设与游戏共用坐标选图" Padding="5,3" FontSize="11"/>
         <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Chosen" TextTrimming="CharacterEllipsis" FontWeight="Bold" Foreground="{StaticResource Accent}"/><TextBlock x:Name="Shape" Margin="0,3,0,0" Style="{StaticResource Muted}"/></StackPanel>
        </DockPanel>
       </Border>
@@ -118,7 +119,7 @@
       <Border Height="1" Background="#2B3947" Margin="0,0,4,11"/>
      </StackPanel>
      <StackPanel Grid.Row="1">
-      <DockPanel Margin="0,0,4,9"><TextBlock Text="地形块" Style="{StaticResource Label}"/><TextBlock x:Name="Count" HorizontalAlignment="Right" Style="{StaticResource Muted}"/></DockPanel>
+      <DockPanel Margin="0,0,4,9"><TextBlock x:Name="CatalogTitle" Text="NEX 地形块" Style="{StaticResource Label}"/><TextBlock x:Name="Count" HorizontalAlignment="Right" Style="{StaticResource Muted}"/></DockPanel>
       <Grid Margin="0,0,4,6">
        <TextBox x:Name="Search" Height="32" Background="#0D141D" Foreground="White" CaretBrush="White" VerticalContentAlignment="Center" Padding="9,1" BorderBrush="#384A5A"/>
        <TextBlock x:Name="Hint" Text="搜索名称、文件或 #编号" IsHitTestVisible="False" Margin="10,0" Style="{StaticResource Muted}"/>

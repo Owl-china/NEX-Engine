@@ -2432,7 +2432,7 @@ public sealed partial class Ra2Game : GameHost
                     _labHidden=_frontierRules.HideWeatherPanel;
                 }
             }
-            MatchArt = layout!=null ? new SkirmishArtProfile() :
+            MatchArt = layout!=null ? artRules.Resolve(null) :
                 InFrontier ? artRules.Resolve("tem","Frontier",_frontierRules.Seed) : artRules.Resolve(!_weatherLab && !lunarLab && !_flatPerf && !_coastPreview &&
                 _pendingMap != null && ReferenceEquals(_map,_pendingMap.Map) ? _pendingMap : null);
             // 地表素材回退不改变该地图的航行分区或声呐。

@@ -17,6 +17,39 @@ internal sealed class MapDocument
     private readonly string newline;
     public MapFile Map { get; }
 
+    internal static MapDocument Blank(string theater, int width, int height, int fillTile = 0, byte fillSub = 0)
+    {
+        ArgumentNullException.ThrowIfNull(theater);
+        theater = theater.Trim().ToUpperInvariant();
+        _ = TheaterSpec.For(theater);
+        if (width is < 24 or > 160) throw new ArgumentOutOfRangeException(nameof(width));
+        if (height is < 24 or > 160) throw new ArgumentOutOfRangeException(nameof(height));
+        if (fillTile is < 0 or >= ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(fillTile));
+
+        // Each pair of staggered scanlines holds W + (W - 1) cells. SK003 also has four zero tail bytes.
+        int columns = 2 * width - 1;
+        var records = new byte[columns * height * Stride + 4];
+        for (int row = 0; row < height; row++)
+        for (int col = 0; col < columns; col++)
+        {
+            var record = records.AsSpan((row * columns + col) * Stride, Stride);
+            BinaryPrimitives.WriteInt16LittleEndian(record, checked((short)(1 + row + (col + 1) / 2)));
+            BinaryPrimitives.WriteInt16LittleEndian(record[2..], checked((short)(width + row - col / 2)));
+            BinaryPrimitives.WriteInt32LittleEndian(record[4..], fillTile);
+            record[8] = fillSub;
+        }
+        using var payload = new MemoryStream();
+        using (var writer = new BinaryWriter(payload, Encoding.ASCII, leaveOpen: true))
+            for (int p = 0; p < records.Length; p += BlockSize)
+                WriteLiteralBlock(writer, records.AsSpan(p, Math.Min(BlockSize, records.Length - p)));
+
+        const string crlf = "\r\n";
+        string ini = "[Basic]\r\nName=NEX Draft\r\nNewINIFormat=4\r\nOfficial=no\r\nMultiplayerOnly=1\r\n\r\n"
+            + $"[Map]\r\nTheater={theater}\r\nSize=0,0,{width},{height}\r\nLocalSize=2,4,{width - 4},{height - 10}\r\n\r\n"
+            + "[IsoMapPack5]\r\n" + PackLines(payload, crlf) + crlf;
+        return new MapDocument(Encoding.ASCII.GetBytes(ini));
+    }
+
     public MapDocument(byte[] source)
     {
         this.source = (byte[])source.Clone();
@@ -104,17 +137,9 @@ internal sealed class MapDocument
             p += size + 4;
         }
 
-        string encoded = Convert.ToBase64String(payload.GetBuffer(), 0, checked((int)payload.Length));
-        var lines = new StringBuilder();
-        const int width = 70;
-        for (int p = 0; p < encoded.Length; p += width)
-        {
-            if (p != 0) lines.Append(newline);
-            lines.Append(p / width + 1).Append('=').Append(encoded, p, Math.Min(width, encoded.Length - p));
-        }
         using var output = new MemoryStream();
         output.Write(source.AsSpan(0, start));
-        output.Write(Encoding.ASCII.GetBytes(lines.ToString()));
+        output.Write(Encoding.ASCII.GetBytes(PackLines(payload, newline)));
         output.Write(source.AsSpan(end));
         byte[] result = output.ToArray();
         var check = MapFile.TryParse(result);
@@ -129,6 +154,19 @@ internal sealed class MapDocument
                 throw new InvalidDataException($"地形写回后第 {i + 1} 格不一致。");
         }
         return result;
+    }
+
+    private static string PackLines(MemoryStream payload, string newline)
+    {
+        string encoded = Convert.ToBase64String(payload.GetBuffer(), 0, checked((int)payload.Length));
+        var lines = new StringBuilder();
+        const int width = 70;
+        for (int p = 0; p < encoded.Length; p += width)
+        {
+            if (p != 0) lines.Append(newline);
+            lines.Append(p / width + 1).Append('=').Append(encoded, p, Math.Min(width, encoded.Length - p));
+        }
+        return lines.ToString();
     }
 
     // LZO1X accepts a single literal run followed by the normal end marker.
