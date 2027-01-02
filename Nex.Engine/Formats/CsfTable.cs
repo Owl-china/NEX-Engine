@@ -1,4 +1,3 @@
-#if NEX_BETA
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -54,4 +53,3 @@ public sealed class CsfTable
         return result;
     }
 }
-#endif

@@ -893,6 +893,14 @@ internal sealed partial class OceanMesh
                 shine-=surfaceWeight*sample.Specular*(1-.52f*sample.Cap);
                 color = Pack((color & 255) + shine + 47f * churn,
                     ((color >> 8) & 255) + shine + 76f * churn, (color >> 16) + shine + 78f * churn);
+                // 风浪、涉水、白沫和船只已按真实水深取样。只对海面颜色应用分区排数。
+                float column=rawDepth;
+                if(floor.Column!=Vector4.Zero && oceanShare>0 && rawDepth>1)
+                {
+                    float shift=LakeWeight(floor.Column,fracX,fracY)*oceanShare*Smooth((rawDepth-1)*.38f);
+                    column+=shift;
+                    depth+=shift;
+                }
                 if(bedActive || depth>4f)
                     color = BedColor(floor, bedActive, fracX, fracY, color, depth, _bed[p], offset, ref cap);
                 if (_matchSea != null) color=_matchSea.Surface(color,depth,cap,sea.Strength);
@@ -946,7 +954,7 @@ internal sealed partial class OceanMesh
                 var alpha = Channel(cap * opacity);
                 if (exposed>0) alpha=Channel(alpha*(1-exposed));
                 if(!plain && habitat.Flags!=0)
-                    ApplyHabitat(habitat,vertex,x,y,fracX, fracY,depth,_bed[p],height,offset,
+                    ApplyHabitat(habitat,tile.Kind,vertex,x,y,fracX,fracY,depth,_bed[p],height,offset,
                         sea.Time,cap,sea.Strength,ref color);
                 float sandCover=sandCorners==Vector4.Zero ? 0 : LakeWeight(sandCorners,fracX,fracY);
                 float uncovered=1-Saturate(cap+churn+air);
@@ -972,7 +980,7 @@ internal sealed partial class OceanMesh
                 {
                     float seaMask=tile.Pond ? 0 : (marineMap ? oceanShare : 1-pool)*surfOpen*(1-exposed)*(1-edge.Wall);
                     foamColor=lipWeight>0 && !tile.Pond ? PackLip(lipAxis,lipWeight,alpha) :
-                        PackColumn(rawDepth,seaMask*uncovered,alpha);
+                        PackColumn(column,seaMask*uncovered,alpha);
                     if(shortWave!=0 && rawDepth<5 && finish.Focus>0 && seaMask>0)
                         foamColor=PackPressure(foamColor,shortWave*seaMask);
                 }
@@ -1015,7 +1023,7 @@ internal sealed partial class OceanMesh
                         // shelf even when a cloud covers the refracted sunlight.
                         light+=film*(finish.Focus*(28*(facet.Light-.19f)+6*facet.Face)
                             +145*shortWave*finish.Detail);
-                        uint clean=SandColumn(water,rawDepth,cover*(1-.36f*sea.Strength),
+                        uint clean=SandColumn(water,column,cover*(1-.36f*sea.Strength),
                             ridge,StrandGrain(x,y),light,barHeight*reliefGain,snowMix,window);
                         if(shortWave!=0)
                             clean=RefractWash(clean,shortWave,cover*film*finish.Detail*(painted ? 1-.37f*lagoon : 1));

@@ -88,26 +88,27 @@ internal sealed partial class OceanMesh
         int mask=0;
         var kind=Floor.KindAt(x,y);
         bool shallow=kind==WaterKind.Shallow;
-        static bool Shelf(WaterKind k)=>k is WaterKind.Coastal or WaterKind.Deep or WaterKind.Ocean;
-        // The two depth classes are disjoint. Reuse X and the same clipping
-        // primitive for dark rock without allocating a second vertex stream.
-        bool rock=_rockArt!=null && Shelf(kind);
-        bool Allowed(int a,int b)=>rock ? Shelf(Floor.KindAt(a,b)) : Floor.KindAt(a,b)==WaterKind.Shallow;
+        if(!shallow && kind!=WaterKind.Coastal || Floor[x,y].Pond)return default;
+        // 石头与珊瑚共用一条顶点通道。浅水中的小石群独占自己的格子，两侧都向交界处渐隐。
+        static bool Stone(Seabed bed)=>bed is Seabed.Rock or Seabed.Reef;
+        bool rock=!shallow || Stone(Floor[x,y].Bed);
+        bool Allowed(int a,int b)=>Floor.KindAt(a,b)==kind && !Floor[a,b].Pond &&
+            (!shallow || Stone(Floor[a,b].Bed)==rock);
         float colonies=shallow ? OceanOptics.Config.ReefCover : 0;
         Vector2 Cover(int a,int b)
         {
-            if(Floor.KindAt(a,b)==WaterKind.None)return default;
+            if(!Allowed(a,b))return default;
             switch(Floor[a,b].Bed)
             {
-                case Seabed.Reef when rock:
+                case Seabed.Rock or Seabed.Reef:
                     mask|=RockLayer;return Vector2.UnitX;
-                case Seabed.Coral when shallow && Floor.KindAt(a,b)==WaterKind.Shallow:
+                case Seabed.Coral when shallow:
                     mask|=1;return Vector2.UnitX;
-                case Seabed.Grass:
+                case Seabed.Grass when shallow:
                     mask|=2;
                     // Mixed colonies are decoration, never new obstructions.
                     // Keep their coral component on the clipped reef plane.
-                    if(colonies>0 && Floor.KindAt(a,b)==WaterKind.Shallow)
+                    if(colonies>0)
                     {
                         float living=Smooth((Floor[a,b].Depth(.5f,.5f)-1.5f)*.62f)*colonies;
                         if(living>0)
@@ -117,7 +118,7 @@ internal sealed partial class OceanMesh
                         }
                     }
                     return Vector2.UnitY;
-                case Seabed.Trench:mask|=4;break;
+                case Seabed.Trench when !shallow:mask|=4;break;
             }
             return default;
         }
@@ -130,7 +131,7 @@ internal sealed partial class OceanMesh
         // Cache only the edges bordering other depth classes. Never submit a
         // coral patch on a wading tile, even when its neighbour is all reef.
         byte edges=0;
-        if((mask&(1|RockLayer))!=0)
+        if((mask&(3|RockLayer))!=0)
         {
             if(!Allowed(x-1,y))edges|=1;
             if(!Allowed(x+1,y))edges|=2;
@@ -155,7 +156,7 @@ internal sealed partial class OceanMesh
             :Vector2.Lerp(m,Vector2.Lerp(left?h.SW:h.S,left?h.S:h.SE,a),b);
     }
 
-    private void ApplyHabitat(in Habitat h,int vertex,int x,int y,float u,float v,float depth,
+    private void ApplyHabitat(in Habitat h,WaterKind kind,int vertex,int x,int y,float u,float v,float depth,
         float grain,float wave,float ripple,float time,float cap,float storm,ref uint color)
     {
         if(h.Cliff is {} cliff)
@@ -185,6 +186,7 @@ internal sealed partial class OceanMesh
             (.87f*grain+.72f*_bed[SeaWaves.Index(2*x+y,x-2*y)]+.55f*SampleShelf(ShelfBars,x,y)) : 0;
         float edge=.71f*grain+spur;
         float reef=Smooth(cover.X*(1.46f+edge+.52f*relief)-.13f+.045f*relief)*light;
+        float clip=1;
         if(h.ReefEdges!=0)
         {
             float clearance=1;
@@ -194,17 +196,19 @@ internal sealed partial class OceanMesh
             if((h.ReefEdges&8)!=0)clearance=MathF.Min(clearance,1-v);
             if(h.ReefEdges>=16 && (h.ReefEdges&(top ? left?16:32 : left?64:128))!=0)
                 clearance=MathF.Min(clearance,(left?u:1-u)+(top?v:1-v));
-            reef*=Smooth(clearance*MathF.Max(1.94f,3.75f+1.95f*grain+2.1f*spur)-.19f);
+            clip=Smooth(clearance*MathF.Max(1.94f,3.75f+1.95f*grain+2.1f*spur)-.19f);
+            reef*=clip;
         }
         // At the boundary use the clipped coverage, not the per-cell
         // classification: the same seagrass weight meets both sides.
         float fringe=relief*SampleShelf(ShelfRipples,x,y);
         float grass=Smooth(cover.Y*(1.39f+edge+.28f*relief+.47f*fringe)
-            -.17f+.09f*relief)*light*(1-.78f*reef);
+            -.17f+.09f*relief)*light*clip*(1-.78f*reef);
         // Attenuate the deep end without moving the roots or the navigable boundary.
         float falloff=Smooth((depth-5.2f)*.18f)*relief;
         grass*=1-.21f*falloff;
-        reef*=stone ? _rockRequest*(1-.42f*Smooth((depth-6)*.14f)) : 1-.48f*falloff;
+        // 缺少岩石图时仍按同一遮罩留下基础岩影。
+        reef*=stone ? (_rockArt==null ? .58f : _rockRequest)*(1-.42f*Smooth((depth-6)*.14f)) : 1-.48f*falloff;
         // Evaluate a second, slightly displaced footprint on the seaward
         // side. At a cell boundary this uses the same adjacent centre samples.
         // The shadow belongs to the bottom, independent of the moving wave.
@@ -220,7 +224,7 @@ internal sealed partial class OceanMesh
                 (color>>16)*(1-.78f*cast*shadow)+.78f*edgeLight);
         }
         float sway=grass*(.035f*MathF.Sin(time*1.35f+.065f*x-.031f*y+grain)+.12f*fringe);
-        float span=10+1.85f*relief;
+        float span=stone && kind==WaterKind.Shallow ? 6.6f : 10+1.85f*relief;
         float lens=1-.56f*relief;
         _groundLayer[vertex]=new Vector4(((x-y)/(float)Steps+(.18f*ripple+.13f*grain)*lens+sway)/span,
             ((x+y)/(float)Steps+(.15f*wave+.1f*grain)*lens)/span,reef,grass);
@@ -240,6 +244,7 @@ internal sealed partial class OceanMesh
             int bit=slotBit==0 ? RockLayer : 1<<(slotBit-1);
             if ((active & bit) == 0) continue;
             var texture=bit switch { RockLayer=>_rockArt,1=>_reefArt,2=>_grassArt,4=>_cliffArt,16=>ShelfIce,_=>Laboratory?.Karst()??_openingArt };
+            if(texture==null)continue;
             bool linked=!_computed && renderer.CanLinkSea(_grid,_vertices,batchStart*_grid.VerticesPerTile,count,texture);
             if(linked) _groundLinks??=new WaterLink[MaxPoints];
             int points=0;

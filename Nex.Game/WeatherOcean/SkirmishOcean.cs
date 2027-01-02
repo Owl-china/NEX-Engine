@@ -26,7 +26,7 @@ public static class SkirmishOceanLayout
         int offset=(int)((uint)seed%(uint)stages.Count);
 
         // 两次扫描得到到最近禁用格的曼哈顿距离。旋转到等距投影后它正是方形贴图的半径。
-        // 桥面、水道、潮间带、珊瑚、已有海沟和洞口均保留。菱形图外也作为禁用格。
+        // 整片地貌（含混合素材和边缘）只落在中水，避开桥面、水道、海沟和洞口。
         var room = new int[checked(size*size)];
         for (int y=1; y<size-1; y++)
         for (int x=1; x<size-1; x++)
@@ -34,8 +34,8 @@ public static class SkirmishOceanLayout
             int k=y*size+x;
             if (cells != null && !cells[k] || freshwater?.Invoke(x,y)==true) continue;
             WaterTile t=floor[x,y];
-            if (t.Kind is not (WaterKind.Coastal or WaterKind.Deep or WaterKind.Ocean) ||
-                t.Bed is not (Seabed.Sand or Seabed.Estuary) || t.ChannelEdges != 0 ||
+            if (t.Kind!=WaterKind.Coastal || t.Pond ||
+                t.Bed!=Seabed.Sand || t.ChannelEdges != 0 ||
                 floor.OpeningAt(x,y) != null) continue;
             room[k]=1+Math.Min(room[k-1],room[k-size]);
         }
@@ -153,7 +153,7 @@ internal sealed partial class OceanMesh
         if (sites.Count==0) return;
         renderer.PrepareSeafloor();
         var missing=new HashSet<int>();
-        // Compact sites are in coastal or deeper cells. Only the depth-clipped
+        // Compact sites stay inside the middle band. Only the depth-clipped
         // mesh may draw live reefs, while rocky sites keep their ridge layer.
         var gardens=ShelfHabitats.Capture(OceanOptics.Config) with {Reefs=0};
         foreach (var site in sites)
@@ -196,7 +196,8 @@ internal sealed partial class OceanMesh
             for (int slot=first; slot<first+count; slot++)
             {
                 ref readonly var patch=ref _patches[slot];
-                if (Math.Abs(patch.X-site.X)+Math.Abs(patch.Y-site.Y)<=site.Radius)
+                if (patch.Tile.Kind==WaterKind.Coastal && !patch.Tile.Pond &&
+                    Math.Abs(patch.X-site.X)+Math.Abs(patch.Y-site.Y)<=site.Radius)
                     sea.Slots[tiles++]=slot;
             }
             if (tiles==0) continue;

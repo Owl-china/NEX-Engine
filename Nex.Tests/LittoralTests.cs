@@ -21,8 +21,11 @@ internal static class LittoralTests
             beds.Add(tile.Bed); depths.Add(tile.Kind);
             if(x==10 && tile.Kind==WaterKind.Beach && tile.Bed==Seabed.Sand && map[x+1,y].Kind==WaterKind.Beach)row=y;
         }
-        t.Equal(5,depths.Count,"五级水深");
-        foreach(var bed in Enum.GetValues<Seabed>())t.Check(beds.Contains(bed),"连续海床 "+bed);
+        t.Check(depths.SetEquals([WaterKind.Beach,WaterKind.Shallow,WaterKind.Coastal,WaterKind.Ocean]),"仅四个海区");
+        foreach(var bed in new[]{Seabed.Sand,Seabed.Mud,Seabed.Gravel,Seabed.Sandbar,Seabed.Rock,Seabed.Grass,
+                                 Seabed.Coral,Seabed.Trench})
+            t.Check(beds.Contains(bed),"连续海床 "+bed);
+        CheckBands(t);
         var cold=new WaterDepthMap(world,warm:false);
         var mixed=new WaterDepthMap(world,warmAt:(x,y)=>y<54);
         var sub=world.Spawn("sub",0,30.5f,24.5f,2);
@@ -38,7 +41,7 @@ internal static class LittoralTests
             sub.SetPosition(x+.5f,y+.5f);
             rules&=world.SonarFactor(sub)==(tile.Bed==Seabed.Grass?.8f:tile.Bed is Seabed.Trench or Seabed.Sinkhole or Seabed.SeaCave?.65f:1);
             if(tile.Bed is Seabed.Coral or Seabed.Grass)
-                rules&=tile.Kind is WaterKind.Shallow or WaterKind.Coastal;
+                rules&=tile.Kind==WaterKind.Shallow;
             if(tile.Bed==Seabed.Coral)
             {
                 rules&=map.Speed(x,y,MarineAccess.LargeShip)==0 && map.Speed(x,y,MarineAccess.Ship)==.55f;
@@ -47,17 +50,21 @@ internal static class LittoralTests
             if(tile.Bed==Seabed.Grass && map[x,y+1].Bed==tile.Bed)grass++;
             if(tile.Bed==Seabed.Trench)
             {
-                rules&=tile.Kind is WaterKind.Deep or WaterKind.Ocean;
+                rules&=tile.Kind==WaterKind.Coastal;
                 if(map[x+1,y].Bed==tile.Bed)trench++;
             }
         }
         t.Check(climate,"常温带外排除珊瑚和海草，保留暗礁，混合气候边界不串色");
         t.Check(rules,"珊瑚限航、海床水深和潜艇声呐范围");
-        t.Check(coral>0 && grass>0 && trench>100,"群落连片及海沟延伸");
+        t.Check(coral>0 && grass>0 && trench>0,"群落和中水区海沟均有连续区块");
         t.Check(row>0 && !world.IsPassable(15,row) && world.IsPassable(15,row,false,false,true),"第六格浅海只许船只和两栖通行");
         t.Equal(WaterKind.Shallow,map[15,row].Kind,"五格滩头外为浅海");
-        t.Equal(WaterKind.Coastal,map[16,row].Kind,"浅海外为近海");
-        t.Equal(WaterKind.Deep,map[18,row].Kind,"近海外为深海");
+        for(int x=15;x<29;x++)
+        {
+            t.Equal(x<19?WaterKind.Shallow:WaterKind.Coastal,map[x,row].Kind,"浅水四排、中水十排 "+x);
+            t.Equal((byte)(x<19?x-14:x-18),map[x,row].BandRow,"带内排数 "+x);
+        }
+        t.Equal(WaterKind.Ocean,map[29,row].Kind,"大陆架以外为深水");
         float previous=0;
         for(int x=10;x<=14;x++)
         {
@@ -142,6 +149,76 @@ internal static class LittoralTests
                 t.Check(clear,"单格航道能通行大型舰艇");
             }
         }
+    }
+
+    private static void CheckBands(TestRunner t)
+    {
+        const int w=99,h=113;
+        var world=new GameWorld(w,h);
+        world.FillTerrain(0,0,w,h,TerrainType.Water);
+        world.FillTerrain(0,0,9,h,TerrainType.Clear);
+        world.FillTerrain(9,6,12,17,TerrainType.Clear);
+        world.FillTerrain(9,50,19,2,TerrainType.Clear);
+        world.FillTerrain(42,15,5,19,TerrainType.Rock);
+        world.FillTerrain(36,29,10,5,TerrainType.Clear);
+        var valid=new bool[w*h];
+        for(int k=0;k<valid.Length;k++)valid[k]=k%w+k/w>9 && k%w-k/w<94;
+        static int Rank(WaterKind k)=>k switch {
+            WaterKind.Beach=>1, WaterKind.Shallow=>2, WaterKind.Coastal=>3,
+            WaterKind.Ocean=>4, WaterKind.None=>0, _=>99
+        };
+        foreach(var bands in new[]{new OceanBands(),new OceanBands(0,-2,false,false),new OceanBands(7,29)})
+        {
+            var m=world.PrepareSea(valid,bands:bands);
+            bool adjacent=true, beds=true,access=true;
+            int mask=0;
+            for(int k=0;k<valid.Length;k++)
+            {
+                int x=k%w,y=k/w;
+                var tile=m[x,y];
+                var r=Rank(tile.Kind);
+                if(!valid[k])beds&=r==0;
+                if(r==0)continue;
+                mask|=1<<r;
+                for(int b=y-1;b<=y+1;b++)
+                for(int a=x-1;a<=x+1;a++)
+                {
+                    int n=Rank(m.KindAt(a,b));
+                    adjacent&=n==0 || Math.Abs(n-r)<=1;
+                }
+                beds&=tile.Bed switch {
+                    Seabed.Coral or Seabed.Grass or Seabed.Reef or Seabed.Estuary=>r==2,
+                    Seabed.Rock=>r==2 || r==3,
+                    Seabed.Trench=>r==3 && bands.Trenches,
+                    Seabed.Sinkhole or Seabed.SeaCave=>r==3 && bands.Openings,
+                    Seabed.Sand=>true, _=>r==1
+                };
+                if(m.OpeningAt(x,y)!=null)beds&=r==3 && bands.Openings;
+                for(var a=MarineAccess.Foot;a<=MarineAccess.Miner;a++)
+                    access&=(m.Speed(x,y,a)>0)==(r==1);
+            }
+            t.Check(mask==30 && adjacent,"转角、双岸、岩岛和图界的八邻格顺序 "+bands.ShallowRows);
+            t.Check(beds,"分区限制覆盖整个洞口及河口 "+bands.MiddleRows);
+            t.Check(access,"六类地面单位仅可进入浅滩 "+bands.MiddleRows);
+        }
+        var coast=new GameWorld(98,114);
+        coast.FillTerrain(7,0,91,114,TerrainType.Water);
+        var plain=new OceanBands(4,45,false,true){ShelfRockThreshold=100,OpeningAttempts=0};
+        var sites=new DeepWaterSites((38,59),[(20,11),(62,95),(84,70),(15,11)]);
+        var holes=coast.PrepareSea(sites:sites,bands:plain);
+        t.Check(holes.Pit!=null && holes[38,59].Bed==Seabed.Sinkhole && holes[20,11].Bed==Seabed.SeaCave &&
+            holes.OpeningAt(62,95)==null && holes.OpeningAt(84,70)==null && holes.OpeningAt(15,11)==null,
+            "指定洞坑也须整片在中水内，跨区和陆架外拒绝");
+        var clear=coast.PrepareSea(sites:sites,bands:new OceanBands(4,45,false,false),trenchDistance:(_,_)=>0);
+        t.Check(clear.Pit==null && clear.OpeningAt(20,11)==null && clear.TrenchDistanceAt(38,59)>1 &&
+            clear[38,59].Bed!=Seabed.Trench,"禁用规则覆盖指定的沟、坑和洞口，重建无残留");
+        t.Equal(24,System.Runtime.CompilerServices.Unsafe.SizeOf<WaterTile>(),"分区排数复用对齐空间");
+        var atlas=sites with {OnShelf=(x,y)=>x<56+(y%3)};
+        var chart=coast.PrepareSea(sites:atlas,bands:new OceanBands(4,5,false,true){OpeningAttempts=0});
+        t.Check(chart[38,59].Kind==WaterKind.Coastal && chart[38,59].Bed==Seabed.Sinkhole &&
+            chart[56,45].Kind==WaterKind.Ocean && chart[56,47].Kind==WaterKind.Coastal &&
+            chart.OpeningAt(62,95)==null && chart.OpeningAt(84,70)==null,
+            "手绘陆架向外延长中水区，仍按整片占地拒绝架外海洞");
     }
 }
 #endif

@@ -1,6 +1,7 @@
 #if NEX_BETA
 using System;
 using System.Collections.Generic;
+using Nex.Core;
 using Nex.Engine.Formats;
 
 namespace Nex.App;
@@ -25,6 +26,7 @@ internal sealed record SkirmishArtProfile
     public int PeakLimit { get; init; }
     public int PeakWidth { get; init; }
     public bool Ocean { get; init; }
+    public OceanBands Bands { get; init; } = new();
     public int OceanSites { get; init; }
     public int OceanMinRadius { get; init; }
     public string OceanBasins { get; init; } = "";
@@ -66,6 +68,7 @@ internal sealed class SkirmishArtRules
         int Number(string key,int fallback,int min,int max) =>
             int.TryParse(Read(key),out int n) ? Math.Clamp(n,min,max) : fallback;
         bool On(string key) => Read(key)?.ToLowerInvariant() is not ("no" or "false" or "0");
+        var defaults=new OceanBands();
         string basins=climate switch
         {
             "sno"=>"19,24,25,31,14,27", "des"=>"26,20,13,28,32,17", _=>"21,22,12,10,30,15"
@@ -83,6 +86,16 @@ internal sealed class SkirmishArtRules
             Mountains=On("Mountains"), MountainStrength=Number("MountainStrength",75,0,100),
             PeakLimit=Number("PeakLimit",12,0,64), PeakWidth=Number("PeakWidth",56,56,160),
             Ocean=On("Ocean"), OceanSites=Number("OceanSites",4,0,12),
+            Bands=new OceanBands(Number("OceanShallowRows",OceanBands.DefaultShallow,1,64),
+                Number("OceanMiddleRows",OceanBands.DefaultMiddle,1,128),
+                On("OceanTrenches"),On("OceanOpenings"))
+            {
+                CoralThreshold=Number("OceanCoralThreshold",defaults.CoralThreshold,0,100),
+                GrassThreshold=Number("OceanGrassThreshold",defaults.GrassThreshold,0,100),
+                ShallowRockThreshold=Number("OceanShallowRockThreshold",defaults.ShallowRockThreshold,0,100),
+                ShelfRockThreshold=Number("OceanShelfRockThreshold",defaults.ShelfRockThreshold,0,100),
+                OpeningAttempts=Number("OceanOpeningAttempts",defaults.OpeningAttempts,0,256)
+            },
             OceanMinRadius=Number("OceanMinRadius",3,2,10), OceanBasins=Read("OceanBasins") ?? basins
         };
     }

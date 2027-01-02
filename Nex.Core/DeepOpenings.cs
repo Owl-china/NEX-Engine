@@ -6,6 +6,8 @@ namespace Nex.Core;
 
 public readonly record struct DeepWaterSites((int X,int Y) Pit,(int X,int Y)[] Caves)
 {
+    // 已有海底图集可传入自己的陆架边界。普通地图只使用本局的带宽。
+    public Func<int,int,bool>? OnShelf {get;init;}
     public Func<int,int,bool>? AllowOpening {get;init;}
 }
 
@@ -26,14 +28,14 @@ public sealed partial class WaterDepthMap
     private readonly Dictionary<int,DeepOpening> _openings=new();
     public DeepOpening? Pit {get;private set;}
     public DeepOpening? OpeningAt(int x,int y)
-        => KindAt(x,y)!=WaterKind.None && _openings.TryGetValue(y*_width+x,out var hole)?hole:null;
+        => KindAt(x,y)==WaterKind.Coastal && _openings.TryGetValue(y*_width+x,out var hole)?hole:null;
 
     private void PlaceOpenings(bool[]? valid,DeepWaterSites? sites)
     {
         int height=_tiles.Length/_width;
         bool Add(int x,int y,float radius,int variant)
         {
-            // 计入岩壁和折射的整个范围，再留出净水区，避免洞口贴住海沟或彼此相接。
+            // 含岩壁、折射边缘的整片都必须在中水区。更外一圈仅用于沟洞间距，不要求额外拓宽水带。
             float clearance=radius+3.5f;
             int r=(int)MathF.Ceiling(clearance);
             if(x<r || y<r || x+r>=_width || y+r>=height)return false;
@@ -43,10 +45,11 @@ public sealed partial class WaterDepthMap
             {
                 if(i*i+j*j>clearance*clearance)continue;
                 int k=(y+j)*_width+x+i;
-                if(sites?.AllowOpening is {} allow && !allow(x+i,y+j))return false;
                 ref readonly var t=ref _tiles[k];
-                if((valid!=null && !valid[k]) || t.Kind is not (WaterKind.Ocean or WaterKind.Deep)
-                    || (variant==0 && t.Kind!=WaterKind.Ocean) || t.Bed!=Seabed.Sand || _openings.ContainsKey(k))
+                if(t.Bed==Seabed.Trench || _openings.ContainsKey(k))return false;
+                if(sites?.AllowOpening is {} allow && !allow(x+i,y+j))return false;
+                if(i*i+j*j>range)continue;
+                if((valid!=null && !valid[k]) || t.Kind!=WaterKind.Coastal || t.Bed!=Seabed.Sand)
                     return false;
             }
             var opening=new DeepOpening(x+.5f,y+.5f,radius,variant);
@@ -65,7 +68,7 @@ public sealed partial class WaterDepthMap
             return true;
         }
 
-        // 指定观测点优先。普通地图从中心向外搜索一处完整大洋，避开原有海沟和航岸。
+        // 指定观测点也接受完整占地检查。没有足够空间时跳过大坑，绝不跨到深水。
         if(sites is {} target)Add(target.Pit.X,target.Pit.Y,14.5f,0);
         if(Pit==null)
         {
@@ -75,7 +78,7 @@ public sealed partial class WaterDepthMap
             for(int i=-r;i<=r;i+=j==-r || j==r ? 5 : 2*r)
             {
                 int x=midX+i,y=midY+j;
-                if(KindAt(x,y)!=WaterKind.Ocean || this[x,y].Bed!=Seabed.Sand || this[x,y].Depth(.5f,.5f)<17)continue;
+                if(KindAt(x,y)!=WaterKind.Coastal || this[x,y].Bed!=Seabed.Sand)continue;
                 if(Add(x,y,10.5f,0))break;
             }
         }
@@ -95,10 +98,10 @@ public sealed partial class WaterDepthMap
         int span=_width<450?38:91;
         for(int y=0;y<height;y+=span)
         for(int x=0;x<_width;x+=span)
-        for(int attempt=0;attempt<8;attempt++)
+        for(int attempt=0;attempt<Bands.OpeningAttempts;attempt++)
         {
             int i=x+random.Next(span),j=y+random.Next(span);
-            if(KindAt(i,j)==WaterKind.Ocean && Cave(i,j))break;
+            if(KindAt(i,j)==WaterKind.Coastal && Cave(i,j))break;
         }
     }
 }

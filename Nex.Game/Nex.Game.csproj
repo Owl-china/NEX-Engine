@@ -59,6 +59,7 @@
              CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <EmbeddedResource Include="..\rules\GraphicsQuality.beta.ini" LogicalName="GraphicsQuality.beta.ini"
                       Condition="'$(Configuration)' == 'Beta'" />
+    <Content Include="..\rules\SkirmishMapNames.ini" Link="rules\SkirmishMapNames.ini" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\rules\SkirmishAi.beta.ini" Link="rules\SkirmishAi.beta.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\assets\YR\MixFiles\langmd\keyboardmd.ini" Link="rules\keyboardmd.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />
     <Content Include="..\rules\CommandInterface.ini" Link="rules\CommandInterface.ini" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' == 'Beta'" />

@@ -1,0 +1,142 @@
+<Window x:Class="TileDesk.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:TileDesk" Title="NEX 地形编辑器" Width="1470" Height="930" MinWidth="1040" MinHeight="690"
+ Background="#0C1117" Foreground="#E2EAF3" FontFamily="Microsoft YaHei UI" FontSize="13" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" AllowDrop="True">
+ <Window.Resources>
+  <SolidColorBrush x:Key="Dim" Color="#94A6BB"/>
+  <SolidColorBrush x:Key="Accent" Color="#60E2CE"/>
+  <Style TargetType="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/></Style>
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="9"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ScrollBar">
+        <Grid Background="#121A22"><Track x:Name="PART_Track" IsDirectionReversed="True">
+          <Track.DecreaseRepeatButton><RepeatButton Opacity="0" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+            <Border Background="#516878" Margin="1" CornerRadius="4"/>
+          </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+          <Track.IncreaseRepeatButton><RepeatButton Opacity="0" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+        </Track></Grid>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="Foreground" Value="#CEDAE8"/><Setter Property="Padding" Value="11,6"/><Setter Property="Margin" Value="1,0"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="MinHeight" Value="30"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Back" Padding="{TemplateBinding Padding}" CornerRadius="5" BorderThickness="1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"><ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" /></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="#79D8D0"/><Setter TargetName="Back" Property="Opacity" Value=".88"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Back" Property="Opacity" Value=".6"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Back" Property="Opacity" Value=".35"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Sep" TargetType="Border"><Setter Property="Width" Value="1"/><Setter Property="Background" Value="#334150"/><Setter Property="Margin" Value="12,4"/></Style>
+  <Style x:Key="Label" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="FontWeight" Value="Bold"/><Setter Property="FontSize" Value="14"/></Style>
+  <Style x:Key="Muted" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="Foreground" Value="{StaticResource Dim}"/><Setter Property="FontSize" Value="12"/></Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="59"/><RowDefinition Height="*"/><RowDefinition Height="33"/></Grid.RowDefinitions>
+  <Border Background="#151D27" BorderBrush="#2A3744" BorderThickness="0,0,0,1">
+   <DockPanel Margin="17,11">
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+     <Button x:Name="OpenFile" Content="打开地图" ToolTip="Ctrl + O　或拖入地图文件"/>
+     <Button x:Name="Original" Content="原图" ToolTip="回到 SK003 原图"/>
+     <Border Style="{StaticResource Sep}"/>
+     <Button x:Name="SendHdm" Content="导出到 HDM"/>
+     <Button x:Name="SaveAs" Content="另存为…" ToolTip="Ctrl + Shift + S"/>
+     <Button x:Name="Save" Content="保存副本" Background="#60E2CE" Foreground="#0C2827" FontWeight="Bold" Padding="18,5" Margin="10,0,1,0" ToolTip="Ctrl + S　不覆盖原图"/>
+    </StackPanel>
+    <Viewbox Width="31" Height="31" Margin="0,0,10,0"><Canvas Width="32" Height="32">
+     <Path Data="M1,16 L16,24 31,16 M1,22 L16,30 31,22" Stroke="#51C7B8" StrokeThickness="2.2"/>
+     <Path Data="M0,10 L16,1 32,10 16,19 Z" Fill="#68EBD5"/>
+    </Canvas></Viewbox>
+    <TextBlock Text="NEX" FontFamily="Segoe UI" FontSize="21" FontWeight="Bold"/>
+    <TextBlock Text="地形编辑器" Margin="8,1,4,0" Style="{StaticResource Label}"/>
+    <Border Style="{StaticResource Sep}" Margin="18,7"/>
+    <TextBlock x:Name="MapName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+    <TextBlock x:Name="Meta" Margin="12,1" Style="{StaticResource Muted}"/>
+   </DockPanel>
+  </Border>
+  <Grid Grid.Row="1">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="313"/></Grid.ColumnDefinitions>
+   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="49"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <DockPanel Background="#101720">
+     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="0,7,10,7">
+      <Button x:Name="ClassicBtn" Content="原版贴图" ToolTip="切换原版 TMP 与 NEX 地形贴图，仅改变预览"/>
+      <Button x:Name="GridBtn" Content="网格" ToolTip="G　显示网格"/>
+      <Button x:Name="Fit" Content="全图" ToolTip="F　适应窗口"/>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" Margin="11,7">
+      <Button x:Name="BrushBtn" Content="画笔   B" ToolTip="左键绘制"/>
+      <Button x:Name="PickBtn" Content="取样   I" ToolTip="也可用右键直接取样"/>
+      <Button x:Name="RestoreBtn" Content="还原   E" ToolTip="恢复至本次打开时的地形"/>
+      <Button x:Name="PanBtn" Content="平移   H" ToolTip="也可按空格拖动或用鼠标中键"/>
+      <Border Style="{StaticResource Sep}"/>
+      <Button x:Name="Undo" Content="↶  撤销" ToolTip="Ctrl + Z"/>
+      <Button x:Name="Redo" Content="↷  重做" ToolTip="Ctrl + Y"/>
+     </StackPanel>
+    </DockPanel>
+    <local:SurfaceView Grid.Row="1" x:Name="View" ClipToBounds="True" Focusable="True"/>
+    <Border Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16"
+      Background="#ED111A24" BorderBrush="#475765" BorderThickness="1" CornerRadius="7" Padding="3">
+     <StackPanel Orientation="Horizontal">
+      <Button x:Name="Less" Content="−" FontSize="18" Padding="11,1"/>
+      <Button x:Name="Scale" Content="100%" FontFamily="Consolas" Width="72" ToolTip="还原至 100%"/>
+      <Button x:Name="More" Content="+" FontSize="18" Padding="11,1"/>
+     </StackPanel>
+    </Border>
+    <Border Grid.Row="1" x:Name="Toast" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="18" Visibility="Collapsed" Background="#EF102321" Padding="16,9" CornerRadius="6" IsHitTestVisible="False">
+     <TextBlock x:Name="ToastText" Foreground="{StaticResource Accent}"/>
+    </Border>
+   </Grid>
+   <Border Grid.Column="1" Background="#151D27" BorderThickness="1,0,0,0" BorderBrush="#32404D" Padding="15,12,11,8">
+    <Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <StackPanel>
+      <DockPanel Margin="0,0,4,9"><TextBlock Text="导航图" Style="{StaticResource Label}"/><TextBlock Text="点击定位" HorizontalAlignment="Right" Style="{StaticResource Muted}"/></DockPanel>
+      <Border Margin="0,0,4,11" BorderThickness="1" BorderBrush="#3C4A58" CornerRadius="4" Background="#090E14">
+       <Grid x:Name="Radar" Height="146" Cursor="Hand" ClipToBounds="True" Background="Transparent">
+        <Image x:Name="Overview" Stretch="Fill" IsHitTestVisible="False"/>
+        <Canvas IsHitTestVisible="False"><Rectangle x:Name="Viewport" Stroke="#FFFFFF" StrokeThickness="1.4" Fill="#1567EED4"/></Canvas>
+       </Grid>
+      </Border>
+      <Border Background="#25313E" CornerRadius="6" Padding="9" Margin="0,0,4,10">
+       <DockPanel><Image Width="73" Height="43" x:Name="ChosenImage" Cursor="Hand" ToolTip="左键下一个子块，右键上一个子块" Margin="0,0,10,0"/>
+        <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Chosen" TextTrimming="CharacterEllipsis" FontWeight="Bold" Foreground="{StaticResource Accent}"/><TextBlock x:Name="Shape" Margin="0,3,0,0" Style="{StaticResource Muted}"/></StackPanel>
+       </DockPanel>
+      </Border>
+      <DockPanel Margin="0,0,4,12">
+       <TextBlock Text="笔刷" Foreground="{StaticResource Dim}" Width="43"/>
+       <Button x:Name="One" Content="1×1" Padding="8,4"/>
+       <Button x:Name="Three" Content="3×3" Padding="8,4"/>
+       <Button x:Name="Five" Content="5×5" Padding="8,4"/>
+       <Button x:Name="Whole" Content="整块" ToolTip="保持多格模板的形状与相对高差" Padding="8,4"/>
+      </DockPanel>
+      <Border Height="1" Background="#2B3947" Margin="0,0,4,11"/>
+     </StackPanel>
+     <StackPanel Grid.Row="1">
+      <DockPanel Margin="0,0,4,9"><TextBlock Text="地形块" Style="{StaticResource Label}"/><TextBlock x:Name="Count" HorizontalAlignment="Right" Style="{StaticResource Muted}"/></DockPanel>
+      <Grid Margin="0,0,4,6">
+       <TextBox x:Name="Search" Height="32" Background="#0D141D" Foreground="White" CaretBrush="White" VerticalContentAlignment="Center" Padding="9,1" BorderBrush="#384A5A"/>
+       <TextBlock x:Name="Hint" Text="搜索名称、文件或 #编号" IsHitTestVisible="False" Margin="10,0" Style="{StaticResource Muted}"/>
+      </Grid>
+      <WrapPanel x:Name="Groups" Margin="0,0,0,6"/>
+     </StackPanel>
+     <ScrollViewer x:Name="Scroller" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+      <WrapPanel x:Name="Tiles"/>
+     </ScrollViewer>
+    </Grid>
+   </Border>
+  </Grid>
+  <Border Grid.Row="2" Background="#17222D" BorderThickness="0,1,0,0" BorderBrush="#2D3C4B">
+   <DockPanel Margin="15,0">
+    <TextBlock x:Name="Status" DockPanel.Dock="Right" Foreground="{StaticResource Accent}" FontSize="12"/>
+    <TextBlock x:Name="Hover" MinWidth="282" FontSize="12" Foreground="#C9D8E6"/>
+    <TextBlock x:Name="Help" Text="左键绘制    右键取样    中键平移    滚轮缩放" TextTrimming="CharacterEllipsis" Style="{StaticResource Muted}"/>
+   </DockPanel>
+  </Border>
+ </Grid>
+</Window>

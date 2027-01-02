@@ -2435,6 +2435,8 @@ public sealed partial class Ra2Game : GameHost
             MatchArt = layout!=null ? new SkirmishArtProfile() :
                 InFrontier ? artRules.Resolve("tem","Frontier",_frontierRules.Seed) : artRules.Resolve(!_weatherLab && !lunarLab && !_flatPerf && !_coastPreview &&
                 _pendingMap != null && ReferenceEquals(_map,_pendingMap.Map) ? _pendingMap : null);
+            // 地表素材回退不改变该地图的航行分区或声呐。
+            var oceanBands = MatchArt.Bands;
 #else
             LoadRules(library);
 #endif
@@ -2690,7 +2692,7 @@ public sealed partial class Ra2Game : GameHost
                 warm: _weatherLab || _theater==TheaterProfile.Temperate,
                 warmAt: !MixedGround ? null : _earth!=null ? _earth.TemperateCoast : (x,y)=>TerrainZoneAt(x,y)==ZoneTemperate,
                 trenchDistance: provingGround ? WeatherLabMap.TrenchDistance : null,
-                sites: provingGround ? WeatherLabMap.DeepSites : null);
+                sites: provingGround ? WeatherLabMap.DeepSites : null, bands: oceanBands);
             _oceanMesh.Floor = _waterDepth;
             InitializeRegionalWeather();
             _oceanMesh.SetWaterOptics(_temperateView?.Geography, _theater.Extension);

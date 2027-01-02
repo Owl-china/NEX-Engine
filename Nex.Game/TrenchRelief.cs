@@ -18,10 +18,12 @@ internal sealed partial class OceanMesh
         var samples=new Vector2[25];
         // 海沟靠浅海收尾时，按最近的有效沟格渐隐。相邻批次在共边取到相同的距离。
         Span<Vector2> cells=stackalloc Vector2[9];
-        int count=0;
+        int count=0,limit=cells.Length;
         for(int j=y-1;j<=y+1;j++)
         for(int i=x-1;i<=x+1;i++)
-            if(sea.KindAt(i,j)!=WaterKind.None && sea[i,j].Bed==Seabed.Trench)
+            if(sea.KindAt(i,j)!=WaterKind.Coastal || sea[i,j].Pond)
+                cells[--limit]=new(i+.5f,j+.5f);
+            else if(sea[i,j].Bed==Seabed.Trench)
                 cells[count++]=new(i+.5f,j+.5f);
         for(int j=0;j<=4;j++)
         for(int i=0;i<=4;i++)
@@ -31,6 +33,9 @@ internal sealed partial class OceanMesh
             for(int n=0;n<count;n++)
                 gap=MathF.Min(gap,MathF.Max(MathF.Abs(a-cells[n].X),MathF.Abs(b-cells[n].Y)));
             float blend=Smooth((gap-.64f)/.86f);
+            // 遇到浅水或陆架外缘时，沟壁在本格内收尾，包括凹角的单个共享顶点。
+            for(int n=limit;n<cells.Length;n++)
+                blend=MathF.Max(blend,Smooth((1-MathF.Max(MathF.Abs(a-cells[n].X),MathF.Abs(b-cells[n].Y)))*2));
             float d=float.Lerp(MathF.Min(1.65f,sea.TrenchDistanceAt(a,b)),1.65f,blend);
             float facing=d>=1.6f?0:Math.Clamp((sea.TrenchDistanceAt(a-.25f,b-.25f)
                 -sea.TrenchDistanceAt(a+.25f,b+.25f))*4.8f,-1,1);

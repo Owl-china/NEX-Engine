@@ -20,6 +20,7 @@ public static class WeatherLabMap
 
     public static readonly (int X,int Y) PitSite=(Center+94,Center-362);
     public static readonly DeepWaterSites DeepSites=new(PitSite,[(96,538),(99,560)]){
+        OnShelf=static (x,y)=>OuterShelf.Field(x-y,x+y+1-2*Center)<0,
         AllowOpening=ShelfFloor
     };
     private static bool ShelfFloor(int x,int y)

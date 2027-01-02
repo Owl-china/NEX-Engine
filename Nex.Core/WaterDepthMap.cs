@@ -3,14 +3,17 @@ using System;
 
 namespace Nex.Core;
 
+// 普通海岸从内向外是 Beach → Shallow → Coastal → Ocean。保留旧 Deep 数值供已有接口读取。
 public enum WaterKind : byte { None, Shallow, Deep, Beach, Coastal, Ocean }
 
 /// <summary>四角按上、右、下、左排列。以格为深度标尺，近岸为零。</summary>
-public readonly record struct WaterTile(WaterKind Kind, bool Pond, float Top, float Right, float Bottom, float Left,
+public readonly record struct WaterTile(WaterKind Kind, bool Pond, byte BandRow, float Top, float Right, float Bottom, float Left,
     byte ChannelEdges, Seabed Bed, bool OnBank, byte BeachRow)
 {
-    // The pond flag shares the original padding before Top. A water cell stays
-    // 24 bytes, and a pond can retain its own sand, silt or gravel underneath.
+    // BandRow 是浅水或中水区内从 1 起算的排数，使用 Top 前的填充字节。原有 24 字节布局不变。
+    public WaterTile(WaterKind Kind, bool Pond, float Top, float Right, float Bottom, float Left,
+        byte ChannelEdges, Seabed Bed, bool OnBank, byte BeachRow)
+        : this(Kind,Pond,0,Top,Right,Bottom,Left,ChannelEdges,Bed,OnBank,BeachRow) { }
     public WaterTile(WaterKind Kind, float Top, float Right, float Bottom, float Left,
         byte ChannelEdges = 0, Seabed Bed = Seabed.Sand, bool OnBank = false, byte BeachRow = 0)
         : this(Kind,false,Top,Right,Bottom,Left,ChannelEdges,Bed,OnBank,BeachRow) { }
@@ -92,8 +95,10 @@ public sealed partial class WaterDepthMap
     }
 
     public WaterDepthMap(GameWorld world, bool[]? mapCells = null, Func<int,int,float?>? bank = null, bool warm = true,
-        Func<int,int,bool>? warmAt = null, Func<float,float,float>? trenchDistance = null,DeepWaterSites? sites=null)
+        Func<int,int,bool>? warmAt = null, Func<float,float,float>? trenchDistance = null,DeepWaterSites? sites=null,
+        OceanBands? bands=null)
     {
+        Bands = bands ?? new();
         _trenchDistance = trenchDistance;
         _width = world.Width;
         var height = _height = world.Height;
@@ -142,26 +147,22 @@ public sealed partial class WaterDepthMap
         for (var y = 0; y < height; y++)
         for (var x = 0; x < _width; x++)
         {
-            if (world.TerrainAt(x, y) != TerrainType.Water) continue;
+            if (mapCells != null && !mapCells[y * _width + x] || world.TerrainAt(x, y) != TerrainType.Water) continue;
             var p = y * stride + x;
             var a = depth[p];
             var b = depth[p + 1];
             var c = depth[p + stride + 1];
             var d = depth[p + stride];
-            var kind = ((a+b+c+d)*.25f) switch {
-                < 2.25f => WaterKind.Shallow, < 4.5f => WaterKind.Coastal,
-                < 12f => WaterKind.Deep, _ => WaterKind.Ocean
-            };
             byte edges = 0;
             if (a + b == 0 && world.TerrainAt(x, y - 1) == TerrainType.Water) edges |= 1;
             if (b + c == 0 && world.TerrainAt(x + 1, y) == TerrainType.Water) edges |= 2;
             if (c + d == 0 && world.TerrainAt(x, y + 1) == TerrainType.Water) edges |= 4;
             if (d + a == 0 && world.TerrainAt(x - 1, y) == TerrainType.Water) edges |= 8;
             if (a + b + c + d == 0 && edges == 0) edges = 16; // 孤立小水坑
-            _tiles[y * _width + x] = new WaterTile(kind, a, b, c, d, edges);
+            _tiles[y * _width + x] = new WaterTile(WaterKind.Ocean, a, b, c, d, edges);
         }
-        Classify(world,mapCells,bank,warm,warmAt);
-        PlaceOpenings(mapCells,sites);
+        Classify(world,mapCells,bank,warm,warmAt,sites?.OnShelf);
+        if(Bands.Openings)PlaceOpenings(mapCells,sites);
         _stormCorners = BuildStormCorners(height);
     }
 }

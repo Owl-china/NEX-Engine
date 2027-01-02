@@ -576,8 +576,8 @@ internal static class SeaWaveTests
         world.FillTerrain(6, 7, 1, 1, TerrainType.Rock);
         var map = new WaterDepthMap(world);
         t.Equal(WaterKind.None, map[6, 7].Kind, "岛礁不生成水块");
-        t.Equal(WaterKind.Shallow, map[7, 7].Kind, "岛边是浅滩");
-        t.Equal(WaterKind.Coastal, map[15, 8].Kind, "五格滩头和浅海以外为近海");
+        t.Equal(WaterKind.Shallow, map[7, 7].Kind, "岩岛边缘保留浅水");
+        t.Equal(WaterKind.Shallow, map[15, 8].Kind, "狭湾双岸之间不够中水宽度，保留浅水");
         t.EqualFloat(0f, map[7, 8].Top, "斜接岛角的水面位移归零");
         t.EqualFloat(0f, map[7, 7].Depth(0f, 0.5f), "沿岸共边回到静水位");
         var continuous = true;

@@ -26,8 +26,6 @@ internal sealed partial class MapSelectScene
     private static readonly string[] Filters=["全部","温带","雪地","城镇","其他"];
     private readonly CampaignArchive? archive;
     internal void CloseArchive()=>archive?.Dispose();
-    private static readonly string[] Prefix=["苍鹰","雷霆","零点","利刃","风暴","赤焰","极光","晨星","长弓","暗影","铁幕","猎隼","深蓝","烽火","银翼","孤狼"];
-    private static readonly string[] Suffix=["前哨","防线","交锋","走廊","封锁","突袭","据点","边境","警戒","哨站","阵地","战线"];
     private readonly CampaignOrbit? orbit;
     private static readonly string[] Levels=["简单","中等","困难","噩梦"];
     public Faction SelectedFaction {get;private set;}
@@ -38,6 +36,14 @@ internal sealed partial class MapSelectScene
     private Ink Accent=>SelectedFaction==Faction.Allied?Ice:Red;
     private static int Group(MapEntry m)=>m.Volcano!=null?4:m.Theater.ToUpperInvariant() switch{"TEMPERATE"=>1,"SNOW"=>2,"URBAN" or "NEWURBAN"=>3,_=>4};
     private static string Terrain(MapEntry m)=>m.Volcano!=null?"火山":m.Theater.ToUpperInvariant() switch{"LUNAR"=>"月面","DESERT"=>"沙漠",_=>Filters[Group(m)]};
+    // Leave room for the player range and SK code, including during text preloading.
+    private float TitleSize(int id,float size,float width,float scale)
+    {
+        if(campaign)return size;
+        float units=0;
+        foreach(char c in titles[id])units+=c<128 ? .66f : 1f;
+        return MathF.Min(size,MathF.Floor((width-24)*scale/MathF.Max(1,units))/scale);
+    }
     public MapSelectScene(MapCatalog catalog,MapSelectMode mode,Faction faction,AiDifficulty difficulty)
     {
         Catalog=catalog;campaign=mode==MapSelectMode.Campaign;
@@ -50,12 +56,14 @@ internal sealed partial class MapSelectScene
         for(int i=0;i<source.Count;i++)
         {
             codes[i]=source[i].Mission?.Code??(campaign?"OP":"SK")+$"{i+1:D3}";
-            titles[i]=source[i].Volcano!=null?FrontierVolcano.Name:
-                campaign ? source[i].Mission?.ShortTitle??source[i].Label :
-                Prefix[i%Prefix.Length]+Suffix[(i*5+i/Prefix.Length)%Suffix.Length];
-            string title=titles[i];
-            int occurrence=seen[title]=seen.GetValueOrDefault(title)+1;
-            if(occurrence>1) titles[i]+=" "+occurrence;
+            if(campaign)
+            {
+                string title=source[i].Mission?.ShortTitle??source[i].Label;
+                int occurrence=seen[title]=seen.GetValueOrDefault(title)+1;
+                titles[i]=occurrence>1 ? title+" "+occurrence : title;
+            }
+            else titles[i]=source[i].Volcano!=null ? FrontierVolcano.Name :
+                source[i].SkirmishTitle??$"遭遇战地图 {i+1:D3}";
             source[i].BriefingName=codes[i]+"  "+titles[i];
         }
         if(campaign)
@@ -218,7 +226,7 @@ internal sealed partial class MapSelectScene
             if(active||row.Hit(g))g.Box(row.X,row.Y,row.W,row.H,Accent,active?.15f:.075f);
             if(active)g.Box(row.X,row.Y,3,row.H,Accent);
             float tx=row.X+14;
-            g.Text(titles[id],tx,row.Y+8,21,active?Snow:Mist,max:216);
+            g.Text(titles[id],tx,row.Y+8,TitleSize(id,21,216,g.S),active?Snow:Mist,max:216);
             g.Text(codes[id],right-14,row.Y+13,14,active?Accent:Mist,1,1);
             g.Text($"{Terrain(m)}     /     {m.Width} × {m.Height}",tx+1,row.Y+41,14,Mist,max:274);
             g.Line(row.X,row.Y+row.H,row.X+row.W,row.Y+row.H,Mist,.29f);
@@ -261,7 +269,7 @@ internal sealed partial class MapSelectScene
             g.Text(SelectedFaction==Faction.Allied?"苏军":"盟军",x+315,top+103,17,Snow,1,1);
         }
         g.Text(codes[selected]+"   /   "+Terrain(map),x,top+151,14,Accent,max:317);
-        g.Text(titles[selected],x-2,top+175,32,Snow,max:317);
+        g.Text(titles[selected],x-2,top+175,TitleSize(selected,32,317,g.S),Snow,max:317);
         string start=map.Volcano!=null ? "双方各 1 辆基地车" : !map.Parsed?"读取部署信息":MapScenario.OpeningLabel(map.Map,SelectedFaction);
         g.Text($"{map.Width} × {map.Height}   /   {start}",x,top+231,15,Mist,max:317);
         if(map.Volcano!=null)

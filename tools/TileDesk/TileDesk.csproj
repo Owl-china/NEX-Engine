@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Nex.TileDesk</AssemblyName>
+    <RootNamespace>TileDesk</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>false</NuGetAudit>
+    <NexRoot Condition="'$(NexRoot)'=='' and Exists('..\..\Nex.Engine\Nex.Engine.csproj')">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))</NexRoot>
+    <NexRoot Condition="'$(NexRoot)'==''">$(USERPROFILE)\Desktop\NEX Engine</NexRoot>
+    <NexBin>$(NexRoot)\Nex.Game\bin\Beta\net10.0</NexBin>
+    <ApplicationIcon Condition="Exists('$(NexRoot)\assets\Icons\Nex.Game.ico')">$(NexRoot)\assets\Icons\Nex.Game.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Extract\**"/>
+    <AssemblyMetadata Include="NexRoot" Value="$(NexRoot)"/>
+    <AssemblyMetadata Include="ToolRoot" Value="$(MSBuildProjectDirectory)"/>
+    <Reference Include="Nex.Engine" HintPath="$(NexBin)\Nex.Engine.dll"/>
+    <Reference Include="AssetRipper.TextureDecoder" HintPath="$(NexBin)\AssetRipper.TextureDecoder.dll"/>
+  </ItemGroup>
+</Project>

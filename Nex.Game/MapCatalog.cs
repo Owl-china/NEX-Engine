@@ -59,6 +59,8 @@ internal sealed class MapEntry
     private MapFile Info => Map;
 #endif
 
+    internal string? SkirmishTitle { get; init; }
+
     /// <summary>所属 MIX 文件名。</summary>
     public string Source { get; }
 
@@ -71,10 +73,7 @@ internal sealed class MapEntry
     /// <summary>世界格网边长：原版地图的等距坐标是 (宽 + 高 - 1) 的正方形。</summary>
     public int WorldSize => Info.Width + Info.Height - 1;
 
-    /// <summary>
-    /// 列表里显示的名字。原版遭遇战地图的 [Basic] Name 通常为空，
-    /// 这里统一用「类型 + 序号 + 尺寸 + 剧场」拼一个可辨认的标签。
-    /// </summary>
+    /// <summary>优先显示简报标签或原版标题，缺失时回退到编号和地图信息。</summary>
     public string Label
     {
         get
@@ -83,6 +82,7 @@ internal sealed class MapEntry
             if (BriefingName != null) return BriefingName;
             if (Volcano!=null) return FrontierVolcano.Name;
 #endif
+            if (SkirmishTitle != null) return SkirmishTitle;
             var kind = Campaign ? "战役地图" : "遭遇战地图";
             return $"{kind} {Ordinal:D3}  {Info.Width}×{Info.Height}  {Info.Theater}";
         }
@@ -184,6 +184,7 @@ internal sealed partial class MapCatalog : IDisposable
             try
             {
                 using var mix = MixArchive.OpenFile(path);
+                var titles = campaign ? null : SkirmishNames.Load(_gameDirectory, package);
                 var ordinal = 0;
 #if NEX_BETA
                 // MIX 共用一个流，顺序读，分批并行解码。最终严格按索引顺序去重、编号。
@@ -207,7 +208,8 @@ internal sealed partial class MapCatalog : IDisposable
                         if (!_seenMaps.Add(scenario==null ? key : "campaign:"+scenario)) continue;
                         var mission=scenario==null ? null : CampaignLibrary?.Describe(scenario,batch[i]);
                         target.Add(new MapEntry(package,campaign,++ordinal,m,batch[i])
-                            { Mission=mission, BriefingName=mission?.Title });
+                            { Mission=mission, BriefingName=mission?.Title,
+                              SkirmishTitle=titles?.GetValueOrDefault(ids[i]) });
                     }
                     batch.Clear();
                 }
@@ -246,7 +248,8 @@ internal sealed partial class MapCatalog : IDisposable
                         continue;
 
                     ordinal++;
-                    target.Add(new MapEntry(package, campaign, ordinal, map));
+                    target.Add(new MapEntry(package, campaign, ordinal, map)
+                        { SkirmishTitle = titles?.GetValueOrDefault(entry.Key) });
                 }
 #endif
             }

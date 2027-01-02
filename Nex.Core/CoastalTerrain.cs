@@ -13,8 +13,9 @@ public sealed partial class GameWorld
 
     // 地图地形、海拔与岸线就绪后一次性装配。潮汐只影响画面。
     public WaterDepthMap PrepareSea(bool[]? cells=null, Func<int,int,float?>? bank=null, bool warm=true,
-        Func<int,int,bool>? warmAt=null,Func<float,float,float>? trenchDistance=null,DeepWaterSites? sites=null)
-        => Sea = new WaterDepthMap(this,cells,bank,warm,warmAt,trenchDistance,sites);
+        Func<int,int,bool>? warmAt=null,Func<float,float,float>? trenchDistance=null,DeepWaterSites? sites=null,
+        OceanBands? bands=null)
+        => Sea = new WaterDepthMap(this,cells,bank,warm,warmAt,trenchDistance,sites,bands);
 
     public bool IsBeach(int x,int y) => Sea?.KindAt(x,y)==WaterKind.Beach;
     public static MarineAccess AccessOf(Unit u)
@@ -82,8 +83,8 @@ public sealed partial class WaterDepthMap
         if(KindAt(x,y)==WaterKind.None)return;
         ref var tile=ref _tiles[y*_width+x];
         int row=(int)MathF.Ceiling(tile.Depth(.5f,.5f))+1;
-        tile=tile with {Kind=WaterKind.Beach,Pond=true,
-            Bed=tile.Bed==Seabed.Coral ? Seabed.Sand : tile.Bed,
+        tile=tile with {Kind=WaterKind.Beach,Pond=true,BandRow=0,
+            Bed=tile.Bed is Seabed.Gravel or Seabed.Mud or Seabed.Sandbar ? tile.Bed : Seabed.Sand,
             BeachRow=tile.OnBank?(byte)0:(byte)Math.Clamp(row,1,BeachWidth)};
         _pondSpeed=speed;
     }
@@ -150,12 +151,14 @@ public sealed partial class WaterDepthMap
     private static float Geology(int x,int y) => .52f*MathF.Sin(x*.149f+y*.216f)
         +.34f*MathF.Sin(x*.271f-y*.158f+1.4f)+.14f*MathF.Cos(x*.59f+y*.41f);
     private static Seabed BankType(float g) => g switch {
-        < -.64f=>Seabed.Rock, < -.31f=>Seabed.Gravel, > .48f=>Seabed.Mud, _=>Seabed.Sand
+        < -.31f=>Seabed.Gravel, > .48f=>Seabed.Mud, _=>Seabed.Sand
     };
 
     // 格心判定声呐区域，渲染在同一距离场上细分沟壁。
     private readonly Func<float,float,float>? _trenchDistance;
-    public float TrenchDistanceAt(float x,float y) => _trenchDistance?.Invoke(x,y) ?? TrenchDistance(x,y);
+    public float TrenchDistanceAt(float x,float y) =>
+        !Bands.Trenches || KindAt((int)MathF.Floor(x),(int)MathF.Floor(y))!=WaterKind.Coastal
+            ? 2f : _trenchDistance?.Invoke(x,y) ?? TrenchDistance(x,y);
 
     // 沿有限断裂线段测距，宽度在两端间变化，分支共用起点。
     public static float FaultDistance(float u,float v,float x0,float y0,float r0,float x1,float y1,float r1,out float t)
@@ -217,7 +220,8 @@ public sealed partial class WaterDepthMap
         return open>=3 && joins<=1;
     }
 
-    private void Classify(GameWorld world,bool[]? cells,Func<int,int,float?>? bank,bool warm,Func<int,int,bool>? warmAt)
+    private void Classify(GameWorld world,bool[]? cells,Func<int,int,float?>? bank,bool warm,Func<int,int,bool>? warmAt,
+        Func<int,int,bool>? shelf)
     {
         int height=_tiles.Length/_width;
         bool Valid(int x,int y)=> (uint)x<_width && (uint)y<height && (cells==null||cells[y*_width+x]);
@@ -291,12 +295,6 @@ public sealed partial class WaterDepthMap
                     ? Seabed.Sandbar : bed;
                 outer=outer with {Kind=WaterKind.Beach,Bed=material,BeachRow=(byte)(step+1)};
             }
-            if(next.Kind!=WaterKind.Beach)next=next with {Kind=WaterKind.Shallow};
-            for(int step=width+1;step<=width+2 && step<span;step++)
-            {
-                ref var shelf=ref _tiles[start+step*stride];
-                if(shelf.Kind==WaterKind.Deep)shelf=shelf with {Kind=WaterKind.Coastal};
-            }
         }
         foreach(int k in inner)
         {
@@ -306,28 +304,33 @@ public sealed partial class WaterDepthMap
             Extend(x,y,0,1);
             Extend(x,y,0,-1);
         }
-        // 滩头定宽后才在剩余陆架铺设群落，避免原本五排的地貌都挤到第六格。
+        GrowBands(shelf);
+        // 先锁定分区，再分配海床。大陆架外保留无覆盖的基础水面。
         for(int k=0;k<_tiles.Length;k++)
         {
             ref var t=ref _tiles[k];
-            if(t.Kind is WaterKind.None or WaterKind.Beach || t.Bed==Seabed.Estuary)continue;
+            // 河口只是一枚候选标记。极窄配置下，距岸不足四格也可能已越过陆架。
+            if(t.Kind==WaterKind.Ocean && t.Bed!=Seabed.Sand)t=t with {Bed=Seabed.Sand};
+            if(t.Kind is not (WaterKind.Shallow or WaterKind.Coastal))continue;
             int x=k%_width,y=k/_width;
-            if(!Valid(x,y))continue;
             float d=t.Depth(.5f,.5f);
-            if(t.Kind is WaterKind.Deep or WaterKind.Ocean)
+            float g=Geology(x,y);
+            if(t.Kind==WaterKind.Coastal)
             {
-                if(d>9.5f && TrenchDistanceAt(x+.5f,y+.5f)<MathF.Min(1,(d-9.5f)*.32f))
-                    t=t with {Bed=Seabed.Trench};
+                var bed=TrenchDistanceAt(x+.5f,y+.5f)<1 ? Seabed.Trench :
+                    shelf==null && g>Bands.ShelfRockThreshold*.01f ? Seabed.Rock : Seabed.Sand;
+                t=t with {Bed=bed};
                 continue;
             }
-            float g=Geology(x,y);
-            if(d>1.7f && g<-.32f && CanPlaceReef(x,y))
+            if(t.Bed==Seabed.Estuary)continue;
+            if(d>1.7f && g<-Bands.CoralThreshold*.01f && CanPlaceReef(x,y))
             {
-                // Keep the existing obstruction and ship speed outside the living zone.
-                bool coral=t.Kind==WaterKind.Shallow && TemperateShelf(x,y);
+                bool coral=TemperateShelf(x,y);
                 t=t with {Bed=coral ? Seabed.Coral : Seabed.Reef};
             }
-            else if(d>.85f && .63f*MathF.Cos(.21f*x-.31f*y)+.37f*MathF.Sin(.32f*x+.22f*y)>.08f
+            else if(d>1.7f && g>Bands.ShallowRockThreshold*.01f)
+                t=t with {Bed=Seabed.Rock};
+            else if(d>.85f && .63f*MathF.Cos(.21f*x-.31f*y)+.37f*MathF.Sin(.32f*x+.22f*y)>Bands.GrassThreshold*.01f
                 && TemperateShelf(x,y))
                 t=t with {Bed=Seabed.Grass};
         }

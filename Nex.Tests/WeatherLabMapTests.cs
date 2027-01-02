@@ -75,7 +75,7 @@ internal static class WeatherLabMapTests
     {
         int n=world.Width;
         static bool Temperate(int x,int y)=>WeatherLabMap.Zone(x,y)==1;
-        var baseline=new WaterDepthMap(world,valid,warmAt:Temperate);
+        var baseline=new WaterDepthMap(world,valid,warmAt:Temperate,sites:WeatherLabMap.DeepSites);
         var lab=new WaterDepthMap(world,valid,warmAt:Temperate,trenchDistance:WeatherLabMap.TrenchDistance,sites:WeatherLabMap.DeepSites);
         var ocean=WeatherOceanSite.Sites;
         t.Check(ocean.Count==25 && ocean.Count(s=>s.Stage>=28)==5,
@@ -104,7 +104,8 @@ internal static class WeatherLabMapTests
             var direction=new Vector2(MathF.Sin(turn),-MathF.Cos(turn));
             var node=WeatherLabMap.Center;
             int zx=node+(u+v)/2,zy=node+(v-u)/2;
-            t.Check(lab.KindAt(zx,zy)==WaterKind.Ocean && Math.Abs(OuterShelf.Field(u,v))<2.3f &&
+            var side=OuterShelf.Field(zx-zy,zx+zy+1-2*node)<0 ? WaterKind.Coastal : WaterKind.Ocean;
+            t.Check(lab.KindAt(zx,zy)==side && Math.Abs(OuterShelf.Field(u,v))<2.3f &&
                 Vector2.Dot(nrm,direction)>.922f && OuterShelf.Field(u+8*direction.X,v+8*direction.Y)>0 &&
                 OuterShelf.Field(u-8*direction.X,v-8*direction.Y)<0,
                 $"实景外缘 {OuterShelf.Names[facing]} ({u},{v}) 法线 {nrm}");
@@ -258,7 +259,7 @@ internal static class WeatherLabMapTests
             if(b.Bed==Seabed.Sinkhole)
             {
                 hole++;
-                open&=b.Kind==WaterKind.Ocean && lab.OpeningAt(x,y)==lab.Pit &&
+                open&=b.Kind==WaterKind.Coastal && lab.OpeningAt(x,y)==lab.Pit &&
                     lab.Speed(x,y,MarineAccess.LargeShip)==1;
             }
             if(a.Bed is Seabed.Sinkhole or Seabed.SeaCave)a=a with {Bed=Seabed.Sand};

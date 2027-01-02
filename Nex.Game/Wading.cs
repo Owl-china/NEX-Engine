@@ -236,15 +236,16 @@ public sealed partial class Ra2Game
         if(_waterDepth.KindAt(x,y)==WaterKind.None || !_weatherLab&&!_world.Fog.IsExplored(x,y))return;
         var tile=_waterDepth[x,y];
         string band=tile.Kind switch {
-            WaterKind.Beach=>"滩头", WaterKind.Shallow=>"浅海", WaterKind.Coastal=>"近海",
-            WaterKind.Deep=>"深海", _=>"大洋"
+            WaterKind.Beach=>"浅滩", WaterKind.Shallow=>"浅水区", WaterKind.Coastal=>"中水区",
+            _=>"深水区"
         };
         string bed=tile.Bed switch {
             Seabed.Mud=>"泥质", Seabed.Gravel=>"砾石", Seabed.Rock=>"岩石",
             Seabed.Reef=>"暗礁", Seabed.Coral=>"珊瑚礁", Seabed.Grass=>"海草床",
-            Seabed.Sandbar=>"沙洲", Seabed.Estuary=>"浑浊水域", Seabed.Sinkhole=>"深海坑洞",
+            Seabed.Sandbar=>"沙洲", Seabed.Estuary=>"浑浊水域", Seabed.Sinkhole=>"塌陷坑",
             Seabed.Trench=>"海沟", Seabed.SeaCave=>"海洞",
-            _=>tile.Kind==WaterKind.Beach?"沙质":"沙底"
+            _=>tile.Kind switch { WaterKind.Beach=>"可涉水", WaterKind.Ocean or WaterKind.Deep=>"大陆架外",
+                WaterKind.Coastal=>"大陆架", _=>"沙底" }
         };
         var freshwater=_oceanMesh.Fresh?.Get(x,y).Sample(p.X-x,p.Y-y) ?? default;
         if(tile.Pond)
@@ -269,12 +270,11 @@ public sealed partial class Ra2Game
         }
         if(InFrontier && !tile.Pond && freshwater.W<=.05f)
         {
-            if(tile.Kind==WaterKind.Coastal)band="中海";
-            if(tile.Kind==WaterKind.Ocean)band="深海";
             if(tile.Kind!=WaterKind.Beach)band+=$"  {tile.Depth(p.X-x,p.Y-y):F1} 格";
         }
         if (_waterDepth.Gyre is {} eye && eye.TouchesCell(x,y)) bed="漩涡";
         string text=band+"  ·  "+bed;
+        if(tile.Kind==WaterKind.Beach && !tile.Pond && freshwater.W<=.05f && bed!="可涉水")text+="  ·  可涉水";
         if(!tile.Pond && freshwater.W<=.05f && tile.Kind is (WaterKind.Beach or WaterKind.Shallow))
         {
             string stage=MathF.Abs(_sea.TideRate)<.006f

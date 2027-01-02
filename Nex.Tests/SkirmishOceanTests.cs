@@ -40,11 +40,43 @@ internal static class SkirmishOceanTests
                 if (Math.Abs(i)+Math.Abs(j)>site.Radius) continue;
                 int x=site.X+i,y=site.Y+j;
                 safe &= x!=48 && mask[x+y*size] &&
-                    sea.KindAt(x,y) is WaterKind.Deep or WaterKind.Ocean or WaterKind.Coastal &&
-                    sea[x,y].Bed is Seabed.Sand or Seabed.Estuary && sea.OpeningAt(x,y)==null;
+                    sea.KindAt(x,y)==WaterKind.Coastal &&
+                    sea[x,y].Bed==Seabed.Sand && sea.OpeningAt(x,y)==null;
             }
         }
-        t.Check(safe && before.SequenceEqual(Snapshot()),"海床不穿桥、不越界、不改原水深与航道");
+        t.Check(safe && before.SequenceEqual(Snapshot()),"海床整片位于中水，不穿桥、不越界、不改原水深与航道");
+        var vents=SkirmishOceanLayout.Place(sea,mask,size,3,3,"16,17,18");
+        t.Check(vents.Count==3 && vents.Select(p=>p.Basin).SequenceEqual([16,17,18]) &&
+            vents.Select(p=>(p.X,p.Y,p.Radius)).SequenceEqual(sites.Take(3).Select(p=>(p.X,p.Y,p.Radius))),
+            "火山、海山与喷发带共用中水整片净空检查");
+        bool seamless=true;
+        for(int y=0;y<size-1;y++)
+        for(int x=0;x<size-1;x++)
+        {
+            var a=OceanMesh.ColumnCorners(sea,x,y);
+            var b=OceanMesh.ColumnCorners(sea,x+1,y);
+            var c=OceanMesh.ColumnCorners(sea,x,y+1);
+            seamless&=a.Y==b.X && a.W==b.Z && a.Z==c.X && a.W==c.Y;
+        }
+        t.Check(seamless,"四级水色在岸线、陆架和图界共用连续顶点");
+        var rules=new SkirmishArtRules();
+        rules.Merge(UnitRules.ParseSections("[SkirmishArt]\nOceanShallowRows=3\nOceanMiddleRows=9\n"+
+            "[SkirmishArt.tem]\nOceanMiddleRows=7\n[SkirmishArt.003]\nOceanTrenches=no\nOceanOpenings=no\n"+
+            "OceanBasins=12,26,27,14\nOceanShallowRockThreshold=100\nOceanCoralThreshold=90\nEnabled=no"));
+        var match=rules.Resolve("tem","003",1);
+        t.Check(!match.Enabled && match.Bands is {ShallowRows:3,MiddleRows:7,Trenches:false,Openings:false,
+            ShallowRockThreshold:100,CoralThreshold:90} && match.OceanBasins=="12,26,27,14" &&
+            rules.Resolve("tem","004",1).Bands is {Trenches:true,Openings:true,MiddleRows:7},
+            "海域规则独立于渲染开关，地图覆盖不污染同气候其他局");
+        var marine=new GameWorld(size,size);
+        marine.FillTerrain(0,0,size,size,TerrainType.Water);
+        t.Check(SkirmishOceanLayout.Place(new WaterDepthMap(marine),null,size,4,3,"16,17,22").Count==0,
+            "无岸线的远洋不生成火山、海洞和其他海床景观");
+        marine.FillTerrain(0,0,1,size,TerrainType.Clear);
+        var slim=marine.PrepareSea(bands:new OceanBands(1,1,false,false));
+        t.Check(SkirmishOceanLayout.Place(slim,null,size,4,2,"16,17,22").Count==0 &&
+            OceanMesh.SandCorners(slim,8,45,System.Numerics.Vector4.One,1)==System.Numerics.Vector4.Zero,
+            "只剩一排中水时跳过跨界素材，沙纹也不外溢到深水");
         t.Check(SkirmishOceanLayout.Place(sea,mask,size,0,3,"20").Count==0 &&
                 SkirmishOceanLayout.Place(sea,mask,size,4,3,"29,bad").Count==0,
             "关闭海床或无可用编号时只显示基础水面");

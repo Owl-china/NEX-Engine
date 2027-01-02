@@ -8,7 +8,7 @@ namespace Nex.App;
 internal sealed partial class OceanMesh
 {
     internal WaterDepthMap? Floor;
-    private readonly record struct Bottom(Vector4 A,Vector4 B,Vector4 C,Vector4 D,Vector4 Sand)
+    private readonly record struct Bottom(Vector4 A,Vector4 B,Vector4 C,Vector4 D,Vector4 Sand,Vector4 Column)
     {
         public bool Active => A!=default || B!=default || C!=default || D!=default;
         public Vector4 At(float u,float v)=>Vector4.Lerp(Vector4.Lerp(A,B,u),Vector4.Lerp(C,D,u),v);
@@ -47,7 +47,6 @@ internal sealed partial class OceanMesh
             Seabed.Reef => new(-10,-25,-30,1),
             // Coral colour is confined to ApplyHabitat, outside the shared corner tint.
             Seabed.Coral => default,
-            Seabed.Trench => new(-3,-5,3,0),
             _=>default
         };
     }
@@ -83,12 +82,11 @@ internal sealed partial class OceanMesh
     internal static float ShelfCover(WaterTile tile,int i,int j,float relief)
     {
         float cover=SandCover(tile.Kind,tile.BeachRow);
-        if(ShelfBars==null || tile.Pond || relief<=0 || tile.Kind is not (WaterKind.Beach or WaterKind.Shallow or WaterKind.Coastal))
+        if(ShelfBars==null || tile.Pond || relief<=0 || tile.Kind is not (WaterKind.Beach or WaterKind.Shallow))
             return cover;
         float crest=Smooth(.50f+.65f*SampleShelf(ShelfBars,i*Steps+Steps/2,j*Steps+Steps/2));
         float sand=tile.Kind switch
         {
-            WaterKind.Coastal => .52f*crest*(1-Smooth((tile.Depth(.5f,.5f)-3f)*.34f)),
             WaterKind.Shallow => .43f+.39f*crest,
             _ => cover*(.82f+.18f*crest)
         };
@@ -195,6 +193,30 @@ internal sealed partial class OceanMesh
                     float.Lerp(b,162-11*through+.78f*tone+13*cold,a));
     }
 
+    // 只修正着色用的水柱。孔雀绿和外海随所设排数伸缩，保留局部岸距起伏和窄水道原色。
+    // 每个角都按相同顺序平均四个格心，避免弯岸处出现菱形台阶。
+    internal static Vector4 ColumnCorners(WaterDepthMap floor,int x,int y)
+    {
+        float Shift(int i,int j)
+        {
+            var k=floor.KindAt(i,j);
+            if(k is not (WaterKind.Shallow or WaterKind.Coastal or WaterKind.Ocean))return 0;
+            var t=floor[i,j];
+            if(t.Pond || t.ChannelEdges!=0)return 0;
+            float d=t.Depth(.5f,.5f);
+            float target=k switch
+            {
+                WaterKind.Shallow=>float.Lerp(4.6f,9.6f,(t.BandRow-.5f)/floor.Bands.ShallowRows),
+                WaterKind.Coastal=>float.Lerp(9.6f,15f,Saturate((t.BandRow-.5f)/floor.Bands.MiddleRows)),
+                _=>18f
+            };
+            return (target-d)*.82f;
+        }
+        float a=Shift(x-1,y-1),b=Shift(x,y-1),c=Shift(x+1,y-1);
+        float d=Shift(x-1,y),e=Shift(x,y),f=Shift(x+1,y);
+        float g=Shift(x-1,y+1),h=Shift(x,y+1),i=Shift(x+1,y+1);
+        return new Vector4(a+b+d+e,b+c+e+f,d+e+g+h,e+f+h+i)*.25f;
+    }
     private Bottom FloorPatch(int x,int y,WaterTile tile)
     {
         if(Floor==null)return default;
@@ -203,7 +225,8 @@ internal sealed partial class OceanMesh
         var d=Tint(x-1,y);var e=Tint(x,y);var f=Tint(x+1,y);
         var g=Tint(x-1,y+1);var h=Tint(x,y+1);var i=Tint(x+1,y+1);
         return new((a+b+d+e)*.25f,(b+c+e+f)*.25f,(d+e+g+h)*.25f,(e+f+h+i)*.25f,
-            SandCorners(Floor,x,y,MarineSky(x,y),OceanOptics.Config.ShelfRelief));
+            SandCorners(Floor,x,y,MarineSky(x,y),OceanOptics.Config.ShelfRelief),
+            _matchSea==null ? default : ColumnCorners(Floor,x,y));
     }
     private static uint BedColor(in Bottom bed,bool active,float u,float v,uint color,float depth,float grain,float ripple,ref float foam)
     {
